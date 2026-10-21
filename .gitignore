@@ -1,0 +1,5 @@
+node_modules/
+test/out*.cjs
+test/out*.mjs
+.DS_Store
+*.log

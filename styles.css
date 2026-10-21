@@ -1,0 +1,376 @@
+.fangyu-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+/* ---------- 工具栏 ---------- */
+.fy-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  flex: 0 0 auto;
+}
+
+.fy-group {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.fy-btn {
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  box-shadow: none;
+  height: auto;
+}
+
+.fy-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.fy-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+}
+
+.fy-icon-btn .svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* ---------- 主体 ---------- */
+.fy-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.fy-map-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  background: #eeece7;
+}
+
+.fy-canvas {
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.fy-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.fy-hud {
+  position: absolute;
+  left: 10px;
+  bottom: 22px;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.5);
+  background: rgba(255, 255, 255, 0.72);
+  padding: 2px 6px;
+  border-radius: 4px;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 空状态 ---------- */
+.fy-empty {
+  display: none;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(2px);
+  color: #333;
+  text-align: center;
+}
+
+.fy-empty.is-visible {
+  display: flex;
+}
+
+.fy-empty-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.fy-empty-code {
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: left;
+  background: #f6f5f1;
+  border: 1px solid #ddd9d0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: #444;
+}
+
+.fy-empty-tip {
+  font-size: 12px;
+  color: #777;
+  max-width: 320px;
+}
+
+/* ---------- 侧栏 ---------- */
+.fy-sidebar {
+  flex: 0 0 250px;
+  width: 250px;
+  border-left: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  overflow-y: auto;
+  padding: 10px;
+  box-sizing: border-box;
+}
+
+.fy-section-head {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.fy-layer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 2px;
+  font-size: 12px;
+  color: var(--text-normal);
+}
+
+.fy-layer-row input[type="checkbox"] {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+}
+
+.fy-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.fy-layer-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-layer-count {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fy-muted {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+/* ---------- 预览 ---------- */
+.fy-preview {
+  margin-top: 14px;
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: 10px;
+}
+
+.fy-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.fy-preview-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.fy-chip {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+
+.fy-chip-mono {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.fy-preview-body {
+  font-size: 12px;
+  color: var(--text-normal);
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--background-primary);
+}
+
+.fy-preview-body img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.fy-preview-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.fy-preview-actions .fy-btn {
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
+.fy-settings-info {
+  margin-top: 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* ---------- P1：拖拽 / 钉住 / 新建弹窗 ---------- */
+.fy-canvas.is-over-marker {
+  cursor: move;
+}
+
+.fy-preview-actions .fy-btn.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+.fy-modal-coord {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 12px;
+}
+
+.fy-modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/* ---------- P2：时间轴 ---------- */
+.fy-timebar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  backdrop-filter: blur(3px);
+  z-index: 3;
+}
+
+.fy-timebar.is-hidden {
+  display: none;
+}
+
+.fy-time-all {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: #fff;
+  color: #444;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fy-range {
+  flex: 1 1 auto;
+  min-width: 80px;
+  accent-color: #185fa5;
+  cursor: pointer;
+}
+
+.fy-year {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #222;
+  min-width: 72px;
+  text-align: right;
+}
+
+.fy-alive {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #777;
+  font-variant-numeric: tabular-nums;
+  min-width: 76px;
+  text-align: right;
+}
+
+.fy-chip-ok {
+  background: rgba(29, 158, 117, 0.14);
+  color: #0f6e56;
+}
+
+.fy-chip-dim {
+  background: rgba(136, 135, 128, 0.16);
+  color: #5f5e5a;
+}
+
+.fy-icon-btn.is-disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.fangyu-view .fy-hud {
+  bottom: 52px;
+}

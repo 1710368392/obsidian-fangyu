@@ -1,0 +1,1445 @@
+import { ItemView, MarkdownRenderer, Menu, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
+import { Place } from "../index/placeIndex";
+import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
+import { gcj02ToWgs84 } from "../geo/gcj02";
+import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
+import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
+import { CoordRef } from "../edit/history";
+import type FangyuPlugin from "../main";
+
+export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
+
+const PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
+
+interface ScreenPoint {
+  x: number;
+  y: number;
+}
+
+export class FangyuMapView extends ItemView {
+  plugin: FangyuPlugin;
+
+  private canvas!: HTMLCanvasElement;
+  private ctx!: CanvasRenderingContext2D;
+  private mapWrap!: HTMLElement;
+  private sidebarEl!: HTMLElement;
+  private layersEl!: HTMLElement;
+  private previewEl!: HTMLElement;
+  private hudEl!: HTMLElement;
+  private emptyEl!: HTMLElement;
+
+  private tiles!: TileLayer;
+
+  private center = { lng: 105, lat: 35 };
+  private zoom = 4.4;
+  private readonly minZoom = 2;
+  private readonly maxZoom = 17;
+
+  private hidden = new Set<string>();
+  private layerColors = new Map<string, string>();
+  private selected: Place | null = null;
+
+  private w = 0;
+  private h = 0;
+  private dpr = 1;
+  private raf = 0;
+  private needsDraw = true;
+  private ro?: ResizeObserver;
+
+  private dragging = false;
+  private moved = false;
+  private lastPointer: ScreenPoint = { x: 0, y: 0 };
+
+  private dragMode: "none" | "pan" | "place" = "none";
+  private draggingPlace: Place | null = null;
+  private dragCoord: { lat: number; lng: number } | null = null;
+  private pinned = false;
+
+  private undoBtn?: HTMLButtonElement;
+  private redoBtn?: HTMLButtonElement;
+  private timeBar?: HTMLElement;
+  private timeRange?: HTMLInputElement;
+  private timeLabel?: HTMLElement;
+  private timeAlive?: HTMLElement;
+  /** null = 不限年代 */
+  private currentWorld = "";
+  private worldImage: ImageBitmap | null = null;
+  private year: number | null = null;
+  private timeMin = 1400;
+  private timeMax = 2026;
+
+  private didFit = false;
+  private anim = 0;
+  private animGuard = 0;
+  private lastTileInfo = { z: 0, drawn: 0, missing: 0 };
+  private lastMarkerInfo = { mode: "idle", drawn: 0, clusters: 0, tier: 0, ungrouped: 0 };
+  private bubbles: Array<{ x: number; y: number; r: number; key: string; places: Place[] }> = [];
+  private lastFit: any = null;
+  private interactions = 0;
+
+  constructor(leaf: WorkspaceLeaf, plugin: FangyuPlugin) {
+    super(leaf);
+    this.plugin = plugin;
+  }
+
+  getViewType() {
+    return VIEW_TYPE_FANGYU_MAP;
+  }
+
+  getDisplayText() {
+    return "方舆地图";
+  }
+
+  getIcon() {
+    return "map";
+  }
+
+  async onOpen() {
+    const root = this.contentEl;
+    root.empty();
+    root.addClass("fangyu-view");
+
+    this.buildToolbar(root);
+
+    const body = root.createDiv({ cls: "fy-body" });
+    this.mapWrap = body.createDiv({ cls: "fy-map-wrap" });
+    this.canvas = this.mapWrap.createEl("canvas", { cls: "fy-canvas" });
+    this.hudEl = this.mapWrap.createDiv({ cls: "fy-hud" });
+    this.emptyEl = this.mapWrap.createDiv({ cls: "fy-empty" });
+    this.buildTimeBar();
+
+    this.sidebarEl = body.createDiv({ cls: "fy-sidebar" });
+    const layerHead = this.sidebarEl.createDiv({ cls: "fy-section-head" });
+    layerHead.createSpan({ text: "图层" });
+    this.layersEl = this.sidebarEl.createDiv({ cls: "fy-layers" });
+    this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
+
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) {
+      new Notice("方舆：无法创建 Canvas 上下文");
+      return;
+    }
+    this.ctx = ctx;
+
+    this.tiles = new TileLayer(this.app, AMAP_PROVIDER(this.plugin.settings.tileStyle), () =>
+      this.invalidate()
+    );
+
+    this.center = { ...this.plugin.settings.center };
+    this.zoom = this.plugin.settings.zoom;
+
+    this.bindEvents();
+    this.registerKeys();
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(this.mapWrap);
+    this.resize();
+    this.refresh();
+    if (this.currentWorld) {
+      this.fitWorld();
+      void this.loadWorldImage();
+    }
+  }
+
+  /** 只在焦点位于地图视图时接管快捷键，编辑器里的 Ctrl+Z 不受影响 */
+  private registerKeys() {
+    this.scope.register(["Mod"], "z", () => {
+      void this.plugin.undoEdit();
+      return false;
+    });
+    this.scope.register(["Mod"], "y", () => {
+      void this.plugin.redoEdit();
+      return false;
+    });
+    this.scope.register(["Mod", "Shift"], "z", () => {
+      void this.plugin.redoEdit();
+      return false;
+    });
+  }
+
+  private buildTimeBar() {
+    const bar = this.mapWrap.createDiv({ cls: "fy-timebar" });
+    this.timeBar = bar;
+
+    const all = bar.createEl("button", { cls: "fy-btn fy-time-all", text: "全部" });
+    all.onclick = () => {
+      this.year = null;
+      if (this.timeRange) this.timeRange.value = String(this.timeMax);
+      this.syncTimeBar();
+      this.invalidate();
+    };
+
+    this.timeRange = bar.createEl("input", { cls: "fy-range", type: "range" });
+    this.timeRange.min = "1400";
+    this.timeRange.max = "2026";
+    this.timeRange.step = "1";
+    this.timeRange.value = "2026";
+    this.timeRange.oninput = () => {
+      this.year = Number(this.timeRange!.value);
+      this.syncTimeBar();
+      this.invalidate();
+    };
+
+    this.timeLabel = bar.createDiv({ cls: "fy-year" });
+    this.timeAlive = bar.createDiv({ cls: "fy-alive" });
+  }
+
+  private yearText(y: number) {
+    return y < 0 ? `前 ${-y} 年` : `${y} 年`;
+  }
+
+  private syncTimeBar() {
+    if (!this.timeLabel || !this.timeAlive) return;
+    const places = this.plugin.index.visible(this.hidden);
+    const y = this.year;
+    this.timeLabel.setText(y == null ? "全部年代" : this.yearText(y));
+    if (y == null) {
+      this.timeAlive.setText(`${places.length} 个`);
+      return;
+    }
+    const alive = places.filter((p) => this.aliveAt(p, y)).length;
+    this.timeAlive.setText(`当时 ${alive} / ${places.length}`);
+  }
+
+  private aliveAt(p: Place, y: number): boolean {
+    if (p.start == null) return true; // 没写年代 = 视为一直存在
+    if (y < p.start) return false;
+    if (p.end != null && y > p.end) return false;
+    return true;
+  }
+
+  /** 根据数据算时间轴范围；一点年代数据都没有就藏起来 */
+  private updateTimeBounds() {
+    const places = this.plugin.index.places;
+    let min = Infinity;
+    let max = -Infinity;
+    let withTime = 0;
+    for (const p of places) {
+      if (p.start == null) continue;
+      withTime++;
+      min = Math.min(min, p.start);
+      max = Math.max(max, p.end ?? p.start);
+    }
+    const hide = withTime === 0;
+    this.timeBar?.toggleClass("is-hidden", hide);
+    if (hide || !this.timeRange) return;
+
+    min = Math.floor((min - 20) / 10) * 10;
+    max = Math.max(max, new Date().getFullYear());
+    this.timeMin = min;
+    this.timeMax = max;
+    this.timeRange.min = String(min);
+    this.timeRange.max = String(max);
+    if (this.year == null) this.timeRange.value = String(max);
+  }
+
+  async onClose() {
+    this.ro?.disconnect();
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.tiles?.clear();
+  }
+
+  // ---------- UI ----------
+
+  private buildToolbar(root: HTMLElement) {
+    const bar = root.createDiv({ cls: "fy-toolbar" });
+
+    const worlds = this.plugin.settings.worlds || [];
+    if (worlds.length > 0) {
+      const sel = bar.createEl("select", { cls: "dropdown fy-world-select" });
+      sel.createEl("option", { value: "", text: "真实地理" });
+      for (const w of worlds) sel.createEl("option", { value: w.id, text: w.name });
+      sel.value = this.currentWorld;
+      sel.onchange = () => this.setWorld(sel.value);
+    }
+
+    const levelGroup = bar.createDiv({ cls: "fy-group" });
+    const presets: [string, number][] = [
+      ["地球", 2.2],
+      ["亚洲", 3.4],
+      ["中国", 4.6],
+      ["省", 7.2],
+      ["市", 10.4],
+    ];
+    for (const [label, z] of presets) {
+      const b = levelGroup.createEl("button", { cls: "fy-btn", text: label });
+      b.onclick = () => this.animateTo({ ...this.center }, z, 380);
+    }
+
+    const spacer = bar.createDiv({ cls: "fy-spacer" });
+    spacer.style.flex = "1";
+
+    const mk = (icon: string, title: string, fn: () => void) => {
+      const b = bar.createEl("button", { cls: "fy-btn fy-icon-btn" });
+      setIcon(b, icon);
+      b.title = title;
+      b.onclick = fn;
+      return b;
+    };
+
+    mk("plus", "放大", () => this.zoomBy(0.8));
+    mk("minus", "缩小", () => this.zoomBy(-0.8));
+    mk("maximize", "缩放到全部地点", () => this.fitAll());
+    this.undoBtn = mk("undo", "撤销坐标修改 (Ctrl+Z)", () => void this.plugin.undoEdit());
+    this.redoBtn = mk("redo", "重做坐标修改 (Ctrl+Y)", () => void this.plugin.redoEdit());
+    mk("refresh-cw", "重建索引", async () => {
+      await this.plugin.rebuildIndex();
+      this.didFit = false;
+      this.refresh();
+      new Notice(`方舆：索引 ${this.plugin.index.stats.total} 个地点`);
+    });
+    mk("camera", "导出截图", async () => {
+      const p = await this.exportSnapshot();
+      new Notice("方舆：已导出 " + p);
+    });
+  }
+
+  // ---------- 数据 ----------
+
+  refresh() {
+    this.assignColors();
+    this.renderLayers();
+    const places = this.plugin.index.visible(this.hidden);
+    this.emptyEl.toggleClass("is-visible", places.length === 0);
+    if (places.length === 0) {
+      this.emptyEl.empty();
+      this.emptyEl.createEl("div", { cls: "fy-empty-title", text: "还没有带坐标的笔记" });
+      const pre = this.emptyEl.createEl("pre", { cls: "fy-empty-code" });
+      pre.setText("---\n类型: 地点\n坐标: 30.9046, 111.2758\n图层: 文化场馆\n存在: 2015..\n---");
+      this.emptyEl.createEl("div", {
+        cls: "fy-empty-tip",
+        text: "在任意笔记的 frontmatter 里加「坐标」，保存后自动上图。",
+      });
+    }
+    if (!this.didFit && places.length > 0) {
+      this.didFit = true;
+      this.fitAll(false);
+    }
+    this.updateTimeBounds();
+    this.syncTimeBar();
+    this.updateEditButtons();
+    this.invalidate();
+  }
+
+  private updateEditButtons() {
+    if (this.undoBtn) {
+      this.undoBtn.disabled = !this.plugin.history.canUndo;
+      this.undoBtn.toggleClass("is-disabled", !this.plugin.history.canUndo);
+    }
+    if (this.redoBtn) {
+      this.redoBtn.disabled = !this.plugin.history.canRedo;
+      this.redoBtn.toggleClass("is-disabled", !this.plugin.history.canRedo);
+    }
+  }
+
+  private assignColors() {
+    this.layerColors.clear();
+    this.plugin.index.stats.layers.forEach((l, i) => {
+      this.layerColors.set(l.name, PALETTE[i % PALETTE.length]);
+    });
+  }
+
+  private colorOf(layer: string): string {
+    return this.layerColors.get(layer) || "#888780";
+  }
+
+  private renderLayers() {
+    this.layersEl.empty();
+    const layers = this.plugin.index.stats.layers;
+    if (layers.length === 0) {
+      this.layersEl.createDiv({ cls: "fy-muted", text: "暂无图层" });
+      return;
+    }
+    for (const l of layers) {
+      const row = this.layersEl.createDiv({ cls: "fy-layer-row" });
+      const cb = row.createEl("input", { type: "checkbox" });
+      cb.checked = !this.hidden.has(l.name);
+      cb.onchange = () => {
+        if (cb.checked) this.hidden.delete(l.name);
+        else this.hidden.add(l.name);
+        this.invalidate();
+      };
+      const dot = row.createDiv({ cls: "fy-dot" });
+      dot.style.background = this.colorOf(l.name);
+      row.createSpan({ cls: "fy-layer-name", text: l.name });
+      row.createSpan({ cls: "fy-layer-count", text: String(l.count) });
+    }
+  }
+
+  // ---------- 视图变换 ----------
+
+  private project(p: { gLng: number; gLat: number }): ScreenPoint {
+    const z = Math.round(this.zoom);
+    const scale = Math.pow(2, this.zoom - z);
+    const cx = lngToWorldX(this.center.lng, z);
+    const cy = latToWorldY(this.center.lat, z);
+    return {
+      x: (lngToWorldX(p.gLng, z) - cx) * scale + this.w / 2,
+      y: (latToWorldY(p.gLat, z) - cy) * scale + this.h / 2,
+    };
+  }
+
+  private unproject(sx: number, sy: number): { lng: number; lat: number } {
+    const z = Math.round(this.zoom);
+    const scale = Math.pow(2, this.zoom - z);
+    const cx = lngToWorldX(this.center.lng, z);
+    const cy = latToWorldY(this.center.lat, z);
+    return {
+      lng: worldXToLng(cx + (sx - this.w / 2) / scale, z),
+      lat: worldYToLat(cy + (sy - this.h / 2) / scale, z),
+    };
+  }
+
+  private zoomBy(d: number) {
+    this.animateTo({ ...this.center }, clamp(this.zoom + d, this.minZoom, this.maxZoom), 220);
+  }
+
+  /** 视图是否处于激活状态：非激活标签页的 rAF 会被节流，动画会卡死 */
+  private isViewActive(): boolean {
+    if (document.hidden) return false;
+    const leaf = this.containerEl.closest(".workspace-leaf");
+    return !leaf || leaf.classList.contains("mod-active");
+  }
+
+  private animateTo(center: { lng: number; lat: number }, zoom: number, ms: number) {
+    // 不可见时 rAF 不跑，动画会卡在第一帧——直接跳过去
+    if (!this.isViewActive() || ms <= 0) {
+      if (this.anim) cancelAnimationFrame(this.anim);
+      this.anim = 0;
+      this.center = { lng: center.lng, lat: center.lat };
+      this.zoom = zoom;
+      this.invalidate();
+      this.draw();
+      return;
+    }
+    const from = { ...this.center, zoom: this.zoom };
+    const to = { lng: center.lng, lat: center.lat, zoom };
+    const t0 = performance.now();
+    if (this.anim) cancelAnimationFrame(this.anim);
+    if (this.animGuard) window.clearTimeout(this.animGuard);
+
+    const settle = () => {
+      if (!this.anim) return;
+      cancelAnimationFrame(this.anim);
+      this.anim = 0;
+      this.center = { lng: to.lng, lat: to.lat };
+      this.zoom = to.zoom;
+      this.invalidate();
+      this.draw();
+    };
+
+    const step = () => {
+      const t = clamp((performance.now() - t0) / ms, 0, 1);
+      const e = easeInOut(t);
+      this.center = {
+        lng: from.lng + (to.lng - from.lng) * e,
+        lat: from.lat + (to.lat - from.lat) * e,
+      };
+      this.zoom = from.zoom + (to.zoom - from.zoom) * e;
+      this.invalidate();
+      if (t < 1) {
+        this.anim = requestAnimationFrame(step);
+      } else {
+        this.anim = 0;
+        if (this.animGuard) {
+          window.clearTimeout(this.animGuard);
+          this.animGuard = 0;
+        }
+      }
+    };
+    this.anim = requestAnimationFrame(step);
+    // 兜底：rAF 被节流/没有帧时，超时直接落到终点
+    this.animGuard = window.setTimeout(settle, ms + 400);
+  }
+
+  fitAll(animate = true) {
+    const places = this.plugin.index.visible(this.hidden);
+    if (this.currentWorld) {
+      this.fitWorld();
+      return;
+    }
+    if (places.length === 0) return;
+    this.fitToPlaces(places, animate);
+  }
+
+  fitToPlaces(places: Place[], animate = true) {
+    if (places.length === 0) return;
+    let minLat = 90,
+      maxLat = -90,
+      minLng = 180,
+      maxLng = -180;
+    for (const p of places) {
+      minLat = Math.min(minLat, p.gLat);
+      maxLat = Math.max(maxLat, p.gLat);
+      minLng = Math.min(minLng, p.gLng);
+      maxLng = Math.max(maxLng, p.gLng);
+    }
+    const center = { lng: (minLng + maxLng) / 2, lat: (minLat + maxLat) / 2 };
+    if (this.w === 0 || this.h === 0) this.resize();
+    if (this.w === 0 || this.h === 0) {
+      // 布局还没完成，稍后再试（不用 rAF，后台窗口也不受影响）
+      window.setTimeout(() => this.fitToPlaces(places, animate), 80);
+      return;
+    }
+
+    // 求能装下的缩放级别（x/y 都用归一化世界坐标，避免重复缩放）
+    const spanLng = Math.max(0.002, maxLng - minLng);
+    const zLng = Math.log2((this.w * 0.8) / ((spanLng / 360) * TILE));
+    const ny = (lat: number) => {
+      const s = Math.sin((lat * Math.PI) / 180);
+      return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+    };
+    const spanY = Math.abs(ny(maxLat) - ny(minLat));
+    const zLat = Math.log2((this.h * 0.75) / (Math.max(0.000002, spanY) * TILE));
+    const z = clamp(Math.min(zLng, zLat), this.minZoom, 14);
+    this.lastFit = { minLng, maxLng, minLat, maxLat, zLng, zLat, z, w: this.w, h: this.h };
+
+    if (animate) this.animateTo(center, z, 420);
+    else {
+      this.center = center;
+      this.zoom = z;
+      this.invalidate();
+    }
+  }
+
+  // ---------- 渲染 ----------
+
+  private invalidate() {
+    this.needsDraw = true;
+    if (!this.isViewActive()) {
+      // 非激活标签页 rAF 不跑，直接同步绘制
+      this.needsDraw = false;
+      this.draw();
+      return;
+    }
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      if (this.needsDraw) {
+        this.needsDraw = false;
+        this.draw();
+      }
+    });
+  }
+
+  private resize() {
+    const rect = this.mapWrap.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    this.w = Math.round(rect.width);
+    this.h = Math.round(rect.height);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    this.canvas.width = Math.round(this.w * this.dpr);
+    this.canvas.height = Math.round(this.h * this.dpr);
+    this.canvas.style.width = this.w + "px";
+    this.canvas.style.height = this.h + "px";
+    this.invalidate();
+  }
+
+  private draw() {
+    const ctx = this.ctx;
+    if (!ctx || this.w === 0) return;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = "#eeece7";
+    ctx.fillRect(0, 0, this.w, this.h);
+
+    this.drawTiles(ctx);
+    this.drawMarkers(ctx);
+    this.drawHud(ctx);
+  }
+
+  private drawTiles(ctx: CanvasRenderingContext2D) {
+    if (this.currentWorld) {
+      this.drawWorldImage(ctx);
+      return;
+    }
+    // 高德不提供 512px 高清瓦片，高分屏改为多取一级再缩半画
+    const retinaBoost = this.dpr > 1.1 ? 1 : 0;
+    const z = clamp(Math.round(this.zoom) + retinaBoost, 3, 18);
+    const scale = Math.pow(2, this.zoom - z);
+    const size = TILE * scale;
+    const n = Math.pow(2, z);
+    const originX = lngToWorldX(this.center.lng, z) - this.w / 2 / scale;
+    const originY = latToWorldY(this.center.lat, z) - this.h / 2 / scale;
+
+    const tx0 = Math.floor(originX / TILE);
+    const tx1 = Math.floor((originX + this.w / scale) / TILE);
+    const ty0 = Math.floor(originY / TILE);
+    const ty1 = Math.floor((originY + this.h / scale) / TILE);
+
+    // 动画期间不排新任务，且清掉过期队列，避免快速飞行时队列爆掉
+    const allowLoad = !this.anim;
+    const wanted = new Set<string>();
+
+    let drawn = 0;
+    let missing = 0;
+
+    for (let tx = tx0; tx <= tx1; tx++) {
+      for (let ty = Math.max(0, ty0); ty <= Math.min(n - 1, ty1); ty++) {
+        const wx = ((tx % n) + n) % n;
+        if (allowLoad) wanted.add(`${z}/${wx}/${ty}`);
+        const bmp = this.tiles.get(z, wx, ty, allowLoad);
+        const sx = (tx * TILE - originX) * scale;
+        const sy = (ty * TILE - originY) * scale;
+        if (!bmp) {
+          missing++;
+          ctx.fillStyle = "#e6e3dc";
+          ctx.fillRect(sx, sy, size + 1, size + 1);
+          continue;
+        }
+        ctx.drawImage(bmp, sx, sy, size + 1, size + 1);
+        drawn++;
+      }
+    }
+    this.tiles.prune(wanted);
+    this.lastTileInfo = { z, drawn, missing };
+  }
+
+  /** 缩放 → 聚合层级（1=国家/大区，2=省，3=市，0=不聚合） */
+  private tierForZoom(z: number): number {
+    if (z < 4.0) return 1;
+    if (z < 6.6) return 2;
+    if (z < 9.5) return 3;
+    return 0;
+  }
+
+  private seg(p: Place, tier: number): string {
+    const parts = (p.hierarchy || "")
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return parts[tier - 1] || "";
+  }
+
+  /** 当前缩放对应的有效层级：这一层没人写就往粗一层退 */
+  private effectiveTier(places: Place[]): number {
+    let t = this.tierForZoom(this.zoom);
+    while (t > 0) {
+      if (places.some((p) => this.seg(p, t))) return t;
+      t--;
+    }
+    return 0;
+  }
+
+  /** 图片世界：把底图铺在 z=0 的世界平面上，其余渲染逻辑完全复用 */
+  private drawWorldImage(ctx: CanvasRenderingContext2D) {
+    const z = Math.max(0, Math.min(3, Math.round(this.zoom)));
+    const scale = Math.pow(2, this.zoom - z);
+    const size = TILE * Math.pow(2, z) * scale;
+    const originX = lngToWorldX(this.center.lng, z) - this.w / 2 / scale;
+    const originY = latToWorldY(this.center.lat, z) - this.h / 2 / scale;
+    const sx = (0 - originX) * scale;
+    const sy = (0 - originY) * scale;
+
+    ctx.fillStyle = "#1f1d1a";
+    ctx.fillRect(0, 0, this.w, this.h);
+
+    if (this.worldImage) {
+      ctx.drawImage(this.worldImage, sx, sy, size, size);
+    } else {
+      ctx.fillStyle = "#2b2926";
+      ctx.fillRect(sx, sy, size, size);
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 10; i++) {
+        const gx = sx + (size * i) / 10;
+        const gy = sy + (size * i) / 10;
+        ctx.beginPath();
+        ctx.moveTo(gx, sy);
+        ctx.lineTo(gx, sy + size);
+        ctx.moveTo(sx, gy);
+        ctx.lineTo(sx + size, gy);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(255,255,255,0.5)";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("未配置底图 · 在设置里填图片路径", sx + size / 2, sy + size / 2);
+    }
+
+    ctx.strokeStyle = "rgba(255,255,255,0.25)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(sx, sy, size, size);
+    this.lastTileInfo = { z, drawn: this.worldImage ? 1 : 0, missing: 0 };
+  }
+
+  private drawMarkers(ctx: CanvasRenderingContext2D) {
+    const places = this.plugin.index.visible(this.hidden);
+    this.lastMarkerInfo = {
+      mode: places.length ? "idle" : "empty",
+      drawn: 0,
+      clusters: 0,
+      tier: 0,
+      ungrouped: 0,
+    };
+    this.bubbles = [];
+    if (places.length === 0) return;
+
+    const tier = this.effectiveTier(places);
+    this.lastMarkerInfo.tier = tier;
+    if (tier === 0) {
+      this.lastMarkerInfo.mode = "point";
+      for (const p of places) this.drawPoint(ctx, p, this.project(p));
+      return;
+    }
+    this.lastMarkerInfo.mode = "group";
+    this.drawGroups(ctx, places, tier);
+  }
+
+  private drawPoint(ctx: CanvasRenderingContext2D, p: Place, s: { x: number; y: number }) {
+    if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return;
+
+    const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
+    const pos = isDragging
+      ? this.project({ gLng: this.dragCoord!.lng, gLat: this.dragCoord!.lat })
+      : s;
+
+    const y = this.year;
+    const alive = isDragging || y == null || this.aliveAt(p, y);
+    const color = alive ? this.colorOf(p.layer) : "#B4B2A9";
+    const isSel = this.selected && this.selected.id === p.id;
+
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, isSel || isDragging ? 10 : alive ? 7.5 : 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = alive ? color : "rgba(150,148,142,0.42)";
+    ctx.fill();
+    ctx.lineWidth = isDragging ? 2.5 : 2;
+    ctx.strokeStyle = isDragging ? "#185FA5" : alive ? "#ffffff" : "rgba(255,255,255,0.7)";
+    ctx.stroke();
+    this.lastMarkerInfo.drawn++;
+
+    if (isSel || isDragging) {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 16, 0, Math.PI * 2);
+      ctx.strokeStyle = this.hexA(color, 0.55);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+
+  /** 按层级分段聚合：同省的合成一个带名字的气泡 */
+  private drawGroups(ctx: CanvasRenderingContext2D, places: Place[], tier: number) {
+    const y = this.year;
+    const groups = new Map<string, Place[]>();
+    const rest: Place[] = [];
+
+    for (const p of places) {
+      const k = this.seg(p, tier);
+      if (!k) {
+        rest.push(p);
+        continue;
+      }
+      const arr = groups.get(k) || [];
+      arr.push(p);
+      groups.set(k, arr);
+    }
+
+    for (const [key, arr] of groups) {
+      let sx = 0;
+      let sy = 0;
+      for (const p of arr) {
+        const s = this.project(p);
+        sx += s.x;
+        sy += s.y;
+      }
+      const cx = sx / arr.length;
+      const cy = sy / arr.length;
+
+      if (arr.length === 1) {
+        this.drawPoint(ctx, arr[0], { x: cx, y: cy });
+        continue;
+      }
+
+      const aliveArr = y == null ? arr : arr.filter((p) => this.aliveAt(p, y));
+      const n = aliveArr.length;
+
+      // 主色：取存活数量最多的图层
+      const counts = new Map<string, number>();
+      for (const p of n > 0 ? aliveArr : arr) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
+      let layer = arr[0].layer;
+      let best = 0;
+      for (const [k, v] of counts) {
+        if (v > best) {
+          best = v;
+          layer = k;
+        }
+      }
+      const color = this.colorOf(layer);
+
+      const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = n > 0 ? this.hexA(color, 0.82) : "rgba(150,148,142,0.35)";
+      ctx.fill();
+      ctx.lineWidth = n > 0 ? 2 : 1.2;
+      ctx.strokeStyle = n > 0 ? "#ffffff" : "rgba(255,255,255,0.75)";
+      ctx.stroke();
+
+      ctx.fillStyle = n > 0 ? "#ffffff" : "rgba(90,90,88,0.85)";
+      ctx.font = `500 ${Math.min(13, r)}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(Math.max(n, arr.length)), cx, cy + 0.5);
+
+      // 组名放在气泡下方，带白色描边保证在任何底图上都读得清
+      ctx.font = "500 12px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(255,255,255,0.92)";
+      ctx.strokeText(key, cx, cy + r + 3);
+      ctx.fillStyle = n > 0 ? "#2c2c2a" : "rgba(90,90,88,0.8)";
+      ctx.fillText(key, cx, cy + r + 3);
+
+      this.bubbles.push({ x: cx, y: cy, r, key, places: arr });
+      this.lastMarkerInfo.drawn++;
+    }
+
+    for (const p of rest) this.drawPoint(ctx, p, this.project(p));
+    this.lastMarkerInfo.clusters = this.bubbles.length;
+    this.lastMarkerInfo.ungrouped = rest.length;
+  }
+
+  private drawHud(ctx: CanvasRenderingContext2D) {
+    const n = this.plugin.index.visible(this.hidden).length;
+    const yearPart = this.year == null ? "" : ` · ${this.yearText(this.year)}`;
+    this.hudEl.setText(
+      `${n} 个地点${yearPart} · 缩放 ${this.zoom.toFixed(1)} · 瓦片 ${this.lastTileInfo.drawn}/${this.lastTileInfo.drawn + this.lastTileInfo.missing}`
+    );
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.fillText(`© 高德地图 · 方舆`, 10, this.h - 6);
+  }
+
+  private hexA(hex: string, a: number) {
+    const h = hex.replace("#", "");
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+
+  // ---------- 交互 ----------
+
+  private bindEvents() {
+    const c = this.canvas;
+
+    c.addEventListener("pointerdown", (ev: PointerEvent) => {
+      if (ev.button !== 0) return;
+      const rect = c.getBoundingClientRect();
+      const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
+
+      this.dragging = true;
+      this.moved = false;
+      this.lastPointer = { x: ev.clientX, y: ev.clientY };
+      this.dragMode = hit ? "place" : "pan";
+      this.draggingPlace = hit;
+      this.dragCoord = hit ? { lat: hit.gLat, lng: hit.gLng } : null;
+      c.setPointerCapture(ev.pointerId);
+      c.addClass("is-dragging");
+    });
+
+    c.addEventListener("pointermove", (ev: PointerEvent) => {
+      const rect = c.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+
+      if (!this.dragging) {
+        // 悬停在标记上时给个抓手提示
+        const over = this.hitTest(mx, my);
+        c.toggleClass("is-over-marker", !!over);
+        return;
+      }
+
+      const dx = ev.clientX - this.lastPointer.x;
+      const dy = ev.clientY - this.lastPointer.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) this.moved = true;
+      if (this.moved) this.interactions++;
+      this.lastPointer = { x: ev.clientX, y: ev.clientY };
+
+      if (this.dragMode === "place" && this.draggingPlace) {
+        // 拖标记：只改临时坐标，松手才写库
+        const p = this.unproject(mx, my);
+        this.dragCoord = { lat: p.lat, lng: p.lng };
+        this.hudEl.setText(
+          `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} · 松手写回笔记`
+        );
+        this.invalidate();
+        return;
+      }
+
+      const z = Math.round(this.zoom);
+      const scale = Math.pow(2, this.zoom - z);
+      const wx = lngToWorldX(this.center.lng, z) - dx / scale;
+      const wy = latToWorldY(this.center.lat, z) - dy / scale;
+      this.center = { lng: worldXToLng(wx, z), lat: worldYToLat(wy, z) };
+      this.invalidate();
+    });
+
+    const end = (ev: PointerEvent) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      c.removeClass("is-dragging");
+      try {
+        c.releasePointerCapture(ev.pointerId);
+      } catch (e) {
+        /* ignore */
+      }
+
+      if (this.dragMode === "place" && this.draggingPlace && this.dragCoord && this.moved) {
+        void this.commitPlaceCoord(this.draggingPlace, this.dragCoord.lat, this.dragCoord.lng);
+        this.dragMode = "none";
+        this.draggingPlace = null;
+        this.dragCoord = null;
+        return;
+      }
+
+      this.dragMode = "none";
+      this.draggingPlace = null;
+      this.dragCoord = null;
+      if (!this.moved) this.handleClick(ev);
+    };
+    c.addEventListener("pointerup", end);
+    c.addEventListener("pointercancel", end);
+
+    c.addEventListener("contextmenu", (ev: MouseEvent) => {
+      ev.preventDefault();
+      const rect = c.getBoundingClientRect();
+      const p = this.unproject(ev.clientX - rect.left, ev.clientY - rect.top);
+      // 图片世界直接用平面坐标；真实地理反算回 WGS-84，避免显示火星坐标
+      let lat = p.lat;
+      let lng = p.lng;
+      if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
+
+      const menu = new Menu();
+      menu.addItem((i) =>
+        i
+          .setTitle("在此新建地点")
+          .setIcon("map-pin")
+          .onClick(() => this.openNewPlaceModal(lat, lng))
+      );
+      menu.addItem((i) =>
+        i
+          .setTitle("复制坐标")
+          .setIcon("clipboard")
+          .onClick(() => {
+            void navigator.clipboard.writeText(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+            new Notice("已复制坐标");
+          })
+      );
+      menu.showAtPosition({ x: ev.clientX, y: ev.clientY });
+    });
+
+    c.addEventListener(
+      "wheel",
+      (ev: WheelEvent) => {
+        ev.preventDefault();
+        const rect = c.getBoundingClientRect();
+        const mx = ev.clientX - rect.left;
+        const my = ev.clientY - rect.top;
+        const before = this.unproject(mx, my);
+        const dz = -ev.deltaY * 0.0022;
+        this.interactions++;
+        this.zoom = clamp(this.zoom + dz, this.minZoom, this.maxZoom);
+        const after = this.unproject(mx, my);
+        this.center = {
+          lng: this.center.lng + (before.lng - after.lng),
+          lat: this.center.lat + (before.lat - after.lat),
+        };
+        this.invalidate();
+      },
+      { passive: false }
+    );
+
+    c.addEventListener("dblclick", (ev: MouseEvent) => {
+      const rect = c.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+      const p = this.unproject(mx, my);
+      this.animateTo(p, clamp(this.zoom + 1.4, this.minZoom, this.maxZoom), 260);
+    });
+  }
+
+  private hitTest(mx: number, my: number): Place | null {
+    if (this.bubbles.length > 0 || this.effectiveTier(this.plugin.index.visible(this.hidden)) > 0) return null;
+    const places = this.plugin.index.visible(this.hidden);
+    let best: Place | null = null;
+    let bestD = 13;
+    for (const p of places) {
+      const s = this.project(p);
+      const d = Math.hypot(s.x - mx, s.y - my);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private handleClick(ev: PointerEvent) {
+    const rect = this.canvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+
+    // 先判气泡：点省份就钻进去
+    const bubble = this.bubbles.find((b) => Math.hypot(b.x - mx, b.y - my) <= b.r + 4);
+    if (bubble) {
+      this.fitToPlaces(bubble.places);
+      return;
+    }
+
+    const hit = this.hitTest(mx, my);
+    if (!hit && this.pinned) return; // 钉住时点空白不丢预览
+    this.select(hit);
+  }
+
+  select(p: Place | null) {
+    this.selected = p;
+    this.invalidate();
+    if (!p) {
+      this.previewEl.empty();
+      return;
+    }
+    void this.renderPreview(p);
+  }
+
+  /** 逐个浏览：飞到下一个地点并选中 */
+  private cursor = -1;
+  flyNext(): string | null {
+    const places = this.plugin.index.visible(this.hidden);
+    if (places.length === 0) return null;
+    this.cursor = (this.cursor + 1) % places.length;
+    const p = places[this.cursor];
+    this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(11.5, this.zoom), 460);
+    this.select(p);
+    return p.title;
+  }
+
+  private async renderPreview(p: Place) {
+    const el = this.previewEl;
+    el.empty();
+
+    const head = el.createDiv({ cls: "fy-preview-head" });
+    const dot = head.createDiv({ cls: "fy-dot" });
+    dot.style.background = this.colorOf(p.layer);
+    head.createSpan({ cls: "fy-preview-title", text: p.label || p.title });
+
+    const chips = el.createDiv({ cls: "fy-chips" });
+    chips.createSpan({ cls: "fy-chip", text: p.layer });
+    if (p.label && p.label !== p.title) chips.createSpan({ cls: "fy-chip", text: `来自《${p.title}》` });
+    if (p.hierarchy) chips.createSpan({ cls: "fy-chip", text: p.hierarchy });
+    if (p.start != null) {
+      const end = p.end == null ? "今" : String(p.end);
+      chips.createSpan({ cls: "fy-chip", text: `${p.start}–${end}` });
+    }
+    chips.createSpan({ cls: "fy-chip fy-chip-mono", text: `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` });
+    if (p.crs === "gcj02") chips.createSpan({ cls: "fy-chip", text: "GCJ-02" });
+    if (this.year != null) {
+      const alive = this.aliveAt(p, this.year);
+      chips.createSpan({
+        cls: alive ? "fy-chip fy-chip-ok" : "fy-chip fy-chip-dim",
+        text: alive ? `${this.yearText(this.year)}时存在` : `${this.yearText(this.year)}时尚不存在`,
+      });
+    }
+
+    const body = el.createDiv({ cls: "fy-preview-body markdown-rendered" });
+    const file = this.app.vault.getAbstractFileByPath(p.path);
+    if (file instanceof TFile) {
+      const raw = await this.app.vault.cachedRead(file);
+      const text = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+      await MarkdownRenderer.render(this.app, text, body, p.path, this);
+    }
+
+    const actions = el.createDiv({ cls: "fy-preview-actions" });
+    const open = actions.createEl("button", { cls: "fy-btn", text: "打开笔记" });
+    open.onclick = () => {
+      if (file instanceof TFile) void this.app.workspace.getLeaf(true).openFile(file);
+    };
+    const focus = actions.createEl("button", { cls: "fy-btn", text: "居中" });
+    focus.onclick = () => this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.zoom, 11), 320);
+    const pin = actions.createEl("button", {
+      cls: this.pinned ? "fy-btn is-active" : "fy-btn",
+      text: this.pinned ? "已钉住" : "钉住",
+    });
+    pin.onclick = () => {
+      this.pinned = !this.pinned;
+      pin.setText(this.pinned ? "已钉住" : "钉住");
+      pin.toggleClass("is-active", this.pinned);
+    };
+  }
+
+  // ---------- 编辑 ----------
+
+  private openNewPlaceModal(lat: number, lng: number) {
+    const layers = this.plugin.index.stats.layers.map((l) => l.name);
+    const coordText = this.currentWorld
+      ? `${((lngToWorldX(lng, 0) / TILE) * 100).toFixed(1)}%, ${((latToWorldY(lat, 0) / TILE) * 100).toFixed(1)}%`
+      : undefined;
+    new NewPlaceModal(this.app, {
+      lat,
+      lng,
+      coordText,
+      layers,
+      defaultLayer: this.plugin.settings.defaultLayer || layers[0] || "未分类",
+      onSubmit: (d) => void this.createPlace(lat, lng, d),
+    }).open();
+  }
+
+  private async createPlace(lat: number, lng: number, d: NewPlaceData) {
+    const folder = (this.plugin.settings.newNoteFolder || "地图场景").replace(/\/$/, "");
+    if (folder && !(await this.app.vault.adapter.exists(folder))) {
+      await this.app.vault.adapter.mkdir(folder);
+    }
+    const safe = d.name.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "未命名地点";
+    let path = folder ? `${folder}/${safe}.md` : `${safe}.md`;
+    let i = 2;
+    while (await this.app.vault.adapter.exists(path)) {
+      path = folder ? `${folder}/${safe} ${i++}.md` : `${safe} ${i++}.md`;
+    }
+
+    const lines: string[] = ["---", "类型: 地点"];
+    if (this.currentWorld) {
+      const px = (lngToWorldX(lng, 0) / TILE) * 100;
+      const py = (latToWorldY(lat, 0) / TILE) * 100;
+      lines.push(`世界: ${this.currentWorld}`, `位置: ${px.toFixed(1)}%, ${py.toFixed(1)}%`);
+    } else {
+      lines.push(`坐标: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    }
+    lines.push(`图层: ${d.layer}`);
+    if (d.hierarchy) lines.push(`层级: ${d.hierarchy}`);
+    if (d.exists) lines.push(`存在: ${d.exists}`);
+    lines.push("---", "", "");
+    await this.app.vault.create(path, lines.join("\n"));
+
+    await new Promise((r) => window.setTimeout(r, 260));
+    await this.plugin.rebuildIndex();
+
+    const created = this.plugin.index.places.find((p) => p.path === path);
+    if (created) {
+      this.select(created);
+      this.animateTo({ lng: created.gLng, lat: created.gLat }, Math.max(this.zoom, 12), 320);
+    }
+    new Notice("已创建：" + path);
+  }
+
+  /** 命令面板用：在真实地理与自定义世界之间轮换 */
+  cycleWorld() {
+    const ids = ["", ...(this.plugin.settings.worlds || []).map((w) => w.id)];
+    const i = ids.indexOf(this.currentWorld);
+    const next = ids[(i + 1) % ids.length];
+    const sel = this.contentEl.querySelector(".fy-world-select") as HTMLSelectElement | null;
+    if (sel) sel.value = next;
+    this.setWorld(next);
+    new Notice("方舆：底图 → " + (next || "真实地理"));
+  }
+
+  /** 切换底图世界：空字符串 = 真实地理 */
+  setWorld(id: string) {
+    this.currentWorld = id;
+    this.plugin.index.activeWorld = id;
+    this.worldImage = null;
+    this.didFit = false;
+    this.selected = null;
+    this.previewEl.empty();
+    this.refresh();
+    if (id) this.fitWorld();
+    void this.loadWorldImage();
+  }
+
+  /** 图片世界：让整张底图铺满视野 */
+  fitWorld() {
+    if (this.w === 0 || this.h === 0) this.resize();
+    const target = Math.min(this.w, this.h) * 0.92;
+    const z = clamp(Math.log2(Math.max(1, target) / TILE), 0, 8);
+    this.animateTo({ lng: 0, lat: 0 }, z, 0);
+  }
+
+  private async loadWorldImage() {
+    if (!this.currentWorld) {
+      this.invalidate();
+      return;
+    }
+    const def = this.plugin.settings.worlds.find((w) => w.id === this.currentWorld);
+    if (!def?.image) {
+      this.invalidate();
+      return;
+    }
+    try {
+      const buf = await this.app.vault.adapter.readBinary(def.image);
+      this.worldImage = await createImageBitmap(new Blob([buf]));
+    } catch (e) {
+      new Notice("方舆：底图加载失败 → " + def.image);
+      this.worldImage = null;
+    }
+    this.invalidate();
+  }
+
+  /** 命令面板用的层级跳转 */
+  setZoomLevel(z: number) {
+    this.animateTo({ ...this.center }, z, 380);
+  }
+
+  /** 设定时间轴年份（null = 全部年代） */
+  setYear(y: number | null) {
+    this.year = y;
+    if (this.timeRange && y != null) this.timeRange.value = String(y);
+    this.syncTimeBar();
+    this.invalidate();
+  }
+
+  private async commitPlaceCoord(p: Place, gLat: number, gLng: number) {
+    const file = this.app.vault.getAbstractFileByPath(p.path);
+    if (!(file instanceof TFile)) return;
+
+    // 图片世界：换算成底图上的百分比
+    if (p.world) {
+      const before = await this.app.vault.read(file);
+      const px = lngToWorldX(gLng, 0) / TILE;
+      const py = latToWorldY(gLat, 0) / TILE;
+      const after = rewriteCoord(before, p, 0, 0, { x: px, y: py });
+      if (!after) {
+        new Notice("方舆：没找到「位置」字段，未写入");
+        return;
+      }
+      await this.app.vault.modify(file, after);
+      this.plugin.index.updateLocalWorld(p, px, py);
+      this.select(p);
+      new Notice(
+        `已更新「${p.label || p.title}」：${(px * 100).toFixed(1)}%, ${(py * 100).toFixed(1)}% · Ctrl+Z 可撤销`
+      );
+      return;
+    }
+
+    // 显示坐标是 GCJ-02，按原坐标系写回
+    let lat = gLat;
+    let lng = gLng;
+    if (p.crs === "wgs84") [lng, lat] = gcj02ToWgs84(gLng, gLat);
+
+    const beforeLat = p.lat;
+    const beforeLng = p.lng;
+
+    const before = await this.app.vault.read(file);
+    const after = rewriteCoord(before, p, lat, lng);
+    if (!after) {
+      new Notice("方舆：没找到坐标字段，未写入");
+      return;
+    }
+    await this.app.vault.modify(file, after);
+    this.plugin.index.updateLocal(p, lat, lng);
+    this.plugin.recordEdit({
+      path: p.path,
+      source: { ...p.source },
+      label: p.label,
+      title: p.title,
+      crs: p.crs,
+      lat,
+      lng,
+      before: { lat: beforeLat, lng: beforeLng },
+      after: { lat, lng },
+      at: Date.now(),
+    });
+    this.select(p);
+    new Notice(`已更新「${p.label || p.title}」：${lat.toFixed(5)}, ${lng.toFixed(5)} · Ctrl+Z 可撤销`);
+  }
+
+  /** 把当前年代的存在清单导出成一篇笔记 */
+  async exportNarrative(): Promise<string | null> {
+    if (this.year == null) {
+      new Notice("方舆：先把时间轴拖到某一年，再导出");
+      return null;
+    }
+    const y = this.year;
+    const alive = this.plugin.index
+      .visible(this.hidden)
+      .filter((p) => this.aliveAt(p, y))
+      .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+
+    const lines: string[] = [
+      "---",
+      "标签:",
+      "  - 方舆",
+      "  - 叙事",
+      `年代: ${y}`,
+      `生成: ${new Date().toISOString().slice(0, 10)}`,
+      "---",
+      "",
+      `# ${this.yearText(y)} · 当时存在的 ${alive.length} 处`,
+      "",
+    ];
+
+    if (alive.length === 0) {
+      lines.push("（这一年，地图上没有任何地点存在）");
+    } else {
+      lines.push("| 地点 | 层级 | 存续 | 笔记 |", "|---|---|---|---|");
+      for (const p of alive) {
+        const span = `${p.start ?? "?"}–${p.end == null ? "今" : p.end}`;
+        const link = p.path.replace(/\.md$/, "");
+        lines.push(`| ${p.label || p.title} | ${p.hierarchy || "—"} | ${span} | [[${link}\\|${p.title}]] |`);
+      }
+    }
+    lines.push("", "> 由方舆按时间轴导出，可直接改动。", "");
+
+    const dir = (this.plugin.settings.screenshotFolder || "工作区").replace(/\/$/, "");
+    if (dir && !(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
+    const path = `${dir ? dir + "/" : ""}方舆-${y}年叙事.md`;
+    await this.app.vault.adapter.write(path, lines.join("\n"));
+    await this.app.workspace.openLinkText(path, "", false);
+    return path;
+  }
+
+  // ---------- 导出 ----------
+
+  async exportSnapshot(): Promise<string> {
+    // 停止动画（动画期间不加载瓦片），先画一帧再等缺块补齐
+    if (this.anim) {
+      cancelAnimationFrame(this.anim);
+      this.anim = 0;
+    }
+    this.draw();
+    const start = performance.now();
+    while (
+      (this.lastTileInfo.missing > 0 || this.tiles.stats().pending > 0) &&
+      performance.now() - start < 10000
+    ) {
+      await new Promise((r) => window.setTimeout(r, 150));
+      this.draw();
+    }
+    this.draw();
+
+    const png = this.canvas.toDataURL("image/png").split(",")[1];
+    const bin = atob(png);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+    const folder = this.plugin.settings.screenshotFolder.replace(/\/$/, "");
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const dir = folder || "";
+    if (dir && !(await this.app.vault.adapter.exists(dir))) {
+      await this.app.vault.adapter.mkdir(dir);
+    }
+    const path = `${dir ? dir + "/" : ""}方舆截图-${stamp}.png`;
+    await this.app.vault.adapter.writeBinary(path, bytes.buffer);
+
+    const diag = {
+      at: new Date().toISOString(),
+      view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr },
+      index: this.plugin.index.stats,
+      visible: this.plugin.index.visible(this.hidden).length,
+      hiddenLayers: Array.from(this.hidden),
+      tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
+      markers: this.lastMarkerInfo,
+      groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
+      preview: this.selected
+        ? {
+            path: this.selected.path,
+            nodes: this.previewEl.childElementCount,
+            imgs: this.previewEl.querySelectorAll("img").length,
+            textLen: (this.previewEl.textContent || "").length,
+            head: (this.previewEl.textContent || "").slice(0, 160),
+          }
+        : null,
+      selected: this.selected?.path || null,
+      lastFit: this.lastFit,
+      interactions: this.interactions,
+      year: this.year,
+      aliveAtYear:
+        this.year == null
+          ? null
+          : this.plugin.index.visible(this.hidden).filter((p) => this.aliveAt(p, this.year!)).length,
+      editStack: { undo: this.plugin.history.canUndo, redo: this.plugin.history.canRedo },
+      layerColors: Object.fromEntries(this.layerColors),
+      canvasTainted: false,
+    };
+    await this.app.vault.adapter.write(
+      `${dir ? dir + "/" : ""}方舆截图-${stamp}.json`,
+      JSON.stringify(diag, null, 2)
+    );
+    return path;
+  }
+
+  // ---------- 状态 ----------
+
+  getState() {
+    return {
+      center: this.center,
+      zoom: this.zoom,
+      hidden: Array.from(this.hidden),
+      year: this.year,
+      world: this.currentWorld,
+    };
+  }
+
+  async setState(state: any) {
+    if (!state) return;
+    if (state.center) this.center = state.center;
+    if (typeof state.zoom === "number") this.zoom = state.zoom;
+    if (Array.isArray(state.hidden)) this.hidden = new Set(state.hidden);
+    if (typeof state.world === "string" && state.world !== this.currentWorld) {
+      this.setWorld(state.world);
+    }
+    if (typeof state.year === "number") {
+      this.year = state.year;
+      if (this.timeRange) this.timeRange.value = String(state.year);
+      this.syncTimeBar();
+    }
+    this.invalidate();
+  }
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * 只替换坐标文本，不动其余 frontmatter —— 避免 processFrontMatter 重排字段、
+ * 破坏用户手写的多行块（例如 `来源: |-` 里的 URL）。
+ */
+export function rewriteCoord(
+  content: string,
+  place: CoordRef,
+  lat: number,
+  lng: number,
+  percent?: { x: number; y: number }
+): string | null {
+  const coordText = percent
+    ? `${(percent.x * 100).toFixed(1)}%, ${(percent.y * 100).toFixed(1)}%`
+    : `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+
+  if (place.source.field === "coord") {
+    const re = new RegExp(`^(\\s*${escapeRe(place.source.key)}\\s*[:：]\\s*).*$`, "m");
+    if (!re.test(content)) return null;
+    return content.replace(re, (_m, p1: string) => p1 + coordText);
+  }
+
+  const lines = content.split("\n");
+  const headRe = new RegExp(`^\\s*${escapeRe(place.source.key)}\\s*[:：]`);
+  const headIdx = lines.findIndex((l) => headRe.test(l));
+  if (headIdx < 0) return null;
+
+  const label = place.label && place.label !== place.title ? place.label : null;
+  const oldCoord = `${place.lat.toFixed(4)}`;
+
+  for (let i = headIdx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "") continue;
+    if (!/^\s*-/.test(line)) break; // 列表结束
+
+    const hitLabel = label ? line.includes(label) : false;
+    const hitCoord = line.includes(oldCoord);
+    if (!hitLabel && !hitCoord) continue;
+
+    if (line.includes("|")) {
+      // 按 | 切段，只替换坐标那一段（第三段可能是年代，不能误伤）
+      const segs = line.split("|");
+      if (segs.length >= 2) {
+        segs[1] = ` ${coordText} `;
+        lines[i] = segs.join("|");
+      }
+    } else {
+      lines[i] = line.replace(/-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?/, coordText);
+    }
+    return lines.join("\n");
+  }
+  return null;
+}

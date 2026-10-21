@@ -1,0 +1,156 @@
+import { App, PluginSettingTab, Setting } from "obsidian";
+import type FangyuPlugin from "./main";
+
+/** 一个可切换的底图世界：真实地理，或一张自有图片 */
+export interface WorldDef {
+  id: string;
+  name: string;
+  /** 图片世界必填：库内相对路径 */
+  image?: string;
+  /** 地理世界填 geo；图片世界留空 */
+  kind?: "geo" | "image";
+}
+
+export interface FangyuSettings {
+  tileStyle: string;
+  center: { lng: number; lat: number };
+  zoom: number;
+  screenshotFolder: string;
+  /** 右键新建地点时写到哪个目录 */
+  newNoteFolder: string;
+  /** 新建地点的默认图层 */
+  defaultLayer: string;
+  /** 自定义世界（手绘图 / 扫描图） */
+  worlds: WorldDef[];
+}
+
+export const DEFAULT_SETTINGS: FangyuSettings = {
+  tileStyle: "8",
+  center: { lng: 105, lat: 35 },
+  zoom: 4.4,
+  screenshotFolder: "工作区",
+  newNoteFolder: "地图场景",
+  defaultLayer: "场景参考",
+  worlds: [],
+};
+
+export class FangyuSettingTab extends PluginSettingTab {
+  plugin: FangyuPlugin;
+
+  constructor(app: App, plugin: FangyuPlugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const { containerEl } = this;
+    containerEl.empty();
+
+    new Setting(containerEl)
+      .setName("底图样式")
+      .setDesc("高德栅格瓦片无需 key。两种样式的注记密度不同，切换后立即生效。")
+      .addDropdown((d) =>
+        d
+          .addOption("8", "标准（含注记）")
+          .addOption("7", "简洁（少注记）")
+          .setValue(this.plugin.settings.tileStyle)
+          .onChange(async (v) => {
+            this.plugin.settings.tileStyle = v;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("新建地点目录")
+      .setDesc("在地图上右键「在此新建地点」时，笔记写到这个目录（相对库根目录）。")
+      .addText((t) =>
+        t
+          .setPlaceholder("地图场景")
+          .setValue(this.plugin.settings.newNoteFolder)
+          .onChange(async (v) => {
+            this.plugin.settings.newNoteFolder = v.trim() || "地图场景";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("默认图层")
+      .setDesc("新建地点时预选的图层，可填任意名字（不存在会自动成为新图层）。")
+      .addText((t) =>
+        t
+          .setPlaceholder("场景参考")
+          .setValue(this.plugin.settings.defaultLayer)
+          .onChange(async (v) => {
+            this.plugin.settings.defaultLayer = v.trim() || "未分类";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("截图目录")
+      .setDesc("导出的地图截图与诊断 JSON 存放位置（相对库根目录）。")
+      .addText((t) =>
+        t
+          .setPlaceholder("工作区")
+          .setValue(this.plugin.settings.screenshotFolder)
+          .onChange(async (v) => {
+            this.plugin.settings.screenshotFolder = v || "工作区";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    containerEl.createEl("h3", { text: "自定义世界" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "把手绘图或扫描图当底图。笔记里写「世界: 名字」+「位置: 62%, 37%」就能挂上去，缩放、拖拽、时间轴都照常。",
+    });
+
+    const list = containerEl.createDiv({ cls: "fy-worlds" });
+    this.renderWorlds(list);
+
+    const addBar = containerEl.createDiv({ cls: "fy-world-add" });
+    const nameInput = addBar.createEl("input", { type: "text", placeholder: "世界名，如 鬼宅" });
+    const imgInput = addBar.createEl("input", { type: "text", placeholder: "底图路径，如 工作区/鬼宅平面图.png" });
+    const addBtn = addBar.createEl("button", { text: "添加" });
+    addBtn.onclick = async () => {
+      const name = nameInput.value.trim();
+      const image = imgInput.value.trim();
+      if (!name) return;
+      this.plugin.settings.worlds.push({ id: name, name, image: image || undefined, kind: "image" });
+      await this.plugin.saveSettings();
+      list.empty();
+      this.renderWorlds(list);
+      nameInput.value = "";
+      imgInput.value = "";
+    };
+
+    const info = containerEl.createDiv({ cls: "fy-settings-info" });
+    const st = this.plugin.index?.stats;
+    info.setText(
+      st
+        ? `当前索引：${st.total} 个地点 · ${st.layers.length} 个图层 · 耗时 ${st.lastBuildMs}ms`
+        : "索引尚未建立"
+    );
+  }
+
+  private renderWorlds(list: HTMLElement) {
+    list.empty();
+    const worlds = this.plugin.settings.worlds;
+    if (worlds.length === 0) {
+      list.createDiv({ cls: "fy-muted", text: "还没有自定义世界" });
+      return;
+    }
+    for (const w of worlds) {
+      const row = list.createDiv({ cls: "fy-world-row" });
+      row.createSpan({ cls: "fy-world-name", text: w.name });
+      row.createSpan({ cls: "fy-world-img", text: w.image || "（未配底图）" });
+      const del = row.createEl("button", { cls: "fy-btn", text: "删除" });
+      del.onclick = async () => {
+        this.plugin.settings.worlds = worlds.filter((x) => x.id !== w.id);
+        await this.plugin.saveSettings();
+        list.empty();
+        this.renderWorlds(list);
+      };
+    }
+  }
+}

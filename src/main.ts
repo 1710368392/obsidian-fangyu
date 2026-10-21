@@ -1,0 +1,336 @@
+import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { FangyuMapView, rewriteCoord, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
+import { PlaceIndex } from "./index/placeIndex";
+import { CoordEdit, EditHistory } from "./edit/history";
+import { loadGazetteer } from "./ai/gazetteer";
+import { extractForFile, insertCoordField } from "./ai/extract";
+import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
+import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
+
+export default class FangyuPlugin extends Plugin {
+  settings: FangyuSettings;
+  index: PlaceIndex;
+  history: EditHistory;
+
+  async onload() {
+    await this.loadSettings();
+    this.index = new PlaceIndex(this.app);
+    this.history = new EditHistory(this.app);
+
+    this.registerView(VIEW_TYPE_FANGYU_MAP, (leaf: WorkspaceLeaf) => new FangyuMapView(leaf, this));
+
+    this.addRibbonIcon("map", "打开方舆地图", () => void this.activateView());
+
+    this.addCommand({
+      id: "open-map",
+      name: "打开地图",
+      callback: () => void this.activateView(),
+    });
+
+    this.addCommand({
+      id: "rebuild-index",
+      name: "重建地点索引",
+      callback: async () => {
+        const st = await this.rebuildIndex();
+        new Notice(`方舆：${st.total} 个地点，${st.layers.length} 个图层，${st.lastBuildMs}ms`);
+      },
+    });
+
+    this.addCommand({
+      id: "export-screenshot",
+      name: "导出当前地图截图",
+      callback: async () => {
+        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
+        if (leaves.length === 0) {
+          new Notice("方舆：请先打开地图");
+          return;
+        }
+        const view = leaves[0].view as FangyuMapView;
+        const p = await view.exportSnapshot();
+        new Notice("方舆：已导出 " + p);
+      },
+    });
+
+    this.addCommand({
+      id: "fit-all",
+      name: "缩放到全部地点",
+      callback: () => {
+        const v = this.mapView();
+        if (v) v.fitAll();
+      },
+    });
+
+    this.addCommand({
+      id: "fly-next",
+      name: "逐个浏览地点",
+      callback: () => {
+        const v = this.mapView();
+        const t = v?.flyNext();
+        if (t) new Notice("方舆：" + t);
+      },
+    });
+
+    this.addCommand({
+      id: "undo-edit",
+      name: "撤销上次坐标修改",
+      callback: () => void this.undoEdit(),
+    });
+
+    this.addCommand({
+      id: "redo-edit",
+      name: "重做坐标修改",
+      callback: () => void this.redoEdit(),
+    });
+
+    const levels: Array<[string, string, number]> = [
+      ["level-globe", "视角：地球", 2.2],
+      ["level-asia", "视角：亚洲", 3.4],
+      ["level-china", "视角：中国", 4.6],
+      ["level-province", "视角：省", 7.2],
+      ["level-city", "视角：市", 10.4],
+    ];
+    for (const [id, name, z] of levels) {
+      this.addCommand({
+        id,
+        name,
+        callback: () => this.mapView()?.setZoomLevel(z),
+      });
+    }
+
+    this.addCommand({
+      id: "all-years",
+      name: "显示全部年代",
+      callback: () => {
+        this.mapView()?.setYear(null);
+      },
+    });
+
+    this.addCommand({
+      id: "this-year",
+      name: "跳到现在",
+      callback: () => {
+        this.mapView()?.setYear(new Date().getFullYear());
+      },
+    });
+
+    this.addCommand({
+      id: "batch-geocode",
+      name: "AI：批量识别地名并写坐标",
+      callback: () => void this.runBatchGeocode(),
+    });
+
+    this.addCommand({
+      id: "export-narrative",
+      name: "导出当前年代的叙事笔记",
+      callback: () => void this.exportNarrative(),
+    });
+
+    this.addCommand({
+      id: "cycle-world",
+      name: "切换底图世界",
+      callback: () => this.mapView()?.cycleWorld(),
+    });
+
+    this.addSettingTab(new FangyuSettingTab(this.app, this));
+
+    this.app.workspace.onLayoutReady(async () => {
+      await this.rebuildIndex();
+      this.registerEvent(
+        this.app.metadataCache.on("changed", () => {
+          this.index.scheduleRebuild(() => this.refreshViews());
+        })
+      );
+      this.registerEvent(
+        this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.refreshViews()))
+      );
+      this.registerEvent(
+        this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
+      );
+    });
+  }
+
+  async rebuildIndex() {
+    const stats = await this.index.rebuild();
+    this.refreshViews();
+    return stats;
+  }
+
+  /**
+   * 应用一次坐标修改（撤销/重做共用）。
+   * 只做行级替换，不重排 YAML。
+   */
+  async applyEdit(op: CoordEdit, dir: "undo" | "redo"): Promise<boolean> {
+    const file = this.app.vault.getAbstractFileByPath(op.path);
+    if (!(file instanceof TFile)) {
+      new Notice("方舆：原笔记已不存在，无法" + (dir === "undo" ? "撤销" : "重做"));
+      return false;
+    }
+    const current = dir === "undo" ? op.after : op.before;
+    const target = dir === "undo" ? op.before : op.after;
+
+    const content = await this.app.vault.read(file);
+    const next = rewriteCoord(content, { ...op, lat: current.lat, lng: current.lng }, target.lat, target.lng);
+    if (!next) {
+      new Notice("方舆：没找到坐标字段，未写入");
+      return false;
+    }
+    await this.app.vault.modify(file, next);
+
+    const place = this.index.places.find(
+      (p) => p.path === op.path && p.source.field === op.source.field && p.source.index === op.source.index
+    );
+    if (place) {
+      this.index.updateLocal(place, target.lat, target.lng);
+      this.refreshViews();
+    } else {
+      await this.index.scheduleRebuild(() => this.refreshViews());
+    }
+
+    const label = op.label || op.title;
+    new Notice(
+      `${dir === "undo" ? "已撤销" : "已重做"}「${label}」→ ${target.lat.toFixed(5)}, ${target.lng.toFixed(5)}`
+    );
+    return true;
+  }
+
+  async undoEdit() {
+    const op = this.history.takeUndo();
+    if (!op) {
+      new Notice("方舆：没有可撤销的坐标修改");
+      return;
+    }
+    await this.applyEdit(op, "undo");
+  }
+
+  async redoEdit() {
+    const op = this.history.takeRedo();
+    if (!op) {
+      new Notice("方舆：没有可重做的坐标修改");
+      return;
+    }
+    await this.applyEdit(op, "redo");
+  }
+
+  /** 视图里拖完一个点后记账 */
+  recordEdit(op: CoordEdit) {
+    this.history.push(op);
+    this.refreshViews();
+  }
+
+
+  /** 扫描全库，用离线地名库找候选，交给用户确认后再写 */
+  async runBatchGeocode() {
+    let gaz: Map<string, [number, number]>;
+    try {
+      gaz = await loadGazetteer(this.app);
+    } catch (e) {
+      new Notice("方舆：地名库缺失，检查 .obsidian/plugins/fangyu/data/gazetteer.json");
+      return;
+    }
+
+    const withCoord = new Set(this.index.places.map((p) => p.path));
+    const files = this.app.vault.getMarkdownFiles();
+    const rows: BatchRow[] = [];
+    const t0 = performance.now();
+
+    for (const f of files) {
+      if (withCoord.has(f.path)) continue;
+      if (f.path.startsWith(this.app.vault.configDir + "/")) continue;
+      try {
+        const raw = await this.app.vault.cachedRead(f);
+        const found = await extractForFile(f, raw, gaz);
+        if (found.length) rows.push({ file: f, candidates: found, chosen: 0, checked: true });
+      } catch (e) {
+        /* 单篇失败不影响整体 */
+      }
+    }
+
+    const ms = Math.round(performance.now() - t0);
+
+    // 诊断：把扫描结果落盘，便于排查（不含正文）
+    try {
+      await this.app.vault.adapter.write(
+        `${this.app.vault.configDir}/plugins/fangyu/last-batch.json`,
+        JSON.stringify(
+          {
+            at: new Date().toISOString(),
+            gazetteerEntries: gaz.size,
+            files: files.length,
+            matched: rows.length,
+            ms,
+            rows: rows.slice(0, 40).map((r) => ({
+              path: r.file.path,
+              picks: r.candidates.map((c) => `${c.name}(${c.score})`),
+            })),
+          },
+          null,
+          2
+        )
+      );
+    } catch (e) {
+      console.error("[fangyu] 写扫描诊断失败", e);
+    }
+
+    if (rows.length === 0) {
+      new Notice(`方舆：扫了 ${files.length} 篇，没找到可识别的写法（${ms}ms）`);
+      return;
+    }
+
+    new BatchCoordModal(this.app, rows, async (chosen) => {
+      let n = 0;
+      for (const r of chosen) {
+        const c = r.candidates[r.chosen];
+        try {
+          const raw = await this.app.vault.read(r.file);
+          await this.app.vault.modify(r.file, insertCoordField(raw, c.lat, c.lng));
+          n++;
+        } catch (e) {
+          console.error("[fangyu] 写坐标失败", r.file.path, e);
+        }
+      }
+      await this.rebuildIndex();
+      new Notice(`方舆：已写入 ${n} 条坐标`);
+    }).open();
+  }
+
+  async exportNarrative() {
+    const v = this.mapView();
+    if (!v) {
+      new Notice("方舆：请先打开地图");
+      return;
+    }
+    const p = await v.exportNarrative();
+    if (p) new Notice("方舆：已生成 " + p);
+  }
+
+  refreshViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.refresh();
+    }
+  }
+
+  private mapView(): FangyuMapView | null {
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)[0];
+    return leaf && leaf.view instanceof FangyuMapView ? leaf.view : null;
+  }
+
+  async activateView() {
+    const { workspace } = this.app;
+    let leaf: WorkspaceLeaf | null = workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)[0] || null;
+    if (!leaf) {
+      leaf = workspace.getLeaf(true);
+      await leaf.setViewState({ type: VIEW_TYPE_FANGYU_MAP, active: true });
+    }
+    workspace.revealLeaf(leaf);
+  }
+
+  async loadSettings() {
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  }
+
+  async saveSettings() {
+    await this.saveData(this.settings);
+    this.refreshViews();
+  }
+}

@@ -1,0 +1,2507 @@
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/main.ts
+var main_exports = {};
+__export(main_exports, {
+  default: () => FangyuPlugin
+});
+module.exports = __toCommonJS(main_exports);
+var import_obsidian6 = require("obsidian");
+
+// src/map/mapView.ts
+var import_obsidian3 = require("obsidian");
+
+// src/geo/mercator.ts
+var TILE = 256;
+function lngToWorldX(lng, z) {
+  return (lng + 180) / 360 * TILE * Math.pow(2, z);
+}
+function latToWorldY(lat, z) {
+  const s = Math.sin(lat * Math.PI / 180);
+  const y = 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+  return y * TILE * Math.pow(2, z);
+}
+function worldXToLng(x, z) {
+  return x / (TILE * Math.pow(2, z)) * 360 - 180;
+}
+function worldYToLat(y, z) {
+  const n = Math.PI - 2 * Math.PI * y / (TILE * Math.pow(2, z));
+  return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+}
+function clamp(v, min, max) {
+  return v < min ? min : v > max ? max : v;
+}
+function easeInOut(t) {
+  return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+}
+
+// src/geo/gcj02.ts
+var PI = Math.PI;
+var A = 6378245;
+var EE = 0.006693421622965943;
+function transformLat(x, y) {
+  let ret = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+  ret += (20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2 / 3;
+  ret += (20 * Math.sin(y * PI) + 40 * Math.sin(y / 3 * PI)) * 2 / 3;
+  ret += (160 * Math.sin(y / 12 * PI) + 320 * Math.sin(y * PI / 30)) * 2 / 3;
+  return ret;
+}
+function transformLng(x, y) {
+  let ret = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+  ret += (20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2 / 3;
+  ret += (20 * Math.sin(x * PI) + 40 * Math.sin(x / 3 * PI)) * 2 / 3;
+  ret += (150 * Math.sin(x / 12 * PI) + 300 * Math.sin(x / 30 * PI)) * 2 / 3;
+  return ret;
+}
+function outOfChina(lng, lat) {
+  return !(lng > 73.66 && lng < 135.05 && lat > 3.86 && lat < 53.55);
+}
+function wgs84ToGcj02(lng, lat) {
+  if (outOfChina(lng, lat)) return [lng, lat];
+  let dLat = transformLat(lng - 105, lat - 35);
+  let dLng = transformLng(lng - 105, lat - 35);
+  const radLat = lat / 180 * PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - EE * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = dLat * 180 / (A * (1 - EE) / (magic * sqrtMagic) * PI);
+  dLng = dLng * 180 / (A / sqrtMagic * Math.cos(radLat) * PI);
+  return [lng + dLng, lat + dLat];
+}
+function gcj02ToWgs84(lng, lat) {
+  if (outOfChina(lng, lat)) return [lng, lat];
+  let wLng = lng;
+  let wLat = lat;
+  for (let i = 0; i < 3; i++) {
+    const [gLng, gLat] = wgs84ToGcj02(wLng, wLat);
+    wLng += lng - gLng;
+    wLat += lat - gLat;
+  }
+  return [wLng, wLat];
+}
+
+// src/map/tileLayer.ts
+var import_obsidian = require("obsidian");
+var AMAP_PROVIDER = (style) => ({
+  id: "amap-" + style,
+  name: "\u9AD8\u5FB7\u6805\u683C",
+  attribution: "\xA9 \u9AD8\u5FB7\u5730\u56FE",
+  url: (z, x, y) => `https://webrd0${(x + y) % 4 + 1}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=${style}&x=${x}&y=${y}&z=${z}`
+});
+var TileLayer = class {
+  constructor(app, provider, onLoad) {
+    this.app = app;
+    this.provider = provider;
+    this.onLoad = onLoad;
+    this.cache = /* @__PURE__ */ new Map();
+    this.queued = /* @__PURE__ */ new Set();
+    this.activeKeys = /* @__PURE__ */ new Set();
+    this.failCount = /* @__PURE__ */ new Map();
+    this.queue = [];
+    this.active = 0;
+    this.capacity = 420;
+    this.maxConcurrent = 5;
+    this.retryAfter = /* @__PURE__ */ new Map();
+  }
+  setProvider(p) {
+    this.provider = p;
+    this.clear();
+  }
+  key(z, x, y) {
+    return `${z}/${x}/${y}`;
+  }
+  get(z, x, y, allowLoad = true) {
+    const k = this.key(z, x, y);
+    const hit = this.cache.get(k);
+    if (hit) {
+      this.cache.delete(k);
+      this.cache.set(k, hit);
+      return hit;
+    }
+    if (allowLoad && !this.queued.has(k) && (this.failCount.get(k) || 0) < 3 && performance.now() >= (this.retryAfter.get(k) || 0)) {
+      this.queued.add(k);
+      this.queue.push({ z, x, y, k });
+      if (this.queue.length > 120) this.queue.splice(0, this.queue.length - 120);
+      this.pump();
+    }
+    return null;
+  }
+  /** 只保留当前视野需要的排队任务（动画期间传空集合可清空队列） */
+  prune(keep) {
+    if (this.queue.length === 0) return;
+    this.queue = this.queue.filter((j) => keep.has(j.k));
+    const alive = new Set(this.activeKeys);
+    for (const j of this.queue) alive.add(j.k);
+    for (const k of Array.from(this.queued)) if (!alive.has(k)) this.queued.delete(k);
+  }
+  pump() {
+    while (this.active < this.maxConcurrent && this.queue.length > 0) {
+      const job = this.queue.shift();
+      this.active++;
+      this.activeKeys.add(job.k);
+      void this.load(job.z, job.x, job.y, job.k).finally(() => {
+        this.active--;
+        this.activeKeys.delete(job.k);
+        this.queued.delete(job.k);
+        this.pump();
+      });
+    }
+  }
+  async load(z, x, y, k) {
+    try {
+      const res = await (0, import_obsidian.requestUrl)({ url: this.provider.url(z, x, y) });
+      if (res.status !== 200 || res.arrayBuffer.byteLength < 200) throw new Error("bad tile");
+      const blob = new Blob([res.arrayBuffer], { type: "image/png" });
+      const bmp = await createImageBitmap(blob);
+      this.cache.set(k, bmp);
+      while (this.cache.size > this.capacity) {
+        const oldest = this.cache.keys().next().value;
+        this.cache.delete(oldest);
+      }
+      this.onLoad();
+    } catch (e) {
+      const n = (this.failCount.get(k) || 0) + 1;
+      this.failCount.set(k, n);
+      this.retryAfter.set(k, performance.now() + Math.min(4e3, 300 * Math.pow(2, n - 1)));
+    }
+  }
+  clear() {
+    var _a;
+    for (const bmp of this.cache.values()) (_a = bmp.close) == null ? void 0 : _a.call(bmp);
+    this.cache.clear();
+    this.queue.length = 0;
+    this.queued.clear();
+    this.activeKeys.clear();
+    this.failCount.clear();
+    this.retryAfter.clear();
+  }
+  stats() {
+    return {
+      cached: this.cache.size,
+      pending: this.queue.length + this.active,
+      failed: this.failCount.size
+    };
+  }
+};
+
+// src/ui/newPlaceModal.ts
+var import_obsidian2 = require("obsidian");
+var NewPlaceModal = class extends import_obsidian2.Modal {
+  constructor(app, opts) {
+    super(app);
+    this.opts = opts;
+    this.name = "";
+    this.exists = "";
+    this.hierarchy = "";
+    this.layer = opts.defaultLayer;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    this.titleEl.setText("\u65B0\u5EFA\u5730\u70B9");
+    contentEl.createDiv({
+      cls: "fy-modal-coord",
+      text: this.opts.coordText || `${this.opts.lat.toFixed(5)}, ${this.opts.lng.toFixed(5)}`
+    });
+    new import_obsidian2.Setting(contentEl).setName("\u540D\u79F0").addText(
+      (t) => t.setPlaceholder("\u4F8B\uFF1A\u79ED\u5F52\u5317\u6CB1\u96A7\u9053").onChange((v) => {
+        this.name = v.trim();
+      }).inputEl.focus()
+    );
+    new import_obsidian2.Setting(contentEl).setName("\u56FE\u5C42").addDropdown((d) => {
+      for (const l of this.opts.layers) d.addOption(l, l);
+      if (!this.opts.layers.includes("\u672A\u5206\u7C7B")) d.addOption("\u672A\u5206\u7C7B", "\u672A\u5206\u7C7B");
+      d.setValue(this.layer).onChange((v) => {
+        this.layer = v;
+      });
+    });
+    new import_obsidian2.Setting(contentEl).setName("\u5C42\u7EA7").setDesc("\u53EF\u9009\u3002\u7528\u659C\u6760\u5206\u5C42\uFF0C\u51B3\u5B9A\u805A\u5408\u5C42\u7EA7\uFF1A\u4E2D\u56FD/\u6E56\u5317/\u5B9C\u660C").addText(
+      (t) => t.setPlaceholder("\u4E2D\u56FD/\u7701/\u5E02").onChange((v) => {
+        this.hierarchy = v.trim();
+      })
+    );
+    new import_obsidian2.Setting(contentEl).setName("\u5B58\u5728").setDesc("\u53EF\u9009\u3002\u533A\u95F4\u5199\u6CD5\uFF1A1406.. / 2019..2024 / 1937").addText(
+      (t) => t.setPlaceholder("\u81F3\u4ECA").onChange((v) => {
+        this.exists = v.trim();
+      })
+    );
+    const bar = contentEl.createDiv({ cls: "fy-modal-actions" });
+    const cancel = bar.createEl("button", { text: "\u53D6\u6D88" });
+    cancel.onclick = () => this.close();
+    const ok = bar.createEl("button", { text: "\u521B\u5EFA", cls: "mod-cta" });
+    ok.onclick = () => {
+      if (!this.name) {
+        this.name = "\u672A\u547D\u540D\u5730\u70B9";
+      }
+      this.opts.onSubmit({ name: this.name, layer: this.layer, exists: this.exists, hierarchy: this.hierarchy });
+      this.close();
+    };
+    this.scope.register([], "Enter", () => {
+      ok.click();
+      return false;
+    });
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+
+// src/map/mapView.ts
+var VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
+var PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
+var FangyuMapView = class extends import_obsidian3.ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.center = { lng: 105, lat: 35 };
+    this.zoom = 4.4;
+    this.minZoom = 2;
+    this.maxZoom = 17;
+    this.hidden = /* @__PURE__ */ new Set();
+    this.layerColors = /* @__PURE__ */ new Map();
+    this.selected = null;
+    this.w = 0;
+    this.h = 0;
+    this.dpr = 1;
+    this.raf = 0;
+    this.needsDraw = true;
+    this.dragging = false;
+    this.moved = false;
+    this.lastPointer = { x: 0, y: 0 };
+    this.dragMode = "none";
+    this.draggingPlace = null;
+    this.dragCoord = null;
+    this.pinned = false;
+    /** null = 不限年代 */
+    this.currentWorld = "";
+    this.worldImage = null;
+    this.year = null;
+    this.timeMin = 1400;
+    this.timeMax = 2026;
+    this.didFit = false;
+    this.anim = 0;
+    this.animGuard = 0;
+    this.lastTileInfo = { z: 0, drawn: 0, missing: 0 };
+    this.lastMarkerInfo = { mode: "idle", drawn: 0, clusters: 0, tier: 0, ungrouped: 0 };
+    this.bubbles = [];
+    this.lastFit = null;
+    this.interactions = 0;
+    /** 逐个浏览：飞到下一个地点并选中 */
+    this.cursor = -1;
+    this.plugin = plugin;
+  }
+  getViewType() {
+    return VIEW_TYPE_FANGYU_MAP;
+  }
+  getDisplayText() {
+    return "\u65B9\u8206\u5730\u56FE";
+  }
+  getIcon() {
+    return "map";
+  }
+  async onOpen() {
+    const root = this.contentEl;
+    root.empty();
+    root.addClass("fangyu-view");
+    this.buildToolbar(root);
+    const body = root.createDiv({ cls: "fy-body" });
+    this.mapWrap = body.createDiv({ cls: "fy-map-wrap" });
+    this.canvas = this.mapWrap.createEl("canvas", { cls: "fy-canvas" });
+    this.hudEl = this.mapWrap.createDiv({ cls: "fy-hud" });
+    this.emptyEl = this.mapWrap.createDiv({ cls: "fy-empty" });
+    this.buildTimeBar();
+    this.sidebarEl = body.createDiv({ cls: "fy-sidebar" });
+    const layerHead = this.sidebarEl.createDiv({ cls: "fy-section-head" });
+    layerHead.createSpan({ text: "\u56FE\u5C42" });
+    this.layersEl = this.sidebarEl.createDiv({ cls: "fy-layers" });
+    this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA Canvas \u4E0A\u4E0B\u6587");
+      return;
+    }
+    this.ctx = ctx;
+    this.tiles = new TileLayer(
+      this.app,
+      AMAP_PROVIDER(this.plugin.settings.tileStyle),
+      () => this.invalidate()
+    );
+    this.center = { ...this.plugin.settings.center };
+    this.zoom = this.plugin.settings.zoom;
+    this.bindEvents();
+    this.registerKeys();
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(this.mapWrap);
+    this.resize();
+    this.refresh();
+    if (this.currentWorld) {
+      this.fitWorld();
+      void this.loadWorldImage();
+    }
+  }
+  /** 只在焦点位于地图视图时接管快捷键，编辑器里的 Ctrl+Z 不受影响 */
+  registerKeys() {
+    this.scope.register(["Mod"], "z", () => {
+      void this.plugin.undoEdit();
+      return false;
+    });
+    this.scope.register(["Mod"], "y", () => {
+      void this.plugin.redoEdit();
+      return false;
+    });
+    this.scope.register(["Mod", "Shift"], "z", () => {
+      void this.plugin.redoEdit();
+      return false;
+    });
+  }
+  buildTimeBar() {
+    const bar = this.mapWrap.createDiv({ cls: "fy-timebar" });
+    this.timeBar = bar;
+    const all = bar.createEl("button", { cls: "fy-btn fy-time-all", text: "\u5168\u90E8" });
+    all.onclick = () => {
+      this.year = null;
+      if (this.timeRange) this.timeRange.value = String(this.timeMax);
+      this.syncTimeBar();
+      this.invalidate();
+    };
+    this.timeRange = bar.createEl("input", { cls: "fy-range", type: "range" });
+    this.timeRange.min = "1400";
+    this.timeRange.max = "2026";
+    this.timeRange.step = "1";
+    this.timeRange.value = "2026";
+    this.timeRange.oninput = () => {
+      this.year = Number(this.timeRange.value);
+      this.syncTimeBar();
+      this.invalidate();
+    };
+    this.timeLabel = bar.createDiv({ cls: "fy-year" });
+    this.timeAlive = bar.createDiv({ cls: "fy-alive" });
+  }
+  yearText(y) {
+    return y < 0 ? `\u524D ${-y} \u5E74` : `${y} \u5E74`;
+  }
+  syncTimeBar() {
+    if (!this.timeLabel || !this.timeAlive) return;
+    const places = this.plugin.index.visible(this.hidden);
+    const y = this.year;
+    this.timeLabel.setText(y == null ? "\u5168\u90E8\u5E74\u4EE3" : this.yearText(y));
+    if (y == null) {
+      this.timeAlive.setText(`${places.length} \u4E2A`);
+      return;
+    }
+    const alive = places.filter((p) => this.aliveAt(p, y)).length;
+    this.timeAlive.setText(`\u5F53\u65F6 ${alive} / ${places.length}`);
+  }
+  aliveAt(p, y) {
+    if (p.start == null) return true;
+    if (y < p.start) return false;
+    if (p.end != null && y > p.end) return false;
+    return true;
+  }
+  /** 根据数据算时间轴范围；一点年代数据都没有就藏起来 */
+  updateTimeBounds() {
+    var _a, _b;
+    const places = this.plugin.index.places;
+    let min = Infinity;
+    let max = -Infinity;
+    let withTime = 0;
+    for (const p of places) {
+      if (p.start == null) continue;
+      withTime++;
+      min = Math.min(min, p.start);
+      max = Math.max(max, (_a = p.end) != null ? _a : p.start);
+    }
+    const hide = withTime === 0;
+    (_b = this.timeBar) == null ? void 0 : _b.toggleClass("is-hidden", hide);
+    if (hide || !this.timeRange) return;
+    min = Math.floor((min - 20) / 10) * 10;
+    max = Math.max(max, (/* @__PURE__ */ new Date()).getFullYear());
+    this.timeMin = min;
+    this.timeMax = max;
+    this.timeRange.min = String(min);
+    this.timeRange.max = String(max);
+    if (this.year == null) this.timeRange.value = String(max);
+  }
+  async onClose() {
+    var _a, _b;
+    (_a = this.ro) == null ? void 0 : _a.disconnect();
+    if (this.raf) cancelAnimationFrame(this.raf);
+    (_b = this.tiles) == null ? void 0 : _b.clear();
+  }
+  // ---------- UI ----------
+  buildToolbar(root) {
+    const bar = root.createDiv({ cls: "fy-toolbar" });
+    const worlds = this.plugin.settings.worlds || [];
+    if (worlds.length > 0) {
+      const sel = bar.createEl("select", { cls: "dropdown fy-world-select" });
+      sel.createEl("option", { value: "", text: "\u771F\u5B9E\u5730\u7406" });
+      for (const w of worlds) sel.createEl("option", { value: w.id, text: w.name });
+      sel.value = this.currentWorld;
+      sel.onchange = () => this.setWorld(sel.value);
+    }
+    const levelGroup = bar.createDiv({ cls: "fy-group" });
+    const presets = [
+      ["\u5730\u7403", 2.2],
+      ["\u4E9A\u6D32", 3.4],
+      ["\u4E2D\u56FD", 4.6],
+      ["\u7701", 7.2],
+      ["\u5E02", 10.4]
+    ];
+    for (const [label, z] of presets) {
+      const b = levelGroup.createEl("button", { cls: "fy-btn", text: label });
+      b.onclick = () => this.animateTo({ ...this.center }, z, 380);
+    }
+    const spacer = bar.createDiv({ cls: "fy-spacer" });
+    spacer.style.flex = "1";
+    const mk = (icon, title, fn) => {
+      const b = bar.createEl("button", { cls: "fy-btn fy-icon-btn" });
+      (0, import_obsidian3.setIcon)(b, icon);
+      b.title = title;
+      b.onclick = fn;
+      return b;
+    };
+    mk("plus", "\u653E\u5927", () => this.zoomBy(0.8));
+    mk("minus", "\u7F29\u5C0F", () => this.zoomBy(-0.8));
+    mk("maximize", "\u7F29\u653E\u5230\u5168\u90E8\u5730\u70B9", () => this.fitAll());
+    this.undoBtn = mk("undo", "\u64A4\u9500\u5750\u6807\u4FEE\u6539 (Ctrl+Z)", () => void this.plugin.undoEdit());
+    this.redoBtn = mk("redo", "\u91CD\u505A\u5750\u6807\u4FEE\u6539 (Ctrl+Y)", () => void this.plugin.redoEdit());
+    mk("refresh-cw", "\u91CD\u5EFA\u7D22\u5F15", async () => {
+      await this.plugin.rebuildIndex();
+      this.didFit = false;
+      this.refresh();
+      new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
+    });
+    mk("camera", "\u5BFC\u51FA\u622A\u56FE", async () => {
+      const p = await this.exportSnapshot();
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+    });
+  }
+  // ---------- 数据 ----------
+  refresh() {
+    this.assignColors();
+    this.renderLayers();
+    const places = this.plugin.index.visible(this.hidden);
+    this.emptyEl.toggleClass("is-visible", places.length === 0);
+    if (places.length === 0) {
+      this.emptyEl.empty();
+      this.emptyEl.createEl("div", { cls: "fy-empty-title", text: "\u8FD8\u6CA1\u6709\u5E26\u5750\u6807\u7684\u7B14\u8BB0" });
+      const pre = this.emptyEl.createEl("pre", { cls: "fy-empty-code" });
+      pre.setText("---\n\u7C7B\u578B: \u5730\u70B9\n\u5750\u6807: 30.9046, 111.2758\n\u56FE\u5C42: \u6587\u5316\u573A\u9986\n\u5B58\u5728: 2015..\n---");
+      this.emptyEl.createEl("div", {
+        cls: "fy-empty-tip",
+        text: "\u5728\u4EFB\u610F\u7B14\u8BB0\u7684 frontmatter \u91CC\u52A0\u300C\u5750\u6807\u300D\uFF0C\u4FDD\u5B58\u540E\u81EA\u52A8\u4E0A\u56FE\u3002"
+      });
+    }
+    if (!this.didFit && places.length > 0) {
+      this.didFit = true;
+      this.fitAll(false);
+    }
+    this.updateTimeBounds();
+    this.syncTimeBar();
+    this.updateEditButtons();
+    this.invalidate();
+  }
+  updateEditButtons() {
+    if (this.undoBtn) {
+      this.undoBtn.disabled = !this.plugin.history.canUndo;
+      this.undoBtn.toggleClass("is-disabled", !this.plugin.history.canUndo);
+    }
+    if (this.redoBtn) {
+      this.redoBtn.disabled = !this.plugin.history.canRedo;
+      this.redoBtn.toggleClass("is-disabled", !this.plugin.history.canRedo);
+    }
+  }
+  assignColors() {
+    this.layerColors.clear();
+    this.plugin.index.stats.layers.forEach((l, i) => {
+      this.layerColors.set(l.name, PALETTE[i % PALETTE.length]);
+    });
+  }
+  colorOf(layer) {
+    return this.layerColors.get(layer) || "#888780";
+  }
+  renderLayers() {
+    this.layersEl.empty();
+    const layers = this.plugin.index.stats.layers;
+    if (layers.length === 0) {
+      this.layersEl.createDiv({ cls: "fy-muted", text: "\u6682\u65E0\u56FE\u5C42" });
+      return;
+    }
+    for (const l of layers) {
+      const row = this.layersEl.createDiv({ cls: "fy-layer-row" });
+      const cb = row.createEl("input", { type: "checkbox" });
+      cb.checked = !this.hidden.has(l.name);
+      cb.onchange = () => {
+        if (cb.checked) this.hidden.delete(l.name);
+        else this.hidden.add(l.name);
+        this.invalidate();
+      };
+      const dot = row.createDiv({ cls: "fy-dot" });
+      dot.style.background = this.colorOf(l.name);
+      row.createSpan({ cls: "fy-layer-name", text: l.name });
+      row.createSpan({ cls: "fy-layer-count", text: String(l.count) });
+    }
+  }
+  // ---------- 视图变换 ----------
+  project(p) {
+    const z = Math.round(this.zoom);
+    const scale = Math.pow(2, this.zoom - z);
+    const cx = lngToWorldX(this.center.lng, z);
+    const cy = latToWorldY(this.center.lat, z);
+    return {
+      x: (lngToWorldX(p.gLng, z) - cx) * scale + this.w / 2,
+      y: (latToWorldY(p.gLat, z) - cy) * scale + this.h / 2
+    };
+  }
+  unproject(sx, sy) {
+    const z = Math.round(this.zoom);
+    const scale = Math.pow(2, this.zoom - z);
+    const cx = lngToWorldX(this.center.lng, z);
+    const cy = latToWorldY(this.center.lat, z);
+    return {
+      lng: worldXToLng(cx + (sx - this.w / 2) / scale, z),
+      lat: worldYToLat(cy + (sy - this.h / 2) / scale, z)
+    };
+  }
+  zoomBy(d) {
+    this.animateTo({ ...this.center }, clamp(this.zoom + d, this.minZoom, this.maxZoom), 220);
+  }
+  /** 视图是否处于激活状态：非激活标签页的 rAF 会被节流，动画会卡死 */
+  isViewActive() {
+    if (document.hidden) return false;
+    const leaf = this.containerEl.closest(".workspace-leaf");
+    return !leaf || leaf.classList.contains("mod-active");
+  }
+  animateTo(center, zoom, ms) {
+    if (!this.isViewActive() || ms <= 0) {
+      if (this.anim) cancelAnimationFrame(this.anim);
+      this.anim = 0;
+      this.center = { lng: center.lng, lat: center.lat };
+      this.zoom = zoom;
+      this.invalidate();
+      this.draw();
+      return;
+    }
+    const from = { ...this.center, zoom: this.zoom };
+    const to = { lng: center.lng, lat: center.lat, zoom };
+    const t0 = performance.now();
+    if (this.anim) cancelAnimationFrame(this.anim);
+    if (this.animGuard) window.clearTimeout(this.animGuard);
+    const settle = () => {
+      if (!this.anim) return;
+      cancelAnimationFrame(this.anim);
+      this.anim = 0;
+      this.center = { lng: to.lng, lat: to.lat };
+      this.zoom = to.zoom;
+      this.invalidate();
+      this.draw();
+    };
+    const step = () => {
+      const t = clamp((performance.now() - t0) / ms, 0, 1);
+      const e = easeInOut(t);
+      this.center = {
+        lng: from.lng + (to.lng - from.lng) * e,
+        lat: from.lat + (to.lat - from.lat) * e
+      };
+      this.zoom = from.zoom + (to.zoom - from.zoom) * e;
+      this.invalidate();
+      if (t < 1) {
+        this.anim = requestAnimationFrame(step);
+      } else {
+        this.anim = 0;
+        if (this.animGuard) {
+          window.clearTimeout(this.animGuard);
+          this.animGuard = 0;
+        }
+      }
+    };
+    this.anim = requestAnimationFrame(step);
+    this.animGuard = window.setTimeout(settle, ms + 400);
+  }
+  fitAll(animate = true) {
+    const places = this.plugin.index.visible(this.hidden);
+    if (this.currentWorld) {
+      this.fitWorld();
+      return;
+    }
+    if (places.length === 0) return;
+    this.fitToPlaces(places, animate);
+  }
+  fitToPlaces(places, animate = true) {
+    if (places.length === 0) return;
+    let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+    for (const p of places) {
+      minLat = Math.min(minLat, p.gLat);
+      maxLat = Math.max(maxLat, p.gLat);
+      minLng = Math.min(minLng, p.gLng);
+      maxLng = Math.max(maxLng, p.gLng);
+    }
+    const center = { lng: (minLng + maxLng) / 2, lat: (minLat + maxLat) / 2 };
+    if (this.w === 0 || this.h === 0) this.resize();
+    if (this.w === 0 || this.h === 0) {
+      window.setTimeout(() => this.fitToPlaces(places, animate), 80);
+      return;
+    }
+    const spanLng = Math.max(2e-3, maxLng - minLng);
+    const zLng = Math.log2(this.w * 0.8 / (spanLng / 360 * TILE));
+    const ny = (lat) => {
+      const s = Math.sin(lat * Math.PI / 180);
+      return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+    };
+    const spanY = Math.abs(ny(maxLat) - ny(minLat));
+    const zLat = Math.log2(this.h * 0.75 / (Math.max(2e-6, spanY) * TILE));
+    const z = clamp(Math.min(zLng, zLat), this.minZoom, 14);
+    this.lastFit = { minLng, maxLng, minLat, maxLat, zLng, zLat, z, w: this.w, h: this.h };
+    if (animate) this.animateTo(center, z, 420);
+    else {
+      this.center = center;
+      this.zoom = z;
+      this.invalidate();
+    }
+  }
+  // ---------- 渲染 ----------
+  invalidate() {
+    this.needsDraw = true;
+    if (!this.isViewActive()) {
+      this.needsDraw = false;
+      this.draw();
+      return;
+    }
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      if (this.needsDraw) {
+        this.needsDraw = false;
+        this.draw();
+      }
+    });
+  }
+  resize() {
+    const rect = this.mapWrap.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    this.w = Math.round(rect.width);
+    this.h = Math.round(rect.height);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    this.canvas.width = Math.round(this.w * this.dpr);
+    this.canvas.height = Math.round(this.h * this.dpr);
+    this.canvas.style.width = this.w + "px";
+    this.canvas.style.height = this.h + "px";
+    this.invalidate();
+  }
+  draw() {
+    const ctx = this.ctx;
+    if (!ctx || this.w === 0) return;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = "#eeece7";
+    ctx.fillRect(0, 0, this.w, this.h);
+    this.drawTiles(ctx);
+    this.drawMarkers(ctx);
+    this.drawHud(ctx);
+  }
+  drawTiles(ctx) {
+    if (this.currentWorld) {
+      this.drawWorldImage(ctx);
+      return;
+    }
+    const retinaBoost = this.dpr > 1.1 ? 1 : 0;
+    const z = clamp(Math.round(this.zoom) + retinaBoost, 3, 18);
+    const scale = Math.pow(2, this.zoom - z);
+    const size = TILE * scale;
+    const n = Math.pow(2, z);
+    const originX = lngToWorldX(this.center.lng, z) - this.w / 2 / scale;
+    const originY = latToWorldY(this.center.lat, z) - this.h / 2 / scale;
+    const tx0 = Math.floor(originX / TILE);
+    const tx1 = Math.floor((originX + this.w / scale) / TILE);
+    const ty0 = Math.floor(originY / TILE);
+    const ty1 = Math.floor((originY + this.h / scale) / TILE);
+    const allowLoad = !this.anim;
+    const wanted = /* @__PURE__ */ new Set();
+    let drawn = 0;
+    let missing = 0;
+    for (let tx = tx0; tx <= tx1; tx++) {
+      for (let ty = Math.max(0, ty0); ty <= Math.min(n - 1, ty1); ty++) {
+        const wx = (tx % n + n) % n;
+        if (allowLoad) wanted.add(`${z}/${wx}/${ty}`);
+        const bmp = this.tiles.get(z, wx, ty, allowLoad);
+        const sx = (tx * TILE - originX) * scale;
+        const sy = (ty * TILE - originY) * scale;
+        if (!bmp) {
+          missing++;
+          ctx.fillStyle = "#e6e3dc";
+          ctx.fillRect(sx, sy, size + 1, size + 1);
+          continue;
+        }
+        ctx.drawImage(bmp, sx, sy, size + 1, size + 1);
+        drawn++;
+      }
+    }
+    this.tiles.prune(wanted);
+    this.lastTileInfo = { z, drawn, missing };
+  }
+  /** 缩放 → 聚合层级（1=国家/大区，2=省，3=市，0=不聚合） */
+  tierForZoom(z) {
+    if (z < 4) return 1;
+    if (z < 6.6) return 2;
+    if (z < 9.5) return 3;
+    return 0;
+  }
+  seg(p, tier) {
+    const parts = (p.hierarchy || "").split("/").map((s) => s.trim()).filter(Boolean);
+    return parts[tier - 1] || "";
+  }
+  /** 当前缩放对应的有效层级：这一层没人写就往粗一层退 */
+  effectiveTier(places) {
+    let t = this.tierForZoom(this.zoom);
+    while (t > 0) {
+      if (places.some((p) => this.seg(p, t))) return t;
+      t--;
+    }
+    return 0;
+  }
+  /** 图片世界：把底图铺在 z=0 的世界平面上，其余渲染逻辑完全复用 */
+  drawWorldImage(ctx) {
+    const z = Math.max(0, Math.min(3, Math.round(this.zoom)));
+    const scale = Math.pow(2, this.zoom - z);
+    const size = TILE * Math.pow(2, z) * scale;
+    const originX = lngToWorldX(this.center.lng, z) - this.w / 2 / scale;
+    const originY = latToWorldY(this.center.lat, z) - this.h / 2 / scale;
+    const sx = (0 - originX) * scale;
+    const sy = (0 - originY) * scale;
+    ctx.fillStyle = "#1f1d1a";
+    ctx.fillRect(0, 0, this.w, this.h);
+    if (this.worldImage) {
+      ctx.drawImage(this.worldImage, sx, sy, size, size);
+    } else {
+      ctx.fillStyle = "#2b2926";
+      ctx.fillRect(sx, sy, size, size);
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 10; i++) {
+        const gx = sx + size * i / 10;
+        const gy = sy + size * i / 10;
+        ctx.beginPath();
+        ctx.moveTo(gx, sy);
+        ctx.lineTo(gx, sy + size);
+        ctx.moveTo(sx, gy);
+        ctx.lineTo(sx + size, gy);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(255,255,255,0.5)";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("\u672A\u914D\u7F6E\u5E95\u56FE \xB7 \u5728\u8BBE\u7F6E\u91CC\u586B\u56FE\u7247\u8DEF\u5F84", sx + size / 2, sy + size / 2);
+    }
+    ctx.strokeStyle = "rgba(255,255,255,0.25)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(sx, sy, size, size);
+    this.lastTileInfo = { z, drawn: this.worldImage ? 1 : 0, missing: 0 };
+  }
+  drawMarkers(ctx) {
+    const places = this.plugin.index.visible(this.hidden);
+    this.lastMarkerInfo = {
+      mode: places.length ? "idle" : "empty",
+      drawn: 0,
+      clusters: 0,
+      tier: 0,
+      ungrouped: 0
+    };
+    this.bubbles = [];
+    if (places.length === 0) return;
+    const tier = this.effectiveTier(places);
+    this.lastMarkerInfo.tier = tier;
+    if (tier === 0) {
+      this.lastMarkerInfo.mode = "point";
+      for (const p of places) this.drawPoint(ctx, p, this.project(p));
+      return;
+    }
+    this.lastMarkerInfo.mode = "group";
+    this.drawGroups(ctx, places, tier);
+  }
+  drawPoint(ctx, p, s) {
+    if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return;
+    const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
+    const pos = isDragging ? this.project({ gLng: this.dragCoord.lng, gLat: this.dragCoord.lat }) : s;
+    const y = this.year;
+    const alive = isDragging || y == null || this.aliveAt(p, y);
+    const color = alive ? this.colorOf(p.layer) : "#B4B2A9";
+    const isSel = this.selected && this.selected.id === p.id;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, isSel || isDragging ? 10 : alive ? 7.5 : 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = alive ? color : "rgba(150,148,142,0.42)";
+    ctx.fill();
+    ctx.lineWidth = isDragging ? 2.5 : 2;
+    ctx.strokeStyle = isDragging ? "#185FA5" : alive ? "#ffffff" : "rgba(255,255,255,0.7)";
+    ctx.stroke();
+    this.lastMarkerInfo.drawn++;
+    if (isSel || isDragging) {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 16, 0, Math.PI * 2);
+      ctx.strokeStyle = this.hexA(color, 0.55);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+  /** 按层级分段聚合：同省的合成一个带名字的气泡 */
+  drawGroups(ctx, places, tier) {
+    const y = this.year;
+    const groups = /* @__PURE__ */ new Map();
+    const rest = [];
+    for (const p of places) {
+      const k = this.seg(p, tier);
+      if (!k) {
+        rest.push(p);
+        continue;
+      }
+      const arr = groups.get(k) || [];
+      arr.push(p);
+      groups.set(k, arr);
+    }
+    for (const [key, arr] of groups) {
+      let sx = 0;
+      let sy = 0;
+      for (const p of arr) {
+        const s = this.project(p);
+        sx += s.x;
+        sy += s.y;
+      }
+      const cx = sx / arr.length;
+      const cy = sy / arr.length;
+      if (arr.length === 1) {
+        this.drawPoint(ctx, arr[0], { x: cx, y: cy });
+        continue;
+      }
+      const aliveArr = y == null ? arr : arr.filter((p) => this.aliveAt(p, y));
+      const n = aliveArr.length;
+      const counts = /* @__PURE__ */ new Map();
+      for (const p of n > 0 ? aliveArr : arr) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
+      let layer = arr[0].layer;
+      let best = 0;
+      for (const [k, v] of counts) {
+        if (v > best) {
+          best = v;
+          layer = k;
+        }
+      }
+      const color = this.colorOf(layer);
+      const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = n > 0 ? this.hexA(color, 0.82) : "rgba(150,148,142,0.35)";
+      ctx.fill();
+      ctx.lineWidth = n > 0 ? 2 : 1.2;
+      ctx.strokeStyle = n > 0 ? "#ffffff" : "rgba(255,255,255,0.75)";
+      ctx.stroke();
+      ctx.fillStyle = n > 0 ? "#ffffff" : "rgba(90,90,88,0.85)";
+      ctx.font = `500 ${Math.min(13, r)}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(Math.max(n, arr.length)), cx, cy + 0.5);
+      ctx.font = "500 12px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(255,255,255,0.92)";
+      ctx.strokeText(key, cx, cy + r + 3);
+      ctx.fillStyle = n > 0 ? "#2c2c2a" : "rgba(90,90,88,0.8)";
+      ctx.fillText(key, cx, cy + r + 3);
+      this.bubbles.push({ x: cx, y: cy, r, key, places: arr });
+      this.lastMarkerInfo.drawn++;
+    }
+    for (const p of rest) this.drawPoint(ctx, p, this.project(p));
+    this.lastMarkerInfo.clusters = this.bubbles.length;
+    this.lastMarkerInfo.ungrouped = rest.length;
+  }
+  drawHud(ctx) {
+    const n = this.plugin.index.visible(this.hidden).length;
+    const yearPart = this.year == null ? "" : ` \xB7 ${this.yearText(this.year)}`;
+    this.hudEl.setText(
+      `${n} \u4E2A\u5730\u70B9${yearPart} \xB7 \u7F29\u653E ${this.zoom.toFixed(1)} \xB7 \u74E6\u7247 ${this.lastTileInfo.drawn}/${this.lastTileInfo.drawn + this.lastTileInfo.missing}`
+    );
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.fillText(`\xA9 \u9AD8\u5FB7\u5730\u56FE \xB7 \u65B9\u8206`, 10, this.h - 6);
+  }
+  hexA(hex, a) {
+    const h = hex.replace("#", "");
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+  // ---------- 交互 ----------
+  bindEvents() {
+    const c = this.canvas;
+    c.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      const rect = c.getBoundingClientRect();
+      const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
+      this.dragging = true;
+      this.moved = false;
+      this.lastPointer = { x: ev.clientX, y: ev.clientY };
+      this.dragMode = hit ? "place" : "pan";
+      this.draggingPlace = hit;
+      this.dragCoord = hit ? { lat: hit.gLat, lng: hit.gLng } : null;
+      c.setPointerCapture(ev.pointerId);
+      c.addClass("is-dragging");
+    });
+    c.addEventListener("pointermove", (ev) => {
+      const rect = c.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+      if (!this.dragging) {
+        const over = this.hitTest(mx, my);
+        c.toggleClass("is-over-marker", !!over);
+        return;
+      }
+      const dx = ev.clientX - this.lastPointer.x;
+      const dy = ev.clientY - this.lastPointer.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) this.moved = true;
+      if (this.moved) this.interactions++;
+      this.lastPointer = { x: ev.clientX, y: ev.clientY };
+      if (this.dragMode === "place" && this.draggingPlace) {
+        const p = this.unproject(mx, my);
+        this.dragCoord = { lat: p.lat, lng: p.lng };
+        this.hudEl.setText(
+          `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} \xB7 \u677E\u624B\u5199\u56DE\u7B14\u8BB0`
+        );
+        this.invalidate();
+        return;
+      }
+      const z = Math.round(this.zoom);
+      const scale = Math.pow(2, this.zoom - z);
+      const wx = lngToWorldX(this.center.lng, z) - dx / scale;
+      const wy = latToWorldY(this.center.lat, z) - dy / scale;
+      this.center = { lng: worldXToLng(wx, z), lat: worldYToLat(wy, z) };
+      this.invalidate();
+    });
+    const end = (ev) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      c.removeClass("is-dragging");
+      try {
+        c.releasePointerCapture(ev.pointerId);
+      } catch (e) {
+      }
+      if (this.dragMode === "place" && this.draggingPlace && this.dragCoord && this.moved) {
+        void this.commitPlaceCoord(this.draggingPlace, this.dragCoord.lat, this.dragCoord.lng);
+        this.dragMode = "none";
+        this.draggingPlace = null;
+        this.dragCoord = null;
+        return;
+      }
+      this.dragMode = "none";
+      this.draggingPlace = null;
+      this.dragCoord = null;
+      if (!this.moved) this.handleClick(ev);
+    };
+    c.addEventListener("pointerup", end);
+    c.addEventListener("pointercancel", end);
+    c.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      const rect = c.getBoundingClientRect();
+      const p = this.unproject(ev.clientX - rect.left, ev.clientY - rect.top);
+      let lat = p.lat;
+      let lng = p.lng;
+      if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
+      const menu = new import_obsidian3.Menu();
+      menu.addItem(
+        (i) => i.setTitle("\u5728\u6B64\u65B0\u5EFA\u5730\u70B9").setIcon("map-pin").onClick(() => this.openNewPlaceModal(lat, lng))
+      );
+      menu.addItem(
+        (i) => i.setTitle("\u590D\u5236\u5750\u6807").setIcon("clipboard").onClick(() => {
+          void navigator.clipboard.writeText(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+          new import_obsidian3.Notice("\u5DF2\u590D\u5236\u5750\u6807");
+        })
+      );
+      menu.showAtPosition({ x: ev.clientX, y: ev.clientY });
+    });
+    c.addEventListener(
+      "wheel",
+      (ev) => {
+        ev.preventDefault();
+        const rect = c.getBoundingClientRect();
+        const mx = ev.clientX - rect.left;
+        const my = ev.clientY - rect.top;
+        const before = this.unproject(mx, my);
+        const dz = -ev.deltaY * 22e-4;
+        this.interactions++;
+        this.zoom = clamp(this.zoom + dz, this.minZoom, this.maxZoom);
+        const after = this.unproject(mx, my);
+        this.center = {
+          lng: this.center.lng + (before.lng - after.lng),
+          lat: this.center.lat + (before.lat - after.lat)
+        };
+        this.invalidate();
+      },
+      { passive: false }
+    );
+    c.addEventListener("dblclick", (ev) => {
+      const rect = c.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+      const p = this.unproject(mx, my);
+      this.animateTo(p, clamp(this.zoom + 1.4, this.minZoom, this.maxZoom), 260);
+    });
+  }
+  hitTest(mx, my) {
+    if (this.bubbles.length > 0 || this.effectiveTier(this.plugin.index.visible(this.hidden)) > 0) return null;
+    const places = this.plugin.index.visible(this.hidden);
+    let best = null;
+    let bestD = 13;
+    for (const p of places) {
+      const s = this.project(p);
+      const d = Math.hypot(s.x - mx, s.y - my);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+  handleClick(ev) {
+    const rect = this.canvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const bubble = this.bubbles.find((b) => Math.hypot(b.x - mx, b.y - my) <= b.r + 4);
+    if (bubble) {
+      this.fitToPlaces(bubble.places);
+      return;
+    }
+    const hit = this.hitTest(mx, my);
+    if (!hit && this.pinned) return;
+    this.select(hit);
+  }
+  select(p) {
+    this.selected = p;
+    this.invalidate();
+    if (!p) {
+      this.previewEl.empty();
+      return;
+    }
+    void this.renderPreview(p);
+  }
+  /** 调试/演示用：选中当前可见的第一个地点，顺便验证预览渲染 */
+  selectFirst() {
+    const p = this.plugin.index.visible(this.hidden)[0] || null;
+    this.select(p);
+    return p ? p.title : null;
+  }
+  flyNext() {
+    const places = this.plugin.index.visible(this.hidden);
+    if (places.length === 0) return null;
+    this.cursor = (this.cursor + 1) % places.length;
+    const p = places[this.cursor];
+    this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(11.5, this.zoom), 460);
+    this.select(p);
+    return p.title;
+  }
+  async renderPreview(p) {
+    const el = this.previewEl;
+    el.empty();
+    const head = el.createDiv({ cls: "fy-preview-head" });
+    const dot = head.createDiv({ cls: "fy-dot" });
+    dot.style.background = this.colorOf(p.layer);
+    head.createSpan({ cls: "fy-preview-title", text: p.label || p.title });
+    const chips = el.createDiv({ cls: "fy-chips" });
+    chips.createSpan({ cls: "fy-chip", text: p.layer });
+    if (p.label && p.label !== p.title) chips.createSpan({ cls: "fy-chip", text: `\u6765\u81EA\u300A${p.title}\u300B` });
+    if (p.hierarchy) chips.createSpan({ cls: "fy-chip", text: p.hierarchy });
+    if (p.start != null) {
+      const end = p.end == null ? "\u4ECA" : String(p.end);
+      chips.createSpan({ cls: "fy-chip", text: `${p.start}\u2013${end}` });
+    }
+    chips.createSpan({ cls: "fy-chip fy-chip-mono", text: `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` });
+    if (p.crs === "gcj02") chips.createSpan({ cls: "fy-chip", text: "GCJ-02" });
+    if (this.year != null) {
+      const alive = this.aliveAt(p, this.year);
+      chips.createSpan({
+        cls: alive ? "fy-chip fy-chip-ok" : "fy-chip fy-chip-dim",
+        text: alive ? `${this.yearText(this.year)}\u65F6\u5B58\u5728` : `${this.yearText(this.year)}\u65F6\u5C1A\u4E0D\u5B58\u5728`
+      });
+    }
+    const body = el.createDiv({ cls: "fy-preview-body markdown-rendered" });
+    const file = this.app.vault.getAbstractFileByPath(p.path);
+    if (file instanceof import_obsidian3.TFile) {
+      const raw = await this.app.vault.cachedRead(file);
+      const text = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+      await import_obsidian3.MarkdownRenderer.render(this.app, text, body, p.path, this);
+    }
+    const actions = el.createDiv({ cls: "fy-preview-actions" });
+    const open = actions.createEl("button", { cls: "fy-btn", text: "\u6253\u5F00\u7B14\u8BB0" });
+    open.onclick = () => {
+      if (file instanceof import_obsidian3.TFile) void this.app.workspace.getLeaf(true).openFile(file);
+    };
+    const focus = actions.createEl("button", { cls: "fy-btn", text: "\u5C45\u4E2D" });
+    focus.onclick = () => this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.zoom, 11), 320);
+    const pin = actions.createEl("button", {
+      cls: this.pinned ? "fy-btn is-active" : "fy-btn",
+      text: this.pinned ? "\u5DF2\u9489\u4F4F" : "\u9489\u4F4F"
+    });
+    pin.onclick = () => {
+      this.pinned = !this.pinned;
+      pin.setText(this.pinned ? "\u5DF2\u9489\u4F4F" : "\u9489\u4F4F");
+      pin.toggleClass("is-active", this.pinned);
+    };
+  }
+  // ---------- 编辑 ----------
+  openNewPlaceModal(lat, lng) {
+    const layers = this.plugin.index.stats.layers.map((l) => l.name);
+    const coordText = this.currentWorld ? `${(lngToWorldX(lng, 0) / TILE * 100).toFixed(1)}%, ${(latToWorldY(lat, 0) / TILE * 100).toFixed(1)}%` : void 0;
+    new NewPlaceModal(this.app, {
+      lat,
+      lng,
+      coordText,
+      layers,
+      defaultLayer: this.plugin.settings.defaultLayer || layers[0] || "\u672A\u5206\u7C7B",
+      onSubmit: (d) => void this.createPlace(lat, lng, d)
+    }).open();
+  }
+  async createPlace(lat, lng, d) {
+    const folder = (this.plugin.settings.newNoteFolder || "\u5730\u56FE\u573A\u666F").replace(/\/$/, "");
+    if (folder && !await this.app.vault.adapter.exists(folder)) {
+      await this.app.vault.adapter.mkdir(folder);
+    }
+    const safe = d.name.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "\u672A\u547D\u540D\u5730\u70B9";
+    let path = folder ? `${folder}/${safe}.md` : `${safe}.md`;
+    let i = 2;
+    while (await this.app.vault.adapter.exists(path)) {
+      path = folder ? `${folder}/${safe} ${i++}.md` : `${safe} ${i++}.md`;
+    }
+    const lines = ["---", "\u7C7B\u578B: \u5730\u70B9"];
+    if (this.currentWorld) {
+      const px = lngToWorldX(lng, 0) / TILE * 100;
+      const py = latToWorldY(lat, 0) / TILE * 100;
+      lines.push(`\u4E16\u754C: ${this.currentWorld}`, `\u4F4D\u7F6E: ${px.toFixed(1)}%, ${py.toFixed(1)}%`);
+    } else {
+      lines.push(`\u5750\u6807: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    }
+    lines.push(`\u56FE\u5C42: ${d.layer}`);
+    if (d.hierarchy) lines.push(`\u5C42\u7EA7: ${d.hierarchy}`);
+    if (d.exists) lines.push(`\u5B58\u5728: ${d.exists}`);
+    lines.push("---", "", "");
+    await this.app.vault.create(path, lines.join("\n"));
+    await new Promise((r) => window.setTimeout(r, 260));
+    await this.plugin.rebuildIndex();
+    const created = this.plugin.index.places.find((p) => p.path === path);
+    if (created) {
+      this.select(created);
+      this.animateTo({ lng: created.gLng, lat: created.gLat }, Math.max(this.zoom, 12), 320);
+    }
+    new import_obsidian3.Notice("\u5DF2\u521B\u5EFA\uFF1A" + path);
+  }
+  /** 命令面板用：在真实地理与自定义世界之间轮换 */
+  cycleWorld() {
+    const ids = ["", ...(this.plugin.settings.worlds || []).map((w) => w.id)];
+    const i = ids.indexOf(this.currentWorld);
+    const next = ids[(i + 1) % ids.length];
+    const sel = this.contentEl.querySelector(".fy-world-select");
+    if (sel) sel.value = next;
+    this.setWorld(next);
+    new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE \u2192 " + (next || "\u771F\u5B9E\u5730\u7406"));
+  }
+  /** 切换底图世界：空字符串 = 真实地理 */
+  setWorld(id) {
+    this.currentWorld = id;
+    this.plugin.index.activeWorld = id;
+    this.worldImage = null;
+    this.didFit = false;
+    this.selected = null;
+    this.previewEl.empty();
+    this.refresh();
+    if (id) this.fitWorld();
+    void this.loadWorldImage();
+  }
+  /** 图片世界：让整张底图铺满视野 */
+  fitWorld() {
+    if (this.w === 0 || this.h === 0) this.resize();
+    const target = Math.min(this.w, this.h) * 0.92;
+    const z = clamp(Math.log2(Math.max(1, target) / TILE), 0, 8);
+    this.animateTo({ lng: 0, lat: 0 }, z, 0);
+  }
+  async loadWorldImage() {
+    if (!this.currentWorld) {
+      this.invalidate();
+      return;
+    }
+    const def = this.plugin.settings.worlds.find((w) => w.id === this.currentWorld);
+    if (!(def == null ? void 0 : def.image)) {
+      this.invalidate();
+      return;
+    }
+    try {
+      const buf = await this.app.vault.adapter.readBinary(def.image);
+      this.worldImage = await createImageBitmap(new Blob([buf]));
+    } catch (e) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + def.image);
+      this.worldImage = null;
+    }
+    this.invalidate();
+  }
+  /** 命令面板用的层级跳转 */
+  setZoomLevel(z) {
+    this.animateTo({ ...this.center }, z, 380);
+  }
+  /** 设定时间轴年份（null = 全部年代） */
+  setYear(y) {
+    this.year = y;
+    if (this.timeRange && y != null) this.timeRange.value = String(y);
+    this.syncTimeBar();
+    this.invalidate();
+  }
+  /** 调试：用代码走一遍拖拽写库流程（会真的改文件） */
+  async simulateDragFirst(dLat = 0.01, dLng = 0.01) {
+    const p = this.plugin.index.visible(this.hidden)[0];
+    if (!p) return null;
+    await this.commitPlaceCoord(p, p.gLat + dLat, p.gLng + dLng);
+    return `${p.label || p.title} \u2192 ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
+  }
+  /** 调试：在视野中心新建一个地点（会真的建文件） */
+  async simulateCreate(name = "\u6A21\u62DF\u65B0\u5EFA\u5730\u70B9") {
+    if (this.w === 0) this.resize();
+    const c = this.unproject(this.w / 2, this.h / 2);
+    const [lng, lat] = gcj02ToWgs84(c.lng, c.lat);
+    await this.createPlace(lat, lng, {
+      name,
+      layer: this.plugin.settings.defaultLayer || "\u672A\u5206\u7C7B",
+      exists: "",
+      hierarchy: ""
+    });
+    return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  }
+  async commitPlaceCoord(p, gLat, gLng) {
+    const file = this.app.vault.getAbstractFileByPath(p.path);
+    if (!(file instanceof import_obsidian3.TFile)) return;
+    if (p.world) {
+      const before2 = await this.app.vault.read(file);
+      const px = lngToWorldX(gLng, 0) / TILE;
+      const py = latToWorldY(gLat, 0) / TILE;
+      const after2 = rewriteCoord(before2, p, 0, 0, { x: px, y: py });
+      if (!after2) {
+        new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u300C\u4F4D\u7F6E\u300D\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+        return;
+      }
+      await this.app.vault.modify(file, after2);
+      this.plugin.index.updateLocalWorld(p, px, py);
+      this.select(p);
+      new import_obsidian3.Notice(
+        `\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${(px * 100).toFixed(1)}%, ${(py * 100).toFixed(1)}% \xB7 Ctrl+Z \u53EF\u64A4\u9500`
+      );
+      return;
+    }
+    let lat = gLat;
+    let lng = gLng;
+    if (p.crs === "wgs84") [lng, lat] = gcj02ToWgs84(gLng, gLat);
+    const beforeLat = p.lat;
+    const beforeLng = p.lng;
+    const before = await this.app.vault.read(file);
+    const after = rewriteCoord(before, p, lat, lng);
+    if (!after) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+      return;
+    }
+    await this.app.vault.modify(file, after);
+    this.plugin.index.updateLocal(p, lat, lng);
+    this.plugin.recordEdit({
+      path: p.path,
+      source: { ...p.source },
+      label: p.label,
+      title: p.title,
+      crs: p.crs,
+      lat,
+      lng,
+      before: { lat: beforeLat, lng: beforeLng },
+      after: { lat, lng },
+      at: Date.now()
+    });
+    this.select(p);
+    new import_obsidian3.Notice(`\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${lat.toFixed(5)}, ${lng.toFixed(5)} \xB7 Ctrl+Z \u53EF\u64A4\u9500`);
+  }
+  /** 把当前年代的存在清单导出成一篇笔记 */
+  async exportNarrative() {
+    var _a;
+    if (this.year == null) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5148\u628A\u65F6\u95F4\u8F74\u62D6\u5230\u67D0\u4E00\u5E74\uFF0C\u518D\u5BFC\u51FA");
+      return null;
+    }
+    const y = this.year;
+    const alive = this.plugin.index.visible(this.hidden).filter((p) => this.aliveAt(p, y)).sort((a, b) => {
+      var _a2, _b;
+      return ((_a2 = a.start) != null ? _a2 : 0) - ((_b = b.start) != null ? _b : 0);
+    });
+    const lines = [
+      "---",
+      "\u6807\u7B7E:",
+      "  - \u65B9\u8206",
+      "  - \u53D9\u4E8B",
+      `\u5E74\u4EE3: ${y}`,
+      `\u751F\u6210: ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`,
+      "---",
+      "",
+      `# ${this.yearText(y)} \xB7 \u5F53\u65F6\u5B58\u5728\u7684 ${alive.length} \u5904`,
+      ""
+    ];
+    if (alive.length === 0) {
+      lines.push("\uFF08\u8FD9\u4E00\u5E74\uFF0C\u5730\u56FE\u4E0A\u6CA1\u6709\u4EFB\u4F55\u5730\u70B9\u5B58\u5728\uFF09");
+    } else {
+      lines.push("| \u5730\u70B9 | \u5C42\u7EA7 | \u5B58\u7EED | \u7B14\u8BB0 |", "|---|---|---|---|");
+      for (const p of alive) {
+        const span = `${(_a = p.start) != null ? _a : "?"}\u2013${p.end == null ? "\u4ECA" : p.end}`;
+        const link = p.path.replace(/\.md$/, "");
+        lines.push(`| ${p.label || p.title} | ${p.hierarchy || "\u2014"} | ${span} | [[${link}\\|${p.title}]] |`);
+      }
+    }
+    lines.push("", "> \u7531\u65B9\u8206\u6309\u65F6\u95F4\u8F74\u5BFC\u51FA\uFF0C\u53EF\u76F4\u63A5\u6539\u52A8\u3002", "");
+    const dir = (this.plugin.settings.screenshotFolder || "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
+    if (dir && !await this.app.vault.adapter.exists(dir)) await this.app.vault.adapter.mkdir(dir);
+    const path = `${dir ? dir + "/" : ""}\u65B9\u8206-${y}\u5E74\u53D9\u4E8B.md`;
+    await this.app.vault.adapter.write(path, lines.join("\n"));
+    await this.app.workspace.openLinkText(path, "", false);
+    return path;
+  }
+  // ---------- 导出 ----------
+  async exportSnapshot() {
+    var _a;
+    if (this.anim) {
+      cancelAnimationFrame(this.anim);
+      this.anim = 0;
+    }
+    this.draw();
+    const start = performance.now();
+    while ((this.lastTileInfo.missing > 0 || this.tiles.stats().pending > 0) && performance.now() - start < 1e4) {
+      await new Promise((r) => window.setTimeout(r, 150));
+      this.draw();
+    }
+    this.draw();
+    const png = this.canvas.toDataURL("image/png").split(",")[1];
+    const bin = atob(png);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const folder = this.plugin.settings.screenshotFolder.replace(/\/$/, "");
+    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const dir = folder || "";
+    if (dir && !await this.app.vault.adapter.exists(dir)) {
+      await this.app.vault.adapter.mkdir(dir);
+    }
+    const path = `${dir ? dir + "/" : ""}\u65B9\u8206\u622A\u56FE-${stamp}.png`;
+    await this.app.vault.adapter.writeBinary(path, bytes.buffer);
+    const diag = {
+      at: (/* @__PURE__ */ new Date()).toISOString(),
+      view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr },
+      index: this.plugin.index.stats,
+      visible: this.plugin.index.visible(this.hidden).length,
+      hiddenLayers: Array.from(this.hidden),
+      tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
+      markers: this.lastMarkerInfo,
+      groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
+      preview: this.selected ? {
+        path: this.selected.path,
+        nodes: this.previewEl.childElementCount,
+        imgs: this.previewEl.querySelectorAll("img").length,
+        textLen: (this.previewEl.textContent || "").length,
+        head: (this.previewEl.textContent || "").slice(0, 160)
+      } : null,
+      selected: ((_a = this.selected) == null ? void 0 : _a.path) || null,
+      lastFit: this.lastFit,
+      interactions: this.interactions,
+      year: this.year,
+      aliveAtYear: this.year == null ? null : this.plugin.index.visible(this.hidden).filter((p) => this.aliveAt(p, this.year)).length,
+      editStack: { undo: this.plugin.history.canUndo, redo: this.plugin.history.canRedo },
+      layerColors: Object.fromEntries(this.layerColors),
+      canvasTainted: false
+    };
+    await this.app.vault.adapter.write(
+      `${dir ? dir + "/" : ""}\u65B9\u8206\u622A\u56FE-${stamp}.json`,
+      JSON.stringify(diag, null, 2)
+    );
+    return path;
+  }
+  // ---------- 状态 ----------
+  getState() {
+    return {
+      center: this.center,
+      zoom: this.zoom,
+      hidden: Array.from(this.hidden),
+      year: this.year,
+      world: this.currentWorld
+    };
+  }
+  async setState(state) {
+    if (!state) return;
+    if (state.center) this.center = state.center;
+    if (typeof state.zoom === "number") this.zoom = state.zoom;
+    if (Array.isArray(state.hidden)) this.hidden = new Set(state.hidden);
+    if (typeof state.world === "string" && state.world !== this.currentWorld) {
+      this.setWorld(state.world);
+    }
+    if (typeof state.year === "number") {
+      this.year = state.year;
+      if (this.timeRange) this.timeRange.value = String(state.year);
+      this.syncTimeBar();
+    }
+    this.invalidate();
+  }
+};
+function escapeRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function rewriteCoord(content, place, lat, lng, percent) {
+  const coordText = percent ? `${(percent.x * 100).toFixed(1)}%, ${(percent.y * 100).toFixed(1)}%` : `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  if (place.source.field === "coord") {
+    const re = new RegExp(`^(\\s*${escapeRe(place.source.key)}\\s*[:\uFF1A]\\s*).*$`, "m");
+    if (!re.test(content)) return null;
+    return content.replace(re, (_m, p1) => p1 + coordText);
+  }
+  const lines = content.split("\n");
+  const headRe = new RegExp(`^\\s*${escapeRe(place.source.key)}\\s*[:\uFF1A]`);
+  const headIdx = lines.findIndex((l) => headRe.test(l));
+  if (headIdx < 0) return null;
+  const label = place.label && place.label !== place.title ? place.label : null;
+  const oldCoord = `${place.lat.toFixed(4)}`;
+  for (let i = headIdx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "") continue;
+    if (!/^\s*-/.test(line)) break;
+    const hitLabel = label ? line.includes(label) : false;
+    const hitCoord = line.includes(oldCoord);
+    if (!hitLabel && !hitCoord) continue;
+    if (line.includes("|")) {
+      const segs = line.split("|");
+      if (segs.length >= 2) {
+        segs[1] = ` ${coordText} `;
+        lines[i] = segs.join("|");
+      }
+    } else {
+      lines[i] = line.replace(/-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?/, coordText);
+    }
+    return lines.join("\n");
+  }
+  return null;
+}
+
+// src/index/placeIndex.ts
+var COORD_KEYS = ["\u5750\u6807", "\u7ECF\u7EAC\u5EA6", "coordinates", "coordinate", "location", "geo"];
+var WORLD_KEYS = ["\u4E16\u754C", "world"];
+var POS_KEYS = ["\u4F4D\u7F6E", "position", "pos"];
+var PLACES_KEYS = ["\u5730\u70B9", "\u591A\u5904", "places", "locations", "sites"];
+var LAYER_KEYS = ["\u56FE\u5C42", "\u7C7B\u522B", "layer", "category"];
+var HIERARCHY_KEYS = ["\u5C42\u7EA7", "\u5F52\u5C5E", "hierarchy", "region"];
+var EXIST_KEYS = ["\u5B58\u5728", "\u5B58\u7EED", "existed", "period", "\u5E74\u4EE3"];
+var FALLBACK_LAYER = "\u672A\u5206\u7C7B";
+function pick(fm, keys) {
+  for (const k of keys) {
+    const v = fm[k];
+    if (v !== void 0 && v !== null && v !== "") return v;
+  }
+  return void 0;
+}
+function pickWithKey(fm, keys) {
+  for (const k of keys) {
+    const v = fm[k];
+    if (v !== void 0 && v !== null && v !== "") return { key: k, value: v };
+  }
+  return null;
+}
+function parseCoord(v) {
+  var _a, _b, _c;
+  let a = null;
+  let b = null;
+  if (v == null) return null;
+  if (Array.isArray(v) && v.length >= 2) {
+    a = Number(v[0]);
+    b = Number(v[1]);
+  } else if (typeof v === "object") {
+    const lat = Number((_a = v.lat) != null ? _a : v.latitude);
+    const lng = Number((_c = (_b = v.lng) != null ? _b : v.lon) != null ? _c : v.longitude);
+    if (isFinite(lat) && isFinite(lng)) return normalize(lat, lng);
+    return null;
+  } else {
+    const s = String(v).replace(/[，、;；]/g, ",").trim();
+    const m = s.match(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/);
+    if (!m) return null;
+    a = Number(m[1]);
+    b = Number(m[2]);
+  }
+  if (a == null || b == null || !isFinite(a) || !isFinite(b)) return null;
+  return normalize(a, b);
+}
+function normalize(a, b) {
+  if (Math.abs(a) <= 90 && Math.abs(b) <= 180) return [a, b];
+  if (Math.abs(a) <= 180 && Math.abs(b) <= 90) return [b, a];
+  return null;
+}
+function parseInterval(v, openEndBare = false) {
+  if (v == null) return { start: null, end: null };
+  if (typeof v === "number" && isFinite(v)) return { start: v, end: openEndBare ? null : v };
+  const s = String(v).trim();
+  if (/^-?\d{1,4}$/.test(s)) {
+    return { start: Number(s), end: openEndBare ? null : Number(s) };
+  }
+  let m = s.match(/^(-?\d{1,4})\s*(?:\.\.|~|～|至|—|–)\s*(-?\d{1,4})?\s*$/);
+  if (m) return { start: Number(m[1]), end: m[2] ? Number(m[2]) : null };
+  m = s.match(/^(-?\d{1,4})\s*[-]\s*(\d{1,4})$/);
+  if (m) return { start: Number(m[1]), end: Number(m[2]) };
+  m = s.match(/^(-?\d{1,4})\s*(?:\.\.|~|至|—|–)?\s*(?:今|现在|present|now).*$/i);
+  if (m) return { start: Number(m[1]), end: null };
+  return { start: null, end: null };
+}
+function parsePercentPair(v) {
+  if (v == null) return null;
+  let a = null;
+  let b = null;
+  if (Array.isArray(v) && v.length >= 2) {
+    a = Number(String(v[0]).replace("%", ""));
+    b = Number(String(v[1]).replace("%", ""));
+  } else if (typeof v === "object") {
+    a = Number(String(v.x).replace("%", ""));
+    b = Number(String(v.y).replace("%", ""));
+  } else {
+    const m = String(v).match(/(-?\d+(?:\.\d+)?)\s*%?\s*[,，]\s*(-?\d+(?:\.\d+)?)\s*%?/);
+    if (!m) return null;
+    a = Number(m[1]);
+    b = Number(m[2]);
+  }
+  if (a == null || b == null || !isFinite(a) || !isFinite(b)) return null;
+  const nx = a > 1 ? a / 100 : a;
+  const ny = b > 1 ? b / 100 : b;
+  if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+  return [nx, ny];
+}
+function parsePlaceList(v) {
+  var _a, _b, _c, _d, _e, _f;
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const raw of v) {
+    if (raw == null) continue;
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      let name = "";
+      let coordRaw = s;
+      let interval = { start: null, end: null };
+      let hierarchy = "";
+      if (s.includes("|")) {
+        const parts = s.split("|").map((x) => x.trim());
+        name = parts[0];
+        coordRaw = parts[1] || "";
+        if (parts[2]) interval = parseInterval(parts[2], true);
+        if (parts[3]) hierarchy = parts[3];
+      } else {
+        const m = s.match(/^(.*?)[\s：:]+(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
+        if (m) {
+          name = m[1].trim();
+          coordRaw = `${m[2]},${m[3]}`;
+        }
+      }
+      const c = parseCoord(coordRaw);
+      if (c) out.push({ name, coord: c, interval, hierarchy: hierarchy || void 0 });
+      continue;
+    }
+    if (typeof raw === "object") {
+      const c = parseCoord((_c = (_b = (_a = raw.\u5750\u6807) != null ? _a : raw.coord) != null ? _b : raw.location) != null ? _c : raw.coordinates);
+      if (!c) continue;
+      const layer = (_d = raw.\u56FE\u5C42) != null ? _d : raw.layer;
+      out.push({
+        name: toStr((_e = raw.\u540D\u79F0) != null ? _e : raw.name),
+        coord: c,
+        layer: layer ? toStr(layer) : void 0,
+        hierarchy: raw.\u5C42\u7EA7 ? toStr(raw.\u5C42\u7EA7) : void 0,
+        interval: parseInterval((_f = raw.\u5B58\u5728) != null ? _f : raw.existed, true)
+      });
+    }
+  }
+  return out;
+}
+function toStr(v) {
+  if (v == null) return "";
+  if (Array.isArray(v)) return v.map(toStr).join("/");
+  return String(v).trim();
+}
+var PlaceIndex = class {
+  constructor(app) {
+    this.app = app;
+    this.places = [];
+    /** 当前展示的世界（空字符串 = 真实地理） */
+    this.activeWorld = "";
+    this.stats = { total: 0, layers: [], skipped: 0, lastBuildMs: 0 };
+    this.timer = null;
+  }
+  async rebuild() {
+    const t0 = performance.now();
+    const files = this.app.vault.getMarkdownFiles();
+    const out = [];
+    let skipped = 0;
+    for (const file of files) {
+      const cache2 = this.app.metadataCache.getFileCache(file);
+      const fm = cache2 == null ? void 0 : cache2.frontmatter;
+      if (!fm) continue;
+      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache2 == null ? void 0 : cache2.tags) ? cache2.tags.map((t) => t.tag.replace(/^#/, "")) : [];
+      const crsRaw = String(pick(fm, ["\u5750\u6807\u7CFB", "crs", "coord_system"]) || "wgs84").toLowerCase();
+      const isGcj = /gcj|火星|高德|腾讯|amap|tencent/.test(crsRaw);
+      const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
+      const baseIv = parseInterval(pick(fm, EXIST_KEYS), true);
+      const baseHierarchy = toStr(pick(fm, HIERARCHY_KEYS));
+      const push = (coord, label, layer, iv, src, hierarchy) => {
+        const [lat, lng] = coord;
+        const [gLng, gLat] = isGcj ? [lng, lat] : wgs84ToGcj02(lng, lat);
+        out.push({
+          id: `${file.path}#${out.length}`,
+          path: file.path,
+          title: file.basename,
+          label: label || file.basename,
+          lat,
+          lng,
+          gLat,
+          gLng,
+          layer: layer || baseLayer,
+          hierarchy: hierarchy || baseHierarchy,
+          crs: isGcj ? "gcj02" : "wgs84",
+          start: iv ? iv.start : baseIv.start,
+          end: iv ? iv.end : baseIv.end,
+          tags,
+          mtime: file.stat.mtime,
+          source: src || { key: "\u5750\u6807", field: "coord", index: -1 }
+        });
+      };
+      let any = false;
+      const worldName = toStr(pick(fm, WORLD_KEYS));
+      if (worldName) {
+        const pos = parsePercentPair(pick(fm, POS_KEYS));
+        if (pos) {
+          const [px, py] = pos;
+          out.push({
+            id: `${file.path}#w`,
+            path: file.path,
+            title: file.basename,
+            label: file.basename,
+            lat: worldYToLat(py * 256, 0),
+            lng: worldXToLng(px * 256, 0),
+            gLat: worldYToLat(py * 256, 0),
+            gLng: worldXToLng(px * 256, 0),
+            layer: baseLayer,
+            hierarchy: baseHierarchy,
+            crs: "wgs84",
+            start: baseIv.start,
+            end: baseIv.end,
+            tags,
+            mtime: file.stat.mtime,
+            world: worldName,
+            px,
+            py,
+            source: { key: "\u4F4D\u7F6E", field: "coord", index: -1 }
+          });
+          any = true;
+        } else skipped++;
+      }
+      const coordHit = pickWithKey(fm, COORD_KEYS);
+      if (coordHit) {
+        const coord = parseCoord(coordHit.value);
+        if (coord) {
+          push(coord, "", void 0, void 0, { key: coordHit.key, field: "coord", index: -1 });
+          any = true;
+        } else skipped++;
+      }
+      const listHit = pickWithKey(fm, PLACES_KEYS);
+      if (listHit) {
+        parsePlaceList(listHit.value).forEach((item, i) => {
+          push(item.coord, item.name || "", item.layer, item.interval, {
+            key: listHit.key,
+            field: "list",
+            index: i
+          }, item.hierarchy);
+          any = true;
+        });
+      }
+      if (!any) continue;
+    }
+    out.sort((a, b) => b.mtime - a.mtime);
+    this.places = out;
+    const counts = /* @__PURE__ */ new Map();
+    for (const p of out) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
+    this.stats = {
+      total: out.length,
+      layers: Array.from(counts.entries()).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+      skipped,
+      lastBuildMs: Math.round(performance.now() - t0)
+    };
+    return this.stats;
+  }
+  /** 笔记改动后延迟重建，避免频繁扫描 */
+  scheduleRebuild(onDone, delay = 600) {
+    if (this.timer !== null) window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(async () => {
+      this.timer = null;
+      await this.rebuild();
+      onDone == null ? void 0 : onDone();
+    }, delay);
+  }
+  visible(hidden) {
+    const w = this.activeWorld;
+    return this.places.filter((p) => (p.world || "") === w && !hidden.has(p.layer));
+  }
+  /** 图片世界的拖拽写回 */
+  updateLocalWorld(p, px, py) {
+    p.px = px;
+    p.py = py;
+    p.lat = p.gLat = worldYToLat(py * 256, 0);
+    p.lng = p.gLng = worldXToLng(px * 256, 0);
+  }
+  /** 拖拽写库后同步内存，避免等重建导致的跳回 */
+  updateLocal(p, lat, lng) {
+    p.lat = lat;
+    p.lng = lng;
+    const [gLng, gLat] = p.crs === "gcj02" ? [lng, lat] : wgs84ToGcj02(lng, lat);
+    p.gLng = gLng;
+    p.gLat = gLat;
+  }
+  find(path) {
+    return this.places.find((p) => p.path === path);
+  }
+};
+function deriveLayer(tags) {
+  const known = ["\u5B98\u65B9\u5EFA\u7B51", "\u6587\u5316\u573A\u9986", "\u5B9D\u85CF\u9910\u9986", "\u4E2A\u4EBA\u8DB3\u8FF9", "\u5386\u53F2\u4E8B\u4EF6"];
+  for (const t of tags) {
+    const hit = known.find((k) => t === k || t.includes(k));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// src/edit/history.ts
+var EditHistory = class {
+  constructor(app) {
+    this.app = app;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.limit = 60;
+  }
+  push(op) {
+    this.undoStack.push(op);
+    while (this.undoStack.length > this.limit) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+  get canRedo() {
+    return this.redoStack.length > 0;
+  }
+  peekUndo() {
+    return this.undoStack[this.undoStack.length - 1] || null;
+  }
+  peekRedo() {
+    return this.redoStack[this.redoStack.length - 1] || null;
+  }
+  takeUndo() {
+    const op = this.undoStack.pop();
+    if (!op) return null;
+    this.redoStack.push(op);
+    return op;
+  }
+  takeRedo() {
+    const op = this.redoStack.pop();
+    if (!op) return null;
+    this.undoStack.push(op);
+    return op;
+  }
+  clear() {
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+  }
+};
+
+// src/ai/gazetteer.ts
+var SUFFIXES = [
+  "\u7279\u522B\u884C\u653F\u533A",
+  "\u81EA\u6CBB\u533A",
+  "\u81EA\u6CBB\u5DDE",
+  "\u81EA\u6CBB\u53BF",
+  "\u5730\u533A",
+  "\u65B0\u533A",
+  "\u7701",
+  "\u5E02",
+  "\u53BF",
+  "\u533A",
+  "\u5DDE",
+  "\u65D7",
+  "\u76DF"
+];
+var cache = null;
+var cacheApp = null;
+function buildGazetteerMap(obj) {
+  const map = /* @__PURE__ */ new Map();
+  for (const [k, v] of Object.entries(obj)) {
+    if (Array.isArray(v) && v.length === 2) map.set(k, v);
+  }
+  for (const [k, v] of Array.from(map.entries())) {
+    for (const s of SUFFIXES) {
+      if (k.length > s.length + 1 && k.endsWith(s)) {
+        const alias = k.slice(0, -s.length);
+        if (!map.has(alias)) map.set(alias, v);
+      }
+    }
+  }
+  return map;
+}
+async function loadGazetteer(app) {
+  if (cache && cacheApp === app) return cache;
+  const path = `${app.vault.configDir}/plugins/fangyu/data/gazetteer.json`;
+  const raw = await app.vault.adapter.read(path);
+  const obj = JSON.parse(raw);
+  const map = buildGazetteerMap(obj);
+  cache = map;
+  cacheApp = app;
+  return map;
+}
+
+// src/ai/extract.ts
+function insertCoordField(content, lat, lng) {
+  const crlf = /\r\n/.test(content);
+  const nl = crlf ? "\r\n" : "\n";
+  const line = `\u5750\u6807: ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+  const m = /^---\r?\n[\s\S]*?\r?\n---/.exec(content);
+  if (m) {
+    const fmEnd = content.lastIndexOf("---", m.index + m[0].length);
+    const head = content.slice(0, fmEnd).replace(/\r?\n$/, "");
+    const tail = content.slice(fmEnd);
+    return head + nl + line + nl + tail;
+  }
+  return `---${nl}${line}${nl}---${nl}${nl}${content}`;
+}
+function stripFrontmatter(content) {
+  return content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+}
+var MAX_BODY = 3e3;
+var MAX_PER_NOTE = 3;
+var FAMOUS_2CHAR = /* @__PURE__ */ new Set([
+  "\u5317\u4EAC",
+  "\u4E0A\u6D77",
+  "\u5929\u6D25",
+  "\u91CD\u5E86",
+  "\u5E7F\u5DDE",
+  "\u6DF1\u5733",
+  "\u676D\u5DDE",
+  "\u5357\u4EAC",
+  "\u6B66\u6C49",
+  "\u6210\u90FD",
+  "\u897F\u5B89",
+  "\u82CF\u5DDE",
+  "\u957F\u6C99",
+  "\u90D1\u5DDE",
+  "\u9752\u5C9B",
+  "\u53A6\u95E8",
+  "\u798F\u5DDE",
+  "\u6606\u660E",
+  "\u8D35\u9633",
+  "\u5357\u5B81",
+  "\u6D77\u53E3",
+  "\u4E09\u4E9A",
+  "\u62C9\u8428",
+  "\u5170\u5DDE",
+  "\u897F\u5B81",
+  "\u94F6\u5DDD",
+  "\u957F\u6625",
+  "\u6C88\u9633",
+  "\u5927\u8FDE",
+  "\u6D4E\u5357",
+  "\u5408\u80A5",
+  "\u5357\u660C",
+  "\u592A\u539F",
+  "\u6D1B\u9633",
+  "\u5F00\u5C01",
+  "\u626C\u5DDE",
+  "\u7ECD\u5174",
+  "\u5609\u5174",
+  "\u6E56\u5DDE",
+  "\u6E29\u5DDE",
+  "\u5B81\u6CE2",
+  "\u65E0\u9521",
+  "\u5E38\u5DDE",
+  "\u5F90\u5DDE",
+  "\u4F5B\u5C71",
+  "\u4E1C\u839E",
+  "\u73E0\u6D77",
+  "\u6C55\u5934",
+  "\u6842\u6797",
+  "\u5927\u7406",
+  "\u4E3D\u6C5F",
+  "\u5E73\u9065",
+  "\u6566\u714C",
+  "\u6CF0\u5C71",
+  "\u9EC4\u5C71",
+  "\u5E90\u5C71",
+  "\u534E\u5C71",
+  "\u8861\u5C71",
+  "\u5CE8\u7709",
+  "\u897F\u6E56",
+  "\u592A\u6E56",
+  "\u6545\u5BAB",
+  "\u5929\u575B",
+  "\u957F\u57CE",
+  "\u9999\u5C71"
+]);
+var STOPWORDS = /* @__PURE__ */ new Set([
+  "\u96EA\u5C71",
+  "\u9AD8\u539F",
+  "\u76C6\u5730",
+  "\u5E73\u539F",
+  "\u6CB3\u8C37",
+  "\u5C71\u53E3",
+  "\u8349\u539F",
+  "\u6C99\u6F20",
+  "\u4E18\u9675",
+  "\u6D77\u5C9B",
+  "\u534A\u5C9B",
+  "\u5927\u9646",
+  "\u9057\u5740",
+  "\u53E4\u57CE",
+  "\u65B0\u6751",
+  "\u4E1C\u6751",
+  "\u897F\u6751",
+  "\u5357\u5C71",
+  "\u5317\u5C71"
+]);
+function findPlaces(text, gaz) {
+  const counts = /* @__PURE__ */ new Map();
+  let i = 0;
+  while (i < text.length) {
+    let hit = "";
+    const maxLen = Math.min(8, text.length - i);
+    for (let len = maxLen; len >= 2; len--) {
+      const sub = text.substr(i, len);
+      if (gaz.has(sub)) {
+        hit = sub;
+        break;
+      }
+    }
+    if (hit) {
+      counts.set(hit, (counts.get(hit) || 0) + 1);
+      i += hit.length;
+    } else {
+      i++;
+    }
+  }
+  return counts;
+}
+async function extractForFile(file, raw, gaz) {
+  const body = stripFrontmatter(raw).slice(0, MAX_BODY);
+  const title = file.basename;
+  const titleHits = findPlaces(title, gaz);
+  const bodyHits = findPlaces(body, gaz);
+  const all = /* @__PURE__ */ new Map();
+  for (const [k, v] of bodyHits) all.set(k, { hits: v, inTitle: false });
+  for (const [k, v] of titleHits) {
+    const cur = all.get(k);
+    all.set(k, { hits: (cur ? cur.hits : 0) + v, inTitle: true });
+  }
+  const out = [];
+  for (const [name, info] of all) {
+    if (STOPWORDS.has(name)) continue;
+    const score = (info.inTitle ? 3 : 0) + Math.min(info.hits, 3);
+    if (name.length === 2 && !FAMOUS_2CHAR.has(name)) continue;
+    if (!info.inTitle && info.hits < 2) continue;
+    const coord = gaz.get(name);
+    if (!coord) continue;
+    out.push({
+      path: file.path,
+      basename: file.basename,
+      name,
+      lat: coord[0],
+      lng: coord[1],
+      score,
+      inTitle: info.inTitle,
+      hits: info.hits
+    });
+  }
+  out.sort((a, b) => b.score - a.score || b.hits - a.hits);
+  return out.slice(0, MAX_PER_NOTE);
+}
+
+// src/ui/batchCoordModal.ts
+var import_obsidian4 = require("obsidian");
+var BatchCoordModal = class extends import_obsidian4.Modal {
+  constructor(app, rows, onApply) {
+    super(app);
+    this.rows = rows;
+    this.onApply = onApply;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass("fy-batch");
+    this.titleEl.setText("\u6279\u91CF\u5750\u6807\u5316");
+    const total = this.rows.length;
+    const okCount = () => this.rows.filter((r) => r.checked).length;
+    contentEl.createDiv({
+      cls: "fy-batch-hint",
+      text: `\u626B\u63CF\u5230 ${total} \u7BC7\u7B14\u8BB0\u542B\u53EF\u8BC6\u522B\u5730\u540D\u3002\u52FE\u9009\u540E\u5199\u5165\u300C\u5750\u6807\u300D\u5B57\u6BB5\uFF0C\u5176\u4F59 frontmatter \u4E0D\u52A8\u3002`
+    });
+    const toolbar = contentEl.createDiv({ cls: "fy-batch-toolbar" });
+    const btnAll = toolbar.createEl("button", { cls: "fy-btn", text: "\u5168\u9009" });
+    const btnNone = toolbar.createEl("button", { cls: "fy-btn", text: "\u5168\u4E0D\u9009" });
+    const counter = toolbar.createSpan({ cls: "fy-batch-count" });
+    const list = contentEl.createDiv({ cls: "fy-batch-list" });
+    const refreshCount = () => {
+      counter.setText(`\u5DF2\u9009 ${okCount()} / ${total}`);
+      applyBtn.setText(`\u5199\u5165 ${okCount()} \u6761`);
+      applyBtn.disabled = okCount() === 0;
+    };
+    for (const row of this.rows) {
+      const item = list.createDiv({ cls: "fy-batch-row" });
+      const cb = item.createEl("input", { type: "checkbox" });
+      cb.checked = row.checked;
+      cb.onchange = () => {
+        row.checked = cb.checked;
+        refreshCount();
+      };
+      const name = item.createDiv({ cls: "fy-batch-name" });
+      name.createSpan({ text: row.file.basename });
+      name.createSpan({ cls: "fy-batch-path", text: row.file.parent ? row.file.parent.path : "/" });
+      const sel = item.createEl("select", { cls: "dropdown" });
+      row.candidates.forEach((c, i) => {
+        sel.createEl("option", {
+          value: String(i),
+          text: `${c.name} \xB7 ${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}${c.inTitle ? " \xB7\u6807\u9898" : ""}`
+        });
+      });
+      sel.value = String(row.chosen);
+      sel.onchange = () => {
+        row.chosen = Number(sel.value);
+        if (!row.checked) {
+          row.checked = true;
+          cb.checked = true;
+          refreshCount();
+        }
+      };
+      if (row.candidates.length > 1) {
+        sel.title = "\u591A\u4E2A\u5019\u9009\uFF0C\u53EF\u5207\u6362";
+      }
+    }
+    btnAll.onclick = () => {
+      this.rows.forEach((r) => r.checked = true);
+      list.querySelectorAll("input[type=checkbox]").forEach((el) => el.checked = true);
+      refreshCount();
+    };
+    btnNone.onclick = () => {
+      this.rows.forEach((r) => r.checked = false);
+      list.querySelectorAll("input[type=checkbox]").forEach((el) => el.checked = false);
+      refreshCount();
+    };
+    const actions = contentEl.createDiv({ cls: "fy-modal-actions" });
+    const cancel = actions.createEl("button", { text: "\u53D6\u6D88" });
+    cancel.onclick = () => this.close();
+    const applyBtn = actions.createEl("button", { text: "\u5199\u5165 0 \u6761", cls: "mod-cta" });
+    applyBtn.onclick = () => {
+      this.close();
+      this.onApply(this.rows.filter((r) => r.checked));
+    };
+    refreshCount();
+    const warn = contentEl.createDiv({ cls: "fy-batch-warn" });
+    warn.setText("\u63D0\u793A\uFF1A\u5730\u540D\u5E93\u6765\u81EA Wikidata\uFF08\u7EA6 3.6 \u4E07\u6761\uFF09\uFF0C\u53EA\u505A\u540D\u79F0\u5339\u914D\uFF0C\u4E0D\u7406\u89E3\u4E0A\u4E0B\u6587\u3002\u540C\u540D\u5730\u70B9\u53EF\u80FD\u9009\u9519\uFF0C\u8BF7\u626B\u4E00\u773C\u518D\u786E\u8BA4\u3002");
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+
+// src/settings.ts
+var import_obsidian5 = require("obsidian");
+var DEFAULT_SETTINGS = {
+  tileStyle: "8",
+  center: { lng: 105, lat: 35 },
+  zoom: 4.4,
+  screenshotFolder: "\u5DE5\u4F5C\u533A",
+  newNoteFolder: "\u5730\u56FE\u573A\u666F",
+  defaultLayer: "\u573A\u666F\u53C2\u8003",
+  worlds: []
+};
+var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+  display() {
+    var _a;
+    const { containerEl } = this;
+    containerEl.empty();
+    new import_obsidian5.Setting(containerEl).setName("\u5E95\u56FE\u6837\u5F0F").setDesc("\u9AD8\u5FB7\u6805\u683C\u74E6\u7247\u65E0\u9700 key\u3002\u4E24\u79CD\u6837\u5F0F\u7684\u6CE8\u8BB0\u5BC6\u5EA6\u4E0D\u540C\uFF0C\u5207\u6362\u540E\u7ACB\u5373\u751F\u6548\u3002").addDropdown(
+      (d) => d.addOption("8", "\u6807\u51C6\uFF08\u542B\u6CE8\u8BB0\uFF09").addOption("7", "\u7B80\u6D01\uFF08\u5C11\u6CE8\u8BB0\uFF09").setValue(this.plugin.settings.tileStyle).onChange(async (v) => {
+        this.plugin.settings.tileStyle = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian5.Setting(containerEl).setName("\u65B0\u5EFA\u5730\u70B9\u76EE\u5F55").setDesc("\u5728\u5730\u56FE\u4E0A\u53F3\u952E\u300C\u5728\u6B64\u65B0\u5EFA\u5730\u70B9\u300D\u65F6\uFF0C\u7B14\u8BB0\u5199\u5230\u8FD9\u4E2A\u76EE\u5F55\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
+      (t) => t.setPlaceholder("\u5730\u56FE\u573A\u666F").setValue(this.plugin.settings.newNoteFolder).onChange(async (v) => {
+        this.plugin.settings.newNoteFolder = v.trim() || "\u5730\u56FE\u573A\u666F";
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian5.Setting(containerEl).setName("\u9ED8\u8BA4\u56FE\u5C42").setDesc("\u65B0\u5EFA\u5730\u70B9\u65F6\u9884\u9009\u7684\u56FE\u5C42\uFF0C\u53EF\u586B\u4EFB\u610F\u540D\u5B57\uFF08\u4E0D\u5B58\u5728\u4F1A\u81EA\u52A8\u6210\u4E3A\u65B0\u56FE\u5C42\uFF09\u3002").addText(
+      (t) => t.setPlaceholder("\u573A\u666F\u53C2\u8003").setValue(this.plugin.settings.defaultLayer).onChange(async (v) => {
+        this.plugin.settings.defaultLayer = v.trim() || "\u672A\u5206\u7C7B";
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian5.Setting(containerEl).setName("\u622A\u56FE\u76EE\u5F55").setDesc("\u5BFC\u51FA\u7684\u5730\u56FE\u622A\u56FE\u4E0E\u8BCA\u65AD JSON \u5B58\u653E\u4F4D\u7F6E\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
+      (t) => t.setPlaceholder("\u5DE5\u4F5C\u533A").setValue(this.plugin.settings.screenshotFolder).onChange(async (v) => {
+        this.plugin.settings.screenshotFolder = v || "\u5DE5\u4F5C\u533A";
+        await this.plugin.saveSettings();
+      })
+    );
+    containerEl.createEl("h3", { text: "\u81EA\u5B9A\u4E49\u4E16\u754C" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "\u628A\u624B\u7ED8\u56FE\u6216\u626B\u63CF\u56FE\u5F53\u5E95\u56FE\u3002\u7B14\u8BB0\u91CC\u5199\u300C\u4E16\u754C: \u540D\u5B57\u300D+\u300C\u4F4D\u7F6E: 62%, 37%\u300D\u5C31\u80FD\u6302\u4E0A\u53BB\uFF0C\u7F29\u653E\u3001\u62D6\u62FD\u3001\u65F6\u95F4\u8F74\u90FD\u7167\u5E38\u3002"
+    });
+    const list = containerEl.createDiv({ cls: "fy-worlds" });
+    this.renderWorlds(list);
+    const addBar = containerEl.createDiv({ cls: "fy-world-add" });
+    const nameInput = addBar.createEl("input", { type: "text", placeholder: "\u4E16\u754C\u540D\uFF0C\u5982 \u9B3C\u5B85" });
+    const imgInput = addBar.createEl("input", { type: "text", placeholder: "\u5E95\u56FE\u8DEF\u5F84\uFF0C\u5982 \u5DE5\u4F5C\u533A/\u9B3C\u5B85\u5E73\u9762\u56FE.png" });
+    const addBtn = addBar.createEl("button", { text: "\u6DFB\u52A0" });
+    addBtn.onclick = async () => {
+      const name = nameInput.value.trim();
+      const image = imgInput.value.trim();
+      if (!name) return;
+      this.plugin.settings.worlds.push({ id: name, name, image: image || void 0, kind: "image" });
+      await this.plugin.saveSettings();
+      list.empty();
+      this.renderWorlds(list);
+      nameInput.value = "";
+      imgInput.value = "";
+    };
+    const info = containerEl.createDiv({ cls: "fy-settings-info" });
+    const st = (_a = this.plugin.index) == null ? void 0 : _a.stats;
+    info.setText(
+      st ? `\u5F53\u524D\u7D22\u5F15\uFF1A${st.total} \u4E2A\u5730\u70B9 \xB7 ${st.layers.length} \u4E2A\u56FE\u5C42 \xB7 \u8017\u65F6 ${st.lastBuildMs}ms` : "\u7D22\u5F15\u5C1A\u672A\u5EFA\u7ACB"
+    );
+  }
+  renderWorlds(list) {
+    list.empty();
+    const worlds = this.plugin.settings.worlds;
+    if (worlds.length === 0) {
+      list.createDiv({ cls: "fy-muted", text: "\u8FD8\u6CA1\u6709\u81EA\u5B9A\u4E49\u4E16\u754C" });
+      return;
+    }
+    for (const w of worlds) {
+      const row = list.createDiv({ cls: "fy-world-row" });
+      row.createSpan({ cls: "fy-world-name", text: w.name });
+      row.createSpan({ cls: "fy-world-img", text: w.image || "\uFF08\u672A\u914D\u5E95\u56FE\uFF09" });
+      const del = row.createEl("button", { cls: "fy-btn", text: "\u5220\u9664" });
+      del.onclick = async () => {
+        this.plugin.settings.worlds = worlds.filter((x) => x.id !== w.id);
+        await this.plugin.saveSettings();
+        list.empty();
+        this.renderWorlds(list);
+      };
+    }
+  }
+};
+
+// src/main.ts
+var FangyuPlugin = class extends import_obsidian6.Plugin {
+  async onload() {
+    await this.loadSettings();
+    this.index = new PlaceIndex(this.app);
+    this.history = new EditHistory(this.app);
+    this.registerView(VIEW_TYPE_FANGYU_MAP, (leaf) => new FangyuMapView(leaf, this));
+    this.addRibbonIcon("map", "\u6253\u5F00\u65B9\u8206\u5730\u56FE", () => void this.activateView());
+    this.addCommand({
+      id: "open-map",
+      name: "\u6253\u5F00\u5730\u56FE",
+      callback: () => void this.activateView()
+    });
+    this.addCommand({
+      id: "rebuild-index",
+      name: "\u91CD\u5EFA\u5730\u70B9\u7D22\u5F15",
+      callback: async () => {
+        const st = await this.rebuildIndex();
+        new import_obsidian6.Notice(`\u65B9\u8206\uFF1A${st.total} \u4E2A\u5730\u70B9\uFF0C${st.layers.length} \u4E2A\u56FE\u5C42\uFF0C${st.lastBuildMs}ms`);
+      }
+    });
+    this.addCommand({
+      id: "export-screenshot",
+      name: "\u5BFC\u51FA\u5F53\u524D\u5730\u56FE\u622A\u56FE",
+      callback: async () => {
+        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
+        if (leaves.length === 0) {
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u8BF7\u5148\u6253\u5F00\u5730\u56FE");
+          return;
+        }
+        const view = leaves[0].view;
+        const p = await view.exportSnapshot();
+        new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+      }
+    });
+    this.addCommand({
+      id: "fit-all",
+      name: "\u7F29\u653E\u5230\u5168\u90E8\u5730\u70B9",
+      callback: () => {
+        const v = this.mapView();
+        if (v) v.fitAll();
+      }
+    });
+    this.addCommand({
+      id: "fly-next",
+      name: "\u9010\u4E2A\u6D4F\u89C8\u5730\u70B9",
+      callback: () => {
+        const v = this.mapView();
+        const t = v == null ? void 0 : v.flyNext();
+        if (t) new import_obsidian6.Notice("\u65B9\u8206\uFF1A" + t);
+      }
+    });
+    this.addCommand({
+      id: "undo-edit",
+      name: "\u64A4\u9500\u4E0A\u6B21\u5750\u6807\u4FEE\u6539",
+      callback: () => void this.undoEdit()
+    });
+    this.addCommand({
+      id: "redo-edit",
+      name: "\u91CD\u505A\u5750\u6807\u4FEE\u6539",
+      callback: () => void this.redoEdit()
+    });
+    const levels = [
+      ["level-globe", "\u89C6\u89D2\uFF1A\u5730\u7403", 2.2],
+      ["level-asia", "\u89C6\u89D2\uFF1A\u4E9A\u6D32", 3.4],
+      ["level-china", "\u89C6\u89D2\uFF1A\u4E2D\u56FD", 4.6],
+      ["level-province", "\u89C6\u89D2\uFF1A\u7701", 7.2],
+      ["level-city", "\u89C6\u89D2\uFF1A\u5E02", 10.4]
+    ];
+    for (const [id, name, z] of levels) {
+      this.addCommand({
+        id,
+        name,
+        callback: () => {
+          var _a;
+          return (_a = this.mapView()) == null ? void 0 : _a.setZoomLevel(z);
+        }
+      });
+    }
+    this.addCommand({
+      id: "all-years",
+      name: "\u663E\u793A\u5168\u90E8\u5E74\u4EE3",
+      callback: () => {
+        var _a;
+        (_a = this.mapView()) == null ? void 0 : _a.setYear(null);
+      }
+    });
+    this.addCommand({
+      id: "this-year",
+      name: "\u8DF3\u5230\u73B0\u5728",
+      callback: () => {
+        var _a;
+        (_a = this.mapView()) == null ? void 0 : _a.setYear((/* @__PURE__ */ new Date()).getFullYear());
+      }
+    });
+    this.addCommand({
+      id: "batch-geocode",
+      name: "AI\uFF1A\u6279\u91CF\u8BC6\u522B\u5730\u540D\u5E76\u5199\u5750\u6807",
+      callback: () => void this.runBatchGeocode()
+    });
+    this.addCommand({
+      id: "export-narrative",
+      name: "\u5BFC\u51FA\u5F53\u524D\u5E74\u4EE3\u7684\u53D9\u4E8B\u7B14\u8BB0",
+      callback: () => void this.exportNarrative()
+    });
+    this.addCommand({
+      id: "cycle-world",
+      name: "\u5207\u6362\u5E95\u56FE\u4E16\u754C",
+      callback: () => {
+        var _a;
+        return (_a = this.mapView()) == null ? void 0 : _a.cycleWorld();
+      }
+    });
+    this.addSettingTab(new FangyuSettingTab(this.app, this));
+    this.app.workspace.onLayoutReady(async () => {
+      await this.rebuildIndex();
+      this.registerEvent(
+        this.app.metadataCache.on("changed", () => {
+          this.index.scheduleRebuild(() => this.refreshViews());
+        })
+      );
+      this.registerEvent(
+        this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.refreshViews()))
+      );
+      this.registerEvent(
+        this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
+      );
+    });
+  }
+  async rebuildIndex() {
+    const stats = await this.index.rebuild();
+    this.refreshViews();
+    return stats;
+  }
+  /**
+   * 应用一次坐标修改（撤销/重做共用）。
+   * 只做行级替换，不重排 YAML。
+   */
+  async applyEdit(op, dir) {
+    const file = this.app.vault.getAbstractFileByPath(op.path);
+    if (!(file instanceof import_obsidian6.TFile)) {
+      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u539F\u7B14\u8BB0\u5DF2\u4E0D\u5B58\u5728\uFF0C\u65E0\u6CD5" + (dir === "undo" ? "\u64A4\u9500" : "\u91CD\u505A"));
+      return false;
+    }
+    const current = dir === "undo" ? op.after : op.before;
+    const target = dir === "undo" ? op.before : op.after;
+    const content = await this.app.vault.read(file);
+    const next = rewriteCoord(content, { ...op, lat: current.lat, lng: current.lng }, target.lat, target.lng);
+    if (!next) {
+      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+      return false;
+    }
+    await this.app.vault.modify(file, next);
+    const place = this.index.places.find(
+      (p) => p.path === op.path && p.source.field === op.source.field && p.source.index === op.source.index
+    );
+    if (place) {
+      this.index.updateLocal(place, target.lat, target.lng);
+      this.refreshViews();
+    } else {
+      await this.index.scheduleRebuild(() => this.refreshViews());
+    }
+    const label = op.label || op.title;
+    new import_obsidian6.Notice(
+      `${dir === "undo" ? "\u5DF2\u64A4\u9500" : "\u5DF2\u91CD\u505A"}\u300C${label}\u300D\u2192 ${target.lat.toFixed(5)}, ${target.lng.toFixed(5)}`
+    );
+    return true;
+  }
+  async undoEdit() {
+    const op = this.history.takeUndo();
+    if (!op) {
+      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u64A4\u9500\u7684\u5750\u6807\u4FEE\u6539");
+      return;
+    }
+    await this.applyEdit(op, "undo");
+  }
+  async redoEdit() {
+    const op = this.history.takeRedo();
+    if (!op) {
+      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u91CD\u505A\u7684\u5750\u6807\u4FEE\u6539");
+      return;
+    }
+    await this.applyEdit(op, "redo");
+  }
+  /** 视图里拖完一个点后记账 */
+  recordEdit(op) {
+    this.history.push(op);
+    this.refreshViews();
+  }
+  /** 扫描全库，用离线地名库找候选，交给用户确认后再写 */
+  async runBatchGeocode() {
+    let gaz;
+    try {
+      gaz = await loadGazetteer(this.app);
+    } catch (e) {
+      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u540D\u5E93\u7F3A\u5931\uFF0C\u68C0\u67E5 .obsidian/plugins/fangyu/data/gazetteer.json");
+      return;
+    }
+    const withCoord = new Set(this.index.places.map((p) => p.path));
+    const files = this.app.vault.getMarkdownFiles();
+    const rows = [];
+    const t0 = performance.now();
+    for (const f of files) {
+      if (withCoord.has(f.path)) continue;
+      if (f.path.startsWith(this.app.vault.configDir + "/")) continue;
+      try {
+        const raw = await this.app.vault.cachedRead(f);
+        const found = await extractForFile(f, raw, gaz);
+        if (found.length) rows.push({ file: f, candidates: found, chosen: 0, checked: true });
+      } catch (e) {
+      }
+    }
+    const ms = Math.round(performance.now() - t0);
+    try {
+      await this.app.vault.adapter.write(
+        `${this.app.vault.configDir}/plugins/fangyu/last-batch.json`,
+        JSON.stringify(
+          {
+            at: (/* @__PURE__ */ new Date()).toISOString(),
+            gazetteerEntries: gaz.size,
+            files: files.length,
+            matched: rows.length,
+            ms,
+            rows: rows.slice(0, 40).map((r) => ({
+              path: r.file.path,
+              picks: r.candidates.map((c) => `${c.name}(${c.score})`)
+            }))
+          },
+          null,
+          2
+        )
+      );
+    } catch (e) {
+      console.error("[fangyu] \u5199\u626B\u63CF\u8BCA\u65AD\u5931\u8D25", e);
+    }
+    if (rows.length === 0) {
+      new import_obsidian6.Notice(`\u65B9\u8206\uFF1A\u626B\u4E86 ${files.length} \u7BC7\uFF0C\u6CA1\u627E\u5230\u53EF\u8BC6\u522B\u7684\u5199\u6CD5\uFF08${ms}ms\uFF09`);
+      return;
+    }
+    new BatchCoordModal(this.app, rows, async (chosen) => {
+      let n = 0;
+      for (const r of chosen) {
+        const c = r.candidates[r.chosen];
+        try {
+          const raw = await this.app.vault.read(r.file);
+          await this.app.vault.modify(r.file, insertCoordField(raw, c.lat, c.lng));
+          n++;
+        } catch (e) {
+          console.error("[fangyu] \u5199\u5750\u6807\u5931\u8D25", r.file.path, e);
+        }
+      }
+      await this.rebuildIndex();
+      new import_obsidian6.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5199\u5165 ${n} \u6761\u5750\u6807`);
+    }).open();
+  }
+  async exportNarrative() {
+    const v = this.mapView();
+    if (!v) {
+      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u8BF7\u5148\u6253\u5F00\u5730\u56FE");
+      return;
+    }
+    const p = await v.exportNarrative();
+    if (p) new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u751F\u6210 " + p);
+  }
+  refreshViews() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.refresh();
+    }
+  }
+  mapView() {
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)[0];
+    return leaf && leaf.view instanceof FangyuMapView ? leaf.view : null;
+  }
+  async activateView() {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)[0] || null;
+    if (!leaf) {
+      leaf = workspace.getLeaf(true);
+      await leaf.setViewState({ type: VIEW_TYPE_FANGYU_MAP, active: true });
+    }
+    workspace.revealLeaf(leaf);
+  }
+  async loadSettings() {
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  }
+  async saveSettings() {
+    await this.saveData(this.settings);
+    this.refreshViews();
+  }
+};
