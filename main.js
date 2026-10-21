@@ -396,9 +396,462 @@ function iconForLayer(layer) {
   return "";
 }
 
+// src/anim/timeMap.ts
+var DEFAULT_RATE = 6;
+var TimeMap = class {
+  constructor(min, max, spec) {
+    /** 总时长（秒） */
+    this.duration = 0;
+    this.nodes = [];
+    this.holds = [];
+    var _a, _b;
+    this.min = min;
+    this.max = max > min ? max : min + 1;
+    this.spec = {
+      rate: (spec == null ? void 0 : spec.rate) && spec.rate > 0 ? spec.rate : DEFAULT_RATE,
+      segments: (_a = spec == null ? void 0 : spec.segments) != null ? _a : [],
+      holds: (_b = spec == null ? void 0 : spec.holds) != null ? _b : []
+    };
+    this.holds = this.spec.holds.filter((h) => h.seconds > 0).sort((a, b) => a.year - b.year);
+    this.build();
+  }
+  rateAt(year) {
+    var _a;
+    let r = this.spec.rate;
+    for (const s of (_a = this.spec.segments) != null ? _a : []) {
+      if (year >= s.from && year < s.to && s.rate > 0) r = s.rate;
+    }
+    return r;
+  }
+  holdAt(year) {
+    for (const h of this.holds) if (Math.abs(h.year - year) < 1e-9) return h.seconds;
+    return 0;
+  }
+  build() {
+    var _a;
+    const lo = this.min;
+    const hi = this.max;
+    const bps = /* @__PURE__ */ new Set([lo, hi]);
+    for (const s of (_a = this.spec.segments) != null ? _a : []) {
+      if (s.from > lo && s.from < hi) bps.add(s.from);
+      if (s.to > lo && s.to < hi) bps.add(s.to);
+    }
+    for (const h of this.holds) if (h.year > lo && h.year < hi) bps.add(h.year);
+    const years = Array.from(bps).sort((a, b) => a - b);
+    const nodes = [{ p: 0, w: years[0] }];
+    let play = 0;
+    for (let i = 1; i < years.length; i++) {
+      const a = years[i - 1];
+      const b = years[i];
+      play += (b - a) / this.rateAt((a + b) / 2);
+      nodes.push({ p: play, w: b });
+      const hd = this.holdAt(b);
+      if (hd > 0) {
+        play += hd;
+        nodes.push({ p: play, w: b });
+      }
+    }
+    this.nodes = nodes;
+    this.duration = play;
+  }
+  /** 播放秒 → 世界年 */
+  worldAt(play) {
+    var _a;
+    const n = this.nodes;
+    if (n.length === 0) return this.min;
+    if (play <= 0) return n[0].w;
+    if (play >= this.duration) return n[n.length - 1].w;
+    let lo = 0;
+    let hi = n.length - 1;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (n[mid].p < play) lo = mid + 1;
+      else hi = mid;
+    }
+    const i = lo;
+    const a = (_a = n[i - 1]) != null ? _a : n[0];
+    const b = n[i];
+    const span = b.p - a.p;
+    if (span <= 1e-9) return b.w;
+    const u = (play - a.p) / span;
+    return a.w + (b.w - a.w) * u;
+  }
+  /** 世界年 → 播放秒（落在停顿上时取停顿起点） */
+  playAt(year) {
+    var _a;
+    const n = this.nodes;
+    if (n.length === 0) return 0;
+    if (year <= n[0].w) return 0;
+    if (year >= n[n.length - 1].w) return this.duration;
+    let lo = 0;
+    let hi = n.length - 1;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (n[mid].w < year) lo = mid + 1;
+      else hi = mid;
+    }
+    const i = lo;
+    const b = n[i];
+    if (Math.abs(b.w - year) < 1e-9) return b.p;
+    const a = (_a = n[i - 1]) != null ? _a : n[0];
+    const span = b.w - a.w;
+    if (span <= 1e-9) return b.p;
+    return a.p + (b.p - a.p) * ((year - a.w) / span);
+  }
+  /** 把「毫秒时长」换算成世界年跨度：按该年所在分段的速率换算。
+   *  这样作者写 420ms，实际占用 420ms × 当地速率 的年跨度，
+   *  屏幕观感一致，且导出时是确定值。 */
+  yearsForMs(ms, atYear) {
+    return Math.max(0, ms) / 1e3 * this.rateAt(atYear);
+  }
+  /** 调试/自检用 */
+  get nodeCount() {
+    return this.nodes.length;
+  }
+};
+
+// src/anim/player.ts
+var Player = class {
+  constructor(map, year) {
+    this.playing = false;
+    /** 倍速：0.25 / 0.5 / 1 / 2 / 4 / 8 */
+    this.speed = 1;
+    this.loop = false;
+    /** 入点/出点（世界年），null = 不限 */
+    this.inPoint = null;
+    this.outPoint = null;
+    /** 降低动效：所有时长归零，只做状态切换 */
+    this.reduced = false;
+    /** 性能降级：连续低帧率时关光环、关错峰 */
+    this.degraded = false;
+    this.raf = 0;
+    this.anchorPlay = 0;
+    this.anchorMs = 0;
+    this.lastMs = 0;
+    this.lowFrames = 0;
+    this.lowSince = 0;
+    this.tick = () => {
+      if (!this.playing) return;
+      if (document.hidden) {
+        this.pause();
+        return;
+      }
+      const now = performance.now();
+      const dt = now - this.lastMs;
+      this.lastMs = now;
+      if (dt > 25) {
+        if (this.lowSince === 0) this.lowSince = now;
+        this.lowFrames++;
+        if (!this.degraded && now - this.lowSince > 3e3) this.degraded = true;
+      } else if (dt < 20) {
+        this.lowSince = 0;
+        this.lowFrames = 0;
+      }
+      const y = this.currentYear();
+      const hi = this.hi();
+      if (y >= hi - 1e-9) {
+        if (this.loop) {
+          this.year = this.lo();
+          this.reanchor();
+          this.emit();
+          this.raf = requestAnimationFrame(this.tick);
+          return;
+        }
+        this.year = hi;
+        this.playing = false;
+        this.raf = 0;
+        this.emit();
+        return;
+      }
+      this.year = y;
+      this.emit();
+      this.raf = requestAnimationFrame(this.tick);
+    };
+    this.map = map;
+    this.year = year != null ? year : map.min;
+    this.detectReduced();
+  }
+  detectReduced() {
+    var _a;
+    try {
+      const m = (_a = window.matchMedia) == null ? void 0 : _a.call(window, "(prefers-reduced-motion: reduce)");
+      this.reduced = !!(m == null ? void 0 : m.matches);
+    } catch (e) {
+      this.reduced = false;
+    }
+  }
+  setMap(map) {
+    const wasPlaying = this.playing;
+    this.pause();
+    this.map = map;
+    this.year = this.clampYear(this.year);
+    this.reanchor();
+    if (wasPlaying) this.play();
+    this.emit();
+  }
+  lo() {
+    var _a;
+    return (_a = this.inPoint) != null ? _a : this.map.min;
+  }
+  hi() {
+    var _a;
+    return (_a = this.outPoint) != null ? _a : this.map.max;
+  }
+  clampYear(y) {
+    const lo = this.lo();
+    const hi = this.hi();
+    return Math.min(hi, Math.max(lo, y));
+  }
+  reanchor() {
+    this.anchorPlay = this.map.playAt(this.year);
+    this.anchorMs = performance.now();
+    this.lastMs = this.anchorMs;
+  }
+  seek(year, silent = false) {
+    this.year = this.clampYear(year);
+    if (this.playing) this.reanchor();
+    if (!silent) this.emit();
+  }
+  /** 步进：delta 为世界年，可小数（0.1 = 约一个月） */
+  step(delta) {
+    this.pause();
+    this.seek(Math.round((this.year + delta) * 100) / 100);
+  }
+  play() {
+    if (this.playing) return;
+    if (this.year >= this.hi() - 1e-9) this.year = this.lo();
+    this.playing = true;
+    this.reanchor();
+    this.lowFrames = 0;
+    this.lowSince = performance.now();
+    this.emit();
+    this.raf = requestAnimationFrame(this.tick);
+  }
+  pause() {
+    if (!this.playing) return;
+    this.playing = false;
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.emit();
+  }
+  toggle() {
+    if (this.playing) this.pause();
+    else this.play();
+  }
+  setSpeed(s) {
+    const was = this.playing;
+    if (was) {
+      this.year = this.currentYear();
+      this.pause();
+    }
+    this.speed = s;
+    if (was) this.play();
+    else this.emit();
+  }
+  /** 按当前锚点算出此刻的世界年 */
+  currentYear() {
+    if (!this.playing) return this.year;
+    const el = (performance.now() - this.anchorMs) / 1e3;
+    return this.map.worldAt(this.anchorPlay + el * this.speed);
+  }
+  emit() {
+    var _a;
+    (_a = this.onFrame) == null ? void 0 : _a.call(this, {
+      year: this.year,
+      playing: this.playing,
+      progress: this.map.duration > 0 ? this.map.playAt(this.year) / this.map.duration : 0
+    });
+  }
+  /** 视图关闭 / 不可见时调用 */
+  dispose() {
+    this.pause();
+  }
+};
+
+// src/anim/ease.ts
+var C1 = 1.70158;
+var C3 = C1 + 1;
+var TABLE = {
+  linear: (u) => u,
+  inOut: (u) => u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2,
+  outCubic: (u) => 1 - Math.pow(1 - u, 3),
+  inCubic: (u) => u * u * u,
+  outQuad: (u) => 1 - (1 - u) * (1 - u),
+  inQuad: (u) => u * u,
+  outBack: (u) => 1 + C3 * Math.pow(u - 1, 3) + C1 * Math.pow(u - 1, 2),
+  inBack: (u) => C3 * u * u * u - C1 * u * u
+};
+function ease(name, u) {
+  var _a;
+  const f = name ? (_a = TABLE[name]) != null ? _a : TABLE.inOut : TABLE.inOut;
+  return f(u < 0 ? 0 : u > 1 ? 1 : u);
+}
+
+// src/anim/track.ts
+var PROP_KEYS = [
+  "opacity",
+  "scale",
+  "aura",
+  "auraAlpha",
+  "lift",
+  "saturate",
+  "trail"
+];
+var NEUTRAL = {
+  opacity: 1,
+  scale: 1,
+  aura: 0,
+  auraAlpha: 0,
+  lift: 0,
+  saturate: 1,
+  trail: 0
+};
+function pushCurve(c, t, v, e) {
+  if (c.t.length && Math.abs(c.t[c.t.length - 1] - t) < 1e-9) {
+    c.v[c.v.length - 1] = v;
+    c.ease[c.ease.length - 1] = e;
+    return;
+  }
+  let i = c.t.length;
+  while (i > 0 && c.t[i - 1] > t) i--;
+  c.t.splice(i, 0, t);
+  c.v.splice(i, 0, v);
+  c.ease.splice(i, 0, e);
+}
+function compileTrack(tr) {
+  var _a;
+  const keys = tr.keys.slice().sort((a, b) => a.t - b.t);
+  const curves = {};
+  for (const p of PROP_KEYS) {
+    const c = { t: [], v: [], ease: [], cur: 0 };
+    for (const k of keys) {
+      const v = k.props[p];
+      if (v === void 0 || v === null || Number.isNaN(v)) continue;
+      pushCurve(c, k.t, Number(v), (_a = k.ease) != null ? _a : "linear");
+    }
+    if (c.t.length === 0) {
+      c.t.push(-Infinity, Infinity);
+      c.v.push(NEUTRAL[p], NEUTRAL[p]);
+      c.ease.push("linear", "linear");
+    } else if (c.t.length === 1) {
+      c.t.push(Infinity);
+      c.v.push(c.v[0]);
+      c.ease.push("linear");
+    }
+    curves[p] = c;
+  }
+  return { id: tr.id, kind: tr.kind, range: tr.range, curves };
+}
+function sampleCurve(c, t) {
+  const n = c.t.length;
+  if (n === 0) return 0;
+  if (t <= c.t[0]) return c.v[0];
+  if (t >= c.t[n - 1]) return c.v[n - 1];
+  let i = c.cur;
+  if (i >= n - 1) i = n - 2;
+  if (i < 0) i = 0;
+  while (i < n - 2 && c.t[i + 1] <= t) i++;
+  while (i > 0 && c.t[i] > t) i--;
+  c.cur = i;
+  const t0 = c.t[i];
+  const t1 = c.t[i + 1];
+  const span = t1 - t0;
+  if (!(span > 0) || !isFinite(span)) return c.v[i + 1];
+  const u = (t - t0) / span;
+  const v0 = c.v[i];
+  return v0 + (c.v[i + 1] - v0) * ease(c.ease[i + 1], u);
+}
+var CLAMP = {
+  opacity: [0, 1],
+  saturate: [0, 1],
+  auraAlpha: [0, 1]
+};
+function sampleTrack(ct, t, out) {
+  const o = out != null ? out : { ...NEUTRAL };
+  const tt = Number.isFinite(t) ? t : -Infinity;
+  for (const p of PROP_KEYS) {
+    let v = sampleCurve(ct.curves[p], tt);
+    const c = CLAMP[p];
+    if (c) v = v < c[0] ? c[0] : v > c[1] ? c[1] : v;
+    o[p] = v;
+  }
+  return o;
+}
+var DEF = {
+  appear: { dur: 420, fromScale: 0.7, aura: 2.2 },
+  vanish: { dur: 520, toScale: 0.85, saturate: 0 },
+  pulse: { times: 2, period: 600, aura: 2.6, alpha: 0.6 }
+};
+function appearKeys(t0, map, o = {}) {
+  var _a, _b, _c, _d;
+  const dur = map.yearsForMs((_a = o.dur) != null ? _a : DEF.appear.dur, t0);
+  const from = (_b = o.fromScale) != null ? _b : DEF.appear.fromScale;
+  const peak = (_c = o.aura) != null ? _c : DEF.appear.aura;
+  const e = (_d = o.ease) != null ? _d : "outBack";
+  if (dur <= 0) return [{ t: t0, ease: "linear", props: { opacity: 1, scale: 1, aura: 0, auraAlpha: 0 } }];
+  return [
+    { t: t0, ease: "linear", props: { opacity: 0, scale: from, aura: 0, auraAlpha: 0.85, saturate: 1 } },
+    { t: t0 + dur * 0.45, ease: "outCubic", props: { aura: peak, auraAlpha: 0.5 } },
+    { t: t0 + dur, ease: e, props: { opacity: 1, scale: 1, aura: peak * 1.18, auraAlpha: 0 } }
+  ];
+}
+function vanishKeys(t0, map, o = {}) {
+  var _a, _b, _c, _d;
+  const dur = map.yearsForMs((_a = o.dur) != null ? _a : DEF.vanish.dur, t0);
+  const to = (_b = o.toScale) != null ? _b : DEF.vanish.toScale;
+  const sat = (_c = o.saturate) != null ? _c : DEF.vanish.saturate;
+  const e = (_d = o.ease) != null ? _d : "inOut";
+  if (dur <= 0) return [{ t: t0, ease: "linear", props: { opacity: 0, scale: to, saturate: sat } }];
+  return [
+    { t: t0, ease: "linear", props: { opacity: 1, scale: 1, saturate: 1 } },
+    { t: t0 + dur, ease: e, props: { opacity: 0, scale: to, saturate: sat, aura: 0, auraAlpha: 0 } }
+  ];
+}
+function presenceTrack(id, map, start, end, o = {}) {
+  var _a, _b;
+  if (start == null) {
+    return compileTrack({
+      id,
+      kind: "presence",
+      range: [map.min, map.max],
+      keys: [{ t: map.min, props: { opacity: 1, scale: 1 } }]
+    });
+  }
+  const keys = [];
+  keys.push({ t: map.min, props: { opacity: 0, scale: (_b = (_a = o.appear) == null ? void 0 : _a.fromScale) != null ? _b : DEF.appear.fromScale, aura: 0, auraAlpha: 0 } });
+  keys.push(...appearKeys(start, map, o.appear));
+  if (end != null && end > start) keys.push(...vanishKeys(end, map, o.vanish));
+  const range = [map.min, map.max];
+  return compileTrack({ id, kind: "presence", range, keys });
+}
+function blend(out, ...srcs) {
+  const o = out;
+  o.opacity = 1;
+  o.scale = 1;
+  o.aura = 0;
+  o.auraAlpha = 0;
+  o.lift = 0;
+  o.saturate = 1;
+  o.trail = 0;
+  for (const s of srcs) {
+    o.opacity *= s.opacity;
+    o.scale *= s.scale;
+    o.lift += s.lift;
+    o.saturate *= s.saturate;
+    o.trail = Math.max(o.trail, s.trail);
+    if (s.auraAlpha > 0 && s.aura * s.auraAlpha > o.aura * o.auraAlpha) {
+      o.aura = s.aura;
+      o.auraAlpha = s.auraAlpha;
+    }
+  }
+  return o;
+}
+
 // src/map/mapView.ts
 var VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 var PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
+var GHOST_ALPHA = 0.16;
+var SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 var FangyuMapView = class extends import_obsidian3.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -431,6 +884,13 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.year = null;
     this.timeMin = 1400;
     this.timeMax = 2026;
+    // ---- 动画系统（一期）：统一播放头 ----
+    this.player = null;
+    this.timeMap = null;
+    /** place.id → 存在轨道（缓存，索引重建时清空） */
+    this.trackCache = /* @__PURE__ */ new Map();
+    this.propsA = { ...NEUTRAL };
+    this.propsB = { ...NEUTRAL };
     this.didFit = false;
     this.anim = 0;
     this.animGuard = 0;
@@ -517,44 +977,148 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       void this.plugin.redoEdit();
       return false;
     });
+    this.scope.register([], " ", () => {
+      this.togglePlay();
+      return false;
+    });
+    this.scope.register([], "ArrowLeft", () => {
+      this.stepYear(-0.1);
+      return false;
+    });
+    this.scope.register([], "ArrowRight", () => {
+      this.stepYear(0.1);
+      return false;
+    });
+    this.scope.register(["Shift"], "ArrowLeft", () => {
+      this.stepYear(-1);
+      return false;
+    });
+    this.scope.register(["Shift"], "ArrowRight", () => {
+      this.stepYear(1);
+      return false;
+    });
   }
   buildTimeBar() {
     const bar = this.mapWrap.createDiv({ cls: "fy-timebar" });
     this.timeBar = bar;
     const all = bar.createEl("button", { cls: "fy-btn fy-time-all", text: "\u5168\u90E8" });
+    all.title = "\u4E0D\u9650\u5E74\u4EE3\uFF0C\u663E\u793A\u5168\u90E8\u5730\u70B9";
     all.onclick = () => {
-      this.year = null;
-      if (this.timeRange) this.timeRange.value = String(this.timeMax);
-      this.syncTimeBar();
-      this.invalidate();
+      all.blur();
+      this.setYear(null);
+    };
+    const play = bar.createEl("button", { cls: "fy-btn fy-time-play", text: "\u25B6" });
+    this.playBtn = play;
+    play.title = "\u64AD\u653E / \u6682\u505C\uFF08\u7A7A\u683C\uFF09";
+    play.onclick = () => {
+      play.blur();
+      this.togglePlay();
+    };
+    const prev = bar.createEl("button", { cls: "fy-btn fy-time-step", text: "\u25C0" });
+    prev.title = "\u540E\u9000 0.1 \u5E74\uFF08\u6309\u4F4F Shift \u9000 1 \u5E74\uFF09";
+    prev.onclick = (ev) => {
+      prev.blur();
+      this.stepYear(ev.shiftKey ? -1 : -0.1);
+    };
+    const next = bar.createEl("button", { cls: "fy-btn fy-time-step", text: "\u25B6" });
+    next.title = "\u524D\u8FDB 0.1 \u5E74\uFF08\u6309\u4F4F Shift \u8FDB 1 \u5E74\uFF09";
+    next.onclick = (ev) => {
+      next.blur();
+      this.stepYear(ev.shiftKey ? 1 : 0.1);
     };
     this.timeRange = bar.createEl("input", { cls: "fy-range", type: "range" });
     this.timeRange.min = "1400";
     this.timeRange.max = "2026";
-    this.timeRange.step = "1";
+    this.timeRange.step = "0.1";
     this.timeRange.value = "2026";
     this.timeRange.oninput = () => {
-      this.year = Number(this.timeRange.value);
-      this.syncTimeBar();
-      this.invalidate();
+      var _a;
+      (_a = this.player) == null ? void 0 : _a.pause();
+      this.setYear(Number(this.timeRange.value));
     };
     this.timeLabel = bar.createDiv({ cls: "fy-year" });
+    const sp = bar.createEl("button", { cls: "fy-btn fy-time-speed", text: "1\xD7" });
+    this.speedBtn = sp;
+    sp.title = "\u64AD\u653E\u500D\u901F";
+    sp.onclick = () => {
+      sp.blur();
+      this.cycleSpeed();
+    };
     this.timeAlive = bar.createDiv({ cls: "fy-alive" });
   }
   yearText(y) {
-    return y < 0 ? `\u524D ${-y} \u5E74` : `${y} \u5E74`;
+    const n = Math.abs(y % 1) < 1e-6 ? String(Math.trunc(y)) : y.toFixed(1);
+    return y < 0 ? `\u524D ${n} \u5E74` : `${n} \u5E74`;
   }
   syncTimeBar() {
+    var _a, _b, _c, _d, _e, _f, _g;
     if (!this.timeLabel || !this.timeAlive) return;
     const places = this.plugin.index.visible(this.hidden);
     const y = this.year;
     this.timeLabel.setText(y == null ? "\u5168\u90E8\u5E74\u4EE3" : this.yearText(y));
+    if (this.timeRange && y != null) this.timeRange.value = String(y);
+    (_b = this.playBtn) == null ? void 0 : _b.setText(((_a = this.player) == null ? void 0 : _a.playing) ? "\u275A\u275A" : "\u25B6");
+    (_d = this.playBtn) == null ? void 0 : _d.toggleClass("is-on", !!((_c = this.player) == null ? void 0 : _c.playing));
+    (_g = this.speedBtn) == null ? void 0 : _g.setText(`${(_f = (_e = this.player) == null ? void 0 : _e.speed) != null ? _f : 1}\xD7`);
     if (y == null) {
       this.timeAlive.setText(`${places.length} \u4E2A`);
       return;
     }
-    const alive = places.filter((p) => this.aliveAt(p, y)).length;
+    let alive = 0;
+    for (const p of places) if (this.opacityAt(p, y) > 0.5) alive++;
     this.timeAlive.setText(`\u5F53\u65F6 ${alive} / ${places.length}`);
+  }
+  // ---------- 播放头 ----------
+  togglePlay() {
+    if (!this.player) return;
+    if (this.routePlay) {
+      this.stopPlay();
+      this.renderRoutes();
+    }
+    if (this.year == null) this.setYear(this.timeMin);
+    this.player.toggle();
+    this.syncTimeBar();
+  }
+  stepYear(d) {
+    var _a;
+    if (!this.player) return;
+    this.player.pause();
+    const base = (_a = this.year) != null ? _a : this.timeMin;
+    const v = Math.round((base + d) * 100) / 100;
+    this.setYear(Math.min(this.timeMax, Math.max(this.timeMin, v)));
+  }
+  cycleSpeed() {
+    var _a;
+    if (!this.player) return;
+    const i = SPEEDS.indexOf(this.player.speed);
+    this.player.setSpeed((_a = SPEEDS[(i + 1) % SPEEDS.length]) != null ? _a : 1);
+    this.syncTimeBar();
+  }
+  /** 该地点在这一年的不透明度：走动画采样；没有年代数据或不限年代就是 1 */
+  opacityAt(p, y) {
+    if (y == null) return 1;
+    const tr = this.trackFor(p);
+    if (!tr) return 1;
+    return sampleTrack(tr, y, this.propsB).opacity;
+  }
+  /** presence 轨道：start 出现、（有 end 时）end 淡成灰影 */
+  trackFor(p) {
+    var _a;
+    if (!this.timeMap || p.start == null) return null;
+    let tr = this.trackCache.get(p.id);
+    if (!tr) {
+      const zero = !!((_a = this.player) == null ? void 0 : _a.reduced);
+      tr = presenceTrack(p.id, this.timeMap, p.start, p.end, {
+        appear: zero ? { dur: 0 } : {},
+        vanish: zero ? { dur: 0, toScale: 0.82, saturate: 0.1 } : { toScale: 0.82, saturate: 0.1 }
+      });
+      if (p.end != null) {
+        const last = tr.curves.opacity;
+        last.v[last.v.length - 1] = GHOST_ALPHA;
+      }
+      this.trackCache.set(p.id, tr);
+    }
+    return tr;
   }
   aliveAt(p, y) {
     if (p.start == null) return true;
@@ -578,19 +1142,35 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const hide = withTime === 0;
     (_b = this.timeBar) == null ? void 0 : _b.toggleClass("is-hidden", hide);
     if (hide || !this.timeRange) return;
-    min = Math.floor((min - 20) / 10) * 10;
-    max = Math.max(max, (/* @__PURE__ */ new Date()).getFullYear());
+    min = Math.floor((min - 6) / 10) * 10;
+    max = Math.ceil((max + 4) / 10) * 10;
+    if (!(max > min)) max = min + 10;
     this.timeMin = min;
     this.timeMax = max;
+    this.timeMap = new TimeMap(min, max, { rate: DEFAULT_RATE });
+    this.trackCache.clear();
+    if (!this.player) {
+      this.player = new Player(this.timeMap, max);
+      this.player.onFrame = (s) => {
+        this.year = s.year;
+        this.syncTimeBar();
+        this.invalidate();
+      };
+    } else {
+      this.player.setMap(this.timeMap);
+    }
     this.timeRange.min = String(min);
     this.timeRange.max = String(max);
     if (this.year == null) this.timeRange.value = String(max);
+    else if (this.year < min || this.year > max) this.setYear(Math.min(max, Math.max(min, this.year)));
   }
   async onClose() {
-    var _a, _b;
+    var _a, _b, _c;
     (_a = this.ro) == null ? void 0 : _a.disconnect();
     if (this.raf) cancelAnimationFrame(this.raf);
-    (_b = this.tiles) == null ? void 0 : _b.clear();
+    (_b = this.player) == null ? void 0 : _b.dispose();
+    this.stopPlay();
+    (_c = this.tiles) == null ? void 0 : _c.clear();
   }
   // ---------- UI ----------
   buildToolbar(root) {
@@ -856,9 +1436,11 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   /** 播放一条路线（沿曲线推进） */
   playRoute(path) {
+    var _a;
     const r = this.plugin.index.routes.find((x) => x.path === path);
     if (!r || r.stops.length < 2) return;
     this.stopPlay();
+    (_a = this.player) == null ? void 0 : _a.pause();
     const dur = Math.max(1400, (r.stops.length - 1) * 900);
     this.routePlay = { path, progress: 0, raf: 0, last: performance.now(), dur };
     const step = () => {
@@ -1283,7 +1865,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   /** 省名：按面积从大到小放，放不下就跳过 */
   drawProvinceLabels(ctx) {
-    var _a;
+    var _a, _b;
     const o = this.outline;
     if (!o) return;
     const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
@@ -1291,11 +1873,12 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.font = '12px "Songti SC","SimSun","Noto Serif CJK SC",serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = "rgba(122,114,98,0.8)";
+    const dim = ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1;
+    ctx.fillStyle = `rgba(122,114,98,${0.8 * dim})`;
     const placed = [];
     for (const pl of this.plugin.index.visible(this.hidden)) {
       const sp = this.project(pl);
-      const rr = clamp(4.4 + 2.2 * ((_a = pl.weight) != null ? _a : 1), 4.4, 12) * 1.9;
+      const rr = clamp(4.4 + 2.2 * ((_b = pl.weight) != null ? _b : 1), 4.4, 12) * 1.9;
       placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
     }
     const sorted = o.provinces.filter((p) => !p.skipLabel && p.short !== "\u9999\u6E2F" && p.short !== "\u6FB3\u95E8").sort((a, b) => b.weight - a.weight);
@@ -1349,6 +1932,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.restore();
   }
   drawMarkers(ctx) {
+    var _a;
     const places = this.plugin.index.visible(this.hidden);
     this.lastMarkerInfo = {
       mode: places.length ? "idle" : "empty",
@@ -1361,7 +1945,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     if (places.length === 0) return;
     const tier = this.effectiveTier(places);
     this.lastMarkerInfo.tier = tier;
-    if (tier === 0) {
+    if (tier === 0 || ((_a = this.player) == null ? void 0 : _a.playing)) {
       this.lastMarkerInfo.mode = "point";
       for (const p of places) this.drawPoint(ctx, p, this.project(p));
       return;
@@ -1369,17 +1953,53 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.lastMarkerInfo.mode = "group";
     this.drawGroups(ctx, places, tier);
   }
+  /** 取该地点在当前 playhead 下的动画属性（复用同一个对象，别缓存引用） */
+  propsFor(p) {
+    const out = this.propsA;
+    const y = this.year;
+    if (y == null || !Number.isFinite(y) || !this.timeMap) return blend(out);
+    const tr = this.trackFor(p);
+    if (!tr) return blend(out);
+    return sampleTrack(tr, y, out);
+  }
+  /** 饱和度：1 原色，0 全灰 */
+  satColor(hex, sat) {
+    if (sat >= 0.995) return hex;
+    const h = hex.replace("#", "");
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    if ([r, g, b].some((v) => Number.isNaN(v))) return hex;
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    const s = Math.max(0, sat);
+    const m = (v) => Math.round(l + (v - l) * s);
+    return `rgb(${m(r)},${m(g)},${m(b)})`;
+  }
   drawPoint(ctx, p, s) {
-    var _a;
+    var _a, _b;
     if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return;
     const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
     const pos = isDragging ? this.project({ gLng: this.dragCoord.lng, gLat: this.dragCoord.lat }) : s;
-    const y = this.year;
-    const alive = isDragging || y == null || this.aliveAt(p, y);
-    const color = alive ? this.colorOf(p.layer) : "#B4B2A9";
+    const a = this.propsFor(p);
+    const alpha = isDragging ? 1 : a.opacity;
+    if (alpha <= 4e-3) return;
+    const color = this.satColor(this.colorOf(p.layer), a.saturate);
     const isSel = this.selected && this.selected.id === p.id;
     const base = clamp(4.4 + 2.2 * ((_a = p.weight) != null ? _a : 1), 4.4, 12);
-    const r = isSel || isDragging ? base + 3 : alive ? base : Math.max(3.5, base * 0.72);
+    const r = (isSel || isDragging ? base + 3 : base) * a.scale;
+    const cy = pos.y + a.lift;
+    if (a.aura > 0.01 && a.auraAlpha > 4e-3 && !((_b = this.player) == null ? void 0 : _b.degraded)) {
+      ctx.save();
+      ctx.globalAlpha = alpha * a.auraAlpha;
+      ctx.beginPath();
+      ctx.arc(pos.x, cy, Math.max(1, r * a.aura), 0, Math.PI * 2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(0.9, r * 0.2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.globalAlpha = alpha;
     const iconName = p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
     const icon = r >= 7 && iconName ? iconPath(iconName) : null;
     if (icon) {
@@ -1389,43 +2009,44 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       ctx.shadowBlur = 3;
       ctx.shadowOffsetY = 0.8;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, discR, 0, Math.PI * 2);
-      ctx.fillStyle = alive ? "rgba(255,255,255,0.97)" : "rgba(248,247,244,0.92)";
+      ctx.arc(pos.x, cy, discR, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.97)";
       ctx.fill();
       ctx.restore();
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, discR, 0, Math.PI * 2);
+      ctx.arc(pos.x, cy, discR, 0, Math.PI * 2);
       ctx.lineWidth = 1;
-      ctx.strokeStyle = isDragging ? "#185FA5" : this.hexA(alive ? color : "#B4B2A9", 0.45);
+      ctx.strokeStyle = isDragging ? "#185FA5" : this.hexA(color, 0.45);
       ctx.stroke();
       const size = discR * 1.2;
       const k = size / ICON_VIEWBOX;
       const half = ICON_VIEWBOX / 2;
       ctx.save();
-      ctx.translate(pos.x, pos.y);
+      ctx.translate(pos.x, cy);
       ctx.scale(k, k);
       ctx.translate(-half, -half);
-      ctx.fillStyle = isDragging ? "#185FA5" : alive ? color : "rgba(150,148,142,0.6)";
+      ctx.fillStyle = isDragging ? "#185FA5" : color;
       ctx.fill(icon);
       ctx.restore();
       this.lastMarkerInfo.drawn++;
     } else {
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = alive ? color : "rgba(150,148,142,0.42)";
+      ctx.arc(pos.x, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = color;
       ctx.fill();
       ctx.lineWidth = isDragging ? 2.5 : 2;
-      ctx.strokeStyle = isDragging ? "#185FA5" : alive ? "#ffffff" : "rgba(255,255,255,0.7)";
+      ctx.strokeStyle = isDragging ? "#185FA5" : "#ffffff";
       ctx.stroke();
       this.lastMarkerInfo.drawn++;
     }
     if (isSel || isDragging) {
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, r + 7, 0, Math.PI * 2);
+      ctx.arc(pos.x, cy, r + 7, 0, Math.PI * 2);
       ctx.strokeStyle = this.hexA(color, 0.5);
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
+    ctx.restore();
   }
   /** 按层级分段聚合：同省的合成一个带名字的气泡 */
   drawGroups(ctx, places, tier) {
@@ -1456,8 +2077,18 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
         this.drawPoint(ctx, arr[0], { x: cx, y: cy });
         continue;
       }
-      const aliveArr = y == null ? arr : arr.filter((p) => this.aliveAt(p, y));
-      const n = aliveArr.length;
+      let op = 0;
+      let n = 0;
+      const aliveArr = [];
+      for (const q of arr) {
+        const o = this.opacityAt(q, y);
+        if (o > op) op = o;
+        if (o > 0.5) {
+          n++;
+          aliveArr.push(q);
+        }
+      }
+      if (op <= 4e-3) continue;
       const counts = /* @__PURE__ */ new Map();
       for (const p of n > 0 ? aliveArr : arr) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
       let layer = arr[0].layer;
@@ -1470,6 +2101,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       }
       const color = this.colorOf(layer);
       const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
+      ctx.save();
+      ctx.globalAlpha = op;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
@@ -1490,6 +2123,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       ctx.strokeText(key, cx, cy + r + 3);
       ctx.fillStyle = n > 0 ? "#2c2c2a" : "rgba(90,90,88,0.8)";
       ctx.fillText(key, cx, cy + r + 3);
+      ctx.restore();
       this.bubbles.push({ x: cx, y: cy, r, key, places: arr });
       this.lastMarkerInfo.drawn++;
     }
@@ -1864,6 +2498,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   /** 设定时间轴年份（null = 全部年代） */
   setYear(y) {
     this.year = y;
+    if (y != null && this.player) this.player.seek(y, true);
     if (this.timeRange && y != null) this.timeRange.value = String(y);
     this.syncTimeBar();
     this.invalidate();

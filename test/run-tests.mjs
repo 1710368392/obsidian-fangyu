@@ -10,5 +10,7 @@ run("node node_modules/esbuild/bin/esbuild test/run.ts --bundle --platform=node 
 run("node test/out1.cjs");
 run("node node_modules/esbuild/bin/esbuild test/run2.ts --bundle --platform=node --format=esm --outfile=test/out2.mjs --log-level=error");
 run("node test/out2.mjs");
+run("node node_modules/esbuild/bin/esbuild test/run3.ts --bundle --platform=node --format=esm --outfile=test/out3.mjs --log-level=error");
+run("node test/out3.mjs");
 
 console.log("\n全部测试通过");

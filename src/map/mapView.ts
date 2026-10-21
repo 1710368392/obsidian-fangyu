@@ -7,11 +7,25 @@ import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { loadOutline, Outline } from "./outline";
 import { ICON_VIEWBOX, iconForLayer, iconPath } from "./icons";
 import { CoordRef } from "../edit/history";
+import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
+import { Player } from "../anim/player";
+import {
+  AnimProps,
+  CompiledTrack,
+  NEUTRAL,
+  blend,
+  presenceTrack,
+  sampleTrack,
+} from "../anim/track";
 import type FangyuPlugin from "../main";
 
 export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 
 const PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
+
+/** 消失后留一抹灰影，而不是彻底消失——历史不该被擦掉 */
+const GHOST_ALPHA = 0.16;
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 interface ScreenPoint {
   x: number;
@@ -75,6 +89,16 @@ export class FangyuMapView extends ItemView {
   private year: number | null = null;
   private timeMin = 1400;
   private timeMax = 2026;
+
+  // ---- 动画系统（一期）：统一播放头 ----
+  private player: Player | null = null;
+  private timeMap: TimeMap | null = null;
+  /** place.id → 存在轨道（缓存，索引重建时清空） */
+  private trackCache = new Map<string, CompiledTrack>();
+  private propsA: AnimProps = { ...NEUTRAL };
+  private propsB: AnimProps = { ...NEUTRAL };
+  private playBtn?: HTMLButtonElement;
+  private speedBtn?: HTMLButtonElement;
 
   private didFit = false;
   private anim = 0;
@@ -167,6 +191,27 @@ export class FangyuMapView extends ItemView {
       void this.plugin.redoEdit();
       return false;
     });
+    // 播放头快捷键：空格播放/暂停，左右步进 0.1 年（细到月），Shift 步进 1 年
+    this.scope.register([], " ", () => {
+      this.togglePlay();
+      return false;
+    });
+    this.scope.register([], "ArrowLeft", () => {
+      this.stepYear(-0.1);
+      return false;
+    });
+    this.scope.register([], "ArrowRight", () => {
+      this.stepYear(0.1);
+      return false;
+    });
+    this.scope.register(["Shift"], "ArrowLeft", () => {
+      this.stepYear(-1);
+      return false;
+    });
+    this.scope.register(["Shift"], "ArrowRight", () => {
+      this.stepYear(1);
+      return false;
+    });
   }
 
   private buildTimeBar() {
@@ -174,30 +219,61 @@ export class FangyuMapView extends ItemView {
     this.timeBar = bar;
 
     const all = bar.createEl("button", { cls: "fy-btn fy-time-all", text: "全部" });
+    all.title = "不限年代，显示全部地点";
     all.onclick = () => {
-      this.year = null;
-      if (this.timeRange) this.timeRange.value = String(this.timeMax);
-      this.syncTimeBar();
-      this.invalidate();
+      all.blur();
+      this.setYear(null);
+    };
+
+    const play = bar.createEl("button", { cls: "fy-btn fy-time-play", text: "▶" });
+    this.playBtn = play;
+    play.title = "播放 / 暂停（空格）";
+    play.onclick = () => {
+      play.blur();
+      this.togglePlay();
+    };
+
+    const prev = bar.createEl("button", { cls: "fy-btn fy-time-step", text: "◀" });
+    prev.title = "后退 0.1 年（按住 Shift 退 1 年）";
+    prev.onclick = (ev: MouseEvent) => {
+      prev.blur();
+      this.stepYear(ev.shiftKey ? -1 : -0.1);
+    };
+
+    const next = bar.createEl("button", { cls: "fy-btn fy-time-step", text: "▶" });
+    next.title = "前进 0.1 年（按住 Shift 进 1 年）";
+    next.onclick = (ev: MouseEvent) => {
+      next.blur();
+      this.stepYear(ev.shiftKey ? 1 : 0.1);
     };
 
     this.timeRange = bar.createEl("input", { cls: "fy-range", type: "range" });
     this.timeRange.min = "1400";
     this.timeRange.max = "2026";
-    this.timeRange.step = "1";
+    this.timeRange.step = "0.1";
     this.timeRange.value = "2026";
     this.timeRange.oninput = () => {
-      this.year = Number(this.timeRange!.value);
-      this.syncTimeBar();
-      this.invalidate();
+      // 拖动时暂停：拖动本身就是精确检索，再跑动画只会打架
+      this.player?.pause();
+      this.setYear(Number(this.timeRange!.value));
     };
 
     this.timeLabel = bar.createDiv({ cls: "fy-year" });
+
+    const sp = bar.createEl("button", { cls: "fy-btn fy-time-speed", text: "1×" });
+    this.speedBtn = sp;
+    sp.title = "播放倍速";
+    sp.onclick = () => {
+      sp.blur();
+      this.cycleSpeed();
+    };
+
     this.timeAlive = bar.createDiv({ cls: "fy-alive" });
   }
 
   private yearText(y: number) {
-    return y < 0 ? `前 ${-y} 年` : `${y} 年`;
+    const n = Math.abs(y % 1) < 1e-6 ? String(Math.trunc(y)) : y.toFixed(1);
+    return y < 0 ? `前 ${n} 年` : `${n} 年`;
   }
 
   private syncTimeBar() {
@@ -205,12 +281,75 @@ export class FangyuMapView extends ItemView {
     const places = this.plugin.index.visible(this.hidden);
     const y = this.year;
     this.timeLabel.setText(y == null ? "全部年代" : this.yearText(y));
+    if (this.timeRange && y != null) this.timeRange.value = String(y);
+    this.playBtn?.setText(this.player?.playing ? "❚❚" : "▶");
+    this.playBtn?.toggleClass("is-on", !!this.player?.playing);
+    this.speedBtn?.setText(`${this.player?.speed ?? 1}×`);
     if (y == null) {
       this.timeAlive.setText(`${places.length} 个`);
       return;
     }
-    const alive = places.filter((p) => this.aliveAt(p, y)).length;
+    let alive = 0;
+    for (const p of places) if (this.opacityAt(p, y) > 0.5) alive++;
     this.timeAlive.setText(`当时 ${alive} / ${places.length}`);
+  }
+
+  // ---------- 播放头 ----------
+
+  private togglePlay() {
+    if (!this.player) return;
+    // 路线播放是另一套时钟，同时跑会打架——先停它
+    if (this.routePlay) {
+      this.stopPlay();
+      this.renderRoutes();
+    }
+    if (this.year == null) this.setYear(this.timeMin);
+    this.player.toggle();
+    this.syncTimeBar();
+  }
+
+  private stepYear(d: number) {
+    if (!this.player) return;
+    this.player.pause();
+    const base = this.year ?? this.timeMin;
+    const v = Math.round((base + d) * 100) / 100;
+    this.setYear(Math.min(this.timeMax, Math.max(this.timeMin, v)));
+  }
+
+  private cycleSpeed() {
+    if (!this.player) return;
+    const i = SPEEDS.indexOf(this.player.speed);
+    this.player.setSpeed(SPEEDS[(i + 1) % SPEEDS.length] ?? 1);
+    this.syncTimeBar();
+  }
+
+  /** 该地点在这一年的不透明度：走动画采样；没有年代数据或不限年代就是 1 */
+  private opacityAt(p: Place, y: number | null): number {
+    if (y == null) return 1;
+    const tr = this.trackFor(p);
+    if (!tr) return 1;
+    return sampleTrack(tr, y, this.propsB).opacity;
+  }
+
+  /** presence 轨道：start 出现、（有 end 时）end 淡成灰影 */
+  private trackFor(p: Place): CompiledTrack | null {
+    if (!this.timeMap || p.start == null) return null;
+    let tr = this.trackCache.get(p.id);
+    if (!tr) {
+      // 系统里开了「减少动效」：时长归零，只做出现/消失的状态切换
+      const zero = !!this.player?.reduced;
+      tr = presenceTrack(p.id, this.timeMap, p.start, p.end, {
+        appear: zero ? { dur: 0 } : {},
+        vanish: zero ? { dur: 0, toScale: 0.82, saturate: 0.1 } : { toScale: 0.82, saturate: 0.1 },
+      });
+      // 收尾停在灰影而不是 0：历史痕迹留着比擦掉有用
+      if (p.end != null) {
+        const last = tr.curves.opacity;
+        last.v[last.v.length - 1] = GHOST_ALPHA;
+      }
+      this.trackCache.set(p.id, tr);
+    }
+    return tr;
   }
 
   private aliveAt(p: Place, y: number): boolean {
@@ -236,18 +375,37 @@ export class FangyuMapView extends ItemView {
     this.timeBar?.toggleClass("is-hidden", hide);
     if (hide || !this.timeRange) return;
 
-    min = Math.floor((min - 20) / 10) * 10;
-    max = Math.max(max, new Date().getFullYear());
+    min = Math.floor((min - 6) / 10) * 10;
+    max = Math.ceil((max + 4) / 10) * 10;
+    if (!(max > min)) max = min + 10;
     this.timeMin = min;
     this.timeMax = max;
+
+    // 时间域重建：播放头和轨道缓存跟着换
+    this.timeMap = new TimeMap(min, max, { rate: DEFAULT_RATE });
+    this.trackCache.clear();
+    if (!this.player) {
+      this.player = new Player(this.timeMap, max);
+      this.player.onFrame = (s) => {
+        this.year = s.year;
+        this.syncTimeBar();
+        this.invalidate();
+      };
+    } else {
+      this.player.setMap(this.timeMap);
+    }
+
     this.timeRange.min = String(min);
     this.timeRange.max = String(max);
     if (this.year == null) this.timeRange.value = String(max);
+    else if (this.year < min || this.year > max) this.setYear(Math.min(max, Math.max(min, this.year)));
   }
 
   async onClose() {
     this.ro?.disconnect();
     if (this.raf) cancelAnimationFrame(this.raf);
+    this.player?.dispose();
+    this.stopPlay();
     this.tiles?.clear();
   }
 
@@ -565,6 +723,8 @@ export class FangyuMapView extends ItemView {
     const r = this.plugin.index.routes.find((x) => x.path === path);
     if (!r || r.stops.length < 2) return;
     this.stopPlay();
+    // 和年代播放头互斥：两套时钟同时跑，画面会互相打断
+    this.player?.pause();
     const dur = Math.max(1400, (r.stops.length - 1) * 900);
     this.routePlay = { path, progress: 0, raf: 0, last: performance.now(), dur };
 
@@ -1071,7 +1231,9 @@ export class FangyuMapView extends ItemView {
     ctx.font = '12px "Songti SC","SimSun","Noto Serif CJK SC",serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = "rgba(122,114,98,0.8)";
+    // 播放中把省名压暗：观众要看的是点，不是底图注记
+    const dim = this.player?.playing ? 0.3 : 1;
+    ctx.fillStyle = `rgba(122,114,98,${0.8 * dim})`;
 
     // 先把标记占的位置标成禁区，省名不要再压上去
     const placed: Array<[number, number, number, number]> = [];
@@ -1158,13 +1320,38 @@ export class FangyuMapView extends ItemView {
 
     const tier = this.effectiveTier(places);
     this.lastMarkerInfo.tier = tier;
-    if (tier === 0) {
+    // 播放中不聚合：气泡里的数字每帧都在变，跳得比聚合带来的清爽更刺眼
+    if (tier === 0 || this.player?.playing) {
       this.lastMarkerInfo.mode = "point";
       for (const p of places) this.drawPoint(ctx, p, this.project(p));
       return;
     }
     this.lastMarkerInfo.mode = "group";
     this.drawGroups(ctx, places, tier);
+  }
+
+  /** 取该地点在当前 playhead 下的动画属性（复用同一个对象，别缓存引用） */
+  private propsFor(p: Place): AnimProps {
+    const out = this.propsA;
+    const y = this.year;
+    if (y == null || !Number.isFinite(y) || !this.timeMap) return blend(out);
+    const tr = this.trackFor(p);
+    if (!tr) return blend(out);
+    return sampleTrack(tr, y, out);
+  }
+
+  /** 饱和度：1 原色，0 全灰 */
+  private satColor(hex: string, sat: number): string {
+    if (sat >= 0.995) return hex;
+    const h = hex.replace("#", "");
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    if ([r, g, b].some((v) => Number.isNaN(v))) return hex;
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    const s = Math.max(0, sat);
+    const m = (v: number) => Math.round(l + (v - l) * s);
+    return `rgb(${m(r)},${m(g)},${m(b)})`;
   }
 
   private drawPoint(ctx: CanvasRenderingContext2D, p: Place, s: { x: number; y: number }) {
@@ -1175,14 +1362,33 @@ export class FangyuMapView extends ItemView {
       ? this.project({ gLng: this.dragCoord!.lng, gLat: this.dragCoord!.lat })
       : s;
 
-    const y = this.year;
-    const alive = isDragging || y == null || this.aliveAt(p, y);
-    const color = alive ? this.colorOf(p.layer) : "#B4B2A9";
+    const a: AnimProps = this.propsFor(p);
+    const alpha = isDragging ? 1 : a.opacity;
+    // 已经完全淡出就别画了，省下每帧几十次路径操作
+    if (alpha <= 0.004) return;
+
+    const color = this.satColor(this.colorOf(p.layer), a.saturate);
     const isSel = this.selected && this.selected.id === p.id;
 
     // 大小表权重：1 → 4.4px，3 → 11px
     const base = clamp(4.4 + 2.2 * (p.weight ?? 1), 4.4, 12);
-    const r = isSel || isDragging ? base + 3 : alive ? base : Math.max(3.5, base * 0.72);
+    const r = (isSel || isDragging ? base + 3 : base) * a.scale;
+    const cy = pos.y + a.lift;
+
+    // 光环：出现、事件、焦点共用同一套视觉签名，只是参数不同
+    if (a.aura > 0.01 && a.auraAlpha > 0.004 && !this.player?.degraded) {
+      ctx.save();
+      ctx.globalAlpha = alpha * a.auraAlpha;
+      ctx.beginPath();
+      ctx.arc(pos.x, cy, Math.max(1, r * a.aura), 0, Math.PI * 2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(0.9, r * 0.2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
 
     // 图标：frontmatter 显式指定的永远生效；按图层推导的受设置开关控制
     const iconName =
@@ -1197,46 +1403,47 @@ export class FangyuMapView extends ItemView {
       ctx.shadowBlur = 3;
       ctx.shadowOffsetY = 0.8;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, discR, 0, Math.PI * 2);
-      ctx.fillStyle = alive ? "rgba(255,255,255,0.97)" : "rgba(248,247,244,0.92)";
+      ctx.arc(pos.x, cy, discR, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.97)";
       ctx.fill();
       ctx.restore();
 
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, discR, 0, Math.PI * 2);
+      ctx.arc(pos.x, cy, discR, 0, Math.PI * 2);
       ctx.lineWidth = 1;
-      ctx.strokeStyle = isDragging ? "#185FA5" : this.hexA(alive ? color : "#B4B2A9", 0.45);
+      ctx.strokeStyle = isDragging ? "#185FA5" : this.hexA(color, 0.45);
       ctx.stroke();
 
       const size = discR * 1.2;
       const k = size / ICON_VIEWBOX;
       const half = ICON_VIEWBOX / 2;
       ctx.save();
-      ctx.translate(pos.x, pos.y);
+      ctx.translate(pos.x, cy);
       ctx.scale(k, k);
       ctx.translate(-half, -half);
-      ctx.fillStyle = isDragging ? "#185FA5" : alive ? color : "rgba(150,148,142,0.6)";
+      ctx.fillStyle = isDragging ? "#185FA5" : color;
       ctx.fill(icon);
       ctx.restore();
       this.lastMarkerInfo.drawn++;
     } else {
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = alive ? color : "rgba(150,148,142,0.42)";
+      ctx.arc(pos.x, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = color;
       ctx.fill();
       ctx.lineWidth = isDragging ? 2.5 : 2;
-      ctx.strokeStyle = isDragging ? "#185FA5" : alive ? "#ffffff" : "rgba(255,255,255,0.7)";
+      ctx.strokeStyle = isDragging ? "#185FA5" : "#ffffff";
       ctx.stroke();
       this.lastMarkerInfo.drawn++;
     }
 
     if (isSel || isDragging) {
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, r + 7, 0, Math.PI * 2);
+      ctx.arc(pos.x, cy, r + 7, 0, Math.PI * 2);
       ctx.strokeStyle = this.hexA(color, 0.5);
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
+    ctx.restore();
   }
 
   /** 按层级分段聚合：同省的合成一个带名字的气泡 */
@@ -1272,8 +1479,19 @@ export class FangyuMapView extends ItemView {
         continue;
       }
 
-      const aliveArr = y == null ? arr : arr.filter((p) => this.aliveAt(p, y));
-      const n = aliveArr.length;
+      // 聚合气泡：按成员的可见度算——全灰影的组不再抢眼，但还看得见
+      let op = 0;
+      let n = 0;
+      const aliveArr: Place[] = [];
+      for (const q of arr) {
+        const o = this.opacityAt(q, y);
+        if (o > op) op = o;
+        if (o > 0.5) {
+          n++;
+          aliveArr.push(q);
+        }
+      }
+      if (op <= 0.004) continue;
 
       // 主色：取存活数量最多的图层
       const counts = new Map<string, number>();
@@ -1289,6 +1507,8 @@ export class FangyuMapView extends ItemView {
       const color = this.colorOf(layer);
 
       const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
+      ctx.save();
+      ctx.globalAlpha = op;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
@@ -1312,6 +1532,7 @@ export class FangyuMapView extends ItemView {
       ctx.strokeText(key, cx, cy + r + 3);
       ctx.fillStyle = n > 0 ? "#2c2c2a" : "rgba(90,90,88,0.8)";
       ctx.fillText(key, cx, cy + r + 3);
+      ctx.restore();
 
       this.bubbles.push({ x: cx, y: cy, r, key, places: arr });
       this.lastMarkerInfo.drawn++;
@@ -1756,6 +1977,7 @@ export class FangyuMapView extends ItemView {
   /** 设定时间轴年份（null = 全部年代） */
   setYear(y: number | null) {
     this.year = y;
+    if (y != null && this.player) this.player.seek(y, true);
     if (this.timeRange && y != null) this.timeRange.value = String(y);
     this.syncTimeBar();
     this.invalidate();

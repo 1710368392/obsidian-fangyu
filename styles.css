@@ -331,6 +331,43 @@
   cursor: pointer;
 }
 
+/* 播放头控件 */
+.fy-time-play,
+.fy-time-step,
+.fy-time-speed {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: #fff;
+  color: #444;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.fy-time-play {
+  min-width: 34px;
+  color: #185fa5;
+  border-color: rgba(24, 95, 165, 0.35);
+}
+
+.fy-time-play.is-on {
+  background: #185fa5;
+  border-color: #185fa5;
+  color: #fff;
+}
+
+.fy-time-step {
+  padding: 3px 6px;
+  color: #666;
+}
+
+.fy-time-speed {
+  min-width: 34px;
+  text-align: center;
+}
+
 .fy-range {
   flex: 1 1 auto;
   min-width: 80px;
