@@ -25,7 +25,7 @@ module.exports = __toCommonJS(main_exports);
 var import_obsidian6 = require("obsidian");
 
 // src/map/mapView.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian2 = require("obsidian");
 
 // src/geo/mercator.ts
 var TILE = 256;
@@ -96,118 +96,9 @@ function gcj02ToWgs84(lng, lat) {
   return [wLng, wLat];
 }
 
-// src/map/tileLayer.ts
-var import_obsidian = require("obsidian");
-var AMAP_PROVIDER = (style) => ({
-  id: "amap-" + style,
-  name: "\u9AD8\u5FB7\u6805\u683C",
-  attribution: "\xA9 \u9AD8\u5FB7\u5730\u56FE",
-  url: (z, x, y) => `https://webrd0${(x + y) % 4 + 1}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=${style}&x=${x}&y=${y}&z=${z}`
-});
-var TileLayer = class {
-  constructor(app, provider, onLoad) {
-    this.app = app;
-    this.provider = provider;
-    this.onLoad = onLoad;
-    this.cache = /* @__PURE__ */ new Map();
-    this.queued = /* @__PURE__ */ new Set();
-    this.activeKeys = /* @__PURE__ */ new Set();
-    this.failCount = /* @__PURE__ */ new Map();
-    this.queue = [];
-    this.active = 0;
-    this.capacity = 420;
-    this.maxConcurrent = 4;
-    this.retryAfter = /* @__PURE__ */ new Map();
-  }
-  setProvider(p) {
-    this.provider = p;
-    this.clear();
-  }
-  key(z, x, y) {
-    return `${z}/${x}/${y}`;
-  }
-  get(z, x, y, allowLoad = true) {
-    const k = this.key(z, x, y);
-    const hit = this.cache.get(k);
-    if (hit) {
-      this.cache.delete(k);
-      this.cache.set(k, hit);
-      return hit;
-    }
-    if (allowLoad && !this.queued.has(k) && (this.failCount.get(k) || 0) < 3 && performance.now() >= (this.retryAfter.get(k) || 0)) {
-      this.queued.add(k);
-      this.queue.push({ z, x, y, k });
-      if (this.queue.length > 120) this.queue.splice(0, this.queue.length - 120);
-      this.pump();
-    }
-    return null;
-  }
-  /** 只保留当前视野需要的排队任务（动画期间传空集合可清空队列） */
-  prune(keep) {
-    if (this.queue.length === 0) return;
-    this.queue = this.queue.filter((j) => keep.has(j.k));
-    const alive = new Set(this.activeKeys);
-    for (const j of this.queue) alive.add(j.k);
-    for (const k of Array.from(this.queued)) if (!alive.has(k)) this.queued.delete(k);
-  }
-  pump() {
-    while (this.active < this.maxConcurrent && this.queue.length > 0) {
-      const job = this.queue.shift();
-      this.active++;
-      this.activeKeys.add(job.k);
-      void this.load(job.z, job.x, job.y, job.k).finally(() => {
-        this.active--;
-        this.activeKeys.delete(job.k);
-        this.queued.delete(job.k);
-        this.pump();
-      });
-    }
-  }
-  async load(z, x, y, k) {
-    try {
-      const res = await (0, import_obsidian.requestUrl)({ url: this.provider.url(z, x, y) });
-      if (res.status !== 200 || res.arrayBuffer.byteLength < 200) throw new Error("bad tile");
-      const blob = new Blob([res.arrayBuffer], { type: "image/png" });
-      const bmp = await createImageBitmap(blob);
-      this.cache.set(k, bmp);
-      while (this.cache.size > this.capacity) {
-        const oldest = this.cache.keys().next().value;
-        this.cache.delete(oldest);
-      }
-      this.onLoad();
-    } catch (e) {
-      const n = (this.failCount.get(k) || 0) + 1;
-      this.failCount.set(k, n);
-      this.retryAfter.set(k, performance.now() + Math.min(4e3, 300 * Math.pow(2, n - 1)));
-    }
-  }
-  /** 清掉失败计数，让缺块重新排队（导出前用） */
-  retryFailed() {
-    this.failCount.clear();
-    this.retryAfter.clear();
-  }
-  clear() {
-    var _a;
-    for (const bmp of this.cache.values()) (_a = bmp.close) == null ? void 0 : _a.call(bmp);
-    this.cache.clear();
-    this.queue.length = 0;
-    this.queued.clear();
-    this.activeKeys.clear();
-    this.failCount.clear();
-    this.retryAfter.clear();
-  }
-  stats() {
-    return {
-      cached: this.cache.size,
-      pending: this.queue.length + this.active,
-      failed: this.failCount.size
-    };
-  }
-};
-
 // src/ui/newPlaceModal.ts
-var import_obsidian2 = require("obsidian");
-var NewPlaceModal = class extends import_obsidian2.Modal {
+var import_obsidian = require("obsidian");
+var NewPlaceModal = class extends import_obsidian.Modal {
   constructor(app, opts) {
     super(app);
     this.opts = opts;
@@ -224,24 +115,24 @@ var NewPlaceModal = class extends import_obsidian2.Modal {
       cls: "fy-modal-coord",
       text: this.opts.coordText || `${this.opts.lat.toFixed(5)}, ${this.opts.lng.toFixed(5)}`
     });
-    new import_obsidian2.Setting(contentEl).setName("\u540D\u79F0").addText(
+    new import_obsidian.Setting(contentEl).setName("\u540D\u79F0").addText(
       (t) => t.setPlaceholder("\u4F8B\uFF1A\u79ED\u5F52\u5317\u6CB1\u96A7\u9053").onChange((v) => {
         this.name = v.trim();
       }).inputEl.focus()
     );
-    new import_obsidian2.Setting(contentEl).setName("\u56FE\u5C42").addDropdown((d) => {
+    new import_obsidian.Setting(contentEl).setName("\u56FE\u5C42").addDropdown((d) => {
       for (const l of this.opts.layers) d.addOption(l, l);
       if (!this.opts.layers.includes("\u672A\u5206\u7C7B")) d.addOption("\u672A\u5206\u7C7B", "\u672A\u5206\u7C7B");
       d.setValue(this.layer).onChange((v) => {
         this.layer = v;
       });
     });
-    new import_obsidian2.Setting(contentEl).setName("\u5C42\u7EA7").setDesc("\u53EF\u9009\u3002\u7528\u659C\u6760\u5206\u5C42\uFF0C\u51B3\u5B9A\u805A\u5408\u5C42\u7EA7\uFF1A\u4E2D\u56FD/\u6E56\u5317/\u5B9C\u660C").addText(
+    new import_obsidian.Setting(contentEl).setName("\u5C42\u7EA7").setDesc("\u53EF\u9009\u3002\u7528\u659C\u6760\u5206\u5C42\uFF0C\u51B3\u5B9A\u805A\u5408\u5C42\u7EA7\uFF1A\u4E2D\u56FD/\u6E56\u5317/\u5B9C\u660C").addText(
       (t) => t.setPlaceholder("\u4E2D\u56FD/\u7701/\u5E02").onChange((v) => {
         this.hierarchy = v.trim();
       })
     );
-    new import_obsidian2.Setting(contentEl).setName("\u5B58\u5728").setDesc("\u53EF\u9009\u3002\u533A\u95F4\u5199\u6CD5\uFF1A1406.. / 2019..2024 / 1937").addText(
+    new import_obsidian.Setting(contentEl).setName("\u5B58\u5728").setDesc("\u53EF\u9009\u3002\u533A\u95F4\u5199\u6CD5\uFF1A1406.. / 2019..2024 / 1937").addText(
       (t) => t.setPlaceholder("\u81F3\u4ECA").onChange((v) => {
         this.exists = v.trim();
       })
@@ -270,7 +161,7 @@ var NewPlaceModal = class extends import_obsidian2.Modal {
 // src/map/mapView.ts
 var VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 var PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
-var FangyuMapView = class extends import_obsidian3.ItemView {
+var FangyuMapView = class extends import_obsidian2.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.center = { lng: 105, lat: 35 };
@@ -337,15 +228,12 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
     const ctx = this.canvas.getContext("2d");
     if (!ctx) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA Canvas \u4E0A\u4E0B\u6587");
+      new import_obsidian2.Notice("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA Canvas \u4E0A\u4E0B\u6587");
       return;
     }
     this.ctx = ctx;
-    this.tiles = new TileLayer(
-      this.app,
-      AMAP_PROVIDER(this.plugin.settings.tileStyle),
-      () => this.invalidate()
-    );
+    this.tiles = this.plugin.tiles;
+    this.unsubTiles = this.tiles.subscribe(() => this.invalidate());
     this.center = { ...this.plugin.settings.center };
     this.zoom = this.plugin.settings.zoom;
     this.bindEvents();
@@ -446,7 +334,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     var _a, _b;
     (_a = this.ro) == null ? void 0 : _a.disconnect();
     if (this.raf) cancelAnimationFrame(this.raf);
-    (_b = this.tiles) == null ? void 0 : _b.clear();
+    (_b = this.unsubTiles) == null ? void 0 : _b.call(this);
+    this.unsubTiles = void 0;
   }
   // ---------- UI ----------
   buildToolbar(root) {
@@ -475,7 +364,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     spacer.style.flex = "1";
     const mk = (icon, title, fn) => {
       const b = bar.createEl("button", { cls: "fy-btn fy-icon-btn" });
-      (0, import_obsidian3.setIcon)(b, icon);
+      (0, import_obsidian2.setIcon)(b, icon);
       b.title = title;
       b.onclick = fn;
       return b;
@@ -489,11 +378,11 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       await this.plugin.rebuildIndex();
       this.didFit = false;
       this.refresh();
-      new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
+      new import_obsidian2.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
     });
     mk("camera", "\u5BFC\u51FA\u622A\u56FE", async () => {
       const p = await this.exportSnapshot();
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+      new import_obsidian2.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
     });
   }
   // ---------- 数据 ----------
@@ -1039,14 +928,14 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       let lat = p.lat;
       let lng = p.lng;
       if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
-      const menu = new import_obsidian3.Menu();
+      const menu = new import_obsidian2.Menu();
       menu.addItem(
         (i) => i.setTitle("\u5728\u6B64\u65B0\u5EFA\u5730\u70B9").setIcon("map-pin").onClick(() => this.openNewPlaceModal(lat, lng))
       );
       menu.addItem(
         (i) => i.setTitle("\u590D\u5236\u5750\u6807").setIcon("clipboard").onClick(() => {
           void navigator.clipboard.writeText(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-          new import_obsidian3.Notice("\u5DF2\u590D\u5236\u5750\u6807");
+          new import_obsidian2.Notice("\u5DF2\u590D\u5236\u5750\u6807");
         })
       );
       menu.showAtPosition({ x: ev.clientX, y: ev.clientY });
@@ -1151,15 +1040,15 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     }
     const body = el.createDiv({ cls: "fy-preview-body markdown-rendered" });
     const file = this.app.vault.getAbstractFileByPath(p.path);
-    if (file instanceof import_obsidian3.TFile) {
+    if (file instanceof import_obsidian2.TFile) {
       const raw = await this.app.vault.cachedRead(file);
       const text = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
-      await import_obsidian3.MarkdownRenderer.render(this.app, text, body, p.path, this);
+      await import_obsidian2.MarkdownRenderer.render(this.app, text, body, p.path, this);
     }
     const actions = el.createDiv({ cls: "fy-preview-actions" });
     const open = actions.createEl("button", { cls: "fy-btn", text: "\u6253\u5F00\u7B14\u8BB0" });
     open.onclick = () => {
-      if (file instanceof import_obsidian3.TFile) void this.app.workspace.getLeaf(true).openFile(file);
+      if (file instanceof import_obsidian2.TFile) void this.app.workspace.getLeaf(true).openFile(file);
     };
     const focus = actions.createEl("button", { cls: "fy-btn", text: "\u5C45\u4E2D" });
     focus.onclick = () => this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.zoom, 11), 320);
@@ -1217,7 +1106,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.select(created);
       this.animateTo({ lng: created.gLng, lat: created.gLat }, Math.max(this.zoom, 12), 320);
     }
-    new import_obsidian3.Notice("\u5DF2\u521B\u5EFA\uFF1A" + path);
+    new import_obsidian2.Notice("\u5DF2\u521B\u5EFA\uFF1A" + path);
   }
   /** 命令面板用：在真实地理与自定义世界之间轮换 */
   cycleWorld() {
@@ -1227,7 +1116,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const sel = this.contentEl.querySelector(".fy-world-select");
     if (sel) sel.value = next;
     this.setWorld(next);
-    new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE \u2192 " + (next || "\u771F\u5B9E\u5730\u7406"));
+    new import_obsidian2.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE \u2192 " + (next || "\u771F\u5B9E\u5730\u7406"));
   }
   /** 切换底图世界：空字符串 = 真实地理 */
   setWorld(id) {
@@ -1262,7 +1151,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       const buf = await this.app.vault.adapter.readBinary(def.image);
       this.worldImage = await createImageBitmap(new Blob([buf]));
     } catch (e) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + def.image);
+      new import_obsidian2.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + def.image);
       this.worldImage = null;
     }
     this.invalidate();
@@ -1280,20 +1169,20 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   async commitPlaceCoord(p, gLat, gLng) {
     const file = this.app.vault.getAbstractFileByPath(p.path);
-    if (!(file instanceof import_obsidian3.TFile)) return;
+    if (!(file instanceof import_obsidian2.TFile)) return;
     if (p.world) {
       const before2 = await this.app.vault.read(file);
       const px = lngToWorldX(gLng, 0) / TILE;
       const py = latToWorldY(gLat, 0) / TILE;
       const after2 = rewriteCoord(before2, p, 0, 0, { x: px, y: py });
       if (!after2) {
-        new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u300C\u4F4D\u7F6E\u300D\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+        new import_obsidian2.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u300C\u4F4D\u7F6E\u300D\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
         return;
       }
       await this.app.vault.modify(file, after2);
       this.plugin.index.updateLocalWorld(p, px, py);
       this.select(p);
-      new import_obsidian3.Notice(
+      new import_obsidian2.Notice(
         `\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${(px * 100).toFixed(1)}%, ${(py * 100).toFixed(1)}% \xB7 Ctrl+Z \u53EF\u64A4\u9500`
       );
       return;
@@ -1306,7 +1195,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const before = await this.app.vault.read(file);
     const after = rewriteCoord(before, p, lat, lng);
     if (!after) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+      new import_obsidian2.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
       return;
     }
     await this.app.vault.modify(file, after);
@@ -1324,13 +1213,13 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       at: Date.now()
     });
     this.select(p);
-    new import_obsidian3.Notice(`\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${lat.toFixed(5)}, ${lng.toFixed(5)} \xB7 Ctrl+Z \u53EF\u64A4\u9500`);
+    new import_obsidian2.Notice(`\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${lat.toFixed(5)}, ${lng.toFixed(5)} \xB7 Ctrl+Z \u53EF\u64A4\u9500`);
   }
   /** 把当前年代的存在清单导出成一篇笔记 */
   async exportNarrative() {
     var _a;
     if (this.year == null) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5148\u628A\u65F6\u95F4\u8F74\u62D6\u5230\u67D0\u4E00\u5E74\uFF0C\u518D\u5BFC\u51FA");
+      new import_obsidian2.Notice("\u65B9\u8206\uFF1A\u5148\u628A\u65F6\u95F4\u8F74\u62D6\u5230\u67D0\u4E00\u5E74\uFF0C\u518D\u5BFC\u51FA");
       return null;
     }
     const y = this.year;
@@ -1783,6 +1672,258 @@ function deriveLayer(tags) {
   return null;
 }
 
+// src/map/tileLayer.ts
+var import_obsidian3 = require("obsidian");
+var AMAP_PROVIDER = (style) => ({
+  id: "amap-" + style,
+  name: "\u9AD8\u5FB7\u6805\u683C",
+  attribution: "\xA9 \u9AD8\u5FB7\u5730\u56FE",
+  url: (z, x, y) => `https://webrd0${(x + y) % 4 + 1}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=${style}&x=${x}&y=${y}&z=${z}`
+});
+var TileLayer = class {
+  constructor(app, provider) {
+    this.app = app;
+    this.provider = provider;
+    this.cache = /* @__PURE__ */ new Map();
+    this.queued = /* @__PURE__ */ new Set();
+    this.activeKeys = /* @__PURE__ */ new Set();
+    this.failCount = /* @__PURE__ */ new Map();
+    this.queue = [];
+    this.active = 0;
+    this.capacity = 420;
+    this.maxConcurrent = 4;
+    this.retryAfter = /* @__PURE__ */ new Map();
+    /** 磁盘缓存 */
+    this.diskTried = /* @__PURE__ */ new Set();
+    this.diskDirs = /* @__PURE__ */ new Set();
+    this.diskFolder = "";
+    this.diskCount = 0;
+    this.diskBytes = 0;
+    this.metaTimer = 0;
+    this.listeners = /* @__PURE__ */ new Set();
+  }
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+  notify() {
+    for (const fn of Array.from(this.listeners)) {
+      try {
+        fn();
+      } catch (e) {
+      }
+    }
+  }
+  setProvider(p) {
+    if (p.id === this.provider.id) return;
+    this.provider = p;
+    this.clearMemory();
+    this.notify();
+  }
+  // ---------- 磁盘缓存 ----------
+  /** 设定缓存目录（库内相对路径，空字符串 = 关闭） */
+  async setDiskFolder(folder) {
+    const clean = normalizeFolder(folder);
+    if (clean === this.diskFolder) return;
+    this.diskFolder = clean;
+    this.diskTried.clear();
+    this.diskDirs.clear();
+    this.diskCount = 0;
+    this.diskBytes = 0;
+    if (clean) await this.loadMeta();
+    this.notify();
+  }
+  get metaPath() {
+    return `${this.diskFolder}/meta.json`;
+  }
+  tilePath(k) {
+    const [z, x, y] = k.split("/");
+    return `${this.diskFolder}/${this.provider.id}/${z}/${x}_${y}.png`;
+  }
+  async loadMeta() {
+    try {
+      const raw = await this.app.vault.adapter.read(this.metaPath);
+      const m = JSON.parse(raw);
+      this.diskCount = Number(m.count) || 0;
+      this.diskBytes = Number(m.bytes) || 0;
+    } catch (e) {
+      this.diskCount = 0;
+      this.diskBytes = 0;
+    }
+    this.notify();
+  }
+  scheduleMetaSave() {
+    if (this.metaTimer) window.clearTimeout(this.metaTimer);
+    this.metaTimer = window.setTimeout(() => void this.saveMeta(), 2e3);
+  }
+  async saveMeta() {
+    this.metaTimer = 0;
+    if (!this.diskFolder) return;
+    try {
+      await this.ensureDir(this.metaPath);
+      await this.app.vault.adapter.write(
+        this.metaPath,
+        JSON.stringify({ count: this.diskCount, bytes: this.diskBytes, at: Date.now() })
+      );
+    } catch (e) {
+    }
+  }
+  async ensureDir(filePath) {
+    const dir = filePath.slice(0, filePath.lastIndexOf("/"));
+    if (!dir || this.diskDirs.has(dir)) return;
+    try {
+      if (!await this.app.vault.adapter.exists(dir)) await this.app.vault.adapter.mkdir(dir);
+      this.diskDirs.add(dir);
+    } catch (e) {
+    }
+  }
+  /** 从磁盘捞：命中就进内存，未命中才走网络 */
+  async warmFromDisk(k, z, x, y, allowLoad) {
+    try {
+      const buf = await this.app.vault.adapter.readBinary(this.tilePath(k));
+      const bmp = await createImageBitmap(new Blob([buf]));
+      this.put(k, bmp);
+      this.notify();
+    } catch (e) {
+      if (allowLoad) this.enqueue(z, x, y, k);
+    }
+  }
+  async saveToDisk(k, buf) {
+    try {
+      const path = this.tilePath(k);
+      await this.ensureDir(path);
+      await this.app.vault.adapter.writeBinary(path, buf);
+      this.diskCount++;
+      this.diskBytes += buf.byteLength;
+      this.scheduleMetaSave();
+    } catch (e) {
+    }
+  }
+  async clearDisk() {
+    if (!this.diskFolder) return;
+    try {
+      if (await this.app.vault.adapter.exists(this.diskFolder)) {
+        await this.app.vault.adapter.rmdir(this.diskFolder, true);
+      }
+    } catch (e) {
+    }
+    this.diskTried.clear();
+    this.diskDirs.clear();
+    this.diskCount = 0;
+    this.diskBytes = 0;
+    this.notify();
+  }
+  // ---------- 取瓦片 ----------
+  key(z, x, y) {
+    return `${z}/${x}/${y}`;
+  }
+  get(z, x, y, allowLoad = true) {
+    const k = this.key(z, x, y);
+    const hit = this.cache.get(k);
+    if (hit) {
+      this.cache.delete(k);
+      this.cache.set(k, hit);
+      return hit;
+    }
+    if (this.diskFolder && !this.diskTried.has(k)) {
+      this.diskTried.add(k);
+      void this.warmFromDisk(k, z, x, y, allowLoad);
+      return null;
+    }
+    if (allowLoad) this.enqueue(z, x, y, k);
+    return null;
+  }
+  enqueue(z, x, y, k) {
+    if (this.queued.has(k) || (this.failCount.get(k) || 0) >= 3 || performance.now() < (this.retryAfter.get(k) || 0)) {
+      return;
+    }
+    this.queued.add(k);
+    this.queue.push({ z, x, y, k });
+    if (this.queue.length > 120) this.queue.splice(0, this.queue.length - 120);
+    this.pump();
+  }
+  /** 只保留当前视野需要的排队任务（动画期间传空集合可清空队列） */
+  prune(keep) {
+    if (this.queue.length === 0) return;
+    this.queue = this.queue.filter((j) => keep.has(j.k));
+    const alive = new Set(this.activeKeys);
+    for (const j of this.queue) alive.add(j.k);
+    for (const k of Array.from(this.queued)) if (!alive.has(k)) this.queued.delete(k);
+  }
+  pump() {
+    while (this.active < this.maxConcurrent && this.queue.length > 0) {
+      const job = this.queue.shift();
+      this.active++;
+      this.activeKeys.add(job.k);
+      void this.load(job.z, job.x, job.y, job.k).finally(() => {
+        this.active--;
+        this.activeKeys.delete(job.k);
+        this.queued.delete(job.k);
+        this.pump();
+      });
+    }
+  }
+  async load(z, x, y, k) {
+    try {
+      const res = await (0, import_obsidian3.requestUrl)({ url: this.provider.url(z, x, y) });
+      if (res.status !== 200 || res.arrayBuffer.byteLength < 200) throw new Error("bad tile");
+      if (this.diskFolder) void this.saveToDisk(k, res.arrayBuffer);
+      const blob = new Blob([res.arrayBuffer], { type: "image/png" });
+      const bmp = await createImageBitmap(blob);
+      this.put(k, bmp);
+      this.notify();
+    } catch (e) {
+      const n = (this.failCount.get(k) || 0) + 1;
+      this.failCount.set(k, n);
+      this.retryAfter.set(k, performance.now() + Math.min(4e3, 300 * Math.pow(2, n - 1)));
+    }
+  }
+  put(k, bmp) {
+    var _a;
+    this.cache.set(k, bmp);
+    while (this.cache.size > this.capacity) {
+      const oldest = this.cache.keys().next().value;
+      const old = this.cache.get(oldest);
+      this.cache.delete(oldest);
+      (_a = old == null ? void 0 : old.close) == null ? void 0 : _a.call(old);
+    }
+  }
+  /** 清掉失败计数，让缺块重新排队（导出前用） */
+  retryFailed() {
+    this.failCount.clear();
+    this.retryAfter.clear();
+    this.diskTried.clear();
+  }
+  clearMemory() {
+    var _a;
+    for (const bmp of this.cache.values()) (_a = bmp.close) == null ? void 0 : _a.call(bmp);
+    this.cache.clear();
+    this.queue.length = 0;
+    this.queued.clear();
+    this.activeKeys.clear();
+    this.failCount.clear();
+    this.retryAfter.clear();
+  }
+  stats() {
+    return {
+      cached: this.cache.size,
+      pending: this.queue.length + this.active,
+      failed: this.failCount.size,
+      disk: { enabled: !!this.diskFolder, count: this.diskCount, bytes: this.diskBytes }
+    };
+  }
+};
+function normalizeFolder(folder) {
+  const raw = (folder || "").trim().replace(/\\/g, "/");
+  if (!raw) return "";
+  if (/^[a-zA-Z]:/.test(raw) || raw.startsWith("/")) return "";
+  const parts = raw.split("/").filter((p) => p && p !== ".");
+  if (parts.some((p) => p === "..")) return "";
+  return parts.join("/");
+}
+
 // src/edit/history.ts
 var EditHistory = class {
   constructor(app) {
@@ -2129,11 +2270,13 @@ var DEFAULT_SETTINGS = {
   screenshotFolder: "\u5DE5\u4F5C\u533A",
   newNoteFolder: "\u5730\u56FE\u573A\u666F",
   defaultLayer: "\u573A\u666F\u53C2\u8003",
-  worlds: []
+  worlds: [],
+  tileCacheFolder: ".obsidian/plugins/fangyu/tilecache"
 };
 var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
+    this.cacheStatSetting = null;
     this.plugin = plugin;
   }
   display() {
@@ -2144,6 +2287,7 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
       (d) => d.addOption("8", "\u6807\u51C6\uFF08\u542B\u6CE8\u8BB0\uFF09").addOption("7", "\u7B80\u6D01\uFF08\u5C11\u6CE8\u8BB0\uFF09").setValue(this.plugin.settings.tileStyle).onChange(async (v) => {
         this.plugin.settings.tileStyle = v;
         await this.plugin.saveSettings();
+        this.plugin.tiles.setProvider(AMAP_PROVIDER(v));
       })
     );
     new import_obsidian5.Setting(containerEl).setName("\u65B0\u5EFA\u5730\u70B9\u76EE\u5F55").setDesc("\u5728\u5730\u56FE\u4E0A\u53F3\u952E\u300C\u5728\u6B64\u65B0\u5EFA\u5730\u70B9\u300D\u65F6\uFF0C\u7B14\u8BB0\u5199\u5230\u8FD9\u4E2A\u76EE\u5F55\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
@@ -2164,6 +2308,24 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
         await this.plugin.saveSettings();
       })
     );
+    containerEl.createEl("h3", { text: "\u79BB\u7EBF\u5E95\u56FE\u7F13\u5B58" });
+    new import_obsidian5.Setting(containerEl).setName("\u7F13\u5B58\u76EE\u5F55").setDesc("\u628A\u770B\u8FC7\u7684\u74E6\u7247\u5B58\u5230\u672C\u5730\uFF0C\u65AD\u7F51\u4E5F\u80FD\u770B\u8FD9\u4E9B\u533A\u57DF\u3002\u586B\u5E93\u5185\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u7559\u7A7A\u5219\u5173\u95ED\u3002").addText(
+      (t) => t.setPlaceholder(".obsidian/plugins/fangyu/tilecache").setValue(this.plugin.settings.tileCacheFolder).onChange(async (v) => {
+        this.plugin.settings.tileCacheFolder = v.trim();
+        await this.plugin.saveSettings();
+        await this.plugin.applyCacheFolder();
+        this.refreshCacheStat();
+      })
+    );
+    const cacheRow = new import_obsidian5.Setting(containerEl).setName("\u5DF2\u7F13\u5B58").setDesc("\u52A0\u8F7D\u4E2D\u2026");
+    this.cacheStatSetting = cacheRow;
+    cacheRow.addButton(
+      (b) => b.setButtonText("\u6E05\u9664\u7F13\u5B58").onClick(async () => {
+        await this.plugin.tiles.clearDisk();
+        this.refreshCacheStat();
+      })
+    );
+    this.refreshCacheStat();
     containerEl.createEl("h3", { text: "\u81EA\u5B9A\u4E49\u4E16\u754C" });
     containerEl.createEl("p", {
       cls: "setting-item-description",
@@ -2191,6 +2353,17 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
     info.setText(
       st ? `\u5F53\u524D\u7D22\u5F15\uFF1A${st.total} \u4E2A\u5730\u70B9 \xB7 ${st.layers.length} \u4E2A\u56FE\u5C42 \xB7 \u8017\u65F6 ${st.lastBuildMs}ms` : "\u7D22\u5F15\u5C1A\u672A\u5EFA\u7ACB"
     );
+  }
+  refreshCacheStat() {
+    const el = this.cacheStatSetting;
+    if (!el) return;
+    const d = this.plugin.tiles.stats().disk;
+    if (!d.enabled) {
+      el.setDesc("\u7F13\u5B58\u5DF2\u5173\u95ED\uFF08\u76EE\u5F55\u4E3A\u7A7A\u6216\u8DEF\u5F84\u975E\u6CD5\uFF09");
+      return;
+    }
+    const mb = d.bytes / 1024 / 1024;
+    el.setDesc(`${d.count.toLocaleString()} \u5F20 \xB7 ${mb < 1 ? (d.bytes / 1024).toFixed(0) + " KB" : mb.toFixed(1) + " MB"}`);
   }
   renderWorlds(list) {
     list.empty();
@@ -2220,6 +2393,8 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
     await this.loadSettings();
     this.index = new PlaceIndex(this.app);
     this.history = new EditHistory(this.app);
+    this.tiles = new TileLayer(this.app, AMAP_PROVIDER(this.settings.tileStyle));
+    await this.applyCacheFolder();
     this.registerView(VIEW_TYPE_FANGYU_MAP, (leaf) => new FangyuMapView(leaf, this));
     this.addRibbonIcon("map", "\u6253\u5F00\u65B9\u8206\u5730\u56FE", () => void this.activateView());
     this.addCommand({
@@ -2341,6 +2516,10 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
         this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
       );
     });
+  }
+  /** 同步磁盘缓存目录（设置改动后调用） */
+  async applyCacheFolder() {
+    await this.tiles.setDiskFolder(this.settings.tileCacheFolder || "");
   }
   async rebuildIndex() {
     const stats = await this.index.rebuild();

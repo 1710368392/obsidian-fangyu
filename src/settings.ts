@@ -1,4 +1,5 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
+import { AMAP_PROVIDER } from "./map/tileLayer";
 import type FangyuPlugin from "./main";
 
 /** 一个可切换的底图世界：真实地理，或一张自有图片 */
@@ -22,6 +23,8 @@ export interface FangyuSettings {
   defaultLayer: string;
   /** 自定义世界（手绘图 / 扫描图） */
   worlds: WorldDef[];
+  /** 瓦片磁盘缓存目录（库内相对路径，空 = 关闭） */
+  tileCacheFolder: string;
 }
 
 export const DEFAULT_SETTINGS: FangyuSettings = {
@@ -32,10 +35,12 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   newNoteFolder: "地图场景",
   defaultLayer: "场景参考",
   worlds: [],
+  tileCacheFolder: ".obsidian/plugins/fangyu/tilecache",
 };
 
 export class FangyuSettingTab extends PluginSettingTab {
   plugin: FangyuPlugin;
+  private cacheStatSetting: Setting | null = null;
 
   constructor(app: App, plugin: FangyuPlugin) {
     super(app, plugin);
@@ -57,6 +62,7 @@ export class FangyuSettingTab extends PluginSettingTab {
           .onChange(async (v) => {
             this.plugin.settings.tileStyle = v;
             await this.plugin.saveSettings();
+            this.plugin.tiles.setProvider(AMAP_PROVIDER(v));
           })
       );
 
@@ -99,6 +105,33 @@ export class FangyuSettingTab extends PluginSettingTab {
           })
       );
 
+    containerEl.createEl("h3", { text: "离线底图缓存" });
+
+    new Setting(containerEl)
+      .setName("缓存目录")
+      .setDesc("把看过的瓦片存到本地，断网也能看这些区域。填库内相对路径，留空则关闭。")
+      .addText((t) =>
+        t
+          .setPlaceholder(".obsidian/plugins/fangyu/tilecache")
+          .setValue(this.plugin.settings.tileCacheFolder)
+          .onChange(async (v) => {
+            this.plugin.settings.tileCacheFolder = v.trim();
+            await this.plugin.saveSettings();
+            await this.plugin.applyCacheFolder();
+            this.refreshCacheStat();
+          })
+      );
+
+    const cacheRow = new Setting(containerEl).setName("已缓存").setDesc("加载中…");
+    this.cacheStatSetting = cacheRow;
+    cacheRow.addButton((b) =>
+      b.setButtonText("清除缓存").onClick(async () => {
+        await this.plugin.tiles.clearDisk();
+        this.refreshCacheStat();
+      })
+    );
+    this.refreshCacheStat();
+
     containerEl.createEl("h3", { text: "自定义世界" });
     containerEl.createEl("p", {
       cls: "setting-item-description",
@@ -131,6 +164,18 @@ export class FangyuSettingTab extends PluginSettingTab {
         ? `当前索引：${st.total} 个地点 · ${st.layers.length} 个图层 · 耗时 ${st.lastBuildMs}ms`
         : "索引尚未建立"
     );
+  }
+
+  private refreshCacheStat() {
+    const el = this.cacheStatSetting;
+    if (!el) return;
+    const d = this.plugin.tiles.stats().disk;
+    if (!d.enabled) {
+      el.setDesc("缓存已关闭（目录为空或路径非法）");
+      return;
+    }
+    const mb = d.bytes / 1024 / 1024;
+    el.setDesc(`${d.count.toLocaleString()} 张 · ${mb < 1 ? (d.bytes / 1024).toFixed(0) + " KB" : mb.toFixed(1) + " MB"}`);
   }
 
   private renderWorlds(list: HTMLElement) {
