@@ -101,6 +101,7 @@ export class FangyuMapView extends ItemView {
   private speedBtn?: HTMLButtonElement;
 
   private didFit = false;
+  private fitRetries = 0;
   private anim = 0;
   private animGuard = 0;
   private lastTileInfo = { z: 0, drawn: 0, missing: 0 };
@@ -296,8 +297,7 @@ export class FangyuMapView extends ItemView {
 
   // ---------- 播放头 ----------
 
-  private togglePlay() {
-    if (!this.player) return;
+  private togglePlay() {    if (!this.player) return;
     // 路线播放是另一套时钟，同时跑会打架——先停它
     if (this.routePlay) {
       this.stopPlay();
@@ -340,13 +340,8 @@ export class FangyuMapView extends ItemView {
       const zero = !!this.player?.reduced;
       tr = presenceTrack(p.id, this.timeMap, p.start, p.end, {
         appear: zero ? { dur: 0 } : {},
-        vanish: zero ? { dur: 0, toScale: 0.82, saturate: 0.1 } : { toScale: 0.82, saturate: 0.1 },
+        vanish: { toScale: 0.82, saturate: 0.1, ghost: zero ? 0.16 : GHOST_ALPHA, dur: zero ? 0 : undefined },
       });
-      // 收尾停在灰影而不是 0：历史痕迹留着比擦掉有用
-      if (p.end != null) {
-        const last = tr.curves.opacity;
-        last.v[last.v.length - 1] = GHOST_ALPHA;
-      }
       this.trackCache.set(p.id, tr);
     }
     return tr;
@@ -597,7 +592,7 @@ export class FangyuMapView extends ItemView {
     return !leaf || leaf.classList.contains("mod-active");
   }
 
-  private animateTo(center: { lng: number; lat: number }, zoom: number, ms: number) {
+  animateTo(center: { lng: number; lat: number }, zoom: number, ms: number) {
     // 不可见时 rAF 不跑，动画会卡在第一帧——直接跳过去
     if (!this.isViewActive() || ms <= 0) {
       if (this.anim) cancelAnimationFrame(this.anim);
@@ -655,16 +650,25 @@ export class FangyuMapView extends ItemView {
       return;
     }
     // 简图模式：整张中国就是画框，不按点位裁
-    if (this.basemap === "outline" && this.outline) {
-      const b = this.outline.bounds;
-      this.fitToPlaces(
-        [
-          { gLat: b.minLat, gLng: b.minLng } as any,
-          { gLat: b.maxLat, gLng: b.maxLng } as any,
-        ],
-        animate
-      );
-      return;
+    if (this.basemap === "outline") {
+      if (this.outline) {
+        const b = this.outline.bounds;
+        this.fitRetries = 0;
+        this.fitToPlaces(
+          [
+            { gLat: b.minLat, gLng: b.minLng } as any,
+            { gLat: b.maxLat, gLng: b.maxLng } as any,
+          ],
+          animate
+        );
+        return;
+      }
+      // 轮廓还没加载完：等它，别拿点位硬凑——首次打开时序不齐会取到一堆怪坐标
+      if (this.fitRetries < 20) {
+        this.fitRetries++;
+        window.setTimeout(() => this.fitAll(animate), 150);
+        return;
+      }
     }
     if (places.length === 0) return;
     this.fitToPlaces(places, animate);
@@ -1320,8 +1324,10 @@ export class FangyuMapView extends ItemView {
 
     const tier = this.effectiveTier(places);
     this.lastMarkerInfo.tier = tier;
-    // 播放中不聚合：气泡里的数字每帧都在变，跳得比聚合带来的清爽更刺眼
-    if (tier === 0 || this.player?.playing) {
+    // 两种情况不聚合：
+    //   播放中——气泡里的数字每帧都在变，跳动比聚合更刺眼
+    //   按年代过滤——此时"谁活着谁死了"本身就是信息，一个气泡全吞了
+    if (tier === 0 || this.player?.playing || this.year != null) {
       this.lastMarkerInfo.mode = "point";
       for (const p of places) this.drawPoint(ctx, p, this.project(p));
       return;
@@ -1521,7 +1527,8 @@ export class FangyuMapView extends ItemView {
       ctx.font = `600 ${Math.min(12, r * 0.92)}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(Math.max(n, arr.length)), cx, cy + 0.5);
+      // 有活的报活数；全灭才报总数（之前写成 max，等于永远显示总数）
+      ctx.fillText(String(n > 0 ? n : arr.length), cx, cy + 0.5);
 
       // 组名放在气泡下方，带白色描边保证在任何底图上都读得清
       ctx.font = "500 12px system-ui, sans-serif";

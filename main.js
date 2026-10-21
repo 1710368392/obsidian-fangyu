@@ -388,6 +388,8 @@ var RULES = [
   [/餐|食|吃|美食|馆子/i, "food"],
   [/足|旅|行程|走过|路线/i, "footprints"],
   [/事件|战|战役|兵|冲突/i, "sword"],
+  [/都|京城|宫|邑|府|要塞|关隘/i, "buildings"],
+  [/人文|典故|传说|故事|人物/i, "flag"],
   [/自然|山|风景|景区|湖|河|川/i, "mountains"],
   [/标记|旗|节点|据点/i, "flag"]
 ];
@@ -796,19 +798,21 @@ function appearKeys(t0, map, o = {}) {
   ];
 }
 function vanishKeys(t0, map, o = {}) {
-  var _a, _b, _c, _d;
+  var _a, _b, _c, _d, _e;
   const dur = map.yearsForMs((_a = o.dur) != null ? _a : DEF.vanish.dur, t0);
   const to = (_b = o.toScale) != null ? _b : DEF.vanish.toScale;
   const sat = (_c = o.saturate) != null ? _c : DEF.vanish.saturate;
-  const e = (_d = o.ease) != null ? _d : "inOut";
-  if (dur <= 0) return [{ t: t0, ease: "linear", props: { opacity: 0, scale: to, saturate: sat } }];
+  const endOp = Math.max(0, (_d = o.ghost) != null ? _d : 0);
+  const e = (_e = o.ease) != null ? _e : "inOut";
+  if (dur <= 0)
+    return [{ t: t0, ease: "linear", props: { opacity: endOp, scale: to, saturate: sat } }];
   return [
     { t: t0, ease: "linear", props: { opacity: 1, scale: 1, saturate: 1 } },
-    { t: t0 + dur, ease: e, props: { opacity: 0, scale: to, saturate: sat, aura: 0, auraAlpha: 0 } }
+    { t: t0 + dur, ease: e, props: { opacity: endOp, scale: to, saturate: sat, aura: 0, auraAlpha: 0 } }
   ];
 }
 function presenceTrack(id, map, start, end, o = {}) {
-  var _a, _b;
+  var _a, _b, _c, _d;
   if (start == null) {
     return compileTrack({
       id,
@@ -820,7 +824,10 @@ function presenceTrack(id, map, start, end, o = {}) {
   const keys = [];
   keys.push({ t: map.min, props: { opacity: 0, scale: (_b = (_a = o.appear) == null ? void 0 : _a.fromScale) != null ? _b : DEF.appear.fromScale, aura: 0, auraAlpha: 0 } });
   keys.push(...appearKeys(start, map, o.appear));
-  if (end != null && end > start) keys.push(...vanishKeys(end, map, o.vanish));
+  if (end != null) {
+    const appearDur = map.yearsForMs((_d = (_c = o.appear) == null ? void 0 : _c.dur) != null ? _d : DEF.appear.dur, start);
+    keys.push(...vanishKeys(Math.max(end, start + appearDur), map, o.vanish));
+  }
   const range = [map.min, map.max];
   return compileTrack({ id, kind: "presence", range, keys });
 }
@@ -892,6 +899,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.propsA = { ...NEUTRAL };
     this.propsB = { ...NEUTRAL };
     this.didFit = false;
+    this.fitRetries = 0;
     this.anim = 0;
     this.animGuard = 0;
     this.lastTileInfo = { z: 0, drawn: 0, missing: 0 };
@@ -1110,12 +1118,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       const zero = !!((_a = this.player) == null ? void 0 : _a.reduced);
       tr = presenceTrack(p.id, this.timeMap, p.start, p.end, {
         appear: zero ? { dur: 0 } : {},
-        vanish: zero ? { dur: 0, toScale: 0.82, saturate: 0.1 } : { toScale: 0.82, saturate: 0.1 }
+        vanish: { toScale: 0.82, saturate: 0.1, ghost: zero ? 0.16 : GHOST_ALPHA, dur: zero ? 0 : void 0 }
       });
-      if (p.end != null) {
-        const last = tr.curves.opacity;
-        last.v[last.v.length - 1] = GHOST_ALPHA;
-      }
       this.trackCache.set(p.id, tr);
     }
     return tr;
@@ -1388,16 +1392,24 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.fitWorld();
       return;
     }
-    if (this.basemap === "outline" && this.outline) {
-      const b = this.outline.bounds;
-      this.fitToPlaces(
-        [
-          { gLat: b.minLat, gLng: b.minLng },
-          { gLat: b.maxLat, gLng: b.maxLng }
-        ],
-        animate
-      );
-      return;
+    if (this.basemap === "outline") {
+      if (this.outline) {
+        const b = this.outline.bounds;
+        this.fitRetries = 0;
+        this.fitToPlaces(
+          [
+            { gLat: b.minLat, gLng: b.minLng },
+            { gLat: b.maxLat, gLng: b.maxLng }
+          ],
+          animate
+        );
+        return;
+      }
+      if (this.fitRetries < 20) {
+        this.fitRetries++;
+        window.setTimeout(() => this.fitAll(animate), 150);
+        return;
+      }
     }
     if (places.length === 0) return;
     this.fitToPlaces(places, animate);
@@ -1945,7 +1957,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     if (places.length === 0) return;
     const tier = this.effectiveTier(places);
     this.lastMarkerInfo.tier = tier;
-    if (tier === 0 || ((_a = this.player) == null ? void 0 : _a.playing)) {
+    if (tier === 0 || ((_a = this.player) == null ? void 0 : _a.playing) || this.year != null) {
       this.lastMarkerInfo.mode = "point";
       for (const p of places) this.drawPoint(ctx, p, this.project(p));
       return;
@@ -2114,7 +2126,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       ctx.font = `600 ${Math.min(12, r * 0.92)}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(Math.max(n, arr.length)), cx, cy + 0.5);
+      ctx.fillText(String(n > 0 ? n : arr.length), cx, cy + 0.5);
       ctx.font = "500 12px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "top";

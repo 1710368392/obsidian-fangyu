@@ -184,6 +184,8 @@ export interface VanishOpts {
   toScale?: number;
   /** 终止饱和度 */
   saturate?: number;
+  /** 收尾不透明度：0 = 彻底消失；给一个正值就留一抹灰影 */
+  ghost?: number;
 }
 
 export interface PulseOpts {
@@ -216,16 +218,18 @@ export function appearKeys(t0: number, map: TimeMap, o: AppearOpts = {}): Keyfra
   ];
 }
 
-/** 消失：淡出 + 褪色 + 缩小 */
+/** 消失：淡出 + 褪色 + 缩小（可选留一抹灰影） */
 export function vanishKeys(t0: number, map: TimeMap, o: VanishOpts = {}): Keyframe[] {
   const dur = map.yearsForMs(o.dur ?? DEF.vanish.dur, t0);
   const to = o.toScale ?? DEF.vanish.toScale;
   const sat = o.saturate ?? DEF.vanish.saturate;
+  const endOp = Math.max(0, o.ghost ?? 0);
   const e = o.ease ?? "inOut";
-  if (dur <= 0) return [{ t: t0, ease: "linear", props: { opacity: 0, scale: to, saturate: sat } }];
+  if (dur <= 0)
+    return [{ t: t0, ease: "linear", props: { opacity: endOp, scale: to, saturate: sat } }];
   return [
     { t: t0, ease: "linear", props: { opacity: 1, scale: 1, saturate: 1 } },
-    { t: t0 + dur, ease: e, props: { opacity: 0, scale: to, saturate: sat, aura: 0, auraAlpha: 0 } },
+    { t: t0 + dur, ease: e, props: { opacity: endOp, scale: to, saturate: sat, aura: 0, auraAlpha: 0 } },
   ];
 }
 
@@ -246,7 +250,9 @@ export function pulseKeys(t0: number, map: TimeMap, o: PulseOpts = {}): Keyframe
   return keys;
 }
 
-/** presence 轨道：start 出现、（有 end 时）end 消失 */
+/** presence 轨道：start 出现、（有 end 时）end 消失
+ *  消失窗口从 max(end, 出现结束) 起算——`存在: 208..208` 这种单年事件，
+ *  得先让它立起来再淡出，不能出现和消失挤在同一帧互相抵消。 */
 export function presenceTrack(
   id: string,
   map: TimeMap,
@@ -266,7 +272,10 @@ export function presenceTrack(
   const keys: Keyframe[] = [];
   keys.push({ t: map.min, props: { opacity: 0, scale: o.appear?.fromScale ?? DEF.appear.fromScale, aura: 0, auraAlpha: 0 } });
   keys.push(...appearKeys(start, map, o.appear));
-  if (end != null && end > start) keys.push(...vanishKeys(end, map, o.vanish));
+  if (end != null) {
+    const appearDur = map.yearsForMs(o.appear?.dur ?? DEF.appear.dur, start);
+    keys.push(...vanishKeys(Math.max(end, start + appearDur), map, o.vanish));
+  }
   const range: [number, number] = [map.min, map.max];
   return compileTrack({ id, kind: "presence", range, keys });
 }

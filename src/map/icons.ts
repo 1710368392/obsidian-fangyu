@@ -40,6 +40,8 @@ const RULES: Array<[RegExp, string]> = [
   [/餐|食|吃|美食|馆子/i, "food"],
   [/足|旅|行程|走过|路线/i, "footprints"],
   [/事件|战|战役|兵|冲突/i, "sword"],
+  [/都|京城|宫|邑|府|要塞|关隘/i, "buildings"],
+  [/人文|典故|传说|故事|人物/i, "flag"],
   [/自然|山|风景|景区|湖|河|川/i, "mountains"],
   [/标记|旗|节点|据点/i, "flag"],
 ];

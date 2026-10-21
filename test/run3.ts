@@ -122,6 +122,25 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(bumps === 1, `透明度曲线只有一个峰（实际 ${bumps} 次转向）`);
 }
 
+// ---------- 6b. 单年事件（存在: 208..208）：先立起来再淡出 ----------
+{
+  const m = new TimeMap(170, 300, { rate: 6 });
+  // 420ms × 6 = 2.52 年出现；520ms × 6 = 3.12 年淡出
+  const tr = presenceTrack("e", m, 208, 208, {
+    vanish: { toScale: 0.82, saturate: 0.1, ghost: 0.16 },
+  });
+  const s = (y: number) => sampleTrack(tr, y).opacity;
+  near(s(207.9), 0, 1e-6, "单年事件：出现前不可见");
+  near(s(208), 0, 1e-6, "单年事件：出现瞬间从 0 起步");
+  near(s(210.52), 1, 1e-6, "单年事件：出现结束完全可见");
+  ok(s(211.5) > 0.5, `单年事件：完全可见期不会立刻塌下去（${s(211.5)}）`);
+  near(s(213.64), 0.16, 1e-6, "单年事件：淡出结束停在灰影");
+  ok(s(216) === 0.16, "单年事件：之后一直保持灰影");
+  const mid = sampleTrack(tr, 209.2);
+  ok(mid.aura > 1.5 && mid.auraAlpha > 0.2, `单年事件：出现期间有光环（${mid.aura}/${mid.auraAlpha}）`);
+  ok(sampleTrack(tr, 214).auraAlpha <= 0.001, "单年事件：光环最终归零");
+}
+
 // ---------- 7. 没写年代 = 一直存在 ----------
 {
   const m = new TimeMap(170, 300, { rate: 6 });
