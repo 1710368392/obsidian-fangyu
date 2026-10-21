@@ -757,6 +757,17 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     }
     this.tiles.prune(wanted);
     this.lastTileInfo = { z, drawn, missing };
+    if (drawn === 0 && missing > 0) {
+      const text = "\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \xB7 \u68C0\u67E5\u7F51\u7EDC\u8FDE\u63A5";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const tw = ctx.measureText(text).width;
+      ctx.fillStyle = "rgba(255,255,255,0.86)";
+      ctx.fillRect(this.w / 2 - tw / 2 - 14, this.h / 2 - 16, tw + 28, 32);
+      ctx.fillStyle = "#8a5a2b";
+      ctx.fillText(text, this.w / 2, this.h / 2);
+    }
   }
   /** 缩放 → 聚合层级（1=国家/大区，2=省，3=市，0=不聚合） */
   tierForZoom(z) {
@@ -935,8 +946,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   drawHud(ctx) {
     const n = this.plugin.index.visible(this.hidden).length;
     const yearPart = this.year == null ? "" : ` \xB7 ${this.yearText(this.year)}`;
+    const t = this.lastTileInfo;
+    const offline = t.drawn === 0 && t.missing > 0 ? " \xB7 \u5E95\u56FE\u79BB\u7EBF" : "";
     this.hudEl.setText(
-      `${n} \u4E2A\u5730\u70B9${yearPart} \xB7 \u7F29\u653E ${this.zoom.toFixed(1)} \xB7 \u74E6\u7247 ${this.lastTileInfo.drawn}/${this.lastTileInfo.drawn + this.lastTileInfo.missing}`
+      `${n} \u4E2A\u5730\u70B9${yearPart} \xB7 \u7F29\u653E ${this.zoom.toFixed(1)} \xB7 \u74E6\u7247 ${t.drawn}/${t.drawn + t.missing}${offline}`
     );
     ctx.font = "11px system-ui, sans-serif";
     ctx.textAlign = "left";

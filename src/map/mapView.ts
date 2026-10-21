@@ -591,6 +591,19 @@ export class FangyuMapView extends ItemView {
     }
     this.tiles.prune(wanted);
     this.lastTileInfo = { z, drawn, missing };
+
+    // 整屏一张都没加载出来：大概率是断网，给个明确提示，别让人以为插件坏了
+    if (drawn === 0 && missing > 0) {
+      const text = "底图加载失败 · 检查网络连接";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const tw = ctx.measureText(text).width;
+      ctx.fillStyle = "rgba(255,255,255,0.86)";
+      ctx.fillRect(this.w / 2 - tw / 2 - 14, this.h / 2 - 16, tw + 28, 32);
+      ctx.fillStyle = "#8a5a2b";
+      ctx.fillText(text, this.w / 2, this.h / 2);
+    }
   }
 
   /** 缩放 → 聚合层级（1=国家/大区，2=省，3=市，0=不聚合） */
@@ -802,8 +815,10 @@ export class FangyuMapView extends ItemView {
   private drawHud(ctx: CanvasRenderingContext2D) {
     const n = this.plugin.index.visible(this.hidden).length;
     const yearPart = this.year == null ? "" : ` · ${this.yearText(this.year)}`;
+    const t = this.lastTileInfo;
+    const offline = t.drawn === 0 && t.missing > 0 ? " · 底图离线" : "";
     this.hudEl.setText(
-      `${n} 个地点${yearPart} · 缩放 ${this.zoom.toFixed(1)} · 瓦片 ${this.lastTileInfo.drawn}/${this.lastTileInfo.drawn + this.lastTileInfo.missing}`
+      `${n} 个地点${yearPart} · 缩放 ${this.zoom.toFixed(1)} · 瓦片 ${t.drawn}/${t.drawn + t.missing}${offline}`
     );
     ctx.font = "11px system-ui, sans-serif";
     ctx.textAlign = "left";
