@@ -65,6 +65,8 @@ export class FangyuMapView extends ItemView {
   private timeAlive?: HTMLElement;
   /** null = 不限年代 */
   private basemap: "outline" | "online" = "outline";
+  private routesEl?: HTMLElement;
+  private routeHead?: HTMLElement;
   /** 导出图版时为 true：跳过画布上的出处文字（图版自己画） */
   private renderingPlate = false;
   private outline: Outline | null = null;
@@ -118,6 +120,9 @@ export class FangyuMapView extends ItemView {
     const layerHead = this.sidebarEl.createDiv({ cls: "fy-section-head" });
     layerHead.createSpan({ text: "图层" });
     this.layersEl = this.sidebarEl.createDiv({ cls: "fy-layers" });
+    this.routeHead = this.sidebarEl.createDiv({ cls: "fy-section-head is-hidden" });
+    this.routeHead.createSpan({ text: "路线" });
+    this.routesEl = this.sidebarEl.createDiv({ cls: "fy-routes" });
     this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
 
     const ctx = this.canvas.getContext("2d");
@@ -338,6 +343,7 @@ export class FangyuMapView extends ItemView {
       this.didFit = true;
       this.fitAll(false);
     }
+    this.renderRoutes();
     this.updateTimeBounds();
     this.syncTimeBar();
     this.updateEditButtons();
@@ -546,6 +552,158 @@ export class FangyuMapView extends ItemView {
     }
   }
 
+  // ---------- 路线 ----------
+
+  private routePlay: { path: string; progress: number; raf: number; last: number; dur: number } | null = null;
+
+  /** 播放一条路线（沿折线推进） */
+  playRoute(path: string) {
+    const r = this.plugin.index.routes.find((x) => x.path === path);
+    if (!r || r.stops.length < 2) return;
+    this.stopPlay();
+    const dur = Math.max(1400, (r.stops.length - 1) * 900);
+    this.routePlay = { path, progress: 0, raf: 0, last: performance.now(), dur };
+
+    const step = () => {
+      const st = this.routePlay;
+      if (!st) return;
+      const now = performance.now();
+      st.progress = Math.min(1, st.progress + (now - st.last) / st.dur);
+      st.last = now;
+      this.invalidate();
+      if (st.progress < 1) st.raf = requestAnimationFrame(step);
+      else {
+        this.routePlay = null;
+        this.invalidate();
+      }
+    };
+    this.routePlay.raf = requestAnimationFrame(step);
+    this.renderRoutes();
+  }
+
+  stopPlay() {
+    if (this.routePlay) {
+      cancelAnimationFrame(this.routePlay.raf);
+      this.routePlay = null;
+      this.invalidate();
+      this.renderRoutes();
+    }
+  }
+
+  isPlaying(path: string): boolean {
+    return !!this.routePlay && this.routePlay.path === path;
+  }
+
+  private drawRoutes(ctx: CanvasRenderingContext2D) {
+    const routes = this.plugin.index.routes;
+    if (!routes.length) return;
+
+    for (const r of routes) {
+      const pts = r.stops.map((s) => this.project(s));
+      const playing = this.routePlay && this.routePlay.path === r.path ? this.routePlay.progress : 1;
+
+      // 全程：细、淡
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.strokeStyle = this.hexA(r.color, this.routePlay && playing < 1 ? 0.25 : 0.68);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // 已走过的部分：亮一点、粗一点
+      if (this.routePlay && playing < 1) {
+        let total = 0;
+        const segs: number[] = [];
+        for (let i = 1; i < pts.length; i++) {
+          const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+          segs.push(d);
+          total += d;
+        }
+        let left = total * playing;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        let head = { x: pts[0].x, y: pts[0].y };
+        for (let i = 1; i < pts.length && left > 0; i++) {
+          const d = segs[i - 1];
+          const k = d === 0 ? 0 : Math.min(1, left / d);
+          const x = pts[i - 1].x + (pts[i].x - pts[i - 1].x) * k;
+          const y = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * k;
+          ctx.lineTo(x, y);
+          head = { x, y };
+          left -= d;
+        }
+        ctx.strokeStyle = this.hexA(r.color, 0.95);
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // 行进点
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = r.color;
+        ctx.stroke();
+      }
+
+      // 每段中点画一个小方向标
+      if (!this.routePlay) {
+        for (let i = 1; i < pts.length; i++) {
+          const a = Math.atan2(pts[i].y - pts[i - 1].y, pts[i].x - pts[i - 1].x);
+          const mx = (pts[i].x + pts[i - 1].x) / 2;
+          const my = (pts[i].y + pts[i - 1].y) / 2;
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.rotate(a);
+          ctx.beginPath();
+          ctx.moveTo(6, 0);
+          ctx.lineTo(-3, 3.6);
+          ctx.lineTo(-3, -3.6);
+          ctx.closePath();
+          ctx.fillStyle = this.hexA(r.color, 0.9);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  private renderRoutes() {
+    const el = this.routesEl;
+    if (!el) return;
+    const routes = this.plugin.index.routes;
+    el.empty();
+    this.routeHead?.toggleClass("is-hidden", routes.length === 0);
+
+    for (const r of routes) {
+      const row = el.createDiv({ cls: "fy-route-row" });
+      const dot = row.createSpan({ cls: "fy-route-dot" });
+      dot.style.background = r.color;
+      row.createSpan({ cls: "fy-route-name", text: r.name });
+      const meta = row.createSpan({ cls: "fy-route-meta" });
+      meta.setText(`${r.stops.length} 站${r.missing ? ` · 缺 ${r.missing}` : ""}`);
+
+      const btn = row.createEl("button", { cls: "fy-btn fy-route-play" });
+      btn.setText(this.isPlaying(r.path) ? "■" : "▶");
+      btn.title = this.isPlaying(r.path) ? "停止" : "播放路线";
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        if (this.isPlaying(r.path)) this.stopPlay();
+        else this.playRoute(r.path);
+        this.renderRoutes();
+      };
+
+      row.onclick = () => {
+        const stops = this.plugin.index.routes.find((x) => x.path === r.path)?.stops || [];
+        if (stops.length) this.fitToPlaces(stops.map((s) => ({ gLat: s.gLat, gLng: s.gLng }) as any));
+      };
+    }
+  }
+
   // ---------- 渲染 ----------
 
   private invalidate() {
@@ -590,6 +748,7 @@ export class FangyuMapView extends ItemView {
     else if (this.basemap === "online") this.drawTiles(ctx);
     else this.drawOutline(ctx);
 
+    this.drawRoutes(ctx);
     this.drawMarkers(ctx);
     this.drawHud(ctx);
   }
@@ -1801,6 +1960,7 @@ export class FangyuMapView extends ItemView {
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
+      routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing })),
       preview: this.selected
         ? {
             path: this.selected.path,

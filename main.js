@@ -439,6 +439,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.bubbles = [];
     this.lastFit = null;
     this.interactions = 0;
+    // ---------- 路线 ----------
+    this.routePlay = null;
     /** 逐个浏览：飞到下一个地点并选中 */
     this.cursor = -1;
     this.plugin = plugin;
@@ -467,6 +469,9 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const layerHead = this.sidebarEl.createDiv({ cls: "fy-section-head" });
     layerHead.createSpan({ text: "\u56FE\u5C42" });
     this.layersEl = this.sidebarEl.createDiv({ cls: "fy-layers" });
+    this.routeHead = this.sidebarEl.createDiv({ cls: "fy-section-head is-hidden" });
+    this.routeHead.createSpan({ text: "\u8DEF\u7EBF" });
+    this.routesEl = this.sidebarEl.createDiv({ cls: "fy-routes" });
     this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
     const ctx = this.canvas.getContext("2d");
     if (!ctx) {
@@ -666,6 +671,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.didFit = true;
       this.fitAll(false);
     }
+    this.renderRoutes();
     this.updateTimeBounds();
     this.syncTimeBar();
     this.updateEditButtons();
@@ -844,6 +850,138 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.invalidate();
     }
   }
+  /** 播放一条路线（沿折线推进） */
+  playRoute(path) {
+    const r = this.plugin.index.routes.find((x) => x.path === path);
+    if (!r || r.stops.length < 2) return;
+    this.stopPlay();
+    const dur = Math.max(1400, (r.stops.length - 1) * 900);
+    this.routePlay = { path, progress: 0, raf: 0, last: performance.now(), dur };
+    const step = () => {
+      const st = this.routePlay;
+      if (!st) return;
+      const now = performance.now();
+      st.progress = Math.min(1, st.progress + (now - st.last) / st.dur);
+      st.last = now;
+      this.invalidate();
+      if (st.progress < 1) st.raf = requestAnimationFrame(step);
+      else {
+        this.routePlay = null;
+        this.invalidate();
+      }
+    };
+    this.routePlay.raf = requestAnimationFrame(step);
+    this.renderRoutes();
+  }
+  stopPlay() {
+    if (this.routePlay) {
+      cancelAnimationFrame(this.routePlay.raf);
+      this.routePlay = null;
+      this.invalidate();
+      this.renderRoutes();
+    }
+  }
+  isPlaying(path) {
+    return !!this.routePlay && this.routePlay.path === path;
+  }
+  drawRoutes(ctx) {
+    const routes = this.plugin.index.routes;
+    if (!routes.length) return;
+    for (const r of routes) {
+      const pts = r.stops.map((s) => this.project(s));
+      const playing = this.routePlay && this.routePlay.path === r.path ? this.routePlay.progress : 1;
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.strokeStyle = this.hexA(r.color, this.routePlay && playing < 1 ? 0.25 : 0.68);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      if (this.routePlay && playing < 1) {
+        let total = 0;
+        const segs = [];
+        for (let i = 1; i < pts.length; i++) {
+          const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+          segs.push(d);
+          total += d;
+        }
+        let left = total * playing;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        let head = { x: pts[0].x, y: pts[0].y };
+        for (let i = 1; i < pts.length && left > 0; i++) {
+          const d = segs[i - 1];
+          const k = d === 0 ? 0 : Math.min(1, left / d);
+          const x = pts[i - 1].x + (pts[i].x - pts[i - 1].x) * k;
+          const y = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * k;
+          ctx.lineTo(x, y);
+          head = { x, y };
+          left -= d;
+        }
+        ctx.strokeStyle = this.hexA(r.color, 0.95);
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = r.color;
+        ctx.stroke();
+      }
+      if (!this.routePlay) {
+        for (let i = 1; i < pts.length; i++) {
+          const a = Math.atan2(pts[i].y - pts[i - 1].y, pts[i].x - pts[i - 1].x);
+          const mx = (pts[i].x + pts[i - 1].x) / 2;
+          const my = (pts[i].y + pts[i - 1].y) / 2;
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.rotate(a);
+          ctx.beginPath();
+          ctx.moveTo(6, 0);
+          ctx.lineTo(-3, 3.6);
+          ctx.lineTo(-3, -3.6);
+          ctx.closePath();
+          ctx.fillStyle = this.hexA(r.color, 0.9);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+  }
+  renderRoutes() {
+    var _a;
+    const el = this.routesEl;
+    if (!el) return;
+    const routes = this.plugin.index.routes;
+    el.empty();
+    (_a = this.routeHead) == null ? void 0 : _a.toggleClass("is-hidden", routes.length === 0);
+    for (const r of routes) {
+      const row = el.createDiv({ cls: "fy-route-row" });
+      const dot = row.createSpan({ cls: "fy-route-dot" });
+      dot.style.background = r.color;
+      row.createSpan({ cls: "fy-route-name", text: r.name });
+      const meta = row.createSpan({ cls: "fy-route-meta" });
+      meta.setText(`${r.stops.length} \u7AD9${r.missing ? ` \xB7 \u7F3A ${r.missing}` : ""}`);
+      const btn = row.createEl("button", { cls: "fy-btn fy-route-play" });
+      btn.setText(this.isPlaying(r.path) ? "\u25A0" : "\u25B6");
+      btn.title = this.isPlaying(r.path) ? "\u505C\u6B62" : "\u64AD\u653E\u8DEF\u7EBF";
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        if (this.isPlaying(r.path)) this.stopPlay();
+        else this.playRoute(r.path);
+        this.renderRoutes();
+      };
+      row.onclick = () => {
+        var _a2;
+        const stops = ((_a2 = this.plugin.index.routes.find((x) => x.path === r.path)) == null ? void 0 : _a2.stops) || [];
+        if (stops.length) this.fitToPlaces(stops.map((s) => ({ gLat: s.gLat, gLng: s.gLng })));
+      };
+    }
+  }
   // ---------- 渲染 ----------
   invalidate() {
     this.needsDraw = true;
@@ -882,6 +1020,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     if (this.currentWorld) this.drawWorldImage(ctx);
     else if (this.basemap === "online") this.drawTiles(ctx);
     else this.drawOutline(ctx);
+    this.drawRoutes(ctx);
     this.drawMarkers(ctx);
     this.drawHud(ctx);
   }
@@ -1902,6 +2041,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
+      routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing })),
       preview: this.selected ? {
         path: this.selected.path,
         nodes: this.previewEl.childElementCount,
@@ -2124,10 +2264,14 @@ function toStr(v) {
   if (Array.isArray(v)) return v.map(toStr).join("/");
   return String(v).trim();
 }
+var ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
+var ROUTE_NAME_KEYS = ["\u8DEF\u7EBF", "route"];
+var STOPS_KEYS = ["\u9014\u7ECF", "stops", "\u8DEF\u7EBF\u70B9", "\u7AD9\u70B9"];
 var PlaceIndex = class {
   constructor(app) {
     this.app = app;
     this.places = [];
+    this.routes = [];
     /** 当前展示的世界（空字符串 = 真实地理） */
     this.activeWorld = "";
     this.stats = { total: 0, layers: [], skipped: 0, lastBuildMs: 0 };
@@ -2147,6 +2291,7 @@ var PlaceIndex = class {
     }
     let curWeight = 1;
     let curIcon = "";
+    const rawRoutes = [];
     let skipped = 0;
     for (const file of files) {
       const cache4 = this.app.metadataCache.getFileCache(file);
@@ -2167,6 +2312,11 @@ var PlaceIndex = class {
         curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
       }
       curIcon = toStr(pick(fm, ["\u56FE\u6807", "icon"]));
+      const routeName = toStr(pick(fm, ROUTE_NAME_KEYS));
+      const rawStops = pick(fm, STOPS_KEYS);
+      if (routeName && Array.isArray(rawStops)) {
+        rawRoutes.push({ path: file.path, title: file.basename, name: routeName, stops: rawStops });
+      }
       const push = (coord, label, layer, iv, src, hierarchy) => {
         const [lat, lng] = coord;
         const [gLng, gLat] = isGcj ? [lng, lat] : wgs84ToGcj02(lng, lat);
@@ -2246,6 +2396,7 @@ var PlaceIndex = class {
     }
     out.sort((a, b) => b.mtime - a.mtime);
     this.places = out;
+    this.routes = resolveRoutes(rawRoutes, out);
     const counts = /* @__PURE__ */ new Map();
     for (const p of out) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
     this.stats = {
@@ -2295,6 +2446,74 @@ function deriveLayer(tags) {
     if (hit) return hit;
   }
   return null;
+}
+function parseStop(raw) {
+  var _a, _b, _c, _d;
+  if (typeof raw === "string") {
+    const parts = raw.split("|").map((x) => x.trim());
+    if (!parts[0]) return null;
+    return { name: parts[0], date: parts[1] || void 0, note: parts[2] || void 0 };
+  }
+  if (raw && typeof raw === "object") {
+    const name = toStr((_b = (_a = raw.\u540D\u79F0) != null ? _a : raw.name) != null ? _b : raw.\u5730\u70B9);
+    if (!name) return null;
+    return {
+      name,
+      date: toStr((_c = raw.\u65E5\u671F) != null ? _c : raw.date) || void 0,
+      note: toStr((_d = raw.\u5907\u6CE8) != null ? _d : raw.note) || void 0
+    };
+  }
+  return null;
+}
+function resolveRoutes(raws, places) {
+  const byName = /* @__PURE__ */ new Map();
+  for (const p of places) {
+    if (p.label && !byName.has(p.label)) byName.set(p.label, p);
+    if (!byName.has(p.title)) byName.set(p.title, p);
+    const base = (p.path.replace(/\.md$/, "").split("/").pop() || "").trim();
+    if (base && !byName.has(base)) byName.set(base, p);
+    const bare = base.replace(/^\d+[-_.、\s]*/, "").trim();
+    if (bare && !byName.has(bare)) byName.set(bare, p);
+  }
+  const out = [];
+  raws.forEach((r, i) => {
+    const stops = [];
+    let missing = 0;
+    for (const raw of r.stops) {
+      const st = parseStop(raw);
+      if (!st) {
+        missing++;
+        continue;
+      }
+      const bare = st.name.replace(/[（(].*?[)）]/g, "").trim();
+      const hit = byName.get(st.name) || byName.get(bare);
+      if (!hit) {
+        missing++;
+        continue;
+      }
+      stops.push({
+        name: st.name,
+        date: st.date,
+        note: st.note,
+        lat: hit.lat,
+        lng: hit.lng,
+        gLat: hit.gLat,
+        gLng: hit.gLng,
+        placeId: hit.id
+      });
+    }
+    if (stops.length >= 2) {
+      out.push({
+        path: r.path,
+        title: r.title,
+        name: r.name,
+        color: ROUTE_COLORS[i % ROUTE_COLORS.length],
+        stops,
+        missing
+      });
+    }
+  });
+  return out;
 }
 
 // src/edit/history.ts
@@ -2914,6 +3133,13 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
           new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
         } catch (e) {
           console.error("[fangyu] \u56FE\u7248\u5BFC\u51FA\u5931\u8D25", e);
+          try {
+            await this.app.vault.adapter.write(
+              `${this.app.vault.configDir}/plugins/fangyu/plate-error.txt`,
+              String((e == null ? void 0 : e.stack) || e)
+            );
+          } catch (e2) {
+          }
           new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
         }
       }

@@ -164,6 +164,14 @@ export default class FangyuPlugin extends Plugin {
           new Notice("方舆：已导出 " + p);
         } catch (e: any) {
           console.error("[fangyu] 图版导出失败", e);
+          try {
+            await this.app.vault.adapter.write(
+              `${this.app.vault.configDir}/plugins/fangyu/plate-error.txt`,
+              String(e?.stack || e)
+            );
+          } catch (e2) {
+            /* ignore */
+          }
           new Notice("方舆：图版导出失败，详见控制台");
         }
       },

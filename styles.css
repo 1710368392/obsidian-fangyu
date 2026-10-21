@@ -381,3 +381,56 @@
   color: var(--text-on-accent);
   border-color: var(--interactive-accent);
 }
+
+/* ---------- 路线 ---------- */
+.fy-section-head.is-hidden {
+  display: none;
+}
+
+.fy-routes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 6px 6px;
+}
+
+.fy-route-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.fy-route-row:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.fy-route-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+.fy-route-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-route-meta {
+  flex: 0 0 auto;
+  font-size: 10px;
+  opacity: 0.5;
+}
+
+.fy-route-play {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+}

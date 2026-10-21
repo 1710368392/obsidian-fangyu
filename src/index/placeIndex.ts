@@ -150,6 +150,27 @@ export function parsePercentPair(v: any): [number, number] | null {
   return [nx, ny];
 }
 
+export interface RouteStop {
+  name: string;
+  date?: string;
+  note?: string;
+  lat: number;
+  lng: number;
+  gLat: number;
+  gLng: number;
+  placeId?: string;
+}
+
+export interface FangyuRoute {
+  path: string;
+  title: string;
+  name: string;
+  color: string;
+  stops: RouteStop[];
+  /** 有几站没解析到 */
+  missing: number;
+}
+
 export interface PlaceEntry {
   name?: string;
   coord: [number, number];
@@ -220,8 +241,13 @@ export interface IndexStats {
   lastBuildMs: number;
 }
 
+const ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
+const ROUTE_NAME_KEYS = ["路线", "route"];
+const STOPS_KEYS = ["途经", "stops", "路线点", "站点"];
+
 export class PlaceIndex {
   places: Place[] = [];
+  routes: FangyuRoute[] = [];
   /** 当前展示的世界（空字符串 = 真实地理） */
   activeWorld = "";
   stats: IndexStats = { total: 0, layers: [], skipped: 0, lastBuildMs: 0 };
@@ -245,6 +271,7 @@ export class PlaceIndex {
     }
     let curWeight = 1;
     let curIcon = "";
+    const rawRoutes: Array<{ path: string; title: string; name: string; stops: any[] }> = [];
     let skipped = 0;
 
     for (const file of files) {
@@ -276,6 +303,13 @@ export class PlaceIndex {
         curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
       }
       curIcon = toStr(pick(fm, ["图标", "icon"]));
+
+      // 路线笔记：一条路线 = 一篇笔记
+      const routeName = toStr(pick(fm, ROUTE_NAME_KEYS));
+      const rawStops = pick(fm, STOPS_KEYS);
+      if (routeName && Array.isArray(rawStops)) {
+        rawRoutes.push({ path: file.path, title: file.basename, name: routeName, stops: rawStops });
+      }
 
       const push = (
         coord: [number, number],
@@ -373,6 +407,7 @@ export class PlaceIndex {
 
     out.sort((a, b) => b.mtime - a.mtime);
     this.places = out;
+    this.routes = resolveRoutes(rawRoutes, out);
 
     const counts = new Map<string, number>();
     for (const p of out) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
@@ -433,4 +468,79 @@ function deriveLayer(tags: string[]): string | null {
     if (hit) return hit;
   }
   return null;
+}
+
+function parseStop(raw: any): { name: string; date?: string; note?: string } | null {
+  if (typeof raw === "string") {
+    const parts = raw.split("|").map((x) => x.trim());
+    if (!parts[0]) return null;
+    return { name: parts[0], date: parts[1] || undefined, note: parts[2] || undefined };
+  }
+  if (raw && typeof raw === "object") {
+    const name = toStr(raw.名称 ?? raw.name ?? raw.地点);
+    if (!name) return null;
+    return {
+      name,
+      date: toStr(raw.日期 ?? raw.date) || undefined,
+      note: toStr(raw.备注 ?? raw.note) || undefined,
+    };
+  }
+  return null;
+}
+
+/** 把「途经」里的名字解析到已有地点上 */
+function resolveRoutes(
+  raws: Array<{ path: string; title: string; name: string; stops: any[] }>,
+  places: Place[]
+): FangyuRoute[] {
+  const byName = new Map<string, Place>();
+  for (const p of places) {
+    if (p.label && !byName.has(p.label)) byName.set(p.label, p);
+    if (!byName.has(p.title)) byName.set(p.title, p);
+    const base = (p.path.replace(/\.md$/, "").split("/").pop() || "").trim();
+    if (base && !byName.has(base)) byName.set(base, p);
+    // 「01-北京大学」也要能用「北京大学」引用
+    const bare = base.replace(/^\d+[-_.、\s]*/, "").trim();
+    if (bare && !byName.has(bare)) byName.set(bare, p);
+  }
+
+  const out: FangyuRoute[] = [];
+  raws.forEach((r, i) => {
+    const stops: RouteStop[] = [];
+    let missing = 0;
+    for (const raw of r.stops) {
+      const st = parseStop(raw);
+      if (!st) {
+        missing++;
+        continue;
+      }
+      const bare = st.name.replace(/[（(].*?[)）]/g, "").trim();
+      const hit = byName.get(st.name) || byName.get(bare);
+      if (!hit) {
+        missing++;
+        continue;
+      }
+      stops.push({
+        name: st.name,
+        date: st.date,
+        note: st.note,
+        lat: hit.lat,
+        lng: hit.lng,
+        gLat: hit.gLat,
+        gLng: hit.gLng,
+        placeId: hit.id,
+      });
+    }
+    if (stops.length >= 2) {
+      out.push({
+        path: r.path,
+        title: r.title,
+        name: r.name,
+        color: ROUTE_COLORS[i % ROUTE_COLORS.length],
+        stops,
+        missing,
+      });
+    }
+  });
+  return out;
 }
