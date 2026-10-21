@@ -64,6 +64,8 @@ export class FangyuMapView extends ItemView {
   private timeAlive?: HTMLElement;
   /** null = 不限年代 */
   private basemap: "outline" | "online" = "outline";
+  /** 导出图版时为 true：跳过画布上的出处文字（图版自己画） */
+  private renderingPlate = false;
   private outline: Outline | null = null;
   private currentWorld = "";
   private worldImage: ImageBitmap | null = null;
@@ -716,7 +718,7 @@ export class FangyuMapView extends ItemView {
     this.lastTileInfo = { z, drawn: this.worldImage ? 1 : 0, missing: 0 };
   }
 
-  /** 简图：只画陆地与国界省界，无注记、无道路、不联网 */
+  /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
   private drawOutline(ctx: CanvasRenderingContext2D) {
     ctx.fillStyle = "#eef2f6";
     ctx.fillRect(0, 0, this.w, this.h);
@@ -734,27 +736,141 @@ export class FangyuMapView extends ItemView {
     }
 
     const scale = Math.pow(2, this.zoom);
-    const cx = lngToWorldX(this.center.lng, 0) * scale;
-    const cy = latToWorldY(this.center.lat, 0) * scale;
+    const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
+    const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
 
+    // 陆地
     ctx.save();
-    ctx.translate(this.w / 2 - cx, this.h / 2 - cy);
+    ctx.translate(ox, oy);
     ctx.scale(scale, scale);
     ctx.lineJoin = "round";
-
     ctx.fillStyle = "#f8f6f0";
     ctx.fill(o.all, "evenodd");
-
-    // 白色光晕 + 细线，海陆分界更清楚
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 2.6 / scale;
-    ctx.stroke(o.all);
-    ctx.strokeStyle = "#c6bda9";
-    ctx.lineWidth = 1 / scale;
-    ctx.stroke(o.all);
-
     ctx.restore();
+
+    if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
+
+    // 边界：省界细、国界粗
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(150,142,126,0.42)";
+    ctx.lineWidth = 0.7 / scale;
+    for (const p of o.provinces) ctx.stroke(p.path);
+
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3.4 / scale;
+    ctx.stroke(o.country);
+    ctx.strokeStyle = "#8d8474";
+    ctx.lineWidth = 1.7 / scale;
+    ctx.stroke(o.country);
+    ctx.restore();
+
+    if (this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+  }
+
+  /** 每 10° 一条，极淡 */
+  private drawGraticule(ctx: CanvasRenderingContext2D) {
+    const step = 10;
+    ctx.save();
+    ctx.strokeStyle = "rgba(118,114,102,0.12)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+
+    for (let lng = -180; lng <= 180; lng += step) {
+      const x = this.project({ gLng: lng, gLat: this.center.lat } as any).x;
+      if (x < -2 || x > this.w + 2) continue;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, this.h);
+    }
+    for (let lat = -80; lat <= 80; lat += step) {
+      const y = this.project({ gLng: this.center.lng, gLat: lat } as any).y;
+      if (y < -2 || y > this.h + 2) continue;
+      ctx.moveTo(0, y);
+      ctx.lineTo(this.w, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** 省名：按面积从大到小放，放不下就跳过 */
+  private drawProvinceLabels(ctx: CanvasRenderingContext2D) {
+    const o = this.outline;
+    if (!o) return;
+
+    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
+    ctx.save();
+    ctx.font = '12px "Songti SC","SimSun","Noto Serif CJK SC",serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(122,114,98,0.8)";
+
+    const placed: Array<[number, number, number, number]> = [];
+    const sorted = o.provinces
+      .filter((p) => !p.skipLabel && p.short !== "香港" && p.short !== "澳门")
+      .sort((a, b) => b.weight - a.weight);
+
+    for (const p of sorted) {
+      // 屏幕上太小就不标，避免字挤成一团
+      if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
+
+      const s = this.project({ gLng: p.anchor.lng, gLat: p.anchor.lat } as any);
+      if (s.x < 24 || s.x > this.w - 24 || s.y < 20 || s.y > this.h - 20) continue;
+
+      const w = ctx.measureText(p.short).width + 8;
+      const h = 17;
+      const box: [number, number, number, number] = [s.x - w / 2, s.y - h / 2, w, h];
+      const clash = placed.some(
+        (r) =>
+          !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
+      );
+      if (clash) continue;
+
+      placed.push(box);
+      ctx.fillText(p.short, s.x, s.y);
+    }
+    ctx.restore();
+  }
+
+  /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
+  private drawScaleBar(ctx: CanvasRenderingContext2D) {
+    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
+    const kmPerDeg = 111.32 * Math.cos((this.center.lat * Math.PI) / 180);
+    const kmPerPx = kmPerDeg / pxPerDeg;
+    if (!isFinite(kmPerPx) || kmPerPx <= 0) return;
+
+    const target = 110 * kmPerPx;
+    const pow = Math.pow(10, Math.floor(Math.log10(target)));
+    const n = target / pow;
+    const nice = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
+    const km = nice * pow;
+    const px = km / kmPerPx;
+    if (px < 20 || px > this.w * 0.5) return;
+
+    const x0 = 24;
+    const y0 = this.h - 28;
+    ctx.save();
+    ctx.strokeStyle = "rgba(90,86,76,0.65)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x0 + px, y0);
+    ctx.moveTo(x0, y0 - 3.5);
+    ctx.lineTo(x0, y0 + 3.5);
+    ctx.moveTo(x0 + px, y0 - 3.5);
+    ctx.lineTo(x0 + px, y0 + 3.5);
+    ctx.stroke();
+
+    ctx.font = '10px "Songti SC","SimSun","Noto Serif CJK SC",serif';
+    ctx.fillStyle = "rgba(90,86,76,0.75)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(`${km.toLocaleString()} 公里`, x0 + px / 2, y0 - 5);
+    ctx.restore();
   }
 
   private drawMarkers(ctx: CanvasRenderingContext2D) {
@@ -907,8 +1023,14 @@ export class FangyuMapView extends ItemView {
     ctx.font = "11px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
+    if (this.renderingPlate) return;
     ctx.fillStyle = "rgba(0,0,0,0.45)";
-    ctx.fillText(`© 高德地图 · 方舆`, 10, this.h - 6);
+    const credit = this.currentWorld
+      ? `方舆 · ${this.currentWorld}`
+      : this.basemap === "outline"
+      ? "边界数据 DataV.GeoAtlas · 方舆"
+      : "© 高德地图 · 方舆";
+    ctx.fillText(credit, 10, this.h - 6);
   }
 
   private hexA(hex: string, a: number) {
@@ -1249,7 +1371,11 @@ export class FangyuMapView extends ItemView {
   /** 设置里改底图模式后调用 */
   applyBasemapMode() {
     const next = this.plugin.settings.basemapMode || "outline";
-    if (next === this.basemap) return;
+    if (next === this.basemap) {
+      // 图面开关变了也要重画
+      this.invalidate();
+      return;
+    }
     this.basemap = next;
     if (next === "outline") void this.ensureOutline();
     const group = this.contentEl.querySelector(".fy-base-group");
@@ -1420,6 +1546,144 @@ export class FangyuMapView extends ItemView {
     const path = `${dir ? dir + "/" : ""}方舆-${y}年叙事.md`;
     await this.app.vault.adapter.write(path, lines.join("\n"));
     await this.app.workspace.openLinkText(path, "", false);
+    return path;
+  }
+
+  /**
+   * 导出「图版」：留白 + 标题 + 图例 + 出处。
+   * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
+   */
+  async exportPlate(): Promise<string> {
+    const st = this.plugin.settings;
+    const portrait = !st.plateLandscape;
+    const W = portrait ? 1600 : 2263;
+    const H = portrait ? 2263 : 1600;
+    const M = 96;
+    const headH = 150;
+    const footH = st.plateLegend ? 200 : 100;
+
+    const mapX = M;
+    const mapY = M + headH;
+    const mapW = W - M * 2;
+    const mapH = H - mapY - M - footH;
+
+    // 简图模式：等轮廓就绪，否则图版里只有"加载中"
+    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
+      await this.ensureOutline();
+    }
+
+    const off = document.createElement("canvas");
+    off.width = Math.max(1, Math.round(mapW * 2));
+    off.height = Math.max(1, Math.round(mapH * 2));
+    const octx = off.getContext("2d");
+    if (!octx) throw new Error("无法创建离屏画布");
+
+    const saveCtx = this.ctx;
+    const saveW = this.w;
+    const saveH = this.h;
+    const saveDpr = this.dpr;
+    const saveCenter = { ...this.center };
+    const saveZoom = this.zoom;
+
+    this.ctx = octx;
+    this.w = mapW;
+    this.h = mapH;
+    this.dpr = 2;
+
+    // 图版比例和屏幕不同，按图版内框重新取景（简图=整张中国）
+    if (!this.currentWorld && this.basemap === "outline" && this.outline) {
+      const b = this.outline.bounds;
+      this.fitToPlaces(
+        [
+          { gLat: b.minLat, gLng: b.minLng } as any,
+          { gLat: b.maxLat, gLng: b.maxLng } as any,
+        ],
+        false
+      );
+    }
+
+    this.renderingPlate = true;
+    this.draw();
+    this.renderingPlate = false;
+    this.ctx = saveCtx;
+    this.w = saveW;
+    this.h = saveH;
+    this.dpr = saveDpr;
+    this.center = saveCenter;
+    this.zoom = saveZoom;
+    this.invalidate();
+
+    const plate = document.createElement("canvas");
+    plate.width = W;
+    plate.height = H;
+    const p = plate.getContext("2d");
+    if (!p) throw new Error("无法创建图版画布");
+
+    p.fillStyle = "#fbfaf6";
+    p.fillRect(0, 0, W, H);
+    p.drawImage(off, mapX, mapY, mapW, mapH);
+    p.strokeStyle = "#cfc7b8";
+    p.lineWidth = 1.5;
+    p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
+
+    const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+    const title = this.currentWorld || "中国";
+    p.textAlign = "left";
+    p.textBaseline = "alphabetic";
+    p.fillStyle = "#2f2b25";
+    p.font = `500 54px ${serif}`;
+    p.fillText(title, M, M + 62);
+
+    const n = this.plugin.index.visible(this.hidden).length;
+    const sub = `${this.year == null ? "全部年代" : this.yearText(this.year)} · ${n} 处`;
+    p.fillStyle = "#8a8172";
+    p.font = `24px ${serif}`;
+    p.fillText(sub, M, M + 102);
+
+    p.textAlign = "right";
+    p.fillStyle = "#a89f8c";
+    p.font = `20px ${serif}`;
+    p.fillText("方舆 制", W - M, M + 62);
+
+    if (st.plateLegend) {
+      const ly = mapY + mapH + 58;
+      p.textAlign = "left";
+      p.font = `20px ${serif}`;
+      let lx = M;
+      for (const [name, color] of this.layerColors) {
+        const tw = p.measureText(name).width;
+        if (lx + 22 + tw > W - M) break;
+        p.fillStyle = color;
+        p.beginPath();
+        p.arc(lx + 7, ly - 7, 7, 0, Math.PI * 2);
+        p.fill();
+        p.fillStyle = "#5f5a50";
+        p.fillText(name, lx + 22, ly);
+        lx += 22 + tw + 34;
+      }
+    }
+
+    p.textAlign = "left";
+    p.fillStyle = "#a89f8c";
+    p.font = `17px ${serif}`;
+    const credit = this.currentWorld
+      ? "底图：自有图片"
+      : this.basemap === "outline"
+      ? "边界数据：DataV.GeoAtlas"
+      : "底图：© 高德地图";
+    p.fillText(`${credit} · ${new Date().toISOString().slice(0, 10)}`, M, H - M + 10);
+
+    const b64 = plate.toDataURL("image/png").split(",")[1];
+    const bin = atob(b64);
+    const buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+
+    const dir = (st.screenshotFolder || "工作区").replace(/\/$/, "");
+    if (dir && !(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
+    const safe = title.replace(/[\\/:*?"<>|]/g, "_");
+    const name = `方舆图版-${safe}${this.year == null ? "" : "-" + this.year + "年"}.png`;
+    const path = `${dir ? dir + "/" : ""}${name}`;
+    await this.app.vault.adapter.writeBinary(path, buf.buffer);
     return path;
   }
 

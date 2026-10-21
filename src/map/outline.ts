@@ -2,25 +2,70 @@ import { App } from "obsidian";
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
 import { wgs84ToGcj02 } from "../geo/gcj02";
 
+export interface OutlineProvince {
+  name: string;
+  /** 简称，用于标注：北京市 → 北京 */
+  short: string;
+  path: Path2D;
+  /** 标注锚点（GCJ-02） */
+  anchor: { lng: number; lat: number };
+  /** 面积代理（包围盒，度²），用于标注优先级 */
+  weight: number;
+  skipLabel?: boolean;
+}
+
 export interface Outline {
-  /** 各省一份 Path2D，坐标是世界平面（z=0，0..256） */
-  provinces: Array<{ name: string; path: Path2D }>;
-  /** 全国合并路径，用于画海陆分界 */
+  provinces: OutlineProvince[];
+  /** 省界合并路径（填充用） */
   all: Path2D;
+  /** 国界单独一份，可以画得更粗更深 */
+  country: Path2D;
   bounds: { minLng: number; maxLng: number; minLat: number; maxLat: number };
+}
+
+interface RawFeature {
+  n: string;
+  s: string;
+  c: [number, number];
+  g: number[][];
+  skipLabel?: boolean;
+}
+interface RawFile {
+  features: RawFeature[];
+  country: number[][];
 }
 
 let cache: Outline | null = null;
 let loading: Promise<Outline | null> | null = null;
 
-interface RawFile {
-  src?: string;
-  features: Array<{ n: string; g: number[][] }>;
+function buildRings(rings: number[][], path: Path2D): number {
+  let weight = 0;
+  for (const ring of rings || []) {
+    if (!Array.isArray(ring) || ring.length < 6) continue;
+    let minX = 180;
+    let maxX = -180;
+    let minY = 90;
+    let maxY = -90;
+    for (let i = 0; i < ring.length; i += 2) {
+      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      const x = lngToWorldX(lng, 0);
+      const y = latToWorldY(lat, 0);
+      if (i === 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+      if (ring[i] < minX) minX = ring[i];
+      if (ring[i] > maxX) maxX = ring[i];
+      if (ring[i + 1] < minY) minY = ring[i + 1];
+      if (ring[i + 1] > maxY) maxY = ring[i + 1];
+    }
+    path.closePath();
+    weight = Math.max(weight, (maxX - minX) * (maxY - minY));
+  }
+  return weight;
 }
 
 /**
- * 加载轻量轮廓数据（data/china-outline.json，约 360KB）。
- * 数据是 WGS-84，渲染前统一转成 GCJ-02，和标记点对齐。
+ * 加载轻量轮廓数据（data/china-outline.json，约 530KB）。
+ * WGS-84 → GCJ-02 后转成 z=0 世界平面坐标，每省一个 Path2D，国界单独一份。
  */
 export async function loadOutline(app: App): Promise<Outline | null> {
   if (cache) return cache;
@@ -33,7 +78,7 @@ export async function loadOutline(app: App): Promise<Outline | null> {
       const data = JSON.parse(raw) as RawFile;
 
       const all = new Path2D();
-      const provinces: Array<{ name: string; path: Path2D }> = [];
+      const provinces: OutlineProvince[] = [];
       let minLng = 180;
       let maxLng = -180;
       let minLat = 90;
@@ -41,35 +86,33 @@ export async function loadOutline(app: App): Promise<Outline | null> {
 
       for (const f of data.features || []) {
         const p = new Path2D();
-        let drew = false;
+        const weight = buildRings(f.g || [], p);
+        if (weight <= 0) continue;
+        all.addPath(p);
+        const [alng, alat] = wgs84ToGcj02(f.c?.[0] ?? 0, f.c?.[1] ?? 0);
+        provinces.push({
+          name: f.n,
+          short: f.s || f.n,
+          path: p,
+          anchor: { lng: alng, lat: alat },
+          weight,
+          skipLabel: f.skipLabel,
+        });
         for (const ring of f.g || []) {
-          if (!Array.isArray(ring) || ring.length < 6) continue;
           for (let i = 0; i < ring.length; i += 2) {
-            const wLng = ring[i];
-            const wLat = ring[i + 1];
-            if (!isFinite(wLng) || !isFinite(wLat)) continue;
-            const [lng, lat] = wgs84ToGcj02(wLng, wLat);
-            const x = lngToWorldX(lng, 0);
-            const y = latToWorldY(lat, 0);
-            if (i === 0) p.moveTo(x, y);
-            else p.lineTo(x, y);
-            drew = true;
-
-            if (wLng < minLng) minLng = wLng;
-            if (wLng > maxLng) maxLng = wLng;
-            if (wLat < minLat) minLat = wLat;
-            if (wLat > maxLat) maxLat = wLat;
+            if (ring[i] < minLng) minLng = ring[i];
+            if (ring[i] > maxLng) maxLng = ring[i];
+            if (ring[i + 1] < minLat) minLat = ring[i + 1];
+            if (ring[i + 1] > maxLat) maxLat = ring[i + 1];
           }
-          p.closePath();
-        }
-        if (drew) {
-          provinces.push({ name: f.n, path: p });
-          all.addPath(p);
         }
       }
 
+      const country = new Path2D();
+      buildRings(data.country || [], country);
+
       if (!provinces.length) return null;
-      cache = { provinces, all, bounds: { minLng, maxLng, minLat, maxLat } };
+      cache = { provinces, all, country, bounds: { minLng, maxLng, minLat, maxLat } };
       return cache;
     } catch (e: any) {
       console.error("[fangyu] 轮廓数据加载失败", e);

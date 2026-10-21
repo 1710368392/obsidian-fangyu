@@ -24,6 +24,16 @@ export interface FangyuSettings {
   defaultLayer: string;
   /** 自定义世界（手绘图 / 扫描图） */
   worlds: WorldDef[];
+  /** 简图：省名标注 */
+  outlineLabels: boolean;
+  /** 简图：经纬网 */
+  outlineGraticule: boolean;
+  /** 简图：比例尺 */
+  outlineScaleBar: boolean;
+  /** 图版：横版（默认竖版 A4） */
+  plateLandscape: boolean;
+  /** 图版：显示图例 */
+  plateLegend: boolean;
 }
 
 export const DEFAULT_SETTINGS: FangyuSettings = {
@@ -35,6 +45,11 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   newNoteFolder: "地图场景",
   defaultLayer: "场景参考",
   worlds: [],
+  outlineLabels: true,
+  outlineGraticule: true,
+  outlineScaleBar: true,
+  plateLandscape: false,
+  plateLegend: true,
 };
 
 export class FangyuSettingTab extends PluginSettingTab {
@@ -62,6 +77,52 @@ export class FangyuSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
             void this.plugin.applyBasemap();
           })
+      );
+
+    containerEl.createEl("h3", { text: "简图图面" });
+
+    const toggles: Array<[keyof FangyuSettings, string, string]> = [
+      ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
+      ["outlineGraticule", "经纬网", "每 10° 一条，很淡。"],
+      ["outlineScaleBar", "比例尺", "左下角，长度自动取整。"],
+    ];
+    for (const [key, name, desc] of toggles) {
+      new Setting(containerEl)
+        .setName(name)
+        .setDesc(desc)
+        .addToggle((t) =>
+          t.setValue(Boolean(this.plugin.settings[key])).onChange(async (v) => {
+            (this.plugin.settings as any)[key] = v;
+            await this.plugin.saveSettings();
+            void this.plugin.applyBasemap();
+          })
+        );
+    }
+
+    containerEl.createEl("h3", { text: "图版导出" });
+
+    new Setting(containerEl)
+      .setName("版式")
+      .setDesc("竖版接近 A4，适合贴进文档；横版更宽，适合做封面。")
+      .addDropdown((d) =>
+        d
+          .addOption("portrait", "竖版")
+          .addOption("landscape", "横版")
+          .setValue(this.plugin.settings.plateLandscape ? "landscape" : "portrait")
+          .onChange(async (v) => {
+            this.plugin.settings.plateLandscape = v === "landscape";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("显示图例")
+      .setDesc("图版下方列出图层的颜色与名称。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.plateLegend).onChange(async (v) => {
+          this.plugin.settings.plateLegend = v;
+          await this.plugin.saveSettings();
+        })
       );
 
     new Setting(containerEl)

@@ -270,10 +270,35 @@ var NewPlaceModal = class extends import_obsidian2.Modal {
 // src/map/outline.ts
 var cache = null;
 var loading = null;
+function buildRings(rings, path) {
+  let weight = 0;
+  for (const ring of rings || []) {
+    if (!Array.isArray(ring) || ring.length < 6) continue;
+    let minX = 180;
+    let maxX = -180;
+    let minY = 90;
+    let maxY = -90;
+    for (let i = 0; i < ring.length; i += 2) {
+      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      const x = lngToWorldX(lng, 0);
+      const y = latToWorldY(lat, 0);
+      if (i === 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+      if (ring[i] < minX) minX = ring[i];
+      if (ring[i] > maxX) maxX = ring[i];
+      if (ring[i + 1] < minY) minY = ring[i + 1];
+      if (ring[i + 1] > maxY) maxY = ring[i + 1];
+    }
+    path.closePath();
+    weight = Math.max(weight, (maxX - minX) * (maxY - minY));
+  }
+  return weight;
+}
 async function loadOutline(app) {
   if (cache) return cache;
   if (loading) return loading;
   loading = (async () => {
+    var _a, _b, _c, _d;
     try {
       const path = `${app.vault.configDir}/plugins/fangyu/data/china-outline.json`;
       const raw = await app.vault.adapter.read(path);
@@ -286,33 +311,31 @@ async function loadOutline(app) {
       let maxLat = -90;
       for (const f of data.features || []) {
         const p = new Path2D();
-        let drew = false;
+        const weight = buildRings(f.g || [], p);
+        if (weight <= 0) continue;
+        all.addPath(p);
+        const [alng, alat] = wgs84ToGcj02((_b = (_a = f.c) == null ? void 0 : _a[0]) != null ? _b : 0, (_d = (_c = f.c) == null ? void 0 : _c[1]) != null ? _d : 0);
+        provinces.push({
+          name: f.n,
+          short: f.s || f.n,
+          path: p,
+          anchor: { lng: alng, lat: alat },
+          weight,
+          skipLabel: f.skipLabel
+        });
         for (const ring of f.g || []) {
-          if (!Array.isArray(ring) || ring.length < 6) continue;
           for (let i = 0; i < ring.length; i += 2) {
-            const wLng = ring[i];
-            const wLat = ring[i + 1];
-            if (!isFinite(wLng) || !isFinite(wLat)) continue;
-            const [lng, lat] = wgs84ToGcj02(wLng, wLat);
-            const x = lngToWorldX(lng, 0);
-            const y = latToWorldY(lat, 0);
-            if (i === 0) p.moveTo(x, y);
-            else p.lineTo(x, y);
-            drew = true;
-            if (wLng < minLng) minLng = wLng;
-            if (wLng > maxLng) maxLng = wLng;
-            if (wLat < minLat) minLat = wLat;
-            if (wLat > maxLat) maxLat = wLat;
+            if (ring[i] < minLng) minLng = ring[i];
+            if (ring[i] > maxLng) maxLng = ring[i];
+            if (ring[i + 1] < minLat) minLat = ring[i + 1];
+            if (ring[i + 1] > maxLat) maxLat = ring[i + 1];
           }
-          p.closePath();
-        }
-        if (drew) {
-          provinces.push({ name: f.n, path: p });
-          all.addPath(p);
         }
       }
+      const country = new Path2D();
+      buildRings(data.country || [], country);
       if (!provinces.length) return null;
-      cache = { provinces, all, bounds: { minLng, maxLng, minLat, maxLat } };
+      cache = { provinces, all, country, bounds: { minLng, maxLng, minLat, maxLat } };
       return cache;
     } catch (e) {
       console.error("[fangyu] \u8F6E\u5ED3\u6570\u636E\u52A0\u8F7D\u5931\u8D25", e);
@@ -358,6 +381,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.pinned = false;
     /** null = 不限年代 */
     this.basemap = "outline";
+    /** 导出图版时为 true：跳过画布上的出处文字（图版自己画） */
+    this.renderingPlate = false;
     this.outline = null;
     this.currentWorld = "";
     this.worldImage = null;
@@ -924,7 +949,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.strokeRect(sx, sy, size, size);
     this.lastTileInfo = { z, drawn: this.worldImage ? 1 : 0, missing: 0 };
   }
-  /** 简图：只画陆地与国界省界，无注记、无道路、不联网 */
+  /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
   drawOutline(ctx) {
     ctx.fillStyle = "#eef2f6";
     ctx.fillRect(0, 0, this.w, this.h);
@@ -940,22 +965,116 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       return;
     }
     const scale = Math.pow(2, this.zoom);
-    const cx = lngToWorldX(this.center.lng, 0) * scale;
-    const cy = latToWorldY(this.center.lat, 0) * scale;
+    const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
+    const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
     ctx.save();
-    ctx.translate(this.w / 2 - cx, this.h / 2 - cy);
+    ctx.translate(ox, oy);
     ctx.scale(scale, scale);
     ctx.lineJoin = "round";
     ctx.fillStyle = "#f8f6f0";
     ctx.fill(o.all, "evenodd");
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 2.6 / scale;
-    ctx.stroke(o.all);
-    ctx.strokeStyle = "#c6bda9";
-    ctx.lineWidth = 1 / scale;
-    ctx.stroke(o.all);
     ctx.restore();
+    if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(150,142,126,0.42)";
+    ctx.lineWidth = 0.7 / scale;
+    for (const p of o.provinces) ctx.stroke(p.path);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3.4 / scale;
+    ctx.stroke(o.country);
+    ctx.strokeStyle = "#8d8474";
+    ctx.lineWidth = 1.7 / scale;
+    ctx.stroke(o.country);
+    ctx.restore();
+    if (this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+  }
+  /** 每 10° 一条，极淡 */
+  drawGraticule(ctx) {
+    const step = 10;
+    ctx.save();
+    ctx.strokeStyle = "rgba(118,114,102,0.12)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let lng = -180; lng <= 180; lng += step) {
+      const x = this.project({ gLng: lng, gLat: this.center.lat }).x;
+      if (x < -2 || x > this.w + 2) continue;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, this.h);
+    }
+    for (let lat = -80; lat <= 80; lat += step) {
+      const y = this.project({ gLng: this.center.lng, gLat: lat }).y;
+      if (y < -2 || y > this.h + 2) continue;
+      ctx.moveTo(0, y);
+      ctx.lineTo(this.w, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  /** 省名：按面积从大到小放，放不下就跳过 */
+  drawProvinceLabels(ctx) {
+    const o = this.outline;
+    if (!o) return;
+    const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
+    ctx.save();
+    ctx.font = '12px "Songti SC","SimSun","Noto Serif CJK SC",serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(122,114,98,0.8)";
+    const placed = [];
+    const sorted = o.provinces.filter((p) => !p.skipLabel && p.short !== "\u9999\u6E2F" && p.short !== "\u6FB3\u95E8").sort((a, b) => b.weight - a.weight);
+    for (const p of sorted) {
+      if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
+      const s = this.project({ gLng: p.anchor.lng, gLat: p.anchor.lat });
+      if (s.x < 24 || s.x > this.w - 24 || s.y < 20 || s.y > this.h - 20) continue;
+      const w = ctx.measureText(p.short).width + 8;
+      const h = 17;
+      const box = [s.x - w / 2, s.y - h / 2, w, h];
+      const clash = placed.some(
+        (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
+      );
+      if (clash) continue;
+      placed.push(box);
+      ctx.fillText(p.short, s.x, s.y);
+    }
+    ctx.restore();
+  }
+  /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
+  drawScaleBar(ctx) {
+    const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
+    const kmPerDeg = 111.32 * Math.cos(this.center.lat * Math.PI / 180);
+    const kmPerPx = kmPerDeg / pxPerDeg;
+    if (!isFinite(kmPerPx) || kmPerPx <= 0) return;
+    const target = 110 * kmPerPx;
+    const pow = Math.pow(10, Math.floor(Math.log10(target)));
+    const n = target / pow;
+    const nice = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
+    const km = nice * pow;
+    const px = km / kmPerPx;
+    if (px < 20 || px > this.w * 0.5) return;
+    const x0 = 24;
+    const y0 = this.h - 28;
+    ctx.save();
+    ctx.strokeStyle = "rgba(90,86,76,0.65)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x0 + px, y0);
+    ctx.moveTo(x0, y0 - 3.5);
+    ctx.lineTo(x0, y0 + 3.5);
+    ctx.moveTo(x0 + px, y0 - 3.5);
+    ctx.lineTo(x0 + px, y0 + 3.5);
+    ctx.stroke();
+    ctx.font = '10px "Songti SC","SimSun","Noto Serif CJK SC",serif';
+    ctx.fillStyle = "rgba(90,86,76,0.75)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(`${km.toLocaleString()} \u516C\u91CC`, x0 + px / 2, y0 - 5);
+    ctx.restore();
   }
   drawMarkers(ctx) {
     const places = this.plugin.index.visible(this.hidden);
@@ -1082,8 +1201,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.font = "11px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
+    if (this.renderingPlate) return;
     ctx.fillStyle = "rgba(0,0,0,0.45)";
-    ctx.fillText(`\xA9 \u9AD8\u5FB7\u5730\u56FE \xB7 \u65B9\u8206`, 10, this.h - 6);
+    const credit = this.currentWorld ? `\u65B9\u8206 \xB7 ${this.currentWorld}` : this.basemap === "outline" ? "\u8FB9\u754C\u6570\u636E DataV.GeoAtlas \xB7 \u65B9\u8206" : "\xA9 \u9AD8\u5FB7\u5730\u56FE \xB7 \u65B9\u8206";
+    ctx.fillText(credit, 10, this.h - 6);
   }
   hexA(hex, a) {
     const h = hex.replace("#", "");
@@ -1372,7 +1493,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   /** 设置里改底图模式后调用 */
   applyBasemapMode() {
     const next = this.plugin.settings.basemapMode || "outline";
-    if (next === this.basemap) return;
+    if (next === this.basemap) {
+      this.invalidate();
+      return;
+    }
     this.basemap = next;
     if (next === "outline") void this.ensureOutline();
     const group = this.contentEl.querySelector(".fy-base-group");
@@ -1526,6 +1650,121 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const path = `${dir ? dir + "/" : ""}\u65B9\u8206-${y}\u5E74\u53D9\u4E8B.md`;
     await this.app.vault.adapter.write(path, lines.join("\n"));
     await this.app.workspace.openLinkText(path, "", false);
+    return path;
+  }
+  /**
+   * 导出「图版」：留白 + 标题 + 图例 + 出处。
+   * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
+   */
+  async exportPlate() {
+    const st = this.plugin.settings;
+    const portrait = !st.plateLandscape;
+    const W = portrait ? 1600 : 2263;
+    const H = portrait ? 2263 : 1600;
+    const M = 96;
+    const headH = 150;
+    const footH = st.plateLegend ? 200 : 100;
+    const mapX = M;
+    const mapY = M + headH;
+    const mapW = W - M * 2;
+    const mapH = H - mapY - M - footH;
+    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
+      await this.ensureOutline();
+    }
+    const off = document.createElement("canvas");
+    off.width = Math.max(1, Math.round(mapW * 2));
+    off.height = Math.max(1, Math.round(mapH * 2));
+    const octx = off.getContext("2d");
+    if (!octx) throw new Error("\u65E0\u6CD5\u521B\u5EFA\u79BB\u5C4F\u753B\u5E03");
+    const saveCtx = this.ctx;
+    const saveW = this.w;
+    const saveH = this.h;
+    const saveDpr = this.dpr;
+    const saveCenter = { ...this.center };
+    const saveZoom = this.zoom;
+    this.ctx = octx;
+    this.w = mapW;
+    this.h = mapH;
+    this.dpr = 2;
+    if (!this.currentWorld && this.basemap === "outline" && this.outline) {
+      const b = this.outline.bounds;
+      this.fitToPlaces(
+        [
+          { gLat: b.minLat, gLng: b.minLng },
+          { gLat: b.maxLat, gLng: b.maxLng }
+        ],
+        false
+      );
+    }
+    this.renderingPlate = true;
+    this.draw();
+    this.renderingPlate = false;
+    this.ctx = saveCtx;
+    this.w = saveW;
+    this.h = saveH;
+    this.dpr = saveDpr;
+    this.center = saveCenter;
+    this.zoom = saveZoom;
+    this.invalidate();
+    const plate = document.createElement("canvas");
+    plate.width = W;
+    plate.height = H;
+    const p = plate.getContext("2d");
+    if (!p) throw new Error("\u65E0\u6CD5\u521B\u5EFA\u56FE\u7248\u753B\u5E03");
+    p.fillStyle = "#fbfaf6";
+    p.fillRect(0, 0, W, H);
+    p.drawImage(off, mapX, mapY, mapW, mapH);
+    p.strokeStyle = "#cfc7b8";
+    p.lineWidth = 1.5;
+    p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
+    const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+    const title = this.currentWorld || "\u4E2D\u56FD";
+    p.textAlign = "left";
+    p.textBaseline = "alphabetic";
+    p.fillStyle = "#2f2b25";
+    p.font = `500 54px ${serif}`;
+    p.fillText(title, M, M + 62);
+    const n = this.plugin.index.visible(this.hidden).length;
+    const sub = `${this.year == null ? "\u5168\u90E8\u5E74\u4EE3" : this.yearText(this.year)} \xB7 ${n} \u5904`;
+    p.fillStyle = "#8a8172";
+    p.font = `24px ${serif}`;
+    p.fillText(sub, M, M + 102);
+    p.textAlign = "right";
+    p.fillStyle = "#a89f8c";
+    p.font = `20px ${serif}`;
+    p.fillText("\u65B9\u8206 \u5236", W - M, M + 62);
+    if (st.plateLegend) {
+      const ly = mapY + mapH + 58;
+      p.textAlign = "left";
+      p.font = `20px ${serif}`;
+      let lx = M;
+      for (const [name2, color] of this.layerColors) {
+        const tw = p.measureText(name2).width;
+        if (lx + 22 + tw > W - M) break;
+        p.fillStyle = color;
+        p.beginPath();
+        p.arc(lx + 7, ly - 7, 7, 0, Math.PI * 2);
+        p.fill();
+        p.fillStyle = "#5f5a50";
+        p.fillText(name2, lx + 22, ly);
+        lx += 22 + tw + 34;
+      }
+    }
+    p.textAlign = "left";
+    p.fillStyle = "#a89f8c";
+    p.font = `17px ${serif}`;
+    const credit = this.currentWorld ? "\u5E95\u56FE\uFF1A\u81EA\u6709\u56FE\u7247" : this.basemap === "outline" ? "\u8FB9\u754C\u6570\u636E\uFF1ADataV.GeoAtlas" : "\u5E95\u56FE\uFF1A\xA9 \u9AD8\u5FB7\u5730\u56FE";
+    p.fillText(`${credit} \xB7 ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`, M, H - M + 10);
+    const b64 = plate.toDataURL("image/png").split(",")[1];
+    const bin = atob(b64);
+    const buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const dir = (st.screenshotFolder || "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
+    if (dir && !await this.app.vault.adapter.exists(dir)) await this.app.vault.adapter.mkdir(dir);
+    const safe = title.replace(/[\\/:*?"<>|]/g, "_");
+    const name = `\u65B9\u8206\u56FE\u7248-${safe}${this.year == null ? "" : "-" + this.year + "\u5E74"}.png`;
+    const path = `${dir ? dir + "/" : ""}${name}`;
+    await this.app.vault.adapter.writeBinary(path, buf.buffer);
     return path;
   }
   // ---------- 导出 ----------
@@ -2300,7 +2539,12 @@ var DEFAULT_SETTINGS = {
   screenshotFolder: "\u5DE5\u4F5C\u533A",
   newNoteFolder: "\u5730\u56FE\u573A\u666F",
   defaultLayer: "\u573A\u666F\u53C2\u8003",
-  worlds: []
+  worlds: [],
+  outlineLabels: true,
+  outlineGraticule: true,
+  outlineScaleBar: true,
+  plateLandscape: false,
+  plateLegend: true
 };
 var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
   constructor(app, plugin) {
@@ -2316,6 +2560,34 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.plugin.settings.basemapMode = v;
         await this.plugin.saveSettings();
         void this.plugin.applyBasemap();
+      })
+    );
+    containerEl.createEl("h3", { text: "\u7B80\u56FE\u56FE\u9762" });
+    const toggles = [
+      ["outlineLabels", "\u7701\u540D\u6807\u6CE8", "\u7A7A\u95F4\u591F\u65F6\u663E\u793A\u7701\u540D\u7B80\u79F0\uFF0C\u6324\u4E0D\u4E0B\u5C31\u8DF3\u8FC7\u3002"],
+      ["outlineGraticule", "\u7ECF\u7EAC\u7F51", "\u6BCF 10\xB0 \u4E00\u6761\uFF0C\u5F88\u6DE1\u3002"],
+      ["outlineScaleBar", "\u6BD4\u4F8B\u5C3A", "\u5DE6\u4E0B\u89D2\uFF0C\u957F\u5EA6\u81EA\u52A8\u53D6\u6574\u3002"]
+    ];
+    for (const [key, name, desc] of toggles) {
+      new import_obsidian5.Setting(containerEl).setName(name).setDesc(desc).addToggle(
+        (t) => t.setValue(Boolean(this.plugin.settings[key])).onChange(async (v) => {
+          this.plugin.settings[key] = v;
+          await this.plugin.saveSettings();
+          void this.plugin.applyBasemap();
+        })
+      );
+    }
+    containerEl.createEl("h3", { text: "\u56FE\u7248\u5BFC\u51FA" });
+    new import_obsidian5.Setting(containerEl).setName("\u7248\u5F0F").setDesc("\u7AD6\u7248\u63A5\u8FD1 A4\uFF0C\u9002\u5408\u8D34\u8FDB\u6587\u6863\uFF1B\u6A2A\u7248\u66F4\u5BBD\uFF0C\u9002\u5408\u505A\u5C01\u9762\u3002").addDropdown(
+      (d) => d.addOption("portrait", "\u7AD6\u7248").addOption("landscape", "\u6A2A\u7248").setValue(this.plugin.settings.plateLandscape ? "landscape" : "portrait").onChange(async (v) => {
+        this.plugin.settings.plateLandscape = v === "landscape";
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian5.Setting(containerEl).setName("\u663E\u793A\u56FE\u4F8B").setDesc("\u56FE\u7248\u4E0B\u65B9\u5217\u51FA\u56FE\u5C42\u7684\u989C\u8272\u4E0E\u540D\u79F0\u3002").addToggle(
+      (t) => t.setValue(this.plugin.settings.plateLegend).onChange(async (v) => {
+        this.plugin.settings.plateLegend = v;
+        await this.plugin.saveSettings();
       })
     );
     new import_obsidian5.Setting(containerEl).setName("\u5E95\u56FE\u6837\u5F0F").setDesc("\u9AD8\u5FB7\u6805\u683C\u74E6\u7247\u65E0\u9700 key\u3002\u4E24\u79CD\u6837\u5F0F\u7684\u6CE8\u8BB0\u5BC6\u5EA6\u4E0D\u540C\uFF0C\u5207\u6362\u540E\u7ACB\u5373\u751F\u6548\u3002").addDropdown(
@@ -2512,6 +2784,24 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
         for (const l of leaves) l.detach();
         await new Promise((r) => window.setTimeout(r, 300));
         await this.ensureView();
+      }
+    });
+    this.addCommand({
+      id: "export-plate",
+      name: "\u5BFC\u51FA\u56FE\u7248\uFF08\u5E26\u6807\u9898\u56FE\u4F8B\uFF09",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          return;
+        }
+        try {
+          const p = await view.exportPlate();
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+        } catch (e) {
+          console.error("[fangyu] \u56FE\u7248\u5BFC\u51FA\u5931\u8D25", e);
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+        }
       }
     });
     this.addSettingTab(new FangyuSettingTab(this.app, this));

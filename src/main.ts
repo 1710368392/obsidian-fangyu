@@ -150,6 +150,25 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "export-plate",
+      name: "导出图版（带标题图例）",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new Notice("方舆：地图视图创建失败");
+          return;
+        }
+        try {
+          const p = await view.exportPlate();
+          new Notice("方舆：已导出 " + p);
+        } catch (e: any) {
+          console.error("[fangyu] 图版导出失败", e);
+          new Notice("方舆：图版导出失败，详见控制台");
+        }
+      },
+    });
+
     this.addSettingTab(new FangyuSettingTab(this.app, this));
 
     this.app.workspace.onLayoutReady(async () => {
