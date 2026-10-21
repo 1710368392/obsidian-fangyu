@@ -267,6 +267,70 @@ var NewPlaceModal = class extends import_obsidian2.Modal {
   }
 };
 
+// src/map/outline.ts
+var cache = null;
+var loading = null;
+async function loadOutline(app) {
+  if (cache) return cache;
+  if (loading) return loading;
+  loading = (async () => {
+    try {
+      const path = `${app.vault.configDir}/plugins/fangyu/data/china-outline.json`;
+      const raw = await app.vault.adapter.read(path);
+      const data = JSON.parse(raw);
+      const all = new Path2D();
+      const provinces = [];
+      let minLng = 180;
+      let maxLng = -180;
+      let minLat = 90;
+      let maxLat = -90;
+      for (const f of data.features || []) {
+        const p = new Path2D();
+        let drew = false;
+        for (const ring of f.g || []) {
+          if (!Array.isArray(ring) || ring.length < 6) continue;
+          for (let i = 0; i < ring.length; i += 2) {
+            const wLng = ring[i];
+            const wLat = ring[i + 1];
+            if (!isFinite(wLng) || !isFinite(wLat)) continue;
+            const [lng, lat] = wgs84ToGcj02(wLng, wLat);
+            const x = lngToWorldX(lng, 0);
+            const y = latToWorldY(lat, 0);
+            if (i === 0) p.moveTo(x, y);
+            else p.lineTo(x, y);
+            drew = true;
+            if (wLng < minLng) minLng = wLng;
+            if (wLng > maxLng) maxLng = wLng;
+            if (wLat < minLat) minLat = wLat;
+            if (wLat > maxLat) maxLat = wLat;
+          }
+          p.closePath();
+        }
+        if (drew) {
+          provinces.push({ name: f.n, path: p });
+          all.addPath(p);
+        }
+      }
+      if (!provinces.length) return null;
+      cache = { provinces, all, bounds: { minLng, maxLng, minLat, maxLat } };
+      return cache;
+    } catch (e) {
+      console.error("[fangyu] \u8F6E\u5ED3\u6570\u636E\u52A0\u8F7D\u5931\u8D25", e);
+      try {
+        await app.vault.adapter.write(
+          `${app.vault.configDir}/plugins/fangyu/outline-error.txt`,
+          String((e == null ? void 0 : e.stack) || e)
+        );
+      } catch (e2) {
+      }
+      return null;
+    } finally {
+      loading = null;
+    }
+  })();
+  return loading;
+}
+
 // src/map/mapView.ts
 var VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 var PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
@@ -293,6 +357,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.dragCoord = null;
     this.pinned = false;
     /** null = 不限年代 */
+    this.basemap = "outline";
+    this.outline = null;
     this.currentWorld = "";
     this.worldImage = null;
     this.year = null;
@@ -352,8 +418,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.registerKeys();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.mapWrap);
+    this.basemap = this.plugin.settings.basemapMode || "outline";
     this.resize();
     this.refresh();
+    if (this.basemap === "outline") void this.ensureOutline();
     if (this.currentWorld) {
       this.fitWorld();
       void this.loadWorldImage();
@@ -459,6 +527,21 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       sel.value = this.currentWorld;
       sel.onchange = () => this.setWorld(sel.value);
     }
+    const baseGroup = bar.createDiv({ cls: "fy-group fy-base-group" });
+    for (const [mode, label] of [
+      ["outline", "\u7B80\u56FE"],
+      ["online", "\u5730\u56FE"]
+    ]) {
+      const b = baseGroup.createEl("button", { cls: "fy-btn", text: label });
+      b.dataset.mode = mode;
+      b.toggleClass("is-active", this.basemap === mode);
+      b.onclick = () => {
+        this.setBasemap(mode);
+        baseGroup.querySelectorAll("button").forEach(
+          (x) => x.toggleClass("is-active", x.dataset.mode === mode)
+        );
+      };
+    }
     const levelGroup = bar.createDiv({ cls: "fy-group" });
     const presets = [
       ["\u5730\u7403", 2.2],
@@ -533,12 +616,16 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   assignColors() {
     this.layerColors.clear();
-    this.plugin.index.stats.layers.forEach((l, i) => {
-      this.layerColors.set(l.name, PALETTE[i % PALETTE.length]);
-    });
+    const names = this.plugin.index.stats.layers.length ? this.plugin.index.stats.layers.map((l) => l.name) : Array.from(new Set(this.plugin.index.places.map((p) => p.layer)));
+    names.forEach((name, i) => this.layerColors.set(name, PALETTE[i % PALETTE.length]));
   }
   colorOf(layer) {
-    return this.layerColors.get(layer) || "#888780";
+    let c = this.layerColors.get(layer);
+    if (!c) {
+      c = PALETTE[this.layerColors.size % PALETTE.length];
+      this.layerColors.set(layer, c);
+    }
+    return c;
   }
   renderLayers() {
     this.layersEl.empty();
@@ -644,6 +731,17 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.fitWorld();
       return;
     }
+    if (this.basemap === "outline" && this.outline) {
+      const b = this.outline.bounds;
+      this.fitToPlaces(
+        [
+          { gLat: b.minLat, gLng: b.minLng },
+          { gLat: b.maxLat, gLng: b.maxLng }
+        ],
+        animate
+      );
+      return;
+    }
     if (places.length === 0) return;
     this.fitToPlaces(places, animate);
   }
@@ -714,15 +812,13 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = "#eeece7";
     ctx.fillRect(0, 0, this.w, this.h);
-    this.drawTiles(ctx);
+    if (this.currentWorld) this.drawWorldImage(ctx);
+    else if (this.basemap === "online") this.drawTiles(ctx);
+    else this.drawOutline(ctx);
     this.drawMarkers(ctx);
     this.drawHud(ctx);
   }
   drawTiles(ctx) {
-    if (this.currentWorld) {
-      this.drawWorldImage(ctx);
-      return;
-    }
     const retinaBoost = this.dpr > 1.1 ? 1 : 0;
     const z = clamp(Math.round(this.zoom) + retinaBoost, 3, 18);
     const scale = Math.pow(2, this.zoom - z);
@@ -827,6 +923,39 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(sx, sy, size, size);
     this.lastTileInfo = { z, drawn: this.worldImage ? 1 : 0, missing: 0 };
+  }
+  /** 简图：只画陆地与国界省界，无注记、无道路、不联网 */
+  drawOutline(ctx) {
+    ctx.fillStyle = "#eef2f6";
+    ctx.fillRect(0, 0, this.w, this.h);
+    const o = this.outline;
+    if (!o) {
+      void this.ensureOutline();
+      ctx.fillStyle = "#8b9098";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("\u8F6E\u5ED3\u6570\u636E\u52A0\u8F7D\u4E2D\u2026", this.w / 2, this.h / 2);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+    const scale = Math.pow(2, this.zoom);
+    const cx = lngToWorldX(this.center.lng, 0) * scale;
+    const cy = latToWorldY(this.center.lat, 0) * scale;
+    ctx.save();
+    ctx.translate(this.w / 2 - cx, this.h / 2 - cy);
+    ctx.scale(scale, scale);
+    ctx.lineJoin = "round";
+    ctx.fillStyle = "#f8f6f0";
+    ctx.fill(o.all, "evenodd");
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.6 / scale;
+    ctx.stroke(o.all);
+    ctx.strokeStyle = "#c6bda9";
+    ctx.lineWidth = 1 / scale;
+    ctx.stroke(o.all);
+    ctx.restore();
+    this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
   drawMarkers(ctx) {
     const places = this.plugin.index.visible(this.hidden);
@@ -948,9 +1077,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const yearPart = this.year == null ? "" : ` \xB7 ${this.yearText(this.year)}`;
     const t = this.lastTileInfo;
     const offline = t.drawn === 0 && t.missing > 0 ? " \xB7 \u5E95\u56FE\u79BB\u7EBF" : "";
-    this.hudEl.setText(
-      `${n} \u4E2A\u5730\u70B9${yearPart} \xB7 \u7F29\u653E ${this.zoom.toFixed(1)} \xB7 \u74E6\u7247 ${t.drawn}/${t.drawn + t.missing}${offline}`
-    );
+    const basePart = this.currentWorld || this.basemap === "outline" ? "" : ` \xB7 \u74E6\u7247 ${t.drawn}/${t.drawn + t.missing}${offline}`;
+    this.hudEl.setText(`${n} \u4E2A\u5730\u70B9${yearPart} \xB7 \u7F29\u653E ${this.zoom.toFixed(1)}${basePart}`);
     ctx.font = "11px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
@@ -1241,6 +1369,38 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     if (id) this.fitWorld();
     void this.loadWorldImage();
   }
+  /** 设置里改底图模式后调用 */
+  applyBasemapMode() {
+    const next = this.plugin.settings.basemapMode || "outline";
+    if (next === this.basemap) return;
+    this.basemap = next;
+    if (next === "outline") void this.ensureOutline();
+    const group = this.contentEl.querySelector(".fy-base-group");
+    if (group) {
+      group.querySelectorAll("button").forEach((b) => {
+        b.toggleClass("is-active", b.dataset.mode === next);
+      });
+    }
+    this.invalidate();
+  }
+  async ensureOutline() {
+    if (this.outline) return;
+    this.outline = await loadOutline(this.app);
+    if (!this.outline) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u8F6E\u5ED3\u6570\u636E\u7F3A\u5931\uFF08data/china-outline.json\uFF09");
+      this.invalidate();
+      return;
+    }
+    if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
+    this.invalidate();
+  }
+  setBasemap(mode) {
+    this.basemap = mode;
+    this.plugin.settings.basemapMode = mode;
+    void this.plugin.saveSettings();
+    if (mode === "outline") void this.ensureOutline();
+    this.invalidate();
+  }
   /** 图片世界：让整张底图铺满视野 */
   fitWorld() {
     if (this.w === 0 || this.h === 0) this.resize();
@@ -1371,6 +1531,16 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   // ---------- 导出 ----------
   async exportSnapshot() {
     var _a;
+    if (this.w === 0 || this.h === 0) {
+      this.resize();
+      if (this.w === 0 || this.h === 0) {
+        await new Promise((r) => window.setTimeout(r, 350));
+        this.resize();
+      }
+    }
+    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
+      await this.ensureOutline();
+    }
     if (this.anim) {
       cancelAnimationFrame(this.anim);
       this.anim = 0;
@@ -1648,10 +1818,10 @@ var PlaceIndex = class {
     const out = [];
     let skipped = 0;
     for (const file of files) {
-      const cache2 = this.app.metadataCache.getFileCache(file);
-      const fm = cache2 == null ? void 0 : cache2.frontmatter;
+      const cache3 = this.app.metadataCache.getFileCache(file);
+      const fm = cache3 == null ? void 0 : cache3.frontmatter;
       if (!fm) continue;
-      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache2 == null ? void 0 : cache2.tags) ? cache2.tags.map((t) => t.tag.replace(/^#/, "")) : [];
+      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache3 == null ? void 0 : cache3.tags) ? cache3.tags.map((t) => t.tag.replace(/^#/, "")) : [];
       const crsRaw = String(pick(fm, ["\u5750\u6807\u7CFB", "crs", "coord_system"]) || "wgs84").toLowerCase();
       const isGcj = /gcj|火星|高德|腾讯|amap|tencent/.test(crsRaw);
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
@@ -1842,7 +2012,7 @@ var SUFFIXES = [
   "\u65D7",
   "\u76DF"
 ];
-var cache = null;
+var cache2 = null;
 var cacheApp = null;
 function buildGazetteerMap(obj) {
   const map = /* @__PURE__ */ new Map();
@@ -1860,12 +2030,12 @@ function buildGazetteerMap(obj) {
   return map;
 }
 async function loadGazetteer(app) {
-  if (cache && cacheApp === app) return cache;
+  if (cache2 && cacheApp === app) return cache2;
   const path = `${app.vault.configDir}/plugins/fangyu/data/gazetteer.json`;
   const raw = await app.vault.adapter.read(path);
   const obj = JSON.parse(raw);
   const map = buildGazetteerMap(obj);
-  cache = map;
+  cache2 = map;
   cacheApp = app;
   return map;
 }
@@ -2123,6 +2293,7 @@ var BatchCoordModal = class extends import_obsidian4.Modal {
 // src/settings.ts
 var import_obsidian5 = require("obsidian");
 var DEFAULT_SETTINGS = {
+  basemapMode: "outline",
   tileStyle: "8",
   center: { lng: 105, lat: 35 },
   zoom: 4.4,
@@ -2140,6 +2311,13 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
     var _a;
     const { containerEl } = this;
     containerEl.empty();
+    new import_obsidian5.Setting(containerEl).setName("\u5E95\u56FE\u6A21\u5F0F").setDesc("\u7B80\u56FE\u53EA\u753B\u56FD\u754C\u7701\u754C\uFF0C\u6CA1\u6709\u9053\u8DEF\u548C\u6CE8\u8BB0\uFF0C\u5B8C\u5168\u79BB\u7EBF\uFF1B\u5728\u7EBF\u5730\u56FE\u7528\u4E8E\u6838\u5BF9\u5177\u4F53\u4F4D\u7F6E\u3002").addDropdown(
+      (d) => d.addOption("outline", "\u7B80\u56FE\uFF08\u8F6E\u5ED3 \xB7 \u79BB\u7EBF\uFF09").addOption("online", "\u5728\u7EBF\u5730\u56FE\uFF08\u9AD8\u5FB7\u74E6\u7247\uFF09").setValue(this.plugin.settings.basemapMode).onChange(async (v) => {
+        this.plugin.settings.basemapMode = v;
+        await this.plugin.saveSettings();
+        void this.plugin.applyBasemap();
+      })
+    );
     new import_obsidian5.Setting(containerEl).setName("\u5E95\u56FE\u6837\u5F0F").setDesc("\u9AD8\u5FB7\u6805\u683C\u74E6\u7247\u65E0\u9700 key\u3002\u4E24\u79CD\u6837\u5F0F\u7684\u6CE8\u8BB0\u5BC6\u5EA6\u4E0D\u540C\uFF0C\u5207\u6362\u540E\u7ACB\u5373\u751F\u6548\u3002").addDropdown(
       (d) => d.addOption("8", "\u6807\u51C6\uFF08\u542B\u6CE8\u8BB0\uFF09").addOption("7", "\u7B80\u6D01\uFF08\u5C11\u6CE8\u8BB0\uFF09").setValue(this.plugin.settings.tileStyle).onChange(async (v) => {
         this.plugin.settings.tileStyle = v;
@@ -2326,6 +2504,16 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       name: "\u5207\u6362\u5E95\u56FE\u4E16\u754C",
       callback: () => void this.mapView().then((v) => v == null ? void 0 : v.cycleWorld())
     });
+    this.addCommand({
+      id: "rebuild-view",
+      name: "\u91CD\u5EFA\u5730\u56FE\u89C6\u56FE",
+      callback: async () => {
+        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
+        for (const l of leaves) l.detach();
+        await new Promise((r) => window.setTimeout(r, 300));
+        await this.ensureView();
+      }
+    });
     this.addSettingTab(new FangyuSettingTab(this.app, this));
     this.app.workspace.onLayoutReady(async () => {
       await this.rebuildIndex();
@@ -2341,6 +2529,13 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
         this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
       );
     });
+  }
+  /** 底图模式变了：通知打开的视图重画 */
+  async applyBasemap() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.applyBasemapMode();
+    }
   }
   async rebuildIndex() {
     const stats = await this.index.rebuild();

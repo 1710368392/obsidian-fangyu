@@ -374,3 +374,10 @@
 .fangyu-view .fy-hud {
   bottom: 52px;
 }
+
+/* ---------- 底图模式切换 ---------- */
+.fy-toolbar .fy-btn.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}

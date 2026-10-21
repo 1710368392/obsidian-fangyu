@@ -4,6 +4,7 @@ import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYTo
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
+import { loadOutline, Outline } from "./outline";
 import { CoordRef } from "../edit/history";
 import type FangyuPlugin from "../main";
 
@@ -62,6 +63,8 @@ export class FangyuMapView extends ItemView {
   private timeLabel?: HTMLElement;
   private timeAlive?: HTMLElement;
   /** null = 不限年代 */
+  private basemap: "outline" | "online" = "outline";
+  private outline: Outline | null = null;
   private currentWorld = "";
   private worldImage: ImageBitmap | null = null;
   private year: number | null = null;
@@ -132,8 +135,10 @@ export class FangyuMapView extends ItemView {
     this.registerKeys();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.mapWrap);
+    this.basemap = this.plugin.settings.basemapMode || "outline";
     this.resize();
     this.refresh();
+    if (this.basemap === "outline") void this.ensureOutline();
     if (this.currentWorld) {
       this.fitWorld();
       void this.loadWorldImage();
@@ -252,6 +257,22 @@ export class FangyuMapView extends ItemView {
       sel.onchange = () => this.setWorld(sel.value);
     }
 
+    const baseGroup = bar.createDiv({ cls: "fy-group fy-base-group" });
+    for (const [mode, label] of [
+      ["outline", "简图"],
+      ["online", "地图"],
+    ] as Array<["outline" | "online", string]>) {
+      const b = baseGroup.createEl("button", { cls: "fy-btn", text: label });
+      b.dataset.mode = mode;
+      b.toggleClass("is-active", this.basemap === mode);
+      b.onclick = () => {
+        this.setBasemap(mode);
+        baseGroup.querySelectorAll("button").forEach((x: any) =>
+          x.toggleClass("is-active", x.dataset.mode === mode)
+        );
+      };
+    }
+
     const levelGroup = bar.createDiv({ cls: "fy-group" });
     const presets: [string, number][] = [
       ["地球", 2.2],
@@ -333,13 +354,22 @@ export class FangyuMapView extends ItemView {
 
   private assignColors() {
     this.layerColors.clear();
-    this.plugin.index.stats.layers.forEach((l, i) => {
-      this.layerColors.set(l.name, PALETTE[i % PALETTE.length]);
-    });
+    // 优先用索引统计（按数量排序，稳定）；索引还没就绪时退回按地点出现顺序。
+    // 无论哪种，colorOf() 都会给没分到色的图层补一个，避免整张图全灰。
+    const names = this.plugin.index.stats.layers.length
+      ? this.plugin.index.stats.layers.map((l) => l.name)
+      : Array.from(new Set(this.plugin.index.places.map((p) => p.layer)));
+    names.forEach((name, i) => this.layerColors.set(name, PALETTE[i % PALETTE.length]));
   }
 
   private colorOf(layer: string): string {
-    return this.layerColors.get(layer) || "#888780";
+    let c = this.layerColors.get(layer);
+    if (!c) {
+      // 视图可能先于索引就绪，这里按需补色，避免整张图全灰
+      c = PALETTE[this.layerColors.size % PALETTE.length];
+      this.layerColors.set(layer, c);
+    }
+    return c;
   }
 
   private renderLayers() {
@@ -457,6 +487,18 @@ export class FangyuMapView extends ItemView {
       this.fitWorld();
       return;
     }
+    // 简图模式：整张中国就是画框，不按点位裁
+    if (this.basemap === "outline" && this.outline) {
+      const b = this.outline.bounds;
+      this.fitToPlaces(
+        [
+          { gLat: b.minLat, gLng: b.minLng } as any,
+          { gLat: b.maxLat, gLng: b.maxLng } as any,
+        ],
+        animate
+      );
+      return;
+    }
     if (places.length === 0) return;
     this.fitToPlaces(places, animate);
   }
@@ -541,16 +583,15 @@ export class FangyuMapView extends ItemView {
     ctx.fillStyle = "#eeece7";
     ctx.fillRect(0, 0, this.w, this.h);
 
-    this.drawTiles(ctx);
+    if (this.currentWorld) this.drawWorldImage(ctx);
+    else if (this.basemap === "online") this.drawTiles(ctx);
+    else this.drawOutline(ctx);
+
     this.drawMarkers(ctx);
     this.drawHud(ctx);
   }
 
   private drawTiles(ctx: CanvasRenderingContext2D) {
-    if (this.currentWorld) {
-      this.drawWorldImage(ctx);
-      return;
-    }
     // 高德不提供 512px 高清瓦片，高分屏改为多取一级再缩半画
     const retinaBoost = this.dpr > 1.1 ? 1 : 0;
     const z = clamp(Math.round(this.zoom) + retinaBoost, 3, 18);
@@ -673,6 +714,47 @@ export class FangyuMapView extends ItemView {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(sx, sy, size, size);
     this.lastTileInfo = { z, drawn: this.worldImage ? 1 : 0, missing: 0 };
+  }
+
+  /** 简图：只画陆地与国界省界，无注记、无道路、不联网 */
+  private drawOutline(ctx: CanvasRenderingContext2D) {
+    ctx.fillStyle = "#eef2f6";
+    ctx.fillRect(0, 0, this.w, this.h);
+
+    const o = this.outline;
+    if (!o) {
+      void this.ensureOutline();
+      ctx.fillStyle = "#8b9098";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("轮廓数据加载中…", this.w / 2, this.h / 2);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+
+    const scale = Math.pow(2, this.zoom);
+    const cx = lngToWorldX(this.center.lng, 0) * scale;
+    const cy = latToWorldY(this.center.lat, 0) * scale;
+
+    ctx.save();
+    ctx.translate(this.w / 2 - cx, this.h / 2 - cy);
+    ctx.scale(scale, scale);
+    ctx.lineJoin = "round";
+
+    ctx.fillStyle = "#f8f6f0";
+    ctx.fill(o.all, "evenodd");
+
+    // 白色光晕 + 细线，海陆分界更清楚
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.6 / scale;
+    ctx.stroke(o.all);
+    ctx.strokeStyle = "#c6bda9";
+    ctx.lineWidth = 1 / scale;
+    ctx.stroke(o.all);
+
+    ctx.restore();
+    this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
 
   private drawMarkers(ctx: CanvasRenderingContext2D) {
@@ -817,9 +899,11 @@ export class FangyuMapView extends ItemView {
     const yearPart = this.year == null ? "" : ` · ${this.yearText(this.year)}`;
     const t = this.lastTileInfo;
     const offline = t.drawn === 0 && t.missing > 0 ? " · 底图离线" : "";
-    this.hudEl.setText(
-      `${n} 个地点${yearPart} · 缩放 ${this.zoom.toFixed(1)} · 瓦片 ${t.drawn}/${t.drawn + t.missing}${offline}`
-    );
+    const basePart =
+      this.currentWorld || this.basemap === "outline"
+        ? ""
+        : ` · 瓦片 ${t.drawn}/${t.drawn + t.missing}${offline}`;
+    this.hudEl.setText(`${n} 个地点${yearPart} · 缩放 ${this.zoom.toFixed(1)}${basePart}`);
     ctx.font = "11px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
@@ -1162,6 +1246,42 @@ export class FangyuMapView extends ItemView {
     void this.loadWorldImage();
   }
 
+  /** 设置里改底图模式后调用 */
+  applyBasemapMode() {
+    const next = this.plugin.settings.basemapMode || "outline";
+    if (next === this.basemap) return;
+    this.basemap = next;
+    if (next === "outline") void this.ensureOutline();
+    const group = this.contentEl.querySelector(".fy-base-group");
+    if (group) {
+      group.querySelectorAll("button").forEach((b: any) => {
+        b.toggleClass("is-active", b.dataset.mode === next);
+      });
+    }
+    this.invalidate();
+  }
+
+  private async ensureOutline() {
+    if (this.outline) return;
+    this.outline = await loadOutline(this.app);
+    if (!this.outline) {
+      new Notice("方舆：轮廓数据缺失（data/china-outline.json）");
+      this.invalidate();
+      return;
+    }
+    // 轮廓就绪后按中国重新取景（此前 fitAll 拿不到边界）
+    if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
+    this.invalidate();
+  }
+
+  private setBasemap(mode: "outline" | "online") {
+    this.basemap = mode;
+    this.plugin.settings.basemapMode = mode;
+    void this.plugin.saveSettings();
+    if (mode === "outline") void this.ensureOutline();
+    this.invalidate();
+  }
+
   /** 图片世界：让整张底图铺满视野 */
   fitWorld() {
     if (this.w === 0 || this.h === 0) this.resize();
@@ -1306,6 +1426,19 @@ export class FangyuMapView extends ItemView {
   // ---------- 导出 ----------
 
   async exportSnapshot(): Promise<string> {
+    // 刚创建的视图可能还没布局完，先等一帧拿到尺寸
+    if (this.w === 0 || this.h === 0) {
+      this.resize();
+      if (this.w === 0 || this.h === 0) {
+        await new Promise((r) => window.setTimeout(r, 350));
+        this.resize();
+      }
+    }
+    // 简图模式：等轮廓数据就绪，否则会导出"加载中"那一帧
+    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
+      await this.ensureOutline();
+    }
+
     // 停止动画（动画期间不加载瓦片），先画一帧再等缺块补齐
     if (this.anim) {
       cancelAnimationFrame(this.anim);

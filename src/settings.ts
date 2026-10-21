@@ -12,6 +12,8 @@ export interface WorldDef {
 }
 
 export interface FangyuSettings {
+  /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
+  basemapMode: "outline" | "online";
   tileStyle: string;
   center: { lng: number; lat: number };
   zoom: number;
@@ -25,6 +27,7 @@ export interface FangyuSettings {
 }
 
 export const DEFAULT_SETTINGS: FangyuSettings = {
+  basemapMode: "outline",
   tileStyle: "8",
   center: { lng: 105, lat: 35 },
   zoom: 4.4,
@@ -45,6 +48,21 @@ export class FangyuSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
+
+    new Setting(containerEl)
+      .setName("底图模式")
+      .setDesc("简图只画国界省界，没有道路和注记，完全离线；在线地图用于核对具体位置。")
+      .addDropdown((d) =>
+        d
+          .addOption("outline", "简图（轮廓 · 离线）")
+          .addOption("online", "在线地图（高德瓦片）")
+          .setValue(this.plugin.settings.basemapMode)
+          .onChange(async (v) => {
+            this.plugin.settings.basemapMode = v as "outline" | "online";
+            await this.plugin.saveSettings();
+            void this.plugin.applyBasemap();
+          })
+      );
 
     new Setting(containerEl)
       .setName("底图样式")

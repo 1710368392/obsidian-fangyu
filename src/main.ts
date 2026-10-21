@@ -139,6 +139,17 @@ export default class FangyuPlugin extends Plugin {
       callback: () => void this.mapView().then((v) => v?.cycleWorld()),
     });
 
+    this.addCommand({
+      id: "rebuild-view",
+      name: "重建地图视图",
+      callback: async () => {
+        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
+        for (const l of leaves) l.detach();
+        await new Promise((r) => window.setTimeout(r, 300));
+        await this.ensureView();
+      },
+    });
+
     this.addSettingTab(new FangyuSettingTab(this.app, this));
 
     this.app.workspace.onLayoutReady(async () => {
@@ -155,6 +166,14 @@ export default class FangyuPlugin extends Plugin {
         this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
       );
     });
+  }
+
+  /** 底图模式变了：通知打开的视图重画 */
+  async applyBasemap() {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.applyBasemapMode();
+    }
   }
 
   async rebuildIndex() {
