@@ -5,6 +5,7 @@ import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { loadOutline, Outline } from "./outline";
+import { iconForLayer, iconPath } from "./icons";
 import { CoordRef } from "../edit/history";
 import type FangyuPlugin from "../main";
 
@@ -909,20 +910,46 @@ export class FangyuMapView extends ItemView {
     const color = alive ? this.colorOf(p.layer) : "#B4B2A9";
     const isSel = this.selected && this.selected.id === p.id;
 
-    ctx.beginPath();
-    ctx.arc(pos.x, pos.y, isSel || isDragging ? 10 : alive ? 7.5 : 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = alive ? color : "rgba(150,148,142,0.42)";
-    ctx.fill();
-    ctx.lineWidth = isDragging ? 2.5 : 2;
-    ctx.strokeStyle = isDragging ? "#185FA5" : alive ? "#ffffff" : "rgba(255,255,255,0.7)";
-    ctx.stroke();
-    this.lastMarkerInfo.drawn++;
+    // 大小表权重：1 → 4.4px，3 → 11px
+    const base = clamp(4.4 + 2.2 * (p.weight ?? 1), 4.4, 12);
+    const r = isSel || isDragging ? base + 3 : alive ? base : Math.max(3.5, base * 0.72);
+
+    // 图标：frontmatter 显式指定的永远生效；按图层推导的受设置开关控制
+    const iconName =
+      p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
+    // 图标只在够大的点上用：小点画图标会糊成一团
+    const icon = r >= 9 && iconName ? iconPath(iconName) : null;
+
+    if (icon) {
+      const size = r * 2.3;
+      const k = size / 24;
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.scale(k, k);
+      ctx.translate(-12, -12);
+      ctx.lineWidth = 1.5 / k;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = isDragging ? "#185FA5" : alive ? color : "rgba(150,148,142,0.55)";
+      ctx.stroke(icon);
+      ctx.restore();
+      this.lastMarkerInfo.drawn++;
+    } else {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = alive ? color : "rgba(150,148,142,0.42)";
+      ctx.fill();
+      ctx.lineWidth = isDragging ? 2.5 : 2;
+      ctx.strokeStyle = isDragging ? "#185FA5" : alive ? "#ffffff" : "rgba(255,255,255,0.7)";
+      ctx.stroke();
+      this.lastMarkerInfo.drawn++;
+    }
 
     if (isSel || isDragging) {
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, 16, 0, Math.PI * 2);
-      ctx.strokeStyle = this.hexA(color, 0.55);
-      ctx.lineWidth = 2;
+      ctx.arc(pos.x, pos.y, r + 7, 0, Math.PI * 2);
+      ctx.strokeStyle = this.hexA(color, 0.5);
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
   }
@@ -979,14 +1006,14 @@ export class FangyuMapView extends ItemView {
       const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = n > 0 ? this.hexA(color, 0.82) : "rgba(150,148,142,0.35)";
+      ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
       ctx.fill();
-      ctx.lineWidth = n > 0 ? 2 : 1.2;
-      ctx.strokeStyle = n > 0 ? "#ffffff" : "rgba(255,255,255,0.75)";
+      ctx.lineWidth = n > 0 ? 1.6 : 1.1;
+      ctx.strokeStyle = n > 0 ? this.hexA(color, 0.9) : "rgba(150,148,142,0.5)";
       ctx.stroke();
 
-      ctx.fillStyle = n > 0 ? "#ffffff" : "rgba(90,90,88,0.85)";
-      ctx.font = `500 ${Math.min(13, r)}px system-ui, sans-serif`;
+      ctx.fillStyle = n > 0 ? color : "rgba(90,90,88,0.75)";
+      ctx.font = `600 ${Math.min(12, r * 0.92)}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(String(Math.max(n, arr.length)), cx, cy + 0.5);

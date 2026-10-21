@@ -354,6 +354,47 @@ async function loadOutline(app) {
   return loading;
 }
 
+// src/map/icons.ts
+var ICON_PATHS = {
+  "school": "M14 21v-3a2 2 0 0 0-4 0v3M18 4.933V21m4 6 7.106-3.79a2 2 0 0 1 1.788 0L20 6m6 11-3.52 2.147a1 1 0 0 0-.48.854V19a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a1 1 0 0 0-.48-.853L18 11M6 4.933V21M10.0,9.0a2.0,2.0 0 1,0 4.0,0a2.0,2.0 0 1,0 -4.0,0",
+  "landmark": "M10 18v-7M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949zM14 18v-7M18 18v-7M3 22h18M6 18v-7",
+  "building-2": "M10 12h4M10 8h4M14 21v-3a2 2 0 0 0-4 0v3M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16",
+  "utensils": "M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7",
+  "footprints": "M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0ZM20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0ZM16 17h4M4 13h4",
+  "swords": "m13 19 6-6M14.5 17.5 3.586 6.586A2 2 0 013 5.172V3h2.172a2 2 0 011.414.586L17.5 14.5m14.828 6.172 2.586-2.586A2 2 0 0118.828 3H21v2.172a2 2 0 01-.586 1.414l-2.586 2.586m16 16 4 4m19 21 2-2m5 14 4 4m5 21-2-2M7.5 16.5 4 20",
+  "mountain-snow": "m8 3 4 8 5-5 5 15H2L8 3zM4.14 15.08c2.62-1.57 5.24-1.43 7.86.42 2.74 1.94 5.49 2 8.23.19",
+  "flag": "M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"
+};
+var cache2 = /* @__PURE__ */ new Map();
+function iconPath(name) {
+  const d = ICON_PATHS[name];
+  if (!d) return null;
+  let p = cache2.get(name);
+  if (!p) {
+    try {
+      p = new Path2D(d);
+    } catch (e) {
+      return null;
+    }
+    cache2.set(name, p);
+  }
+  return p;
+}
+var RULES = [
+  [/院校|大学|学校|school/i, "school"],
+  [/文化|古迹|遗址|博物|庙|寺|塔|陵/i, "landmark"],
+  [/官方|政务|政府|机关/i, "building-2"],
+  [/餐|食|吃|美食/i, "utensils"],
+  [/足|旅|行程|走过/i, "footprints"],
+  [/事件|战|战役|兵/i, "swords"],
+  [/自然|山|风景|景区|湖|河/i, "mountain-snow"],
+  [/标记|旗|节点/i, "flag"]
+];
+function iconForLayer(layer) {
+  for (const [re, name] of RULES) if (re.test(layer)) return name;
+  return "";
+}
+
 // src/map/mapView.ts
 var VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 var PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
@@ -1098,6 +1139,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.drawGroups(ctx, places, tier);
   }
   drawPoint(ctx, p, s) {
+    var _a;
     if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return;
     const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
     const pos = isDragging ? this.project({ gLng: this.dragCoord.lng, gLat: this.dragCoord.lat }) : s;
@@ -1105,19 +1147,39 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const alive = isDragging || y == null || this.aliveAt(p, y);
     const color = alive ? this.colorOf(p.layer) : "#B4B2A9";
     const isSel = this.selected && this.selected.id === p.id;
-    ctx.beginPath();
-    ctx.arc(pos.x, pos.y, isSel || isDragging ? 10 : alive ? 7.5 : 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = alive ? color : "rgba(150,148,142,0.42)";
-    ctx.fill();
-    ctx.lineWidth = isDragging ? 2.5 : 2;
-    ctx.strokeStyle = isDragging ? "#185FA5" : alive ? "#ffffff" : "rgba(255,255,255,0.7)";
-    ctx.stroke();
-    this.lastMarkerInfo.drawn++;
+    const base = clamp(4.4 + 2.2 * ((_a = p.weight) != null ? _a : 1), 4.4, 12);
+    const r = isSel || isDragging ? base + 3 : alive ? base : Math.max(3.5, base * 0.72);
+    const iconName = p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
+    const icon = r >= 9 && iconName ? iconPath(iconName) : null;
+    if (icon) {
+      const size = r * 2.3;
+      const k = size / 24;
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.scale(k, k);
+      ctx.translate(-12, -12);
+      ctx.lineWidth = 1.5 / k;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = isDragging ? "#185FA5" : alive ? color : "rgba(150,148,142,0.55)";
+      ctx.stroke(icon);
+      ctx.restore();
+      this.lastMarkerInfo.drawn++;
+    } else {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = alive ? color : "rgba(150,148,142,0.42)";
+      ctx.fill();
+      ctx.lineWidth = isDragging ? 2.5 : 2;
+      ctx.strokeStyle = isDragging ? "#185FA5" : alive ? "#ffffff" : "rgba(255,255,255,0.7)";
+      ctx.stroke();
+      this.lastMarkerInfo.drawn++;
+    }
     if (isSel || isDragging) {
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, 16, 0, Math.PI * 2);
-      ctx.strokeStyle = this.hexA(color, 0.55);
-      ctx.lineWidth = 2;
+      ctx.arc(pos.x, pos.y, r + 7, 0, Math.PI * 2);
+      ctx.strokeStyle = this.hexA(color, 0.5);
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
   }
@@ -1166,13 +1228,13 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = n > 0 ? this.hexA(color, 0.82) : "rgba(150,148,142,0.35)";
+      ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
       ctx.fill();
-      ctx.lineWidth = n > 0 ? 2 : 1.2;
-      ctx.strokeStyle = n > 0 ? "#ffffff" : "rgba(255,255,255,0.75)";
+      ctx.lineWidth = n > 0 ? 1.6 : 1.1;
+      ctx.strokeStyle = n > 0 ? this.hexA(color, 0.9) : "rgba(150,148,142,0.5)";
       ctx.stroke();
-      ctx.fillStyle = n > 0 ? "#ffffff" : "rgba(90,90,88,0.85)";
-      ctx.font = `500 ${Math.min(13, r)}px system-ui, sans-serif`;
+      ctx.fillStyle = n > 0 ? color : "rgba(90,90,88,0.75)";
+      ctx.font = `600 ${Math.min(12, r * 0.92)}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(String(Math.max(n, arr.length)), cx, cy + 0.5);
@@ -2055,17 +2117,36 @@ var PlaceIndex = class {
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out = [];
+    const backlinks = /* @__PURE__ */ new Map();
+    for (const f of files) {
+      const c = this.app.metadataCache.getFileCache(f);
+      for (const l of (c == null ? void 0 : c.links) || []) {
+        const dest = this.app.metadataCache.getFirstLinkpathDest(l.link, f.path);
+        if (dest) backlinks.set(dest.path, (backlinks.get(dest.path) || 0) + 1);
+      }
+    }
+    let curWeight = 1;
+    let curIcon = "";
     let skipped = 0;
     for (const file of files) {
-      const cache3 = this.app.metadataCache.getFileCache(file);
-      const fm = cache3 == null ? void 0 : cache3.frontmatter;
+      const cache4 = this.app.metadataCache.getFileCache(file);
+      const fm = cache4 == null ? void 0 : cache4.frontmatter;
       if (!fm) continue;
-      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache3 == null ? void 0 : cache3.tags) ? cache3.tags.map((t) => t.tag.replace(/^#/, "")) : [];
+      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache4 == null ? void 0 : cache4.tags) ? cache4.tags.map((t) => t.tag.replace(/^#/, "")) : [];
       const crsRaw = String(pick(fm, ["\u5750\u6807\u7CFB", "crs", "coord_system"]) || "wgs84").toLowerCase();
       const isGcj = /gcj|火星|高德|腾讯|amap|tencent/.test(crsRaw);
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
       const baseIv = parseInterval(pick(fm, EXIST_KEYS), true);
       const baseHierarchy = toStr(pick(fm, HIERARCHY_KEYS));
+      const manual = Number(pick(fm, ["\u6743\u91CD", "weight"]));
+      if (isFinite(manual) && manual > 0) {
+        curWeight = manual;
+      } else {
+        const inl = backlinks.get(file.path) || 0;
+        const kb = file.stat.size / 1024;
+        curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
+      }
+      curIcon = toStr(pick(fm, ["\u56FE\u6807", "icon"]));
       const push = (coord, label, layer, iv, src, hierarchy) => {
         const [lat, lng] = coord;
         const [gLng, gLat] = isGcj ? [lng, lat] : wgs84ToGcj02(lng, lat);
@@ -2085,6 +2166,8 @@ var PlaceIndex = class {
           end: iv ? iv.end : baseIv.end,
           tags,
           mtime: file.stat.mtime,
+          weight: curWeight,
+          icon: curIcon || void 0,
           source: src || { key: "\u5750\u6807", field: "coord", index: -1 }
         });
       };
@@ -2113,6 +2196,8 @@ var PlaceIndex = class {
             world: worldName,
             px,
             py,
+            weight: curWeight,
+            icon: curIcon || void 0,
             source: { key: "\u4F4D\u7F6E", field: "coord", index: -1 }
           });
           any = true;
@@ -2251,7 +2336,7 @@ var SUFFIXES = [
   "\u65D7",
   "\u76DF"
 ];
-var cache2 = null;
+var cache3 = null;
 var cacheApp = null;
 function buildGazetteerMap(obj) {
   const map = /* @__PURE__ */ new Map();
@@ -2269,12 +2354,12 @@ function buildGazetteerMap(obj) {
   return map;
 }
 async function loadGazetteer(app) {
-  if (cache2 && cacheApp === app) return cache2;
+  if (cache3 && cacheApp === app) return cache3;
   const path = `${app.vault.configDir}/plugins/fangyu/data/gazetteer.json`;
   const raw = await app.vault.adapter.read(path);
   const obj = JSON.parse(raw);
   const map = buildGazetteerMap(obj);
-  cache2 = map;
+  cache3 = map;
   cacheApp = app;
   return map;
 }
@@ -2544,7 +2629,8 @@ var DEFAULT_SETTINGS = {
   outlineGraticule: true,
   outlineScaleBar: true,
   plateLandscape: false,
-  plateLegend: true
+  plateLegend: true,
+  markerIcons: true
 };
 var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
   constructor(app, plugin) {
@@ -2577,6 +2663,14 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
         })
       );
     }
+    containerEl.createEl("h3", { text: "\u6807\u8BB0" });
+    new import_obsidian5.Setting(containerEl).setName("\u6309\u56FE\u5C42\u663E\u793A\u56FE\u6807").setDesc("\u9662\u6821\u753B\u6821\u820D\u3001\u53E4\u8FF9\u753B\u67F1\u5ECA\u3001\u9910\u9986\u753B\u9910\u5177\u2026\u2026\u592A\u5C0F\u7684\u5730\u65B9\u4ECD\u7528\u5706\u70B9\u3002\u60F3\u5F3A\u5236\u67D0\u4E2A\u5730\u70B9\u7528\u56FE\u6807\uFF0C\u5728\u7B14\u8BB0\u91CC\u5199\u300C\u56FE\u6807: school\u300D\u3002").addToggle(
+      (t) => t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
+        this.plugin.settings.markerIcons = v;
+        await this.plugin.saveSettings();
+        void this.plugin.applyBasemap();
+      })
+    );
     containerEl.createEl("h3", { text: "\u56FE\u7248\u5BFC\u51FA" });
     new import_obsidian5.Setting(containerEl).setName("\u7248\u5F0F").setDesc("\u7AD6\u7248\u63A5\u8FD1 A4\uFF0C\u9002\u5408\u8D34\u8FDB\u6587\u6863\uFF1B\u6A2A\u7248\u66F4\u5BBD\uFF0C\u9002\u5408\u505A\u5C01\u9762\u3002").addDropdown(
       (d) => d.addOption("portrait", "\u7AD6\u7248").addOption("landscape", "\u6A2A\u7248").setValue(this.plugin.settings.plateLandscape ? "landscape" : "portrait").onChange(async (v) => {

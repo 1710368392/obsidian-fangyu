@@ -34,6 +34,8 @@ export interface FangyuSettings {
   plateLandscape: boolean;
   /** 图版：显示图例 */
   plateLegend: boolean;
+  /** 按图层画图标（关闭则一律圆点） */
+  markerIcons: boolean;
 }
 
 export const DEFAULT_SETTINGS: FangyuSettings = {
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   outlineScaleBar: true,
   plateLandscape: false,
   plateLegend: true,
+  markerIcons: true,
 };
 
 export class FangyuSettingTab extends PluginSettingTab {
@@ -98,6 +101,19 @@ export class FangyuSettingTab extends PluginSettingTab {
           })
         );
     }
+
+    containerEl.createEl("h3", { text: "标记" });
+
+    new Setting(containerEl)
+      .setName("按图层显示图标")
+      .setDesc("院校画校舍、古迹画柱廊、餐馆画餐具……太小的地方仍用圆点。想强制某个地点用图标，在笔记里写「图标: school」。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
+          this.plugin.settings.markerIcons = v;
+          await this.plugin.saveSettings();
+          void this.plugin.applyBasemap();
+        })
+      );
 
     containerEl.createEl("h3", { text: "图版导出" });
 

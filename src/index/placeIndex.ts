@@ -29,6 +29,10 @@ export interface Place {
   /** 图片世界内的归一化位置（0..1，相对底图） */
   px?: number;
   py?: number;
+  /** 图标名（frontmatter 覆盖），空则按图层推导 */
+  icon?: string;
+  /** 重要度：手动 权重 > 内链数 + 体量 */
+  weight: number;
   /** 记下坐标来自哪个字段，便于拖拽后精确回写 */
   source: { key: string; field: "coord" | "list"; index: number };
 }
@@ -229,6 +233,18 @@ export class PlaceIndex {
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out: Place[] = [];
+
+    // 反向链接数：一次遍历所有文件的内链
+    const backlinks = new Map<string, number>();
+    for (const f of files) {
+      const c = this.app.metadataCache.getFileCache(f);
+      for (const l of c?.links || []) {
+        const dest = this.app.metadataCache.getFirstLinkpathDest(l.link, f.path);
+        if (dest) backlinks.set(dest.path, (backlinks.get(dest.path) || 0) + 1);
+      }
+    }
+    let curWeight = 1;
+    let curIcon = "";
     let skipped = 0;
 
     for (const file of files) {
@@ -250,6 +266,16 @@ export class PlaceIndex {
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
       const baseIv = parseInterval(pick(fm, EXIST_KEYS), true);
       const baseHierarchy = toStr(pick(fm, HIERARCHY_KEYS));
+
+      const manual = Number(pick(fm, ["权重", "weight"]));
+      if (isFinite(manual) && manual > 0) {
+        curWeight = manual;
+      } else {
+        const inl = backlinks.get(file.path) || 0;
+        const kb = file.stat.size / 1024;
+        curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
+      }
+      curIcon = toStr(pick(fm, ["图标", "icon"]));
 
       const push = (
         coord: [number, number],
@@ -277,6 +303,8 @@ export class PlaceIndex {
           end: iv ? iv.end : baseIv.end,
           tags,
           mtime: file.stat.mtime,
+          weight: curWeight,
+          icon: curIcon || undefined,
           source: src || { key: "坐标", field: "coord", index: -1 },
         });
       };
@@ -309,6 +337,8 @@ export class PlaceIndex {
             world: worldName,
             px,
             py,
+            weight: curWeight,
+            icon: curIcon || undefined,
             source: { key: "位置", field: "coord", index: -1 },
           });
           any = true;
