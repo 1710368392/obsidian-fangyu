@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { extractForFile, insertCoordField, findPlaces } from "../src/ai/extract";
+import { extractForFile, insertCoordField, findPlaces, setCoordLine } from "../src/ai/extract";
 import { buildGazetteerMap } from "../src/ai/gazetteer";
 
 const VAULT = "D:/Obsidian/one";
@@ -91,6 +91,15 @@ check("自动建 frontmatter", out2 === "---\n坐标: 30.5000, 111.2000\n---\n\n
 console.log("\n[6] CRLF 保持");
 const out3 = insertCoordField("---\r\n标签:\r\n  - x\r\n---\r\n正文\r\n", 30, 111);
 check("用 CRLF 插入", out3.includes("\r\n坐标: 30.0000, 111.0000\r\n"), JSON.stringify(out3));
+
+console.log("\n[7] 选中文字标注（setCoordLine）");
+const c1 = setCoordLine("---\n标签:\n  - x\n---\n正文\n", 39.904, 116.4075);
+check("无坐标时插入", c1.includes("坐标: 39.9040, 116.4075"), c1);
+const c2 = setCoordLine("---\n坐标: 30.0000, 111.0000\n图层: x\n---\n正文\n", 39.904, 116.4075);
+check("有坐标时覆盖", c2.includes("坐标: 39.9040, 116.4075") && !c2.includes("30.0000"), c2);
+check("其余字段不动", c2.includes("图层: x"), c2);
+const c3 = setCoordLine("---\n坐标：30.0，111.0\n---\n", 1.5, 2.5);
+check("全角冒号也能覆盖", c3.includes("坐标：1.5000, 2.5000"), c3);
 
 console.log(failed === 0 ? "\n全部通过" : `\n${failed} 项失败`);
 process.exit(failed === 0 ? 0 : 1);

@@ -116,7 +116,7 @@ var TileLayer = class {
     this.queue = [];
     this.active = 0;
     this.capacity = 420;
-    this.maxConcurrent = 5;
+    this.maxConcurrent = 4;
     this.retryAfter = /* @__PURE__ */ new Map();
   }
   setProvider(p) {
@@ -180,6 +180,11 @@ var TileLayer = class {
       this.failCount.set(k, n);
       this.retryAfter.set(k, performance.now() + Math.min(4e3, 300 * Math.pow(2, n - 1)));
     }
+  }
+  /** 清掉失败计数，让缺块重新排队（导出前用） */
+  retryFailed() {
+    this.failCount.clear();
+    this.retryAfter.clear();
   }
   clear() {
     var _a;
@@ -1098,12 +1103,6 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     }
     void this.renderPreview(p);
   }
-  /** 调试/演示用：选中当前可见的第一个地点，顺便验证预览渲染 */
-  selectFirst() {
-    const p = this.plugin.index.visible(this.hidden)[0] || null;
-    this.select(p);
-    return p ? p.title : null;
-  }
   flyNext() {
     const places = this.plugin.index.visible(this.hidden);
     if (places.length === 0) return null;
@@ -1266,26 +1265,6 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.syncTimeBar();
     this.invalidate();
   }
-  /** 调试：用代码走一遍拖拽写库流程（会真的改文件） */
-  async simulateDragFirst(dLat = 0.01, dLng = 0.01) {
-    const p = this.plugin.index.visible(this.hidden)[0];
-    if (!p) return null;
-    await this.commitPlaceCoord(p, p.gLat + dLat, p.gLng + dLng);
-    return `${p.label || p.title} \u2192 ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
-  }
-  /** 调试：在视野中心新建一个地点（会真的建文件） */
-  async simulateCreate(name = "\u6A21\u62DF\u65B0\u5EFA\u5730\u70B9") {
-    if (this.w === 0) this.resize();
-    const c = this.unproject(this.w / 2, this.h / 2);
-    const [lng, lat] = gcj02ToWgs84(c.lng, c.lat);
-    await this.createPlace(lat, lng, {
-      name,
-      layer: this.plugin.settings.defaultLayer || "\u672A\u5206\u7C7B",
-      exists: "",
-      hierarchy: ""
-    });
-    return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-  }
   async commitPlaceCoord(p, gLat, gLng) {
     const file = this.app.vault.getAbstractFileByPath(p.path);
     if (!(file instanceof import_obsidian3.TFile)) return;
@@ -1385,9 +1364,17 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     }
     this.draw();
     const start = performance.now();
-    while ((this.lastTileInfo.missing > 0 || this.tiles.stats().pending > 0) && performance.now() - start < 1e4) {
+    while ((this.lastTileInfo.missing > 0 || this.tiles.stats().pending > 0) && performance.now() - start < 12e3) {
       await new Promise((r) => window.setTimeout(r, 150));
       this.draw();
+    }
+    if (this.lastTileInfo.missing > 0) {
+      this.tiles.retryFailed();
+      const start2 = performance.now();
+      while (this.lastTileInfo.missing > 0 && performance.now() - start2 < 8e3) {
+        await new Promise((r) => window.setTimeout(r, 200));
+        this.draw();
+      }
     }
     this.draw();
     const png = this.canvas.toDataURL("image/png").split(",")[1];
@@ -2239,31 +2226,38 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       id: "export-screenshot",
       name: "\u5BFC\u51FA\u5F53\u524D\u5730\u56FE\u622A\u56FE",
       callback: async () => {
-        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
-        if (leaves.length === 0) {
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u8BF7\u5148\u6253\u5F00\u5730\u56FE");
-          return;
+        const log = (m) => this.app.vault.adapter.write(`${this.app.vault.configDir}/plugins/fangyu/last-error.txt`, m);
+        try {
+          const view = await this.ensureView();
+          if (!view) {
+            await log("ensureView \u2192 null");
+            new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+            return;
+          }
+          const p = await view.exportSnapshot();
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+        } catch (e) {
+          await log("EX " + ((e == null ? void 0 : e.stack) || e));
+          console.error("[fangyu] \u622A\u56FE\u5BFC\u51FA\u5931\u8D25", e);
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u622A\u56FE\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
         }
-        const view = leaves[0].view;
-        const p = await view.exportSnapshot();
-        new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
       }
     });
     this.addCommand({
       id: "fit-all",
       name: "\u7F29\u653E\u5230\u5168\u90E8\u5730\u70B9",
       callback: () => {
-        const v = this.mapView();
-        if (v) v.fitAll();
+        void this.mapView().then((v) => v == null ? void 0 : v.fitAll());
       }
     });
     this.addCommand({
       id: "fly-next",
       name: "\u9010\u4E2A\u6D4F\u89C8\u5730\u70B9",
       callback: () => {
-        const v = this.mapView();
-        const t = v == null ? void 0 : v.flyNext();
-        if (t) new import_obsidian6.Notice("\u65B9\u8206\uFF1A" + t);
+        void this.mapView().then((v) => {
+          const t = v == null ? void 0 : v.flyNext();
+          if (t) new import_obsidian6.Notice("\u65B9\u8206\uFF1A" + t);
+        });
       }
     });
     this.addCommand({
@@ -2287,26 +2281,21 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       this.addCommand({
         id,
         name,
-        callback: () => {
-          var _a;
-          return (_a = this.mapView()) == null ? void 0 : _a.setZoomLevel(z);
-        }
+        callback: () => void this.mapView().then((v) => v == null ? void 0 : v.setZoomLevel(z))
       });
     }
     this.addCommand({
       id: "all-years",
       name: "\u663E\u793A\u5168\u90E8\u5E74\u4EE3",
       callback: () => {
-        var _a;
-        (_a = this.mapView()) == null ? void 0 : _a.setYear(null);
+        void this.mapView().then((v) => v == null ? void 0 : v.setYear(null));
       }
     });
     this.addCommand({
       id: "this-year",
       name: "\u8DF3\u5230\u73B0\u5728",
       callback: () => {
-        var _a;
-        (_a = this.mapView()) == null ? void 0 : _a.setYear((/* @__PURE__ */ new Date()).getFullYear());
+        void this.mapView().then((v) => v == null ? void 0 : v.setYear((/* @__PURE__ */ new Date()).getFullYear()));
       }
     });
     this.addCommand({
@@ -2322,10 +2311,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
     this.addCommand({
       id: "cycle-world",
       name: "\u5207\u6362\u5E95\u56FE\u4E16\u754C",
-      callback: () => {
-        var _a;
-        return (_a = this.mapView()) == null ? void 0 : _a.cycleWorld();
-      }
+      callback: () => void this.mapView().then((v) => v == null ? void 0 : v.cycleWorld())
     });
     this.addSettingTab(new FangyuSettingTab(this.app, this));
     this.app.workspace.onLayoutReady(async () => {
@@ -2469,8 +2455,16 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       new import_obsidian6.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5199\u5165 ${n} \u6761\u5750\u6807`);
     }).open();
   }
+  /** 取视图；没有就新建一个（导出这类命令不该要求用户先手动打开） */
+  async ensureView() {
+    const existing = await this.mapView();
+    if (existing) return existing;
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: VIEW_TYPE_FANGYU_MAP, active: true });
+    return leaf.view instanceof FangyuMapView ? leaf.view : null;
+  }
   async exportNarrative() {
-    const v = this.mapView();
+    const v = await this.mapView();
     if (!v) {
       new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u8BF7\u5148\u6253\u5F00\u5730\u56FE");
       return;
@@ -2484,9 +2478,21 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       if (v instanceof FangyuMapView) v.refresh();
     }
   }
-  mapView() {
+  /**
+   * 取地图视图。Obsidian 恢复工作区时标签页可能是「延迟视图」，
+   * 此时 leaf.view 不是真正的视图，必须先 loadIfDeferred()。
+   */
+  async mapView() {
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)[0];
-    return leaf && leaf.view instanceof FangyuMapView ? leaf.view : null;
+    if (!leaf) return null;
+    const l = leaf;
+    if (typeof l.loadIfDeferred === "function" && !(leaf.view instanceof FangyuMapView)) {
+      try {
+        await l.loadIfDeferred();
+      } catch (e) {
+      }
+    }
+    return leaf.view instanceof FangyuMapView ? leaf.view : null;
   }
   async activateView() {
     const { workspace } = this.app;

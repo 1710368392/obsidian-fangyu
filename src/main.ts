@@ -2,8 +2,8 @@ import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, rewriteCoord, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { PlaceIndex } from "./index/placeIndex";
 import { CoordEdit, EditHistory } from "./edit/history";
-import { loadGazetteer } from "./ai/gazetteer";
-import { extractForFile, insertCoordField } from "./ai/extract";
+import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
+import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai/extract";
 import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
 import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
 
@@ -40,14 +40,22 @@ export default class FangyuPlugin extends Plugin {
       id: "export-screenshot",
       name: "导出当前地图截图",
       callback: async () => {
-        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
-        if (leaves.length === 0) {
-          new Notice("方舆：请先打开地图");
-          return;
+        const log = (m: string) =>
+          this.app.vault.adapter.write(`${this.app.vault.configDir}/plugins/fangyu/last-error.txt`, m);
+        try {
+          const view = await this.ensureView();
+          if (!view) {
+            await log("ensureView → null");
+            new Notice("方舆：地图视图创建失败");
+            return;
+          }
+          const p = await view.exportSnapshot();
+          new Notice("方舆：已导出 " + p);
+        } catch (e: any) {
+          await log("EX " + (e?.stack || e));
+          console.error("[fangyu] 截图导出失败", e);
+          new Notice("方舆：截图导出失败，详见控制台");
         }
-        const view = leaves[0].view as FangyuMapView;
-        const p = await view.exportSnapshot();
-        new Notice("方舆：已导出 " + p);
       },
     });
 
@@ -55,8 +63,7 @@ export default class FangyuPlugin extends Plugin {
       id: "fit-all",
       name: "缩放到全部地点",
       callback: () => {
-        const v = this.mapView();
-        if (v) v.fitAll();
+        void this.mapView().then((v) => v?.fitAll());
       },
     });
 
@@ -64,9 +71,10 @@ export default class FangyuPlugin extends Plugin {
       id: "fly-next",
       name: "逐个浏览地点",
       callback: () => {
-        const v = this.mapView();
-        const t = v?.flyNext();
-        if (t) new Notice("方舆：" + t);
+        void this.mapView().then((v) => {
+          const t = v?.flyNext();
+          if (t) new Notice("方舆：" + t);
+        });
       },
     });
 
@@ -93,7 +101,7 @@ export default class FangyuPlugin extends Plugin {
       this.addCommand({
         id,
         name,
-        callback: () => this.mapView()?.setZoomLevel(z),
+        callback: () => void this.mapView().then((v) => v?.setZoomLevel(z)),
       });
     }
 
@@ -101,7 +109,7 @@ export default class FangyuPlugin extends Plugin {
       id: "all-years",
       name: "显示全部年代",
       callback: () => {
-        this.mapView()?.setYear(null);
+        void this.mapView().then((v) => v?.setYear(null));
       },
     });
 
@@ -109,7 +117,7 @@ export default class FangyuPlugin extends Plugin {
       id: "this-year",
       name: "跳到现在",
       callback: () => {
-        this.mapView()?.setYear(new Date().getFullYear());
+        void this.mapView().then((v) => v?.setYear(new Date().getFullYear()));
       },
     });
 
@@ -128,7 +136,7 @@ export default class FangyuPlugin extends Plugin {
     this.addCommand({
       id: "cycle-world",
       name: "切换底图世界",
-      callback: () => this.mapView()?.cycleWorld(),
+      callback: () => void this.mapView().then((v) => v?.cycleWorld()),
     });
 
     this.addSettingTab(new FangyuSettingTab(this.app, this));
@@ -293,8 +301,17 @@ export default class FangyuPlugin extends Plugin {
     }).open();
   }
 
+  /** 取视图；没有就新建一个（导出这类命令不该要求用户先手动打开） */
+  async ensureView(): Promise<FangyuMapView | null> {
+    const existing = await this.mapView();
+    if (existing) return existing;
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: VIEW_TYPE_FANGYU_MAP, active: true });
+    return leaf.view instanceof FangyuMapView ? leaf.view : null;
+  }
+
   async exportNarrative() {
-    const v = this.mapView();
+    const v = await this.mapView();
     if (!v) {
       new Notice("方舆：请先打开地图");
       return;
@@ -310,9 +327,22 @@ export default class FangyuPlugin extends Plugin {
     }
   }
 
-  private mapView(): FangyuMapView | null {
+  /**
+   * 取地图视图。Obsidian 恢复工作区时标签页可能是「延迟视图」，
+   * 此时 leaf.view 不是真正的视图，必须先 loadIfDeferred()。
+   */
+  private async mapView(): Promise<FangyuMapView | null> {
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)[0];
-    return leaf && leaf.view instanceof FangyuMapView ? leaf.view : null;
+    if (!leaf) return null;
+    const l: any = leaf;
+    if (typeof l.loadIfDeferred === "function" && !(leaf.view instanceof FangyuMapView)) {
+      try {
+        await l.loadIfDeferred();
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    return leaf.view instanceof FangyuMapView ? leaf.view : null;
   }
 
   async activateView() {

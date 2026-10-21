@@ -129,3 +129,12 @@ export async function extractForFile(
   out.sort((a, b) => b.score - a.score || b.hits - a.hits);
   return out.slice(0, MAX_PER_NOTE);
 }
+
+/** 有坐标行就改值，没有就插一行 */
+export function setCoordLine(content: string, lat: number, lng: number): string {
+  const value = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+  if (/^\s*坐标\s*[:：]/m.test(content)) {
+    return content.replace(/^(\s*坐标\s*[:：]\s*).*$/m, (_m, p1: string) => p1 + value);
+  }
+  return insertCoordField(content, lat, lng);
+}

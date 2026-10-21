@@ -54,6 +54,11 @@ export async function loadGazetteer(app: App): Promise<Map<string, Coord>> {
   return map;
 }
 
+/** 同步取已加载的地名库（编辑器菜单是同步的，来不及 await） */
+export function getGazetteerSync(): Map<string, Coord> | null {
+  return cache;
+}
+
 export function clearGazetteerCache() {
   cache = null;
   cacheApp = null;

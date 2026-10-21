@@ -1300,10 +1300,20 @@ export class FangyuMapView extends ItemView {
     const start = performance.now();
     while (
       (this.lastTileInfo.missing > 0 || this.tiles.stats().pending > 0) &&
-      performance.now() - start < 10000
+      performance.now() - start < 12000
     ) {
       await new Promise((r) => window.setTimeout(r, 150));
       this.draw();
+    }
+
+    // 还有缺块就再试一轮（高德偶尔会瞬时拒绝）
+    if (this.lastTileInfo.missing > 0) {
+      this.tiles.retryFailed();
+      const start2 = performance.now();
+      while (this.lastTileInfo.missing > 0 && performance.now() - start2 < 8000) {
+        await new Promise((r) => window.setTimeout(r, 200));
+        this.draw();
+      }
     }
     this.draw();
 

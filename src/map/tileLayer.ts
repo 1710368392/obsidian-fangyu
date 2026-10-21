@@ -36,7 +36,7 @@ export class TileLayer {
   private queue: Job[] = [];
   private active = 0;
   private capacity = 420;
-  private maxConcurrent = 5;
+  private maxConcurrent = 4;
   private retryAfter = new Map<string, number>();
 
   constructor(
@@ -118,6 +118,12 @@ export class TileLayer {
       // 指数退避，避免被限流后立刻重试
       this.retryAfter.set(k, performance.now() + Math.min(4000, 300 * Math.pow(2, n - 1)));
     }
+  }
+
+  /** 清掉失败计数，让缺块重新排队（导出前用） */
+  retryFailed() {
+    this.failCount.clear();
+    this.retryAfter.clear();
   }
 
   clear() {
