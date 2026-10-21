@@ -557,6 +557,8 @@ export class FangyuMapView extends ItemView {
   private routePlay: { path: string; progress: number; raf: number; last: number; dur: number } | null = null;
   private flowRaf = 0;
   private flowPhase = 0;
+  /** 被隐藏的路线（按 path） */
+  private hiddenRoutes = new Set<string>();
 
   /** 播放一条路线（沿曲线推进） */
   playRoute(path: string) {
@@ -600,7 +602,7 @@ export class FangyuMapView extends ItemView {
   /** 有「流动」路线时保持一条轻量刷新循环 */
   private ensureFlow() {
     if (this.flowRaf) return;
-    if (!this.plugin.index.routes.some((r) => r.flow)) return;
+    if (!this.plugin.index.routes.some((r) => r.flow > 0)) return;
     const step = () => {
       // 标签页在后台就停掉，别空转
       if (document.hidden) {
@@ -650,15 +652,30 @@ export class FangyuMapView extends ItemView {
   }
 
   private applyDash(ctx: CanvasRenderingContext2D, dash: string) {
-    if (dash === "dashed") {
-      ctx.setLineDash([9, 6]);
-      ctx.lineCap = "butt";
-    } else if (dash === "dotted") {
-      ctx.setLineDash([1.5, 5]);
-      ctx.lineCap = "round";
-    } else {
-      ctx.setLineDash([]);
-      ctx.lineCap = "round";
+    switch (dash) {
+      case "dashed":
+        ctx.setLineDash([9, 6]);
+        ctx.lineCap = "butt";
+        break;
+      case "dotted":
+        ctx.setLineDash([1.5, 5]);
+        ctx.lineCap = "round";
+        break;
+      case "dashdot":
+        ctx.setLineDash([12, 4, 3, 4]);
+        ctx.lineCap = "butt";
+        break;
+      case "longdash":
+        ctx.setLineDash([18, 8]);
+        ctx.lineCap = "butt";
+        break;
+      case "sparse":
+        ctx.setLineDash([2, 10]);
+        ctx.lineCap = "round";
+        break;
+      default:
+        ctx.setLineDash([]);
+        ctx.lineCap = "round";
     }
   }
 
@@ -684,7 +701,7 @@ export class FangyuMapView extends ItemView {
   }
 
   private drawRoutes(ctx: CanvasRenderingContext2D) {
-    const routes = this.plugin.index.routes;
+    const routes = this.plugin.index.routes.filter((r) => !this.hiddenRoutes.has(r.path));
     if (!routes.length) return;
     this.ensureFlow();
 
@@ -705,9 +722,9 @@ export class FangyuMapView extends ItemView {
       // 底层：整条线
       trace();
       this.applyDash(ctx, r.dash);
-      ctx.lineDashOffset = r.flow ? -this.flowPhase : 0;
+      ctx.lineDashOffset = r.flow ? -this.flowPhase * r.flow : 0;
       ctx.strokeStyle = this.hexA(r.color, isPlaying ? 0.22 : r.flow ? 0.62 : 0.68);
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = r.width;
       ctx.stroke();
 
       // 播放中：已走过的部分实心覆盖
@@ -717,7 +734,7 @@ export class FangyuMapView extends ItemView {
         ctx.setLineDash([]);
         trace(cut + 1);
         ctx.strokeStyle = this.hexA(r.color, 0.95);
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = r.width + 0.8;
         ctx.stroke();
 
         const head = pts[cut];
@@ -737,7 +754,7 @@ export class FangyuMapView extends ItemView {
       if (r.arrow === "end" || r.arrow === "both") {
         this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), this.hexA(r.color, 0.95), 7);
       }
-      if (r.arrow === "both") {
+      if (r.arrow === "both" || r.arrow === "start") {
         const second = pts[1] || tail;
         this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), this.hexA(r.color, 0.95), 7);
       }
@@ -755,12 +772,24 @@ export class FangyuMapView extends ItemView {
 
     for (const r of routes) {
       const row = el.createDiv({ cls: "fy-route-row" });
+      if (this.hiddenRoutes.has(r.path)) row.addClass("is-off");
+
+      const cb = row.createEl("input", { type: "checkbox", cls: "fy-route-cb" });
+      cb.checked = !this.hiddenRoutes.has(r.path);
+      cb.onclick = (ev) => {
+        ev.stopPropagation();
+        if (cb.checked) this.hiddenRoutes.delete(r.path);
+        else this.hiddenRoutes.add(r.path);
+        this.renderRoutes();
+        this.invalidate();
+      };
+
       const dot = row.createSpan({ cls: "fy-route-dot" });
       dot.style.background = r.color;
       row.createSpan({ cls: "fy-route-name", text: r.name });
 
       const meta = row.createSpan({ cls: "fy-route-meta" });
-      meta.setText(`${r.stops.length} 站${r.missing ? ` · 缺 ${r.missing}` : ""}`);
+      meta.setText(`${r.style} · ${r.stops.length} 站${r.missing ? ` · 缺 ${r.missing}` : ""}`);
 
       const btn = row.createEl("button", { cls: "fy-btn fy-route-play" });
       btn.setText(this.isPlaying(r.path) ? "■" : "▶");

@@ -443,6 +443,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.routePlay = null;
     this.flowRaf = 0;
     this.flowPhase = 0;
+    /** 被隐藏的路线（按 path） */
+    this.hiddenRoutes = /* @__PURE__ */ new Set();
     /** 逐个浏览：飞到下一个地点并选中 */
     this.cursor = -1;
     this.plugin = plugin;
@@ -890,10 +892,14 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   /** 有「流动」路线时保持一条轻量刷新循环 */
   ensureFlow() {
     if (this.flowRaf) return;
-    if (!this.plugin.index.routes.some((r) => r.flow)) return;
+    if (!this.plugin.index.routes.some((r) => r.flow > 0)) return;
     const step = () => {
+      if (document.hidden) {
+        this.flowRaf = 0;
+        return;
+      }
       this.flowPhase = (this.flowPhase + 0.55) % 3600;
-      this.invalidate();
+      if (this.isViewActive()) this.invalidate();
       this.flowRaf = requestAnimationFrame(step);
     };
     this.flowRaf = requestAnimationFrame(step);
@@ -932,15 +938,30 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     return out;
   }
   applyDash(ctx, dash) {
-    if (dash === "dashed") {
-      ctx.setLineDash([9, 6]);
-      ctx.lineCap = "butt";
-    } else if (dash === "dotted") {
-      ctx.setLineDash([1.5, 5]);
-      ctx.lineCap = "round";
-    } else {
-      ctx.setLineDash([]);
-      ctx.lineCap = "round";
+    switch (dash) {
+      case "dashed":
+        ctx.setLineDash([9, 6]);
+        ctx.lineCap = "butt";
+        break;
+      case "dotted":
+        ctx.setLineDash([1.5, 5]);
+        ctx.lineCap = "round";
+        break;
+      case "dashdot":
+        ctx.setLineDash([12, 4, 3, 4]);
+        ctx.lineCap = "butt";
+        break;
+      case "longdash":
+        ctx.setLineDash([18, 8]);
+        ctx.lineCap = "butt";
+        break;
+      case "sparse":
+        ctx.setLineDash([2, 10]);
+        ctx.lineCap = "round";
+        break;
+      default:
+        ctx.setLineDash([]);
+        ctx.lineCap = "round";
     }
   }
   drawArrowHead(ctx, x, y, angle, color, size = 7) {
@@ -957,7 +978,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.restore();
   }
   drawRoutes(ctx) {
-    const routes = this.plugin.index.routes;
+    const routes = this.plugin.index.routes.filter((r) => !this.hiddenRoutes.has(r.path));
     if (!routes.length) return;
     this.ensureFlow();
     for (const r of routes) {
@@ -973,9 +994,9 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       ctx.save();
       trace();
       this.applyDash(ctx, r.dash);
-      ctx.lineDashOffset = r.flow ? -this.flowPhase : 0;
+      ctx.lineDashOffset = r.flow ? -this.flowPhase * r.flow : 0;
       ctx.strokeStyle = this.hexA(r.color, isPlaying ? 0.22 : r.flow ? 0.62 : 0.68);
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = r.width;
       ctx.stroke();
       if (isPlaying && playing < 1) {
         const total = pts.length - 1;
@@ -983,7 +1004,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
         ctx.setLineDash([]);
         trace(cut + 1);
         ctx.strokeStyle = this.hexA(r.color, 0.95);
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = r.width + 0.8;
         ctx.stroke();
         const head = pts[cut];
         ctx.beginPath();
@@ -1000,7 +1021,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       if (r.arrow === "end" || r.arrow === "both") {
         this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), this.hexA(r.color, 0.95), 7);
       }
-      if (r.arrow === "both") {
+      if (r.arrow === "both" || r.arrow === "start") {
         const second = pts[1] || tail;
         this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), this.hexA(r.color, 0.95), 7);
       }
@@ -1016,11 +1037,21 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     (_a = this.routeHead) == null ? void 0 : _a.toggleClass("is-hidden", routes.length === 0);
     for (const r of routes) {
       const row = el.createDiv({ cls: "fy-route-row" });
+      if (this.hiddenRoutes.has(r.path)) row.addClass("is-off");
+      const cb = row.createEl("input", { type: "checkbox", cls: "fy-route-cb" });
+      cb.checked = !this.hiddenRoutes.has(r.path);
+      cb.onclick = (ev) => {
+        ev.stopPropagation();
+        if (cb.checked) this.hiddenRoutes.delete(r.path);
+        else this.hiddenRoutes.add(r.path);
+        this.renderRoutes();
+        this.invalidate();
+      };
       const dot = row.createSpan({ cls: "fy-route-dot" });
       dot.style.background = r.color;
       row.createSpan({ cls: "fy-route-name", text: r.name });
       const meta = row.createSpan({ cls: "fy-route-meta" });
-      meta.setText(`${r.stops.length} \u7AD9${r.missing ? ` \xB7 \u7F3A ${r.missing}` : ""}`);
+      meta.setText(`${r.style} \xB7 ${r.stops.length} \u7AD9${r.missing ? ` \xB7 \u7F3A ${r.missing}` : ""}`);
       const btn = row.createEl("button", { cls: "fy-btn fy-route-play" });
       btn.setText(this.isPlaying(r.path) ? "\u25A0" : "\u25B6");
       btn.title = this.isPlaying(r.path) ? "\u505C\u6B62" : `\u64AD\u653E\u300C${r.name}\u300D`;
@@ -2320,10 +2351,28 @@ function toStr(v) {
 }
 var ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
 var ROUTE_PRESETS = {
-  \u884C\u519B: { curve: 0.18, dash: "solid", arrow: "end", flow: false },
-  \u822A\u884C: { curve: 0.62, dash: "dashed", arrow: "end", flow: true },
-  \u5173\u7CFB: { curve: 0.3, dash: "dotted", arrow: "both", flow: false },
-  \u5F71\u54CD: { curve: 0.42, dash: "dashed", arrow: "none", flow: false }
+  // —— 行进 ——
+  \u884C\u519B: { curve: 0.18, dash: "solid", arrow: "end", flow: 0, width: 1.6, desc: "\u9646\u8DEF\u63A8\u8FDB\uFF0C\u5B9E\u7EBF\u5E26\u7EC8\u70B9\u7BAD\u5934" },
+  \u6025\u884C: { curve: 0.1, dash: "dashed", arrow: "end", flow: 1.6, width: 1.8, desc: "\u957F\u9014\u5954\u88AD\uFF0C\u865A\u7EBF\u5FEB\u6D41" },
+  \u8FDB\u653B: { curve: 0.06, dash: "solid", arrow: "end", flow: 0, width: 2.3, desc: "\u6B63\u9762\u8FDB\u653B\uFF0C\u7C97\u76F4" },
+  \u64A4\u9000: { curve: 0.22, dash: "dashed", arrow: "start", flow: 0, width: 1.6, desc: "\u7BAD\u5934\u6307\u5411\u8D77\u70B9\uFF0C\u8868\u793A\u64A4\u51FA" },
+  \u5408\u56F4: { curve: 0.35, dash: "solid", arrow: "both", flow: 0, width: 1.7, desc: "\u5305\u6284\u5408\u56F4\uFF0C\u53CC\u5411\u7BAD\u5934" },
+  \u5BF9\u5CD9: { curve: 0.05, dash: "solid", arrow: "both", flow: 0, width: 1.3, desc: "\u4E24\u519B\u5BF9\u5792\uFF0C\u77ED\u800C\u76F4" },
+  \u8865\u7ED9: { curve: 0.2, dash: "dashed", arrow: "end", flow: 0.8, width: 1.2, desc: "\u540E\u52E4\u7EBF\uFF0C\u7EC6\u865A\u7EBF\u6162\u6D41" },
+  // —— 交通 ——
+  \u9A7F\u9053: { curve: 0.12, dash: "dashdot", arrow: "end", flow: 1.2, width: 1.4, desc: "\u4F20\u4FE1\u9A7F\u8DEF\uFF0C\u70B9\u5212\u7EBF" },
+  \u94C1\u8DEF: { curve: 0.08, dash: "longdash", arrow: "none", flow: 0.6, width: 1.6, desc: "\u94C1\u9053\uFF0C\u957F\u865A\u7EBF\u65E0\u7BAD\u5934" },
+  \u822A\u7EBF: { curve: 0.72, dash: "dotted", arrow: "end", flow: 1.8, width: 1.4, desc: "\u7A7A\u4E2D\u822A\u7EBF\uFF0C\u5927\u5F27\u70B9\u7EBF" },
+  \u6C34\u8DEF: { curve: 0.28, dash: "solid", arrow: "none", flow: 0, width: 2, desc: "\u6CB3\u9053\u8FD0\u6CB3\uFF0C\u7C97\u5B9E\u7EBF\u65E0\u7BAD\u5934" },
+  \u5546\u8DEF: { curve: 0.3, dash: "dotted", arrow: "both", flow: 0, width: 1.4, desc: "\u53CC\u5411\u8D38\u6613\uFF0C\u70B9\u7EBF" },
+  // —— 人文 ——
+  \u8FC1\u5F99: { curve: 0.55, dash: "dashed", arrow: "end", flow: 0.6, width: 2.2, desc: "\u4EBA\u53E3\u8FC1\u79FB\uFF0C\u7C97\u5F27\u7EBF\u6162\u6D41" },
+  \u671D\u5723: { curve: 0.32, dash: "sparse", arrow: "end", flow: 0.4, width: 1.5, desc: "\u671D\u5723\u8DEF\uFF0C\u7A00\u758F\u957F\u70B9" },
+  \u5DE1\u5E78: { curve: 0.26, dash: "dashed", arrow: "both", flow: 0, width: 1.5, desc: "\u5F80\u8FD4\u5DE1\u6E38" },
+  \u4F20\u627F: { curve: 0.4, dash: "dashed", arrow: "end", flow: 0, width: 1.4, desc: "\u6587\u5316\u4F20\u64AD\uFF0C\u5F27\u7EBF\u865A\u7EBF" },
+  // —— 关系 ——
+  \u5173\u7CFB: { curve: 0.3, dash: "dotted", arrow: "both", flow: 0, width: 1.3, desc: "\u4E24\u5730\u5173\u8054\uFF0C\u70B9\u7EBF\u53CC\u5411" },
+  \u5F71\u54CD: { curve: 0.42, dash: "dashed", arrow: "none", flow: 0, width: 1.2, desc: "\u5F71\u54CD\u6240\u53CA\uFF0C\u65E0\u7BAD\u5934" }
 };
 var ROUTE_NAME_KEYS = ["\u8DEF\u7EBF", "route"];
 var STOPS_KEYS = ["\u9014\u7ECF", "stops", "\u8DEF\u7EBF\u70B9", "\u7AD9\u70B9"];
@@ -2379,7 +2428,12 @@ var PlaceIndex = class {
           const n = Number(v);
           return isFinite(n) ? n : void 0;
         };
-        const bool = (v) => v === true || /^(是|true|yes|开)$/i.test(String(v)) ? true : v === false || /^(否|false|no|关)$/i.test(String(v)) ? false : void 0;
+        const flowNum = (v) => {
+          if (v === true || /^(是|true|yes|开)$/i.test(String(v))) return 1;
+          if (v === false || /^(否|false|no|关)$/i.test(String(v))) return 0;
+          const n = Number(v);
+          return isFinite(n) ? n : void 0;
+        };
         rawRoutes.push({
           path: file.path,
           title: file.basename,
@@ -2389,7 +2443,8 @@ var PlaceIndex = class {
           curve: num(pick(fm, ["\u66F2\u5EA6", "curve"])),
           dash: toStr(pick(fm, ["\u7EBF\u578B", "dash"])) || void 0,
           arrow: toStr(pick(fm, ["\u7BAD\u5934", "arrow"])) || void 0,
-          flow: bool(pick(fm, ["\u6D41\u52A8", "flow"])),
+          flow: flowNum(pick(fm, ["\u6D41\u52A8", "flow"])),
+          width: num(pick(fm, ["\u7EBF\u5BBD", "width"])),
           color: toStr(pick(fm, ["\u8DEF\u7EBF\u989C\u8272", "\u989C\u8272", "color"])) || void 0
         });
       }
@@ -2553,7 +2608,7 @@ function resolveRoutes(raws, places) {
   }
   const out = [];
   raws.forEach((r, i) => {
-    var _a, _b;
+    var _a, _b, _c;
     const stops = [];
     let missing = 0;
     for (const raw of r.stops) {
@@ -2563,7 +2618,20 @@ function resolveRoutes(raws, places) {
         continue;
       }
       const bare = st.name.replace(/[（(].*?[)）]/g, "").trim();
-      const hit = byName.get(st.name) || byName.get(bare);
+      let hit = byName.get(st.name) || byName.get(bare);
+      if (!hit) {
+        let best = null;
+        let bestLen = Infinity;
+        for (const p of places) {
+          for (const cand of [p.label, p.title]) {
+            if (cand && cand.length > st.name.length && cand.includes(st.name) && cand.length < bestLen) {
+              best = p;
+              bestLen = cand.length;
+            }
+          }
+        }
+        hit = best || void 0;
+      }
       if (!hit) {
         missing++;
         continue;
@@ -2593,7 +2661,8 @@ function resolveRoutes(raws, places) {
         curve: (_a = r.curve) != null ? _a : preset.curve,
         dash: r.dash || preset.dash,
         arrow: r.arrow || preset.arrow,
-        flow: (_b = r.flow) != null ? _b : preset.flow
+        flow: (_b = r.flow) != null ? _b : preset.flow,
+        width: (_c = r.width) != null ? _c : preset.width
       });
     }
   });

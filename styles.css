@@ -434,3 +434,12 @@
   font-size: 10px;
   line-height: 16px;
 }
+
+.fy-route-cb {
+  margin: 0 2px 0 0;
+  flex: 0 0 auto;
+}
+
+.fy-route-row.is-off {
+  opacity: 0.42;
+}

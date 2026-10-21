@@ -161,7 +161,8 @@ export interface RouteStop {
   placeId?: string;
 }
 
-export type RouteDash = "solid" | "dashed" | "dotted";
+export type RouteDash = "solid" | "dashed" | "dotted" | "dashdot" | "longdash" | "sparse";
+export type RouteArrow = "end" | "start" | "both" | "none";
 
 export interface FangyuRoute {
   path: string;
@@ -176,9 +177,11 @@ export interface FangyuRoute {
   /** 曲度 0–1，0 是直线 */
   curve: number;
   dash: RouteDash;
-  arrow: "end" | "both" | "none";
-  /** 虚线是否流动（行进感） */
-  flow: boolean;
+  arrow: RouteArrow;
+  /** 流动速度倍数，0 = 不动 */
+  flow: number;
+  /** 线宽 */
+  width: number;
 }
 
 export interface PlaceEntry {
@@ -253,15 +256,46 @@ export interface IndexStats {
 
 const ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
 
-/** 风格预设：少写字也能有像样的线 */
-export const ROUTE_PRESETS: Record<
-  string,
-  { curve: number; dash: RouteDash; arrow: "end" | "both" | "none"; flow: boolean }
-> = {
-  行军: { curve: 0.18, dash: "solid", arrow: "end", flow: false },
-  航行: { curve: 0.62, dash: "dashed", arrow: "end", flow: true },
-  关系: { curve: 0.3, dash: "dotted", arrow: "both", flow: false },
-  影响: { curve: 0.42, dash: "dashed", arrow: "none", flow: false },
+export interface RoutePreset {
+  curve: number;
+  dash: RouteDash;
+  arrow: RouteArrow;
+  flow: number;
+  width: number;
+  /** 中文说明，用于设置面板与文档 */
+  desc: string;
+}
+
+/**
+ * 风格预设。四组：行进 / 交通 / 人文 / 关系。
+ * 曲度越大越像大圆弧；flow 是虚线流动速度倍数。
+ */
+export const ROUTE_PRESETS: Record<string, RoutePreset> = {
+  // —— 行进 ——
+  行军: { curve: 0.18, dash: "solid", arrow: "end", flow: 0, width: 1.6, desc: "陆路推进，实线带终点箭头" },
+  急行: { curve: 0.1, dash: "dashed", arrow: "end", flow: 1.6, width: 1.8, desc: "长途奔袭，虚线快流" },
+  进攻: { curve: 0.06, dash: "solid", arrow: "end", flow: 0, width: 2.3, desc: "正面进攻，粗直" },
+  撤退: { curve: 0.22, dash: "dashed", arrow: "start", flow: 0, width: 1.6, desc: "箭头指向起点，表示撤出" },
+  合围: { curve: 0.35, dash: "solid", arrow: "both", flow: 0, width: 1.7, desc: "包抄合围，双向箭头" },
+  对峙: { curve: 0.05, dash: "solid", arrow: "both", flow: 0, width: 1.3, desc: "两军对垒，短而直" },
+  补给: { curve: 0.2, dash: "dashed", arrow: "end", flow: 0.8, width: 1.2, desc: "后勤线，细虚线慢流" },
+
+  // —— 交通 ——
+  驿道: { curve: 0.12, dash: "dashdot", arrow: "end", flow: 1.2, width: 1.4, desc: "传信驿路，点划线" },
+  铁路: { curve: 0.08, dash: "longdash", arrow: "none", flow: 0.6, width: 1.6, desc: "铁道，长虚线无箭头" },
+  航线: { curve: 0.72, dash: "dotted", arrow: "end", flow: 1.8, width: 1.4, desc: "空中航线，大弧点线" },
+  水路: { curve: 0.28, dash: "solid", arrow: "none", flow: 0, width: 2, desc: "河道运河，粗实线无箭头" },
+  商路: { curve: 0.3, dash: "dotted", arrow: "both", flow: 0, width: 1.4, desc: "双向贸易，点线" },
+
+  // —— 人文 ——
+  迁徙: { curve: 0.55, dash: "dashed", arrow: "end", flow: 0.6, width: 2.2, desc: "人口迁移，粗弧线慢流" },
+  朝圣: { curve: 0.32, dash: "sparse", arrow: "end", flow: 0.4, width: 1.5, desc: "朝圣路，稀疏长点" },
+  巡幸: { curve: 0.26, dash: "dashed", arrow: "both", flow: 0, width: 1.5, desc: "往返巡游" },
+  传承: { curve: 0.4, dash: "dashed", arrow: "end", flow: 0, width: 1.4, desc: "文化传播，弧线虚线" },
+
+  // —— 关系 ——
+  关系: { curve: 0.3, dash: "dotted", arrow: "both", flow: 0, width: 1.3, desc: "两地关联，点线双向" },
+  影响: { curve: 0.42, dash: "dashed", arrow: "none", flow: 0, width: 1.2, desc: "影响所及，无箭头" },
 };
 const ROUTE_NAME_KEYS = ["路线", "route"];
 const STOPS_KEYS = ["途经", "stops", "路线点", "站点"];
@@ -301,7 +335,8 @@ export class PlaceIndex {
       curve?: number;
       dash?: string;
       arrow?: string;
-      flow?: boolean;
+      flow?: number;
+      width?: number;
       color?: string;
     }> = [];
     let skipped = 0;
@@ -344,7 +379,12 @@ export class PlaceIndex {
           const n = Number(v);
           return isFinite(n) ? n : undefined;
         };
-        const bool = (v: any) => (v === true || /^(是|true|yes|开)$/i.test(String(v)) ? true : v === false || /^(否|false|no|关)$/i.test(String(v)) ? false : undefined);
+        const flowNum = (v: any): number | undefined => {
+          if (v === true || /^(是|true|yes|开)$/i.test(String(v))) return 1;
+          if (v === false || /^(否|false|no|关)$/i.test(String(v))) return 0;
+          const n = Number(v);
+          return isFinite(n) ? n : undefined;
+        };
         rawRoutes.push({
           path: file.path,
           title: file.basename,
@@ -354,7 +394,8 @@ export class PlaceIndex {
           curve: num(pick(fm, ["曲度", "curve"])),
           dash: toStr(pick(fm, ["线型", "dash"])) || undefined,
           arrow: toStr(pick(fm, ["箭头", "arrow"])) || undefined,
-          flow: bool(pick(fm, ["流动", "flow"])),
+          flow: flowNum(pick(fm, ["流动", "flow"])),
+          width: num(pick(fm, ["线宽", "width"])),
           color: toStr(pick(fm, ["路线颜色", "颜色", "color"])) || undefined,
         });
       }
@@ -563,7 +604,21 @@ function resolveRoutes(
         continue;
       }
       const bare = st.name.replace(/[（(].*?[)）]/g, "").trim();
-      const hit = byName.get(st.name) || byName.get(bare);
+      let hit = byName.get(st.name) || byName.get(bare);
+      if (!hit) {
+        // 兜底：站名是某个地点名的一部分（「秭归」→「秭归北坨隧道」），取最短的那个
+        let best: Place | null = null;
+        let bestLen = Infinity;
+        for (const p of places) {
+          for (const cand of [p.label, p.title]) {
+            if (cand && cand.length > st.name.length && cand.includes(st.name) && cand.length < bestLen) {
+              best = p;
+              bestLen = cand.length;
+            }
+          }
+        }
+        hit = best || undefined;
+      }
       if (!hit) {
         missing++;
         continue;
@@ -592,8 +647,9 @@ function resolveRoutes(
         style,
         curve: (r as any).curve ?? preset.curve,
         dash: ((r as any).dash as RouteDash) || preset.dash,
-        arrow: ((r as any).arrow as "end" | "both" | "none") || preset.arrow,
+        arrow: ((r as any).arrow as RouteArrow) || preset.arrow,
         flow: (r as any).flow ?? preset.flow,
+        width: (r as any).width ?? preset.width,
       });
     }
   });
