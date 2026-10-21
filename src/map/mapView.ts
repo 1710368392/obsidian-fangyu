@@ -555,8 +555,10 @@ export class FangyuMapView extends ItemView {
   // ---------- 路线 ----------
 
   private routePlay: { path: string; progress: number; raf: number; last: number; dur: number } | null = null;
+  private flowRaf = 0;
+  private flowPhase = 0;
 
-  /** 播放一条路线（沿折线推进） */
+  /** 播放一条路线（沿曲线推进） */
   playRoute(path: string) {
     const r = this.plugin.index.routes.find((x) => x.path === path);
     if (!r || r.stops.length < 2) return;
@@ -575,6 +577,7 @@ export class FangyuMapView extends ItemView {
       else {
         this.routePlay = null;
         this.invalidate();
+        this.renderRoutes();
       }
     };
     this.routePlay.raf = requestAnimationFrame(step);
@@ -594,52 +597,130 @@ export class FangyuMapView extends ItemView {
     return !!this.routePlay && this.routePlay.path === path;
   }
 
+  /** 有「流动」路线时保持一条轻量刷新循环 */
+  private ensureFlow() {
+    if (this.flowRaf) return;
+    if (!this.plugin.index.routes.some((r) => r.flow)) return;
+    const step = () => {
+      // 标签页在后台就停掉，别空转
+      if (document.hidden) {
+        this.flowRaf = 0;
+        return;
+      }
+      this.flowPhase = (this.flowPhase + 0.55) % 3600;
+      if (this.isViewActive()) this.invalidate();
+      this.flowRaf = requestAnimationFrame(step);
+    };
+    this.flowRaf = requestAnimationFrame(step);
+  }
+
+  private stopFlow() {
+    if (this.flowRaf) {
+      cancelAnimationFrame(this.flowRaf);
+      this.flowRaf = 0;
+    }
+  }
+
+  /** 每段用二次贝塞尔弯一下，curve=0 就是直线 */
+  private curveRoute(pts: Array<{ x: number; y: number }>, curve: number) {
+    if (curve <= 0.01 || pts.length < 2) return pts;
+    const out: Array<{ x: number; y: number }> = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) {
+        out.push(b);
+        continue;
+      }
+      const nx = -dy / len;
+      const ny = dx / len;
+      const cx = (a.x + b.x) / 2 + nx * len * curve * 0.42;
+      const cy = (a.y + b.y) / 2 + ny * len * curve * 0.42;
+      const steps = 20;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const u = 1 - t;
+        out.push({ x: u * u * a.x + 2 * u * t * cx + t * t * b.x, y: u * u * a.y + 2 * u * t * cy + t * t * b.y });
+      }
+    }
+    return out;
+  }
+
+  private applyDash(ctx: CanvasRenderingContext2D, dash: string) {
+    if (dash === "dashed") {
+      ctx.setLineDash([9, 6]);
+      ctx.lineCap = "butt";
+    } else if (dash === "dotted") {
+      ctx.setLineDash([1.5, 5]);
+      ctx.lineCap = "round";
+    } else {
+      ctx.setLineDash([]);
+      ctx.lineCap = "round";
+    }
+  }
+
+  private drawArrowHead(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    color: string,
+    size = 7
+  ) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(-size * 0.55, size * 0.62);
+    ctx.lineTo(-size * 0.55, -size * 0.62);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  }
+
   private drawRoutes(ctx: CanvasRenderingContext2D) {
     const routes = this.plugin.index.routes;
     if (!routes.length) return;
+    this.ensureFlow();
 
     for (const r of routes) {
-      const pts = r.stops.map((s) => this.project(s));
-      const playing = this.routePlay && this.routePlay.path === r.path ? this.routePlay.progress : 1;
+      const anchors = r.stops.map((s) => this.project(s));
+      const pts = this.curveRoute(anchors, r.curve);
+      const playing = this.routePlay && this.routePlay.path === r.path ? this.routePlay.progress : 0;
+      const isPlaying = !!this.routePlay && this.routePlay.path === r.path;
 
-      // 全程：细、淡
+      const trace = (endIdx = pts.length) => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < endIdx; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      };
+
       ctx.save();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.strokeStyle = this.hexA(r.color, this.routePlay && playing < 1 ? 0.25 : 0.68);
+
+      // 底层：整条线
+      trace();
+      this.applyDash(ctx, r.dash);
+      ctx.lineDashOffset = r.flow ? -this.flowPhase : 0;
+      ctx.strokeStyle = this.hexA(r.color, isPlaying ? 0.22 : r.flow ? 0.62 : 0.68);
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // 已走过的部分：亮一点、粗一点
-      if (this.routePlay && playing < 1) {
-        let total = 0;
-        const segs: number[] = [];
-        for (let i = 1; i < pts.length; i++) {
-          const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-          segs.push(d);
-          total += d;
-        }
-        let left = total * playing;
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        let head = { x: pts[0].x, y: pts[0].y };
-        for (let i = 1; i < pts.length && left > 0; i++) {
-          const d = segs[i - 1];
-          const k = d === 0 ? 0 : Math.min(1, left / d);
-          const x = pts[i - 1].x + (pts[i].x - pts[i - 1].x) * k;
-          const y = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * k;
-          ctx.lineTo(x, y);
-          head = { x, y };
-          left -= d;
-        }
+      // 播放中：已走过的部分实心覆盖
+      if (isPlaying && playing < 1) {
+        const total = pts.length - 1;
+        const cut = Math.max(1, Math.floor(total * playing));
+        ctx.setLineDash([]);
+        trace(cut + 1);
         ctx.strokeStyle = this.hexA(r.color, 0.95);
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
 
-        // 行进点
+        const head = pts[cut];
         ctx.beginPath();
         ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
@@ -649,25 +730,18 @@ export class FangyuMapView extends ItemView {
         ctx.stroke();
       }
 
-      // 每段中点画一个小方向标
-      if (!this.routePlay) {
-        for (let i = 1; i < pts.length; i++) {
-          const a = Math.atan2(pts[i].y - pts[i - 1].y, pts[i].x - pts[i - 1].x);
-          const mx = (pts[i].x + pts[i - 1].x) / 2;
-          const my = (pts[i].y + pts[i - 1].y) / 2;
-          ctx.save();
-          ctx.translate(mx, my);
-          ctx.rotate(a);
-          ctx.beginPath();
-          ctx.moveTo(6, 0);
-          ctx.lineTo(-3, 3.6);
-          ctx.lineTo(-3, -3.6);
-          ctx.closePath();
-          ctx.fillStyle = this.hexA(r.color, 0.9);
-          ctx.fill();
-          ctx.restore();
-        }
+      // 箭头
+      ctx.setLineDash([]);
+      const tail = pts[pts.length - 1];
+      const before = pts[pts.length - 2] || pts[0];
+      if (r.arrow === "end" || r.arrow === "both") {
+        this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), this.hexA(r.color, 0.95), 7);
       }
+      if (r.arrow === "both") {
+        const second = pts[1] || tail;
+        this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), this.hexA(r.color, 0.95), 7);
+      }
+
       ctx.restore();
     }
   }
@@ -684,12 +758,13 @@ export class FangyuMapView extends ItemView {
       const dot = row.createSpan({ cls: "fy-route-dot" });
       dot.style.background = r.color;
       row.createSpan({ cls: "fy-route-name", text: r.name });
+
       const meta = row.createSpan({ cls: "fy-route-meta" });
       meta.setText(`${r.stops.length} 站${r.missing ? ` · 缺 ${r.missing}` : ""}`);
 
       const btn = row.createEl("button", { cls: "fy-btn fy-route-play" });
       btn.setText(this.isPlaying(r.path) ? "■" : "▶");
-      btn.title = this.isPlaying(r.path) ? "停止" : "播放路线";
+      btn.title = this.isPlaying(r.path) ? "停止" : `播放「${r.name}」`;
       btn.onclick = (ev) => {
         ev.stopPropagation();
         if (this.isPlaying(r.path)) this.stopPlay();
@@ -698,7 +773,7 @@ export class FangyuMapView extends ItemView {
       };
 
       row.onclick = () => {
-        const stops = this.plugin.index.routes.find((x) => x.path === r.path)?.stops || [];
+        const stops = r.stops;
         if (stops.length) this.fitToPlaces(stops.map((s) => ({ gLat: s.gLat, gLng: s.gLng }) as any));
       };
     }

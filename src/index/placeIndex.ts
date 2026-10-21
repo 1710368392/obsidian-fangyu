@@ -161,6 +161,8 @@ export interface RouteStop {
   placeId?: string;
 }
 
+export type RouteDash = "solid" | "dashed" | "dotted";
+
 export interface FangyuRoute {
   path: string;
   title: string;
@@ -169,6 +171,14 @@ export interface FangyuRoute {
   stops: RouteStop[];
   /** 有几站没解析到 */
   missing: number;
+  /** 风格预设：行军 / 航行 / 关系 / 影响 */
+  style: string;
+  /** 曲度 0–1，0 是直线 */
+  curve: number;
+  dash: RouteDash;
+  arrow: "end" | "both" | "none";
+  /** 虚线是否流动（行进感） */
+  flow: boolean;
 }
 
 export interface PlaceEntry {
@@ -242,6 +252,17 @@ export interface IndexStats {
 }
 
 const ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
+
+/** 风格预设：少写字也能有像样的线 */
+export const ROUTE_PRESETS: Record<
+  string,
+  { curve: number; dash: RouteDash; arrow: "end" | "both" | "none"; flow: boolean }
+> = {
+  行军: { curve: 0.18, dash: "solid", arrow: "end", flow: false },
+  航行: { curve: 0.62, dash: "dashed", arrow: "end", flow: true },
+  关系: { curve: 0.3, dash: "dotted", arrow: "both", flow: false },
+  影响: { curve: 0.42, dash: "dashed", arrow: "none", flow: false },
+};
 const ROUTE_NAME_KEYS = ["路线", "route"];
 const STOPS_KEYS = ["途经", "stops", "路线点", "站点"];
 
@@ -271,7 +292,18 @@ export class PlaceIndex {
     }
     let curWeight = 1;
     let curIcon = "";
-    const rawRoutes: Array<{ path: string; title: string; name: string; stops: any[] }> = [];
+    const rawRoutes: Array<{
+      path: string;
+      title: string;
+      name: string;
+      stops: any[];
+      style?: string;
+      curve?: number;
+      dash?: string;
+      arrow?: string;
+      flow?: boolean;
+      color?: string;
+    }> = [];
     let skipped = 0;
 
     for (const file of files) {
@@ -308,7 +340,23 @@ export class PlaceIndex {
       const routeName = toStr(pick(fm, ROUTE_NAME_KEYS));
       const rawStops = pick(fm, STOPS_KEYS);
       if (routeName && Array.isArray(rawStops)) {
-        rawRoutes.push({ path: file.path, title: file.basename, name: routeName, stops: rawStops });
+        const num = (v: any) => {
+          const n = Number(v);
+          return isFinite(n) ? n : undefined;
+        };
+        const bool = (v: any) => (v === true || /^(是|true|yes|开)$/i.test(String(v)) ? true : v === false || /^(否|false|no|关)$/i.test(String(v)) ? false : undefined);
+        rawRoutes.push({
+          path: file.path,
+          title: file.basename,
+          name: routeName,
+          stops: rawStops,
+          style: toStr(pick(fm, ["风格", "style"])) || undefined,
+          curve: num(pick(fm, ["曲度", "curve"])),
+          dash: toStr(pick(fm, ["线型", "dash"])) || undefined,
+          arrow: toStr(pick(fm, ["箭头", "arrow"])) || undefined,
+          flow: bool(pick(fm, ["流动", "flow"])),
+          color: toStr(pick(fm, ["路线颜色", "颜色", "color"])) || undefined,
+        });
       }
 
       const push = (
@@ -532,13 +580,20 @@ function resolveRoutes(
       });
     }
     if (stops.length >= 2) {
+      const style = toStr((r as any).style) || "行军";
+      const preset = ROUTE_PRESETS[style] || ROUTE_PRESETS["行军"];
       out.push({
         path: r.path,
         title: r.title,
         name: r.name,
-        color: ROUTE_COLORS[i % ROUTE_COLORS.length],
+        color: toStr((r as any).color) || ROUTE_COLORS[i % ROUTE_COLORS.length],
         stops,
         missing,
+        style,
+        curve: (r as any).curve ?? preset.curve,
+        dash: ((r as any).dash as RouteDash) || preset.dash,
+        arrow: ((r as any).arrow as "end" | "both" | "none") || preset.arrow,
+        flow: (r as any).flow ?? preset.flow,
       });
     }
   });
