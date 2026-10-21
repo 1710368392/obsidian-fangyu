@@ -5,7 +5,7 @@ import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { loadOutline, Outline } from "./outline";
-import { iconForLayer, iconPath } from "./icons";
+import { ICON_VIEWBOX, iconForLayer, iconPath } from "./icons";
 import { CoordRef } from "../edit/history";
 import type FangyuPlugin from "../main";
 
@@ -810,7 +810,14 @@ export class FangyuMapView extends ItemView {
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(122,114,98,0.8)";
 
+    // 先把标记占的位置标成禁区，省名不要再压上去
     const placed: Array<[number, number, number, number]> = [];
+    for (const pl of this.plugin.index.visible(this.hidden)) {
+      const sp = this.project(pl);
+      const rr = clamp(4.4 + 2.2 * (pl.weight ?? 1), 4.4, 12) * 1.9;
+      placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
+    }
+
     const sorted = o.provinces
       .filter((p) => !p.skipLabel && p.short !== "香港" && p.short !== "澳门")
       .sort((a, b) => b.weight - a.weight);
@@ -917,21 +924,36 @@ export class FangyuMapView extends ItemView {
     // 图标：frontmatter 显式指定的永远生效；按图层推导的受设置开关控制
     const iconName =
       p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
-    // 图标只在够大的点上用：小点画图标会糊成一团
-    const icon = r >= 9 && iconName ? iconPath(iconName) : null;
+    const icon = r >= 7 && iconName ? iconPath(iconName) : null;
 
     if (icon) {
-      const size = r * 2.3;
-      const k = size / 24;
+      // 白底盘 + 细彩环 + 实心剪影：图标坐在白底上才清晰，也不会被地图吃掉
+      const discR = r * 1.42;
+      ctx.save();
+      ctx.shadowColor = "rgba(60,52,40,0.16)";
+      ctx.shadowBlur = 3;
+      ctx.shadowOffsetY = 0.8;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, discR, 0, Math.PI * 2);
+      ctx.fillStyle = alive ? "rgba(255,255,255,0.97)" : "rgba(248,247,244,0.92)";
+      ctx.fill();
+      ctx.restore();
+
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, discR, 0, Math.PI * 2);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = isDragging ? "#185FA5" : this.hexA(alive ? color : "#B4B2A9", 0.45);
+      ctx.stroke();
+
+      const size = discR * 1.2;
+      const k = size / ICON_VIEWBOX;
+      const half = ICON_VIEWBOX / 2;
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.scale(k, k);
-      ctx.translate(-12, -12);
-      ctx.lineWidth = 1.5 / k;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = isDragging ? "#185FA5" : alive ? color : "rgba(150,148,142,0.55)";
-      ctx.stroke(icon);
+      ctx.translate(-half, -half);
+      ctx.fillStyle = isDragging ? "#185FA5" : alive ? color : "rgba(150,148,142,0.6)";
+      ctx.fill(icon);
       ctx.restore();
       this.lastMarkerInfo.drawn++;
     } else {
@@ -1008,7 +1030,7 @@ export class FangyuMapView extends ItemView {
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
       ctx.fill();
-      ctx.lineWidth = n > 0 ? 1.6 : 1.1;
+      ctx.lineWidth = n > 0 ? 1.2 : 1;
       ctx.strokeStyle = n > 0 ? this.hexA(color, 0.9) : "rgba(150,148,142,0.5)";
       ctx.stroke();
 
