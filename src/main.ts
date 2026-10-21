@@ -1,7 +1,6 @@
 import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, rewriteCoord, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { PlaceIndex } from "./index/placeIndex";
-import { AMAP_PROVIDER, TileLayer } from "./map/tileLayer";
 import { CoordEdit, EditHistory } from "./edit/history";
 import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
 import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai/extract";
@@ -12,14 +11,11 @@ export default class FangyuPlugin extends Plugin {
   settings: FangyuSettings;
   index: PlaceIndex;
   history: EditHistory;
-  tiles: TileLayer;
 
   async onload() {
     await this.loadSettings();
     this.index = new PlaceIndex(this.app);
     this.history = new EditHistory(this.app);
-    this.tiles = new TileLayer(this.app, AMAP_PROVIDER(this.settings.tileStyle));
-    await this.applyCacheFolder();
 
     this.registerView(VIEW_TYPE_FANGYU_MAP, (leaf: WorkspaceLeaf) => new FangyuMapView(leaf, this));
 
@@ -159,11 +155,6 @@ export default class FangyuPlugin extends Plugin {
         this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
       );
     });
-  }
-
-  /** 同步磁盘缓存目录（设置改动后调用） */
-  async applyCacheFolder() {
-    await this.tiles.setDiskFolder(this.settings.tileCacheFolder || "");
   }
 
   async rebuildIndex() {

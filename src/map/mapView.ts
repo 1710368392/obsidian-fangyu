@@ -45,7 +45,6 @@ export class FangyuMapView extends ItemView {
   private raf = 0;
   private needsDraw = true;
   private ro?: ResizeObserver;
-  private unsubTiles?: () => void;
 
   private dragging = false;
   private moved = false;
@@ -122,9 +121,9 @@ export class FangyuMapView extends ItemView {
     }
     this.ctx = ctx;
 
-    // 瓦片层由插件持有（设置面板要看缓存统计），视图只订阅重绘
-    this.tiles = this.plugin.tiles;
-    this.unsubTiles = this.tiles.subscribe(() => this.invalidate());
+    this.tiles = new TileLayer(this.app, AMAP_PROVIDER(this.plugin.settings.tileStyle), () =>
+      this.invalidate()
+    );
 
     this.center = { ...this.plugin.settings.center };
     this.zoom = this.plugin.settings.zoom;
@@ -236,8 +235,7 @@ export class FangyuMapView extends ItemView {
   async onClose() {
     this.ro?.disconnect();
     if (this.raf) cancelAnimationFrame(this.raf);
-    this.unsubTiles?.();
-    this.unsubTiles = undefined;
+    this.tiles?.clear();
   }
 
   // ---------- UI ----------
