@@ -34,6 +34,8 @@ export interface PackManifest {
   files: string[];
   /** 场景自带的底图世界；图片已随包，路径相对包根 */
   world?: { id: string; image: string | null };
+  /** 指向包外、被剥成纯文字的链接（作者该知道漏了什么） */
+  linkedOutside?: Array<{ from: string; target: string }>;
   /** 打包时被跳过的文件（目前只有非 md） */
   skipped: number;
 }
@@ -111,7 +113,11 @@ export async function exportPack(
   await ensureDir(app.vault.adapter, dir);
 
   const files: string[] = [];
+  const linkedOutside: Array<{ from: string; target: string }> = [];
+  const copied = new Set<string>();
   let skipped = 0;
+
+  const inScope = (path: string) => path.startsWith(prefix);
 
   // 底图：包内固定叫「底图.<ext>」，场景笔记里的 `底图:` 改写为这个相对名，
   // 于是包解压到任何目录都能找到自己的底图
@@ -129,6 +135,14 @@ export async function exportPack(
       text = stripScope(text);
       if (worldName) text = setField(text, "底图", worldName);
     }
+
+    // 链接处理：
+    //   指向包内的笔记 → 原样保留（包内结构一致）
+    //   指向包外的**图片嵌入** → 抄进 附件/ 并改写（图片是内容，不该丢）
+    //   指向包外的笔记链接 → 剥成纯文字，记进 manifest.linkedOutside
+    text = await rewriteLinks(app, text, f.path, rel, dir, inScope, linkedOutside, copied, (rel2) => {
+      if (!files.includes(rel2)) files.push(rel2);
+    });
     await app.vault.adapter.write(dest, text);
     files.push(rel);
   }
@@ -178,6 +192,7 @@ export async function exportPack(
     source: app.vault.getName(),
     files,
     world: world ? { id: world.id, image: worldName } : undefined,
+    linkedOutside: linkedOutside.length ? linkedOutside : undefined,
     skipped,
   };
   await app.vault.adapter.write(
@@ -191,4 +206,78 @@ export async function exportPack(
 /** 包目录名：<标题>.fangyu */
 export function packFolderName(title: string): string {
   return `${safeFileName(title)}.fangyu`;
+}
+
+const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
+const LINK_RE = /(!?)\[\[([^\]]+)\]\]/g;
+
+function splitLink(inner: string): { target: string; alias: string } {
+  const bar = inner.indexOf("|");
+  const left = bar >= 0 ? inner.slice(0, bar) : inner;
+  const alias = bar >= 0 ? inner.slice(bar + 1) : "";
+  const hash = left.indexOf("#");
+  const target = (hash >= 0 ? left.slice(0, hash) : left).trim();
+  return { target, alias: alias || left.trim() };
+}
+
+/**
+ * 把包外链接处理成包内自洽的形态。
+ * 纯函数以外的副作用只有：往包里抄图片、往 files 里登记。
+ */
+async function rewriteLinks(
+  app: App,
+  text: string,
+  sourcePath: string,
+  relFrom: string,
+  packDir: string,
+  inScope: (path: string) => boolean,
+  linkedOutside: Array<{ from: string; target: string }>,
+  copied: Set<string>,
+  addFile: (rel: string) => void
+): Promise<string> {
+  const matches = Array.from(text.matchAll(LINK_RE));
+  if (!matches.length) return text;
+
+  let out = "";
+  let last = 0;
+  for (const m of matches) {
+    const [raw, bang, inner] = m;
+    const start = m.index ?? 0;
+    out += text.slice(last, start);
+    last = start + raw.length;
+
+    const { target, alias } = splitLink(inner);
+    if (!target) {
+      out += raw; // [[#标题]] 自链接
+      continue;
+    }
+
+    const dest = app.metadataCache.getFirstLinkpathDest(target, sourcePath);
+    if (dest && inScope(dest.path)) {
+      out += raw;
+      continue;
+    }
+
+    // 图片嵌入：抄进包里，路径改成 附件/<文件名>
+    const ext = (target.split(".").pop() || "").toLowerCase();
+    if (bang && dest && IMAGE_EXT.has(ext)) {
+      const base = dest.name || dest.path.split("/").pop() || "img";
+      const rel = `附件/${base}`;
+      if (!copied.has(rel)) {
+        await ensureDir(app.vault.adapter, `${packDir}/附件`);
+        const buf = await app.vault.readBinary(dest);
+        await app.vault.adapter.writeBinary(`${packDir}/${rel}`, buf);
+        copied.add(rel);
+        addFile(rel);
+      }
+      out += `![[${rel}]]`;
+      continue;
+    }
+
+    // 其余包外链接：剥成纯文字，记一笔
+    linkedOutside.push({ from: relFrom, target });
+    out += alias || target;
+  }
+  out += text.slice(last);
+  return out;
 }

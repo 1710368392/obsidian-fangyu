@@ -4810,7 +4810,10 @@ async function exportPack(app, opts) {
   const dir = joinPath(opts.destRoot, packFolderName(opts.title));
   await ensureDir(app.vault.adapter, dir);
   const files = [];
+  const linkedOutside = [];
+  const copied = /* @__PURE__ */ new Set();
   let skipped = 0;
+  const inScope = (path) => path.startsWith(prefix);
   const world = (_a = opts.world) != null ? _a : null;
   const worldExt = (world == null ? void 0 : world.image) ? (world.image.split(".").pop() || "png").toLowerCase() : "";
   const worldName = (world == null ? void 0 : world.image) ? `\u5E95\u56FE.${worldExt}` : null;
@@ -4823,6 +4826,9 @@ async function exportPack(app, opts) {
       text = stripScope(text);
       if (worldName) text = setField(text, "\u5E95\u56FE", worldName);
     }
+    text = await rewriteLinks(app, text, f.path, rel, dir, inScope, linkedOutside, copied, (rel2) => {
+      if (!files.includes(rel2)) files.push(rel2);
+    });
     await app.vault.adapter.write(dest, text);
     files.push(rel);
   }
@@ -4860,6 +4866,7 @@ async function exportPack(app, opts) {
     source: app.vault.getName(),
     files,
     world: world ? { id: world.id, image: worldName } : void 0,
+    linkedOutside: linkedOutside.length ? linkedOutside : void 0,
     skipped
   };
   await app.vault.adapter.write(
@@ -4870,6 +4877,57 @@ async function exportPack(app, opts) {
 }
 function packFolderName(title) {
   return `${safeFileName(title)}.fangyu`;
+}
+var IMAGE_EXT = /* @__PURE__ */ new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
+var LINK_RE = /(!?)\[\[([^\]]+)\]\]/g;
+function splitLink(inner) {
+  const bar = inner.indexOf("|");
+  const left = bar >= 0 ? inner.slice(0, bar) : inner;
+  const alias = bar >= 0 ? inner.slice(bar + 1) : "";
+  const hash = left.indexOf("#");
+  const target = (hash >= 0 ? left.slice(0, hash) : left).trim();
+  return { target, alias: alias || left.trim() };
+}
+async function rewriteLinks(app, text, sourcePath, relFrom, packDir, inScope, linkedOutside, copied, addFile) {
+  var _a;
+  const matches = Array.from(text.matchAll(LINK_RE));
+  if (!matches.length) return text;
+  let out = "";
+  let last = 0;
+  for (const m of matches) {
+    const [raw, bang, inner] = m;
+    const start = (_a = m.index) != null ? _a : 0;
+    out += text.slice(last, start);
+    last = start + raw.length;
+    const { target, alias } = splitLink(inner);
+    if (!target) {
+      out += raw;
+      continue;
+    }
+    const dest = app.metadataCache.getFirstLinkpathDest(target, sourcePath);
+    if (dest && inScope(dest.path)) {
+      out += raw;
+      continue;
+    }
+    const ext = (target.split(".").pop() || "").toLowerCase();
+    if (bang && dest && IMAGE_EXT.has(ext)) {
+      const base = dest.name || dest.path.split("/").pop() || "img";
+      const rel = `\u9644\u4EF6/${base}`;
+      if (!copied.has(rel)) {
+        await ensureDir(app.vault.adapter, `${packDir}/\u9644\u4EF6`);
+        const buf = await app.vault.readBinary(dest);
+        await app.vault.adapter.writeBinary(`${packDir}/${rel}`, buf);
+        copied.add(rel);
+        addFile(rel);
+      }
+      out += `![[${rel}]]`;
+      continue;
+    }
+    linkedOutside.push({ from: relFrom, target });
+    out += alias || target;
+  }
+  out += text.slice(last);
+  return out;
 }
 
 // src/settings.ts
