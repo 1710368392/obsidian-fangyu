@@ -5,6 +5,7 @@ import { formatSpan, formatYear, parseYearRange, parseYearToken } from "../src/g
 import { parseCamera, parsePlateYears, parseTempo } from "../src/scene/parse";
 import { rewriteLinks } from "../src/pack/pack";
 import { sampleCamera } from "../src/map/camera";
+import { desaturate, withAlpha } from "../src/util/color";
 import { parseInterval, PlaceIndex } from "../src/index/placeIndex";
 
 let pass = 0;
@@ -513,6 +514,20 @@ function near(a: number, b: number, eps: number, msg: string) {
   const single = sampleCamera([{ t: 200, lng: 110, lat: 30, zoom: 5 }], 200.3, lim)!;
   ok(single.zoom === 5, "只有一帧时就一直用这一帧");
   ok(sampleCamera([{ t: 200, lng: 110, lat: 30, zoom: 5 }], 201, lim) === null, "单帧的咬合区也只有半年的余量");
+}
+
+// ---------- 20. 颜色：加透明度 / 降饱和 ----------
+{
+  ok(withAlpha("#378ADD", 0.5) === "rgba(55,138,221,0.5)", "#rrggbb 加透明度");
+  ok(withAlpha("#f80", 1) === "rgba(255,136,0,1)", "#rgb 缩写也能解析");
+  // 旧实现只认 #hex：颜色一旦被降饱和成 rgb(...)，再加透明度会拼出 rgba(NaN,…)，描边直接消失
+  ok(withAlpha("rgb(55,138,221)", 0.4) === "rgba(55,138,221,0.4)", "rgb(...) 也能加透明度（旧实现在这里会 NaN）");
+  ok(desaturate("#378ADD", 1) === "#378ADD", "饱和度为 1 时原样返回");
+  const grey = desaturate("#378ADD", 0);
+  ok(/^rgb\(\d+,\d+,\d+\)$/.test(grey), `降饱和输出 rgb()（${grey}）`);
+  const m = grey.match(/rgb\((\d+),(\d+),(\d+)\)/)!;
+  ok(m[1] === m[2] && m[2] === m[3], "饱和度为 0 时三分量相等（真灰）");
+  ok(withAlpha("not-a-color", 0.5) === "not-a-color", "认不出来时原样返回，不产生 NaN");
 }
 
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);

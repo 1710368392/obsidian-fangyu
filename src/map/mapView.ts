@@ -7,6 +7,8 @@ import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
+import { drawMarker } from "./marker";
+import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
 import { ViewFrame, drawGraticule as paintGraticule, drawProvinceLabels as paintLabels, drawScaleBar as paintScaleBar } from "./overlay";
 import { ICON_VIEWBOX, iconForLayer, iconPath } from "./icons";
@@ -1554,16 +1556,7 @@ export class FangyuMapView extends ItemView {
 
   /** 饱和度：1 原色，0 全灰 */
   private satColor(hex: string, sat: number): string {
-    if (sat >= 0.995) return hex;
-    const h = hex.replace("#", "");
-    const r = parseInt(h.slice(0, 2), 16);
-    const g = parseInt(h.slice(2, 4), 16);
-    const b = parseInt(h.slice(4, 6), 16);
-    if ([r, g, b].some((v) => Number.isNaN(v))) return hex;
-    const l = 0.299 * r + 0.587 * g + 0.114 * b;
-    const s = Math.max(0, sat);
-    const m = (v: number) => Math.round(l + (v - l) * s);
-    return `rgb(${m(r)},${m(g)},${m(b)})`;
+    return desaturate(hex, sat);
   }
 
   private drawPoint(ctx: CanvasRenderingContext2D, p: Place, s: { x: number; y: number }) {
@@ -1579,85 +1572,27 @@ export class FangyuMapView extends ItemView {
     // 已经完全淡出就别画了，省下每帧几十次路径操作
     if (alpha <= 0.004) return;
 
-    const color = this.satColor(this.colorOf(p.layer), a.saturate);
-    const isSel = this.selected && this.selected.id === p.id;
-
-    // 大小表权重：1 → 4.4px，3 → 11px
-    const base = clamp(4.4 + 2.2 * (p.weight ?? 1), 4.4, 12);
-    const r = (isSel || isDragging ? base + 3 : base) * a.scale;
-    const cy = pos.y + a.lift;
-
-    // 光环：出现、事件、焦点共用同一套视觉签名，只是参数不同
-    if (a.aura > 0.01 && a.auraAlpha > 0.004 && !this.player?.degraded) {
-      ctx.save();
-      ctx.globalAlpha = alpha * a.auraAlpha;
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, Math.max(1, r * a.aura), 0, Math.PI * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(0.9, r * 0.2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-
     // 图标：frontmatter 显式指定的永远生效；按图层推导的受设置开关控制
     const iconName =
       p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
-    const icon = r >= 7 && iconName ? iconPath(iconName) : null;
 
-    if (icon) {
-      // 白底盘 + 细彩环 + 实心剪影：图标坐在白底上才清晰，也不会被地图吃掉
-      const discR = r * 1.42;
-      ctx.save();
-      ctx.shadowColor = "rgba(60,52,40,0.16)";
-      ctx.shadowBlur = 3;
-      ctx.shadowOffsetY = 0.8;
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, discR, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(255,255,255,0.97)";
-      ctx.fill();
-      ctx.restore();
-
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, discR, 0, Math.PI * 2);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = isDragging ? "#185FA5" : this.hexA(color, 0.45);
-      ctx.stroke();
-
-      const size = discR * 1.2;
-      const k = size / ICON_VIEWBOX;
-      const half = ICON_VIEWBOX / 2;
-      ctx.save();
-      ctx.translate(pos.x, cy);
-      ctx.scale(k, k);
-      ctx.translate(-half, -half);
-      ctx.fillStyle = isDragging ? "#185FA5" : color;
-      ctx.fill(icon);
-      ctx.restore();
-      this.lastMarkerInfo.drawn++;
-    } else {
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.lineWidth = isDragging ? 2.5 : 2;
-      ctx.strokeStyle = isDragging ? "#185FA5" : "#ffffff";
-      ctx.stroke();
-      this.lastMarkerInfo.drawn++;
-    }
-
-    if (isSel || isDragging) {
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, r + 7, 0, Math.PI * 2);
-      ctx.strokeStyle = this.hexA(color, 0.5);
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-    ctx.restore();
+    const drew = drawMarker(ctx, {
+      x: pos.x,
+      y: pos.y,
+      color: desaturate(this.colorOf(p.layer), a.saturate),
+      alpha,
+      scale: a.scale,
+      lift: a.lift,
+      aura: a.aura,
+      auraAlpha: a.auraAlpha,
+      weight: p.weight ?? 1,
+      icon: iconName ? iconPath(iconName) : null,
+      selected: !!(this.selected && this.selected.id === p.id),
+      dragging: !!isDragging,
+      auraEnabled: !this.player?.degraded,
+    });
+    if (drew) this.lastMarkerInfo.drawn++;
   }
-
   /** 按层级分段聚合：同省的合成一个带名字的气泡 */
   private drawGroups(ctx: CanvasRenderingContext2D, places: Place[], tier: number) {
     const y = this.year;
@@ -1782,11 +1717,7 @@ export class FangyuMapView extends ItemView {
   }
 
   private hexA(hex: string, a: number) {
-    const h = hex.replace("#", "");
-    const r = parseInt(h.slice(0, 2), 16);
-    const g = parseInt(h.slice(2, 4), 16);
-    const b = parseInt(h.slice(4, 6), 16);
-    return `rgba(${r},${g},${b},${a})`;
+    return withAlpha(hex, a);
   }
 
   // ---------- 交互 ----------
@@ -2620,8 +2551,13 @@ export class FangyuMapView extends ItemView {
     if (this.player) this.player.degraded = false;
 
     try {
-      // 没有镜头时，按当前可见地点自动取景一次；有镜头则逐帧 applyCamera
-      if (!this.plugin.index.camera.length && !this.currentWorld) {
+      // 取景必须是「由数据决定」，不能继承导出时视图恰好停在哪：
+      // 镜头没覆盖整段区间时，先按可见地点做一次确定性的取景，
+      // 否则两次导出会因为视图的亚像素漂移而帧帧不同。
+      const cam = this.plugin.index.camera;
+      const covered =
+        cam.length > 0 && from >= cam[0].t - 0.5 && to <= cam[cam.length - 1].t + 0.5;
+      if (!covered && !this.currentWorld) {
         const vis = this.plugin.index.visible(this.hidden);
         if (vis.length) this.fitToPlaces(vis, false);
       }

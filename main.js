@@ -433,6 +433,158 @@ function drawSouthSeaInset(ctx, outline, w, h, style = INSET_LIGHT, align = "lef
   ctx.restore();
 }
 
+// src/map/icons.ts
+var ICON_VIEWBOX = 256;
+var ICON_PATHS = {
+  "school": "M176,207.24a119,119,0,0,0,16-7.73V240a8,8,0,0,1-16,0Zm11.76-88.43-56-29.87a8,8,0,0,0-7.52,14.12L171,128l17-9.06Zm64-29.87-120-64a8,8,0,0,0-7.52,0l-120,64a8,8,0,0,0,0,14.12L32,117.87v48.42a15.91,15.91,0,0,0,4.06,10.65C49.16,191.53,78.51,216,128,216a130,130,0,0,0,48-8.76V130.67L171,128l-43,22.93L43.83,106l0,0L25,96,128,41.07,231,96l-18.78,10-.06,0L188,118.94a8,8,0,0,1,4,6.93v73.64a115.63,115.63,0,0,0,27.94-22.57A15.91,15.91,0,0,0,224,166.29V117.87l27.76-14.81a8,8,0,0,0,0-14.12Z",
+  "landmark": "M248,208a8,8,0,0,1-8,8H16a8,8,0,0,1,0-16H240A8,8,0,0,1,248,208ZM16.3,98.18a8,8,0,0,1,3.51-9l104-64a8,8,0,0,1,8.38,0l104,64A8,8,0,0,1,232,104H208v64h16a8,8,0,0,1,0,16H32a8,8,0,0,1,0-16H48V104H24A8,8,0,0,1,16.3,98.18ZM144,160a8,8,0,0,0,16,0V112a8,8,0,0,0-16,0Zm-48,0a8,8,0,0,0,16,0V112a8,8,0,0,0-16,0Z",
+  "buildings": "M239.73,208H224V96a16,16,0,0,0-16-16H164a4,4,0,0,0-4,4V208H144V32.41a16.43,16.43,0,0,0-6.16-13,16,16,0,0,0-18.72-.69L39.12,72A16,16,0,0,0,32,85.34V208H16.27A8.18,8.18,0,0,0,8,215.47,8,8,0,0,0,16,224H240a8,8,0,0,0,8-8.53A8.18,8.18,0,0,0,239.73,208ZM76,184a8,8,0,0,1-8.53,8A8.18,8.18,0,0,1,60,183.72V168.27A8.19,8.19,0,0,1,67.47,160,8,8,0,0,1,76,168Zm0-56a8,8,0,0,1-8.53,8A8.19,8.19,0,0,1,60,127.72V112.27A8.19,8.19,0,0,1,67.47,104,8,8,0,0,1,76,112Zm40,56a8,8,0,0,1-8.53,8,8.18,8.18,0,0,1-7.47-8.26V168.27a8.19,8.19,0,0,1,7.47-8.26,8,8,0,0,1,8.53,8Zm0-56a8,8,0,0,1-8.53,8,8.19,8.19,0,0,1-7.47-8.26V112.27a8.19,8.19,0,0,1,7.47-8.26,8,8,0,0,1,8.53,8Z",
+  "food": "M216,40V224a8,8,0,0,1-16,0V176H152a8,8,0,0,1-8-8,268.75,268.75,0,0,1,7.22-56.88c9.78-40.49,28.32-67.63,53.63-78.47A8,8,0,0,1,216,40Zm-96.11-1.31a8,8,0,1,0-15.78,2.63L111.89,88H88V40a8,8,0,0,0-16,0V88H48.11l7.78-46.68a8,8,0,1,0-15.78-2.63l-8,48A8.17,8.17,0,0,0,32,88a48.07,48.07,0,0,0,40,47.32V224a8,8,0,0,0,16,0V135.32A48.07,48.07,0,0,0,128,88a8.17,8.17,0,0,0-.11-1.31Z",
+  "footprints": "M216.06,192v12A36,36,0,0,1,144,204V192a8,8,0,0,1,8-8h56A8,8,0,0,1,216.06,192ZM104,160h-56a8,8,0,0,0-8,8v12A36,36,0,0,0,112,180V168A8,8,0,0,0,104,160ZM76,16C64.36,16,53.07,26.31,44.2,45c-13.93,29.38-18.56,73,.29,96a8,8,0,0,0,6.2,2.93h50.55a8,8,0,0,0,6.2-2.93c18.85-23,14.22-66.65.29-96C98.85,26.31,87.57,16,76,16Zm78.8,152h50.55a8,8,0,0,0,6.2-2.93c18.85-23,14.22-66.65.29-96C202.93,50.31,191.64,40,180,40s-22.89,10.31-31.77,29c-13.93,29.38-18.56,73,.29,96A8,8,0,0,0,154.76,168Z",
+  "sword": "M216,32H152a8,8,0,0,0-6.34,3.12l-64,83.21L72,108.69a16,16,0,0,0-22.64,0l-8.69,8.7a16,16,0,0,0,0,22.63l22,22-32,32a16,16,0,0,0,0,22.63l8.69,8.68a16,16,0,0,0,22.62,0l32-32,22,22a16,16,0,0,0,22.64,0l8.69-8.7a16,16,0,0,0,0-22.63l-9.64-9.64,83.21-64A8,8,0,0,0,224,104V40A8,8,0,0,0,216,32Zm-8,68.06-81.74,62.88L115.32,152l50.34-50.34a8,8,0,0,0-11.32-11.31L104,140.68,93.07,129.74,155.94,48H208Z",
+  "mountains": "M254.88,195.92l-54.56-92.08A15.87,15.87,0,0,0,186.55,96h0a15.85,15.85,0,0,0-13.76,7.84l-15.64,26.39a4,4,0,0,0,0,4.07l26.8,45.47a8.13,8.13,0,0,1-1.89,10.55,8,8,0,0,1-11.8-2.26L101.79,71.88a16,16,0,0,0-27.58,0L1.11,195.94a8,8,0,0,0,1,9.52A8.23,8.23,0,0,0,8.23,208H247.77a8.29,8.29,0,0,0,6.09-2.55A8,8,0,0,0,254.88,195.92ZM64.43,120,88,80l23.57,40ZM140,52a24,24,0,1,1,24,24A24,24,0,0,1,140,52Z",
+  "flag": "M232,56V176a8,8,0,0,1-2.76,6c-15.28,13.23-29.89,18-43.82,18-18.91,0-36.57-8.74-53-16.85C105.87,170,82.79,158.61,56,179.77V224a8,8,0,0,1-16,0V56a8,8,0,0,1,2.77-6h0c36-31.18,68.31-15.21,96.79-1.12C167,62.46,190.79,74.2,218.76,50A8,8,0,0,1,232,56Z"
+};
+var cache2 = /* @__PURE__ */ new Map();
+function iconPath(name) {
+  const d = ICON_PATHS[name];
+  if (!d) return null;
+  let p = cache2.get(name);
+  if (!p) {
+    try {
+      p = new Path2D(d);
+    } catch (e) {
+      return null;
+    }
+    cache2.set(name, p);
+  }
+  return p;
+}
+var RULES = [
+  [/院校|大学|学校|school|study/i, "school"],
+  [/文化|古迹|遗址|博物|庙|寺|塔|陵|馆/i, "landmark"],
+  [/官方|政务|政府|机关|机关/i, "buildings"],
+  [/餐|食|吃|美食|馆子/i, "food"],
+  [/足|旅|行程|走过|路线/i, "footprints"],
+  [/事件|战|战役|兵|冲突/i, "sword"],
+  [/都|京城|宫|邑|府|要塞|关隘/i, "buildings"],
+  [/人文|典故|传说|故事|人物/i, "flag"],
+  [/自然|山|风景|景区|湖|河|川/i, "mountains"],
+  [/标记|旗|节点|据点/i, "flag"]
+];
+function iconForLayer(layer) {
+  for (const [re, name] of RULES) if (re.test(layer)) return name;
+  return "";
+}
+
+// src/util/color.ts
+function parse(color) {
+  const c = color.trim();
+  if (c.startsWith("#")) {
+    const h = c.slice(1);
+    if (h.length === 3) {
+      const r = parseInt(h[0] + h[0], 16);
+      const g = parseInt(h[1] + h[1], 16);
+      const b = parseInt(h[2] + h[2], 16);
+      return [r, g, b].some(Number.isNaN) ? null : [r, g, b];
+    }
+    if (h.length >= 6) {
+      const r = parseInt(h.slice(0, 2), 16);
+      const g = parseInt(h.slice(2, 4), 16);
+      const b = parseInt(h.slice(4, 6), 16);
+      return [r, g, b].some(Number.isNaN) ? null : [r, g, b];
+    }
+    return null;
+  }
+  const m = c.match(/^rgba?\(([^)]+)\)$/i);
+  if (m) {
+    const parts = m[1].split(",").map((x) => parseFloat(x));
+    if (parts.length >= 3 && parts.slice(0, 3).every((v) => isFinite(v))) {
+      return [parts[0], parts[1], parts[2]];
+    }
+  }
+  return null;
+}
+function withAlpha(color, a) {
+  const rgb = parse(color);
+  if (!rgb) return color;
+  return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`;
+}
+function desaturate(color, sat) {
+  if (sat >= 0.995) return color;
+  const rgb = parse(color);
+  if (!rgb) return color;
+  const [r, g, b] = rgb;
+  const l = 0.299 * r + 0.587 * g + 0.114 * b;
+  const s = Math.max(0, sat);
+  const m = (v) => Math.round(l + (v - l) * s);
+  return `rgb(${m(r)},${m(g)},${m(b)})`;
+}
+
+// src/map/marker.ts
+function drawMarker(ctx, m) {
+  const base = clamp(4.4 + 2.2 * m.weight, 4.4, 12);
+  const r = (m.selected || m.dragging ? base + 3 : base) * m.scale;
+  const cy = m.y + m.lift;
+  if (m.aura > 0.01 && m.auraAlpha > 4e-3 && m.auraEnabled !== false) {
+    ctx.save();
+    ctx.globalAlpha = m.alpha * m.auraAlpha;
+    ctx.beginPath();
+    ctx.arc(m.x, cy, Math.max(1, r * m.aura), 0, Math.PI * 2);
+    ctx.strokeStyle = m.color;
+    ctx.lineWidth = Math.max(0.9, r * 0.2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.globalAlpha = m.alpha;
+  const icon = r >= 7 && m.icon ? m.icon : null;
+  if (icon) {
+    const discR = r * 1.42;
+    ctx.save();
+    ctx.shadowColor = "rgba(60,52,40,0.16)";
+    ctx.shadowBlur = 3;
+    ctx.shadowOffsetY = 0.8;
+    ctx.beginPath();
+    ctx.arc(m.x, cy, discR, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,0.97)";
+    ctx.fill();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(m.x, cy, discR, 0, Math.PI * 2);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = m.dragging ? "#185FA5" : withAlpha(m.color, 0.45);
+    ctx.stroke();
+    const size = discR * 1.2;
+    const k = size / ICON_VIEWBOX;
+    const half = ICON_VIEWBOX / 2;
+    ctx.save();
+    ctx.translate(m.x, cy);
+    ctx.scale(k, k);
+    ctx.translate(-half, -half);
+    ctx.fillStyle = m.dragging ? "#185FA5" : m.color;
+    ctx.fill(icon);
+    ctx.restore();
+  } else {
+    ctx.beginPath();
+    ctx.arc(m.x, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = m.color;
+    ctx.fill();
+    ctx.lineWidth = m.dragging ? 2.5 : 2;
+    ctx.strokeStyle = m.dragging ? "#185FA5" : "#ffffff";
+    ctx.stroke();
+  }
+  if (m.selected || m.dragging) {
+    ctx.beginPath();
+    ctx.arc(m.x, cy, r + 7, 0, Math.PI * 2);
+    ctx.strokeStyle = withAlpha(m.color, 0.5);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+  return true;
+}
+
 // src/anim/ease.ts
 var C1 = 1.70158;
 var C3 = C1 + 1;
@@ -583,50 +735,6 @@ function drawScaleBar(ctx, f, centerLat, alignRight = false) {
   ctx.textBaseline = "bottom";
   ctx.fillText(`${km.toLocaleString()} \u516C\u91CC`, x0 + px / 2, y0 - 5);
   ctx.restore();
-}
-
-// src/map/icons.ts
-var ICON_VIEWBOX = 256;
-var ICON_PATHS = {
-  "school": "M176,207.24a119,119,0,0,0,16-7.73V240a8,8,0,0,1-16,0Zm11.76-88.43-56-29.87a8,8,0,0,0-7.52,14.12L171,128l17-9.06Zm64-29.87-120-64a8,8,0,0,0-7.52,0l-120,64a8,8,0,0,0,0,14.12L32,117.87v48.42a15.91,15.91,0,0,0,4.06,10.65C49.16,191.53,78.51,216,128,216a130,130,0,0,0,48-8.76V130.67L171,128l-43,22.93L43.83,106l0,0L25,96,128,41.07,231,96l-18.78,10-.06,0L188,118.94a8,8,0,0,1,4,6.93v73.64a115.63,115.63,0,0,0,27.94-22.57A15.91,15.91,0,0,0,224,166.29V117.87l27.76-14.81a8,8,0,0,0,0-14.12Z",
-  "landmark": "M248,208a8,8,0,0,1-8,8H16a8,8,0,0,1,0-16H240A8,8,0,0,1,248,208ZM16.3,98.18a8,8,0,0,1,3.51-9l104-64a8,8,0,0,1,8.38,0l104,64A8,8,0,0,1,232,104H208v64h16a8,8,0,0,1,0,16H32a8,8,0,0,1,0-16H48V104H24A8,8,0,0,1,16.3,98.18ZM144,160a8,8,0,0,0,16,0V112a8,8,0,0,0-16,0Zm-48,0a8,8,0,0,0,16,0V112a8,8,0,0,0-16,0Z",
-  "buildings": "M239.73,208H224V96a16,16,0,0,0-16-16H164a4,4,0,0,0-4,4V208H144V32.41a16.43,16.43,0,0,0-6.16-13,16,16,0,0,0-18.72-.69L39.12,72A16,16,0,0,0,32,85.34V208H16.27A8.18,8.18,0,0,0,8,215.47,8,8,0,0,0,16,224H240a8,8,0,0,0,8-8.53A8.18,8.18,0,0,0,239.73,208ZM76,184a8,8,0,0,1-8.53,8A8.18,8.18,0,0,1,60,183.72V168.27A8.19,8.19,0,0,1,67.47,160,8,8,0,0,1,76,168Zm0-56a8,8,0,0,1-8.53,8A8.19,8.19,0,0,1,60,127.72V112.27A8.19,8.19,0,0,1,67.47,104,8,8,0,0,1,76,112Zm40,56a8,8,0,0,1-8.53,8,8.18,8.18,0,0,1-7.47-8.26V168.27a8.19,8.19,0,0,1,7.47-8.26,8,8,0,0,1,8.53,8Zm0-56a8,8,0,0,1-8.53,8,8.19,8.19,0,0,1-7.47-8.26V112.27a8.19,8.19,0,0,1,7.47-8.26,8,8,0,0,1,8.53,8Z",
-  "food": "M216,40V224a8,8,0,0,1-16,0V176H152a8,8,0,0,1-8-8,268.75,268.75,0,0,1,7.22-56.88c9.78-40.49,28.32-67.63,53.63-78.47A8,8,0,0,1,216,40Zm-96.11-1.31a8,8,0,1,0-15.78,2.63L111.89,88H88V40a8,8,0,0,0-16,0V88H48.11l7.78-46.68a8,8,0,1,0-15.78-2.63l-8,48A8.17,8.17,0,0,0,32,88a48.07,48.07,0,0,0,40,47.32V224a8,8,0,0,0,16,0V135.32A48.07,48.07,0,0,0,128,88a8.17,8.17,0,0,0-.11-1.31Z",
-  "footprints": "M216.06,192v12A36,36,0,0,1,144,204V192a8,8,0,0,1,8-8h56A8,8,0,0,1,216.06,192ZM104,160h-56a8,8,0,0,0-8,8v12A36,36,0,0,0,112,180V168A8,8,0,0,0,104,160ZM76,16C64.36,16,53.07,26.31,44.2,45c-13.93,29.38-18.56,73,.29,96a8,8,0,0,0,6.2,2.93h50.55a8,8,0,0,0,6.2-2.93c18.85-23,14.22-66.65.29-96C98.85,26.31,87.57,16,76,16Zm78.8,152h50.55a8,8,0,0,0,6.2-2.93c18.85-23,14.22-66.65.29-96C202.93,50.31,191.64,40,180,40s-22.89,10.31-31.77,29c-13.93,29.38-18.56,73,.29,96A8,8,0,0,0,154.76,168Z",
-  "sword": "M216,32H152a8,8,0,0,0-6.34,3.12l-64,83.21L72,108.69a16,16,0,0,0-22.64,0l-8.69,8.7a16,16,0,0,0,0,22.63l22,22-32,32a16,16,0,0,0,0,22.63l8.69,8.68a16,16,0,0,0,22.62,0l32-32,22,22a16,16,0,0,0,22.64,0l8.69-8.7a16,16,0,0,0,0-22.63l-9.64-9.64,83.21-64A8,8,0,0,0,224,104V40A8,8,0,0,0,216,32Zm-8,68.06-81.74,62.88L115.32,152l50.34-50.34a8,8,0,0,0-11.32-11.31L104,140.68,93.07,129.74,155.94,48H208Z",
-  "mountains": "M254.88,195.92l-54.56-92.08A15.87,15.87,0,0,0,186.55,96h0a15.85,15.85,0,0,0-13.76,7.84l-15.64,26.39a4,4,0,0,0,0,4.07l26.8,45.47a8.13,8.13,0,0,1-1.89,10.55,8,8,0,0,1-11.8-2.26L101.79,71.88a16,16,0,0,0-27.58,0L1.11,195.94a8,8,0,0,0,1,9.52A8.23,8.23,0,0,0,8.23,208H247.77a8.29,8.29,0,0,0,6.09-2.55A8,8,0,0,0,254.88,195.92ZM64.43,120,88,80l23.57,40ZM140,52a24,24,0,1,1,24,24A24,24,0,0,1,140,52Z",
-  "flag": "M232,56V176a8,8,0,0,1-2.76,6c-15.28,13.23-29.89,18-43.82,18-18.91,0-36.57-8.74-53-16.85C105.87,170,82.79,158.61,56,179.77V224a8,8,0,0,1-16,0V56a8,8,0,0,1,2.77-6h0c36-31.18,68.31-15.21,96.79-1.12C167,62.46,190.79,74.2,218.76,50A8,8,0,0,1,232,56Z"
-};
-var cache2 = /* @__PURE__ */ new Map();
-function iconPath(name) {
-  const d = ICON_PATHS[name];
-  if (!d) return null;
-  let p = cache2.get(name);
-  if (!p) {
-    try {
-      p = new Path2D(d);
-    } catch (e) {
-      return null;
-    }
-    cache2.set(name, p);
-  }
-  return p;
-}
-var RULES = [
-  [/院校|大学|学校|school|study/i, "school"],
-  [/文化|古迹|遗址|博物|庙|寺|塔|陵|馆/i, "landmark"],
-  [/官方|政务|政府|机关|机关/i, "buildings"],
-  [/餐|食|吃|美食|馆子/i, "food"],
-  [/足|旅|行程|走过|路线/i, "footprints"],
-  [/事件|战|战役|兵|冲突/i, "sword"],
-  [/都|京城|宫|邑|府|要塞|关隘/i, "buildings"],
-  [/人文|典故|传说|故事|人物/i, "flag"],
-  [/自然|山|风景|景区|湖|河|川/i, "mountains"],
-  [/标记|旗|节点|据点/i, "flag"]
-];
-function iconForLayer(layer) {
-  for (const [re, name] of RULES) if (re.test(layer)) return name;
-  return "";
 }
 
 // src/anim/timeMap.ts
@@ -2569,16 +2677,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   /** 饱和度：1 原色，0 全灰 */
   satColor(hex, sat) {
-    if (sat >= 0.995) return hex;
-    const h = hex.replace("#", "");
-    const r = parseInt(h.slice(0, 2), 16);
-    const g = parseInt(h.slice(2, 4), 16);
-    const b = parseInt(h.slice(4, 6), 16);
-    if ([r, g, b].some((v) => Number.isNaN(v))) return hex;
-    const l = 0.299 * r + 0.587 * g + 0.114 * b;
-    const s = Math.max(0, sat);
-    const m = (v) => Math.round(l + (v - l) * s);
-    return `rgb(${m(r)},${m(g)},${m(b)})`;
+    return desaturate(hex, sat);
   }
   drawPoint(ctx, p, s) {
     var _a, _b;
@@ -2588,70 +2687,23 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const a = this.propsFor(p);
     const alpha = isDragging ? 1 : a.opacity;
     if (alpha <= 4e-3) return;
-    const color = this.satColor(this.colorOf(p.layer), a.saturate);
-    const isSel = this.selected && this.selected.id === p.id;
-    const base = clamp(4.4 + 2.2 * ((_a = p.weight) != null ? _a : 1), 4.4, 12);
-    const r = (isSel || isDragging ? base + 3 : base) * a.scale;
-    const cy = pos.y + a.lift;
-    if (a.aura > 0.01 && a.auraAlpha > 4e-3 && !((_b = this.player) == null ? void 0 : _b.degraded)) {
-      ctx.save();
-      ctx.globalAlpha = alpha * a.auraAlpha;
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, Math.max(1, r * a.aura), 0, Math.PI * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(0.9, r * 0.2);
-      ctx.stroke();
-      ctx.restore();
-    }
-    ctx.save();
-    ctx.globalAlpha = alpha;
     const iconName = p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
-    const icon = r >= 7 && iconName ? iconPath(iconName) : null;
-    if (icon) {
-      const discR = r * 1.42;
-      ctx.save();
-      ctx.shadowColor = "rgba(60,52,40,0.16)";
-      ctx.shadowBlur = 3;
-      ctx.shadowOffsetY = 0.8;
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, discR, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(255,255,255,0.97)";
-      ctx.fill();
-      ctx.restore();
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, discR, 0, Math.PI * 2);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = isDragging ? "#185FA5" : this.hexA(color, 0.45);
-      ctx.stroke();
-      const size = discR * 1.2;
-      const k = size / ICON_VIEWBOX;
-      const half = ICON_VIEWBOX / 2;
-      ctx.save();
-      ctx.translate(pos.x, cy);
-      ctx.scale(k, k);
-      ctx.translate(-half, -half);
-      ctx.fillStyle = isDragging ? "#185FA5" : color;
-      ctx.fill(icon);
-      ctx.restore();
-      this.lastMarkerInfo.drawn++;
-    } else {
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.lineWidth = isDragging ? 2.5 : 2;
-      ctx.strokeStyle = isDragging ? "#185FA5" : "#ffffff";
-      ctx.stroke();
-      this.lastMarkerInfo.drawn++;
-    }
-    if (isSel || isDragging) {
-      ctx.beginPath();
-      ctx.arc(pos.x, cy, r + 7, 0, Math.PI * 2);
-      ctx.strokeStyle = this.hexA(color, 0.5);
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-    ctx.restore();
+    const drew = drawMarker(ctx, {
+      x: pos.x,
+      y: pos.y,
+      color: desaturate(this.colorOf(p.layer), a.saturate),
+      alpha,
+      scale: a.scale,
+      lift: a.lift,
+      aura: a.aura,
+      auraAlpha: a.auraAlpha,
+      weight: (_a = p.weight) != null ? _a : 1,
+      icon: iconName ? iconPath(iconName) : null,
+      selected: !!(this.selected && this.selected.id === p.id),
+      dragging: !!isDragging,
+      auraEnabled: !((_b = this.player) == null ? void 0 : _b.degraded)
+    });
+    if (drew) this.lastMarkerInfo.drawn++;
   }
   /** 按层级分段聚合：同省的合成一个带名字的气泡 */
   drawGroups(ctx, places, tier) {
@@ -2753,11 +2805,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.fillText(credit, 10, this.h - 6);
   }
   hexA(hex, a) {
-    const h = hex.replace("#", "");
-    const r = parseInt(h.slice(0, 2), 16);
-    const g = parseInt(h.slice(2, 4), 16);
-    const b = parseInt(h.slice(4, 6), 16);
-    return `rgba(${r},${g},${b},${a})`;
+    return withAlpha(hex, a);
   }
   // ---------- 交互 ----------
   bindEvents() {
@@ -3472,7 +3520,9 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.flowPhase = 0;
     if (this.player) this.player.degraded = false;
     try {
-      if (!this.plugin.index.camera.length && !this.currentWorld) {
+      const cam = this.plugin.index.camera;
+      const covered = cam.length > 0 && from >= cam[0].t - 0.5 && to <= cam[cam.length - 1].t + 0.5;
+      if (!covered && !this.currentWorld) {
         const vis = this.plugin.index.visible(this.hidden);
         if (vis.length) this.fitToPlaces(vis, false);
       }
