@@ -9,7 +9,13 @@ import { LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
 import { WorldAdmin1, WorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
-import { fetchChinaAdmin2, readAdmin2Cache } from "./remoteOutline";
+import {
+  Admin3Province,
+  fetchChinaAdmin2,
+  fetchChinaAdmin3,
+  readAdmin2Cache,
+  readAdmin3Cache,
+} from "./remoteOutline";
 import { drawMarker } from "./marker";
 import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
@@ -101,6 +107,9 @@ export class FangyuMapView extends ItemView {
   /** 市级边界（按需下载，首次约 4MB） */
   private admin2: Path2D | null = null;
   private admin2Loading = false;
+  /** 县级边界（按需下载，按省分块便于视口裁剪） */
+  private admin3: Admin3Province[] | null = null;
+  private admin3Loading = false;
   /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
   private resizePending = false;
 
@@ -1516,7 +1525,18 @@ export class FangyuMapView extends ItemView {
         ctx.strokeStyle = "#8d8474";
         ctx.lineWidth = 1.6 / scale;
         ctx.stroke(path);
-        // 省内还想看市界：把市界裁剪在省的范围里，省外的不会漏出来
+        // 省内还想看市/县界：裁剪在省的范围里，省外的不会漏出来
+        if (lv.admin3 && this.admin3) {
+          const pr = this.admin3.find((x) => x.name === fa);
+          if (pr) {
+            ctx.save();
+            ctx.clip(path, "evenodd");
+            ctx.strokeStyle = "rgba(150,142,126,0.22)";
+            ctx.lineWidth = 0.5 / scale;
+            ctx.stroke(pr.path);
+            ctx.restore();
+          }
+        }
         if (lv.admin2) {
           if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
           if (this.admin2) {
@@ -1656,6 +1676,26 @@ export class FangyuMapView extends ItemView {
       ctx.strokeStyle = "rgba(150,142,126,0.42)";
       ctx.lineWidth = 0.7 / scale;
       for (const p of o.provinces) ctx.stroke(p.path);
+    }
+
+    // 县级：按省分块 + 视口裁剪，只画看得见的省
+    if (lv.admin3 && this.zoom >= 7) {
+      if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
+      if (this.admin3) {
+        const halfLng3 = this.w / 2 / pxPerDeg;
+        const minLng3 = this.center.lng - halfLng3;
+        const maxLng3 = this.center.lng + halfLng3;
+        const zs3 = Math.pow(2, this.zoom);
+        const maxLat3 = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs3, 0);
+        const minLat3 = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs3, 0);
+        ctx.strokeStyle = "rgba(150,142,126,0.22)";
+        ctx.lineWidth = 0.5 / scale;
+        for (const pr of this.admin3) {
+          const [a, b, x2, y2] = pr.box;
+          if (x2 < minLng3 || a > maxLng3 || y2 < minLat3 || b > maxLat3) continue;
+          ctx.stroke(pr.path);
+        }
+      }
     }
 
     // 市级：数据按需下载；缩放小于 5.5 时画了也是糊成一团，直接跳过
@@ -2285,6 +2325,37 @@ export class FangyuMapView extends ItemView {
   setAdmin2(path: Path2D | null) {
     this.admin2 = path;
     this.invalidate();
+  }
+
+  /** 设置面板用：注入/清空县级边界 */
+  setAdmin3(list: Admin3Province[] | null) {
+    this.admin3 = list;
+    this.invalidate();
+  }
+
+  /** 首次点亮「县」时联网拉一次（约 1 + 34 + 330 次请求），之后走磁盘缓存 */
+  private async ensureAdmin3() {
+    if (this.admin3 || this.admin3Loading) return;
+    this.admin3Loading = true;
+    const cached = await readAdmin3Cache(this.app);
+    if (cached) {
+      this.admin3 = cached;
+      this.admin3Loading = false;
+      this.invalidate();
+      return;
+    }
+    const n = new Notice("方舆：首次使用县级边界，正在下载（约 10MB，几分钟）…", 0);
+    const list = await fetchChinaAdmin3(this.app, (d, t) =>
+      n.setMessage(`方舆：下载县级边界 ${d}/${t}`)
+    );
+    n.hide();
+    this.admin3Loading = false;
+    if (list) {
+      this.admin3 = list;
+      this.invalidate();
+    } else {
+      new Notice("方舆：县级边界下载失败，检查网络后重试");
+    }
   }
 
   /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */

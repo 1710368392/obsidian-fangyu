@@ -27,7 +27,7 @@ export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
   ["country", "国", "国界与海岸线"],
   ["admin1", "省", "一级行政区：中国=省，外国=州/大区"],
   ["admin2", "市", "二级行政区：中国=地级市（首次使用需联网下载约 4MB）"],
-  ["admin3", "县", "三级行政区：中国=县（数据更大，暂未接入）"],
+  ["admin3", "县", "三级行政区：中国=县（首次使用需联网下载约 10MB）"],
 ];
 
 /** 哪些层级有数据可用（admin2 靠首次使用时下载） */
@@ -36,7 +36,7 @@ export const LEVEL_AVAILABLE: Record<keyof OutlineLevels, boolean> = {
   country: true,
   admin1: true,
   admin2: true,
-  admin3: false,
+  admin3: true,
 };
 
 export interface FangyuSettings {
@@ -185,9 +185,31 @@ export class FangyuSettingTab extends PluginSettingTab {
         }),
       );
 
-    new Setting(containerEl)
-      .setName("县（中国县级）")
-      .setDesc("暂未接入（数据量大，计划做成与市级相同的按需下载）");
+    const countySetting = new Setting(containerEl).setName("县（中国县级）");
+    const refreshCountyDesc = async () => {
+      const info = await this.plugin.admin3CacheInfo();
+      countySetting.setDesc(
+        info.cached
+          ? `已下载缓存（${kb(info.size)}）。数据源更新后可重新下载。`
+          : "未下载。点亮工具栏的「县」或在下面点「下载」（数据量大，需要几分钟）。",
+      );
+    };
+    void refreshCountyDesc();
+    countySetting
+      .addButton((b) =>
+        b.setButtonText("下载 / 更新").onClick(async () => {
+          b.setDisabled(true);
+          await this.plugin.redownloadAdmin3();
+          b.setDisabled(false);
+          void refreshCountyDesc();
+        }),
+      )
+      .addButton((b) =>
+        b.setButtonText("清除缓存").onClick(async () => {
+          await this.plugin.clearAdmin3Cache();
+          void refreshCountyDesc();
+        }),
+      );
 
     containerEl.createEl("h3", { text: "标记" });
 

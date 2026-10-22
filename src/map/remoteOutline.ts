@@ -17,6 +17,23 @@ interface GeoFeature {
   geometry?: any;
 }
 
+/** 坐标精度：县级数据量大，用三位小数（约 111m）换体积 */
+function flatRings3(geom: any): number[][] {
+  const out: number[][] = [];
+  const push = (ring: any[]) => {
+    if (!Array.isArray(ring) || ring.length < 4) return;
+    const flat: number[] = [];
+    for (const pt of ring) {
+      flat.push(Math.round(pt[0] * 1000) / 1000, Math.round(pt[1] * 1000) / 1000);
+    }
+    if (flat.length >= 8) out.push(flat);
+  };
+  if (!geom) return out;
+  if (geom.type === "Polygon") geom.coordinates.forEach(push);
+  else if (geom.type === "MultiPolygon") geom.coordinates.forEach((poly: any[]) => poly.forEach(push));
+  return out;
+}
+
 function flatRings(geom: any): number[][] {
   const out: number[][] = [];
   const push = (ring: any[]) => {
@@ -105,6 +122,126 @@ export async function fetchChinaAdmin2(
     return path;
   } catch (e) {
     console.error("[fangyu] 市级边界下载失败", e);
+    return null;
+  }
+}
+
+/** 县级层：按省分块（每块一个省的全部县），绘制时按视口裁剪 */
+export interface Admin3Province {
+  name: string;
+  box: [number, number, number, number];
+  path: Path2D;
+}
+
+/**
+ * 拉取中国县级边界（admin3）。
+ * 请求链：省级列表 → 每省的市级列表 → 每市的县级边界，约 1 + 34 + 330 次请求。
+ * 按省合并成块，附包围盒。
+ */
+export async function fetchChinaAdmin3(
+  app: App,
+  onProgress?: (done: number, total: number) => void
+): Promise<Admin3Province[] | null> {
+  try {
+    const top = await fetchJson(`${DATAV}/100000_full.json`);
+    const provinces = (top.features || []).filter((f: GeoFeature) => f.properties?.adcode);
+    const provData: Array<{ n: string; b: [number, number, number, number]; rings: number[][] }> = [];
+    const failures: string[] = [];
+
+    // 先数总请求数，进度条才有分母
+    let total = 1;
+    const cityLists: Record<number, any> = {};
+    for (const p of provinces) {
+      const code = p.properties!.adcode!;
+      try {
+        cityLists[code] = await fetchJson(`${DATAV}/${code}_full.json`);
+      } catch {
+        failures.push(`省 ${code}`);
+      }
+      total++;
+    }
+    for (const p of provinces) {
+      const list = cityLists[p.properties!.adcode!];
+      for (const f of list?.features || []) {
+        const c = f.properties?.adcode;
+        if (c) total++;
+      }
+    }
+
+    let done = 0;
+    for (const p of provinces) {
+      const pname = p.properties?.name || String(p.properties?.adcode);
+      const code = p.properties!.adcode!;
+      const list = cityLists[code];
+      if (!list) continue;
+      const rings: number[][] = [];
+      for (const f of list.features || []) {
+        const cadcode = f.properties?.adcode;
+        if (!cadcode) continue;
+        try {
+          const d = await fetchJson(`${DATAV}/${cadcode}_full.json`);
+          for (const g of d.features || []) rings.push(...flatRings3(g.geometry));
+        } catch {
+          failures.push(`${pname}/${f.properties?.name || cadcode}`);
+        }
+        onProgress?.(++done, total);
+      }
+      if (!rings.length) continue;
+      let minX = 999, maxX = -999, minY = 999, maxY = -999;
+      for (const r of rings) {
+        for (let i = 0; i < r.length; i += 2) {
+          minX = Math.min(minX, r[i]); maxX = Math.max(maxX, r[i]);
+          minY = Math.min(minY, r[i + 1]); maxY = Math.max(maxY, r[i + 1]);
+        }
+      }
+      const box: [number, number, number, number] = [minX, minY, maxX, maxY];
+      provData.push({ n: pname, b: box, rings });
+    }
+
+    if (!provData.length) return null;
+    if (failures.length) console.warn("[fangyu] 县级边界下载失败的单元：", failures.slice(0, 10));
+
+    // 缓存按省存（含 rings），下次直接读文件
+    const dir = `${app.vault.configDir}/plugins/fangyu/data/world-cache`;
+    if (!(await app.vault.adapter.exists(dir))) await app.vault.adapter.mkdir(dir);
+    await app.vault.adapter.write(
+      cachePath3(app),
+      JSON.stringify({ format: "fangyu-admin3-cache/1", provinces: provData }),
+    );
+
+    const result: Admin3Province[] = [];
+    for (const pr of provData) {
+      const path = new Path2D();
+      addRings(path, pr.rings);
+      result.push({ name: pr.n, box: pr.b, path });
+    }
+    return result;
+  } catch (e) {
+    console.error("[fangyu] 县级边界下载失败", e);
+    return null;
+  }
+}
+
+function cachePath3(app: App): string {
+  return `${app.vault.configDir}/plugins/fangyu/data/world-cache/admin3-cn.json`;
+}
+
+/** 读县级缓存；没有就返回 null */
+export async function readAdmin3Cache(app: App): Promise<Admin3Province[] | null> {
+  try {
+    const p = cachePath3(app);
+    if (!(await app.vault.adapter.exists(p))) return null;
+    const data = JSON.parse(await app.vault.adapter.read(p)) as {
+      provinces?: Array<{ n: string; b: [number, number, number, number]; rings: number[][] }>;
+    };
+    const out: Admin3Province[] = [];
+    for (const pr of data.provinces || []) {
+      const path = new Path2D();
+      addRings(path, pr.rings);
+      out.push({ name: pr.n, box: pr.b, path });
+    }
+    return out.length ? out : null;
+  } catch {
     return null;
   }
 }

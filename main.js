@@ -274,14 +274,14 @@ var LEVEL_LABELS = [
   ["country", "\u56FD", "\u56FD\u754C\u4E0E\u6D77\u5CB8\u7EBF"],
   ["admin1", "\u7701", "\u4E00\u7EA7\u884C\u653F\u533A\uFF1A\u4E2D\u56FD=\u7701\uFF0C\u5916\u56FD=\u5DDE/\u5927\u533A"],
   ["admin2", "\u5E02", "\u4E8C\u7EA7\u884C\u653F\u533A\uFF1A\u4E2D\u56FD=\u5730\u7EA7\u5E02\uFF08\u9996\u6B21\u4F7F\u7528\u9700\u8054\u7F51\u4E0B\u8F7D\u7EA6 4MB\uFF09"],
-  ["admin3", "\u53BF", "\u4E09\u7EA7\u884C\u653F\u533A\uFF1A\u4E2D\u56FD=\u53BF\uFF08\u6570\u636E\u66F4\u5927\uFF0C\u6682\u672A\u63A5\u5165\uFF09"]
+  ["admin3", "\u53BF", "\u4E09\u7EA7\u884C\u653F\u533A\uFF1A\u4E2D\u56FD=\u53BF\uFF08\u9996\u6B21\u4F7F\u7528\u9700\u8054\u7F51\u4E0B\u8F7D\u7EA6 10MB\uFF09"]
 ];
 var LEVEL_AVAILABLE = {
   continent: true,
   country: true,
   admin1: true,
   admin2: true,
-  admin3: false
+  admin3: true
 };
 var DEFAULT_SETTINGS = {
   basemapMode: "outline",
@@ -364,7 +364,27 @@ var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
         void refreshCityDesc();
       })
     );
-    new import_obsidian3.Setting(containerEl).setName("\u53BF\uFF08\u4E2D\u56FD\u53BF\u7EA7\uFF09").setDesc("\u6682\u672A\u63A5\u5165\uFF08\u6570\u636E\u91CF\u5927\uFF0C\u8BA1\u5212\u505A\u6210\u4E0E\u5E02\u7EA7\u76F8\u540C\u7684\u6309\u9700\u4E0B\u8F7D\uFF09");
+    const countySetting = new import_obsidian3.Setting(containerEl).setName("\u53BF\uFF08\u4E2D\u56FD\u53BF\u7EA7\uFF09");
+    const refreshCountyDesc = async () => {
+      const info2 = await this.plugin.admin3CacheInfo();
+      countySetting.setDesc(
+        info2.cached ? `\u5DF2\u4E0B\u8F7D\u7F13\u5B58\uFF08${kb(info2.size)}\uFF09\u3002\u6570\u636E\u6E90\u66F4\u65B0\u540E\u53EF\u91CD\u65B0\u4E0B\u8F7D\u3002` : "\u672A\u4E0B\u8F7D\u3002\u70B9\u4EAE\u5DE5\u5177\u680F\u7684\u300C\u53BF\u300D\u6216\u5728\u4E0B\u9762\u70B9\u300C\u4E0B\u8F7D\u300D\uFF08\u6570\u636E\u91CF\u5927\uFF0C\u9700\u8981\u51E0\u5206\u949F\uFF09\u3002"
+      );
+    };
+    void refreshCountyDesc();
+    countySetting.addButton(
+      (b) => b.setButtonText("\u4E0B\u8F7D / \u66F4\u65B0").onClick(async () => {
+        b.setDisabled(true);
+        await this.plugin.redownloadAdmin3();
+        b.setDisabled(false);
+        void refreshCountyDesc();
+      })
+    ).addButton(
+      (b) => b.setButtonText("\u6E05\u9664\u7F13\u5B58").onClick(async () => {
+        await this.plugin.clearAdmin3Cache();
+        void refreshCountyDesc();
+      })
+    );
     containerEl.createEl("h3", { text: "\u6807\u8BB0" });
     new import_obsidian3.Setting(containerEl).setName("\u6309\u56FE\u5C42\u663E\u793A\u56FE\u6807").setDesc("\u9662\u6821\u753B\u6821\u820D\u3001\u53E4\u8FF9\u753B\u67F1\u5ECA\u3001\u9910\u9986\u753B\u9910\u5177\u2026\u2026\u592A\u5C0F\u7684\u5730\u65B9\u4ECD\u7528\u5706\u70B9\u3002\u60F3\u5F3A\u5236\u67D0\u4E2A\u5730\u70B9\u7528\u56FE\u6807\uFF0C\u5728\u7B14\u8BB0\u91CC\u5199\u300C\u56FE\u6807: school\u300D\u3002").addToggle(
       (t) => t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
@@ -722,6 +742,21 @@ async function loadWorldOutline(app) {
 var import_obsidian4 = require("obsidian");
 var DATAV = "https://geo.datav.aliyun.com/areas_v3/bound";
 var CACHE = "world-cache/admin2-cn.json";
+function flatRings3(geom) {
+  const out = [];
+  const push = (ring) => {
+    if (!Array.isArray(ring) || ring.length < 4) return;
+    const flat = [];
+    for (const pt of ring) {
+      flat.push(Math.round(pt[0] * 1e3) / 1e3, Math.round(pt[1] * 1e3) / 1e3);
+    }
+    if (flat.length >= 8) out.push(flat);
+  };
+  if (!geom) return out;
+  if (geom.type === "Polygon") geom.coordinates.forEach(push);
+  else if (geom.type === "MultiPolygon") geom.coordinates.forEach((poly) => poly.forEach(push));
+  return out;
+}
 function flatRings(geom) {
   const out = [];
   const push = (ring) => {
@@ -797,6 +832,104 @@ async function fetchChinaAdmin2(app, onProgress) {
     return path;
   } catch (e) {
     console.error("[fangyu] \u5E02\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25", e);
+    return null;
+  }
+}
+async function fetchChinaAdmin3(app, onProgress) {
+  var _a, _b, _c, _d, _e;
+  try {
+    const top = await fetchJson(`${DATAV}/100000_full.json`);
+    const provinces = (top.features || []).filter((f) => {
+      var _a2;
+      return (_a2 = f.properties) == null ? void 0 : _a2.adcode;
+    });
+    const provData = [];
+    const failures = [];
+    let total = 1;
+    const cityLists = {};
+    for (const p of provinces) {
+      const code = p.properties.adcode;
+      try {
+        cityLists[code] = await fetchJson(`${DATAV}/${code}_full.json`);
+      } catch (e) {
+        failures.push(`\u7701 ${code}`);
+      }
+      total++;
+    }
+    for (const p of provinces) {
+      const list = cityLists[p.properties.adcode];
+      for (const f of (list == null ? void 0 : list.features) || []) {
+        const c = (_a = f.properties) == null ? void 0 : _a.adcode;
+        if (c) total++;
+      }
+    }
+    let done = 0;
+    for (const p of provinces) {
+      const pname = ((_b = p.properties) == null ? void 0 : _b.name) || String((_c = p.properties) == null ? void 0 : _c.adcode);
+      const code = p.properties.adcode;
+      const list = cityLists[code];
+      if (!list) continue;
+      const rings = [];
+      for (const f of list.features || []) {
+        const cadcode = (_d = f.properties) == null ? void 0 : _d.adcode;
+        if (!cadcode) continue;
+        try {
+          const d = await fetchJson(`${DATAV}/${cadcode}_full.json`);
+          for (const g of d.features || []) rings.push(...flatRings3(g.geometry));
+        } catch (e) {
+          failures.push(`${pname}/${((_e = f.properties) == null ? void 0 : _e.name) || cadcode}`);
+        }
+        onProgress == null ? void 0 : onProgress(++done, total);
+      }
+      if (!rings.length) continue;
+      let minX = 999, maxX = -999, minY = 999, maxY = -999;
+      for (const r of rings) {
+        for (let i = 0; i < r.length; i += 2) {
+          minX = Math.min(minX, r[i]);
+          maxX = Math.max(maxX, r[i]);
+          minY = Math.min(minY, r[i + 1]);
+          maxY = Math.max(maxY, r[i + 1]);
+        }
+      }
+      const box = [minX, minY, maxX, maxY];
+      provData.push({ n: pname, b: box, rings });
+    }
+    if (!provData.length) return null;
+    if (failures.length) console.warn("[fangyu] \u53BF\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25\u7684\u5355\u5143\uFF1A", failures.slice(0, 10));
+    const dir = `${app.vault.configDir}/plugins/fangyu/data/world-cache`;
+    if (!await app.vault.adapter.exists(dir)) await app.vault.adapter.mkdir(dir);
+    await app.vault.adapter.write(
+      cachePath3(app),
+      JSON.stringify({ format: "fangyu-admin3-cache/1", provinces: provData })
+    );
+    const result = [];
+    for (const pr of provData) {
+      const path = new Path2D();
+      addRings(path, pr.rings);
+      result.push({ name: pr.n, box: pr.b, path });
+    }
+    return result;
+  } catch (e) {
+    console.error("[fangyu] \u53BF\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25", e);
+    return null;
+  }
+}
+function cachePath3(app) {
+  return `${app.vault.configDir}/plugins/fangyu/data/world-cache/admin3-cn.json`;
+}
+async function readAdmin3Cache(app) {
+  try {
+    const p = cachePath3(app);
+    if (!await app.vault.adapter.exists(p)) return null;
+    const data = JSON.parse(await app.vault.adapter.read(p));
+    const out = [];
+    for (const pr of data.provinces || []) {
+      const path = new Path2D();
+      addRings(path, pr.rings);
+      out.push({ name: pr.n, box: pr.b, path });
+    }
+    return out.length ? out : null;
+  } catch (e) {
     return null;
   }
 }
@@ -1797,6 +1930,9 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     /** 市级边界（按需下载，首次约 4MB） */
     this.admin2 = null;
     this.admin2Loading = false;
+    /** 县级边界（按需下载，按省分块便于视口裁剪） */
+    this.admin3 = null;
+    this.admin3Loading = false;
     /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
     this.resizePending = false;
     this.dragging = false;
@@ -3017,6 +3153,17 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         ctx.strokeStyle = "#8d8474";
         ctx.lineWidth = 1.6 / scale;
         ctx.stroke(path);
+        if (lv.admin3 && this.admin3) {
+          const pr = this.admin3.find((x) => x.name === fa);
+          if (pr) {
+            ctx.save();
+            ctx.clip(path, "evenodd");
+            ctx.strokeStyle = "rgba(150,142,126,0.22)";
+            ctx.lineWidth = 0.5 / scale;
+            ctx.stroke(pr.path);
+            ctx.restore();
+          }
+        }
         if (lv.admin2) {
           if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
           if (this.admin2) {
@@ -3128,6 +3275,24 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       ctx.strokeStyle = "rgba(150,142,126,0.42)";
       ctx.lineWidth = 0.7 / scale;
       for (const p of o.provinces) ctx.stroke(p.path);
+    }
+    if (lv.admin3 && this.zoom >= 7) {
+      if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
+      if (this.admin3) {
+        const halfLng3 = this.w / 2 / pxPerDeg;
+        const minLng3 = this.center.lng - halfLng3;
+        const maxLng3 = this.center.lng + halfLng3;
+        const zs3 = Math.pow(2, this.zoom);
+        const maxLat3 = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs3, 0);
+        const minLat3 = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs3, 0);
+        ctx.strokeStyle = "rgba(150,142,126,0.22)";
+        ctx.lineWidth = 0.5 / scale;
+        for (const pr of this.admin3) {
+          const [a, b, x2, y2] = pr.box;
+          if (x2 < minLng3 || a > maxLng3 || y2 < minLat3 || b > maxLat3) continue;
+          ctx.stroke(pr.path);
+        }
+      }
     }
     if (lv.admin2 && this.zoom >= 5.5) {
       if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
@@ -3649,6 +3814,36 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   setAdmin2(path) {
     this.admin2 = path;
     this.invalidate();
+  }
+  /** 设置面板用：注入/清空县级边界 */
+  setAdmin3(list) {
+    this.admin3 = list;
+    this.invalidate();
+  }
+  /** 首次点亮「县」时联网拉一次（约 1 + 34 + 330 次请求），之后走磁盘缓存 */
+  async ensureAdmin3() {
+    if (this.admin3 || this.admin3Loading) return;
+    this.admin3Loading = true;
+    const cached = await readAdmin3Cache(this.app);
+    if (cached) {
+      this.admin3 = cached;
+      this.admin3Loading = false;
+      this.invalidate();
+      return;
+    }
+    const n = new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u9996\u6B21\u4F7F\u7528\u53BF\u7EA7\u8FB9\u754C\uFF0C\u6B63\u5728\u4E0B\u8F7D\uFF08\u7EA6 10MB\uFF0C\u51E0\u5206\u949F\uFF09\u2026", 0);
+    const list = await fetchChinaAdmin3(
+      this.app,
+      (d, t) => n.setMessage(`\u65B9\u8206\uFF1A\u4E0B\u8F7D\u53BF\u7EA7\u8FB9\u754C ${d}/${t}`)
+    );
+    n.hide();
+    this.admin3Loading = false;
+    if (list) {
+      this.admin3 = list;
+      this.invalidate();
+    } else {
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u53BF\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25\uFF0C\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5");
+    }
   }
   /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */
   async ensureWorldAdmin1ForTest() {
@@ -6075,6 +6270,47 @@ var FangyuPlugin = class extends import_obsidian8.Plugin {
     } catch (e) {
       return { cached: false, size: 0 };
     }
+  }
+  async admin3CacheInfo() {
+    const p = `${this.app.vault.configDir}/plugins/fangyu/data/world-cache/admin3-cn.json`;
+    try {
+      if (!await this.app.vault.adapter.exists(p)) return { cached: false, size: 0 };
+      const text = await this.app.vault.adapter.read(p);
+      return { cached: true, size: text.length };
+    } catch (e) {
+      return { cached: false, size: 0 };
+    }
+  }
+  async redownloadAdmin3() {
+    const n = new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u91CD\u65B0\u4E0B\u8F7D\u53BF\u7EA7\u8FB9\u754C\u2026", 0);
+    const list = await fetchChinaAdmin3(
+      this.app,
+      (d, t) => n.setMessage(`\u65B9\u8206\uFF1A\u91CD\u65B0\u4E0B\u8F7D\u53BF\u7EA7\u8FB9\u754C ${d}/${t}`)
+    );
+    n.hide();
+    if (!list) {
+      new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u53BF\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25\uFF0C\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5");
+      return false;
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.setAdmin3(list);
+    }
+    new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u53BF\u7EA7\u8FB9\u754C\u5DF2\u66F4\u65B0");
+    return true;
+  }
+  async clearAdmin3Cache() {
+    const p = `${this.app.vault.configDir}/plugins/fangyu/data/world-cache/admin3-cn.json`;
+    try {
+      if (await this.app.vault.adapter.exists(p)) await this.app.vault.adapter.remove(p);
+    } catch (e) {
+      console.error("[fangyu] \u6E05\u9664\u53BF\u7EA7\u7F13\u5B58\u5931\u8D25", e);
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.setAdmin3(null);
+    }
+    new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u53BF\u7EA7\u8FB9\u754C\u7F13\u5B58\u5DF2\u6E05\u9664");
   }
   /** 重新下载市级边界并推给打开的视图 */
   async redownloadAdmin2() {

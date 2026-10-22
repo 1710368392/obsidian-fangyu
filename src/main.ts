@@ -7,7 +7,7 @@ import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai
 import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
 import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
-import { fetchChinaAdmin2 } from "./map/remoteOutline";
+import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
 import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
 
 export default class FangyuPlugin extends Plugin {
@@ -345,6 +345,49 @@ export default class FangyuPlugin extends Plugin {
     } catch {
       return { cached: false, size: 0 };
     }
+  }
+
+  async admin3CacheInfo(): Promise<{ cached: boolean; size: number }> {
+    const p = `${this.app.vault.configDir}/plugins/fangyu/data/world-cache/admin3-cn.json`;
+    try {
+      if (!(await this.app.vault.adapter.exists(p))) return { cached: false, size: 0 };
+      const text = await this.app.vault.adapter.read(p);
+      return { cached: true, size: text.length };
+    } catch {
+      return { cached: false, size: 0 };
+    }
+  }
+
+  async redownloadAdmin3(): Promise<boolean> {
+    const n = new Notice("方舆：重新下载县级边界…", 0);
+    const list = await fetchChinaAdmin3(this.app, (d, t) =>
+      n.setMessage(`方舆：重新下载县级边界 ${d}/${t}`)
+    );
+    n.hide();
+    if (!list) {
+      new Notice("方舆：县级边界下载失败，检查网络后重试");
+      return false;
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.setAdmin3(list);
+    }
+    new Notice("方舆：县级边界已更新");
+    return true;
+  }
+
+  async clearAdmin3Cache(): Promise<void> {
+    const p = `${this.app.vault.configDir}/plugins/fangyu/data/world-cache/admin3-cn.json`;
+    try {
+      if (await this.app.vault.adapter.exists(p)) await this.app.vault.adapter.remove(p);
+    } catch (e) {
+      console.error("[fangyu] 清除县级缓存失败", e);
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.setAdmin3(null);
+    }
+    new Notice("方舆：县级边界缓存已清除");
   }
 
   /** 重新下载市级边界并推给打开的视图 */
