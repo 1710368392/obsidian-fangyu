@@ -245,3 +245,17 @@ export function parsePlateYears(
   const one = asYear(s);
   return one == null ? null : [one];
 }
+
+/** 场景自己的底图世界：`世界: 鬼宅` + `底图: 图片路径`（相对路径按场景笔记所在目录解析） */
+export interface SceneWorld {
+  id: string;
+  image: string | null;
+}
+
+export function parseSceneWorld(v: any, img: any): SceneWorld | null {
+  const id = toStr(v);
+  const image = toStr(img) || null;
+  if (!id && !image) return null;
+  const fallback = image ? (image.split("/").pop() || "").replace(/\.[^.]+$/, "") : "";
+  return { id: id || fallback, image };
+}

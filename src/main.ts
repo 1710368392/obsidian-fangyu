@@ -224,6 +224,7 @@ export default class FangyuPlugin extends Plugin {
             title,
             version: this.manifest.version,
             destRoot: `${base ? base + "/" : ""}方舆包`,
+            world: this.index.sceneWorld,
           });
           new Notice(`方舆：已打包 ${r.files} 篇 → ${r.dir}`);
         } catch (e: any) {

@@ -16,6 +16,7 @@ import {
   parseFx,
   parseKeyframes,
   parsePlateYears,
+  parseSceneWorld,
   parseTempo,
 } from "../scene/parse";
 import { electPreferred, pickScene } from "../scene/elect";
@@ -69,6 +70,7 @@ const HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
 const EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
 const PLATE_KEYS = ["图版", "plates", "plateYears"];
 const SCOPE_KEYS = ["范围", "scope", "folder"];
+const BASEMAP_KEYS = ["底图", "basemap", "image", "地图图片"];
 const FALLBACK_LAYER = "未分类";
 
 function pick(fm: Record<string, any>, keys: string[]): any {
@@ -256,6 +258,8 @@ export class PlaceIndex {
   tempoSource = "";
   /** 当前生效的范围（来自激活场景笔记的 `范围:`，缺省用它所在目录）；null = 全库 */
   scope: { folder: string; source: string } | null = null;
+  /** 激活场景自带的底图世界（手绘平面图等）；null = 真实地理 */
+  sceneWorld: { id: string; image: string | null; source: string } | null = null;
   /** 库里所有 `类型: 场景` 的笔记，供切换用 */
   sceneNotes: Array<{ path: string; name: string; folder: string; mtime: number }> = [];
   /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
@@ -312,6 +316,7 @@ export class PlaceIndex {
     const sceneCandidates: Array<{ start: number; end: number; source: string; mtime: number }> = [];
     const sceneNotes: Array<{ path: string; name: string; folder: string; mtime: number }> = [];
     let activeScope: { folder: string; source: string } | null = null;
+    let activeWorld: { id: string; image: string | null; source: string } | null = null;
     const plateCandidates: Array<{
       raw: any;
       range: { start: number; end: number } | null;
@@ -364,7 +369,11 @@ export class PlaceIndex {
           folder,
           mtime: file.stat.mtime,
         });
-        if (activeScene && file.path === activeScene) activeScope = { folder, source: file.path };
+        if (activeScene && file.path === activeScene) {
+          activeScope = { folder, source: file.path };
+          const w = parseSceneWorld(pick(fm, WORLD_KEYS), pick(fm, BASEMAP_KEYS));
+          if (w) activeWorld = { ...w, source: file.path };
+        }
       }
       if (isScene && baseIv.start != null) {
         sceneCandidates.push({
@@ -541,6 +550,7 @@ export class PlaceIndex {
       rawRoutes.splice(0, rawRoutes.length, ...rawRoutes.filter((r) => r.path.startsWith(prefix)));
     }
     this.scope = activeScope;
+    this.sceneWorld = activeWorld;
     this.sceneNotes = sceneNotes;
 
     out.sort((a, b) => b.mtime - a.mtime);

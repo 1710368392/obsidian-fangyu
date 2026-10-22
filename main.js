@@ -1128,6 +1128,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.exportingFrames = false;
     this.outline = null;
     this.currentWorld = "";
+    /** 已加载的底图标识（世界 id + 图片路径）；变了才重新读图 */
+    this.loadedWorldKey = "";
     this.worldImage = null;
     this.year = null;
     this.timeMin = 1400;
@@ -1604,6 +1606,18 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   // ---------- 数据 ----------
   refresh() {
+    var _a, _b;
+    const sw = this.plugin.index.sceneWorld;
+    const wantWorld = this.plugin.index.scope ? (_a = sw == null ? void 0 : sw.id) != null ? _a : "" : this.currentWorld;
+    this.currentWorld = wantWorld;
+    this.plugin.index.activeWorld = wantWorld;
+    const worldKey = `${wantWorld}|${wantWorld && sw ? (_b = sw.image) != null ? _b : "" : ""}`;
+    if (worldKey !== this.loadedWorldKey) {
+      this.loadedWorldKey = worldKey;
+      this.worldImage = null;
+      this.didFit = false;
+      void this.loadWorldImage();
+    }
     this.trackCache.clear();
     this.emphasisCache.clear();
     this.assignColors();
@@ -2908,20 +2922,28 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.animateTo({ lng: 0, lat: 0 }, z, 0);
   }
   async loadWorldImage() {
+    var _a, _b;
     if (!this.currentWorld) {
       this.invalidate();
       return;
     }
-    const def = this.plugin.settings.worlds.find((w) => w.id === this.currentWorld);
-    if (!(def == null ? void 0 : def.image)) {
+    const sw = this.plugin.index.sceneWorld;
+    let imagePath = null;
+    if (sw && sw.id === this.currentWorld && sw.image) {
+      const dir = sw.source.split("/").slice(0, -1).join("/");
+      imagePath = sw.image.includes("/") || !dir ? sw.image : `${dir}/${sw.image}`;
+    } else {
+      imagePath = (_b = (_a = this.plugin.settings.worlds.find((w) => w.id === this.currentWorld)) == null ? void 0 : _a.image) != null ? _b : null;
+    }
+    if (!imagePath) {
       this.invalidate();
       return;
     }
     try {
-      const buf = await this.app.vault.adapter.readBinary(def.image);
+      const buf = await this.app.vault.adapter.readBinary(imagePath);
       this.worldImage = await createImageBitmap(new Blob([buf]));
     } catch (e) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + def.image);
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + imagePath);
       this.worldImage = null;
     }
     this.invalidate();
@@ -3387,7 +3409,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     return folder;
   }
   async exportSnapshot() {
-    var _a;
+    var _a, _b, _c;
     if (this.w === 0 || this.h === 0) {
       this.resize();
       if (this.w === 0 || this.h === 0) {
@@ -3429,6 +3451,12 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const diag = {
       at: (/* @__PURE__ */ new Date()).toISOString(),
       view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr },
+      world: { current: this.currentWorld, active: this.plugin.index.activeWorld, hasImage: !!this.worldImage },
+      scene: {
+        scope: (_b = (_a = this.plugin.index.scope) == null ? void 0 : _a.folder) != null ? _b : null,
+        world: this.plugin.index.sceneWorld,
+        source: this.plugin.index.sceneSource || null
+      },
       index: this.plugin.index.stats,
       visible: this.plugin.index.visible(this.hidden).length,
       hiddenLayers: Array.from(this.hidden),
@@ -3443,7 +3471,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
         textLen: (this.previewEl.textContent || "").length,
         head: (this.previewEl.textContent || "").slice(0, 160)
       } : null,
-      selected: ((_a = this.selected) == null ? void 0 : _a.path) || null,
+      selected: ((_c = this.selected) == null ? void 0 : _c.path) || null,
       lastFit: this.lastFit,
       interactions: this.interactions,
       year: this.year,
@@ -3804,6 +3832,13 @@ function parsePlateYears(v, range) {
   const one = asYear(s);
   return one == null ? null : [one];
 }
+function parseSceneWorld(v, img) {
+  const id = toStr(v);
+  const image = toStr(img) || null;
+  if (!id && !image) return null;
+  const fallback = image ? (image.split("/").pop() || "").replace(/\.[^.]+$/, "") : "";
+  return { id: id || fallback, image };
+}
 
 // src/scene/elect.ts
 function electPreferred(arr) {
@@ -3843,6 +3878,7 @@ var HIERARCHY_KEYS = ["\u5C42\u7EA7", "\u5F52\u5C5E", "hierarchy", "region"];
 var EXIST_KEYS = ["\u5B58\u5728", "\u5B58\u7EED", "existed", "period", "\u5E74\u4EE3"];
 var PLATE_KEYS = ["\u56FE\u7248", "plates", "plateYears"];
 var SCOPE_KEYS = ["\u8303\u56F4", "scope", "folder"];
+var BASEMAP_KEYS = ["\u5E95\u56FE", "basemap", "image", "\u5730\u56FE\u56FE\u7247"];
 var FALLBACK_LAYER = "\u672A\u5206\u7C7B";
 function pick(fm, keys) {
   for (const k of keys) {
@@ -3942,6 +3978,8 @@ var PlaceIndex = class {
     this.tempoSource = "";
     /** 当前生效的范围（来自激活场景笔记的 `范围:`，缺省用它所在目录）；null = 全库 */
     this.scope = null;
+    /** 激活场景自带的底图世界（手绘平面图等）；null = 真实地理 */
+    this.sceneWorld = null;
     /** 库里所有 `类型: 场景` 的笔记，供切换用 */
     this.sceneNotes = [];
     /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
@@ -3981,6 +4019,7 @@ var PlaceIndex = class {
     const sceneCandidates = [];
     const sceneNotes = [];
     let activeScope = null;
+    let activeWorld = null;
     const plateCandidates = [];
     const packRootOf = (path) => {
       const i = path.indexOf(".fangyu/");
@@ -4011,7 +4050,11 @@ var PlaceIndex = class {
           folder,
           mtime: file.stat.mtime
         });
-        if (activeScene && file.path === activeScene) activeScope = { folder, source: file.path };
+        if (activeScene && file.path === activeScene) {
+          activeScope = { folder, source: file.path };
+          const w = parseSceneWorld(pick(fm, WORLD_KEYS), pick(fm, BASEMAP_KEYS));
+          if (w) activeWorld = { ...w, source: file.path };
+        }
       }
       if (isScene && baseIv.start != null) {
         sceneCandidates.push({
@@ -4162,6 +4205,7 @@ var PlaceIndex = class {
       rawRoutes.splice(0, rawRoutes.length, ...rawRoutes.filter((r) => r.path.startsWith(prefix)));
     }
     this.scope = activeScope;
+    this.sceneWorld = activeWorld;
     this.sceneNotes = sceneNotes;
     out.sort((a, b) => b.mtime - a.mtime);
     this.places = out;
@@ -4746,10 +4790,19 @@ function joinPath(a, b) {
   if (!b) return a;
   return a.replace(/\/$/, "") + "/" + b;
 }
+function setField(content, key, value) {
+  const re = new RegExp(`^\\s*${key}\\s*[:\uFF1A].*$`, "m");
+  if (re.test(content)) return content.replace(re, `${key}: ${value}`);
+  if (/^---\r?\n/.test(content)) return content.replace(/^---\r?\n/, `---
+${key}: ${value}
+`);
+  return content;
+}
 function stripScope(content) {
   return content.split(/\r?\n/).filter((line) => !/^\s*范围\s*[:：]/.test(line)).join("\n");
 }
 async function exportPack(app, opts) {
+  var _a;
   const scope = opts.folder.replace(/\/$/, "");
   const prefix = scope + "/";
   const pick2 = app.vault.getFiles().filter((f) => f.path.startsWith(prefix) && f.extension === "md").sort((a, b) => a.path.localeCompare(b.path));
@@ -4758,12 +4811,18 @@ async function exportPack(app, opts) {
   await ensureDir(app.vault.adapter, dir);
   const files = [];
   let skipped = 0;
+  const world = (_a = opts.world) != null ? _a : null;
+  const worldExt = (world == null ? void 0 : world.image) ? (world.image.split(".").pop() || "png").toLowerCase() : "";
+  const worldName = (world == null ? void 0 : world.image) ? `\u5E95\u56FE.${worldExt}` : null;
   for (const f of pick2) {
     const rel = f.path.slice(prefix.length);
     const dest = joinPath(dir, rel);
     await ensureDir(app.vault.adapter, dest.split("/").slice(0, -1).join("/"));
     let text = await app.vault.read(f);
-    if (opts.scenePath && f.path === opts.scenePath) text = stripScope(text);
+    if (opts.scenePath && f.path === opts.scenePath) {
+      text = stripScope(text);
+      if (worldName) text = setField(text, "\u5E95\u56FE", worldName);
+    }
     await app.vault.adapter.write(dest, text);
     files.push(rel);
   }
@@ -4779,6 +4838,16 @@ async function exportPack(app, opts) {
     await app.vault.adapter.writeBinary(dest, buf);
     files.push(rel);
   }
+  if ((world == null ? void 0 : world.image) && worldName) {
+    const src = world.image.includes("/") ? world.image : `${world.source.split("/").slice(0, -1).join("/")}/${world.image}`;
+    if (await app.vault.adapter.exists(src)) {
+      const buf = await app.vault.readBinary(app.vault.getAbstractFileByPath(src));
+      await app.vault.adapter.writeBinary(joinPath(dir, worldName), buf);
+      files.push(worldName);
+    } else {
+      skipped++;
+    }
+  }
   const manifest = {
     format: PACK_FORMAT,
     schema: PACK_SCHEMA,
@@ -4790,6 +4859,7 @@ async function exportPack(app, opts) {
     created: (/* @__PURE__ */ new Date()).toISOString(),
     source: app.vault.getName(),
     files,
+    world: world ? { id: world.id, image: worldName } : void 0,
     skipped
   };
   await app.vault.adapter.write(
@@ -5136,7 +5206,8 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
             scenePath: this.index.sceneSource || null,
             title,
             version: this.manifest.version,
-            destRoot: `${base ? base + "/" : ""}\u65B9\u8206\u5305`
+            destRoot: `${base ? base + "/" : ""}\u65B9\u8206\u5305`,
+            world: this.index.sceneWorld
           });
           new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u5DF2\u6253\u5305 ${r.files} \u7BC7 \u2192 ${r.dir}`);
         } catch (e) {

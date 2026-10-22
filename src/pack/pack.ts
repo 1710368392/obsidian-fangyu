@@ -32,6 +32,8 @@ export interface PackManifest {
   /** 来源库名，纯记录 */
   source: string;
   files: string[];
+  /** 场景自带的底图世界；图片已随包，路径相对包根 */
+  world?: { id: string; image: string | null };
   /** 打包时被跳过的文件（目前只有非 md） */
   skipped: number;
 }
@@ -61,6 +63,14 @@ function joinPath(a: string, b: string): string {
   return a.replace(/\/$/, "") + "/" + b;
 }
 
+/** 改一行 frontmatter；没有这一行就插在 `---` 之后 */
+function setField(content: string, key: string, value: string): string {
+  const re = new RegExp(`^\\s*${key}\\s*[:：].*$`, "m");
+  if (re.test(content)) return content.replace(re, `${key}: ${value}`);
+  if (/^---\r?\n/.test(content)) return content.replace(/^---\r?\n/, `---\n${key}: ${value}\n`);
+  return content;
+}
+
 /** 场景笔记进包前去掉 `范围:`：包里的范围由「包根」决定，不该带着原库的路径 */
 function stripScope(content: string): string {
   return content
@@ -84,6 +94,8 @@ export async function exportPack(
     title: string;
     version: string;
     destRoot: string;
+    /** 场景自带的底图世界（图片会一起打进包根） */
+    world?: { id: string; image: string | null; source: string } | null;
   }
 ): Promise<PackResult> {
   const scope = opts.folder.replace(/\/$/, "");
@@ -101,13 +113,22 @@ export async function exportPack(
   const files: string[] = [];
   let skipped = 0;
 
+  // 底图：包内固定叫「底图.<ext>」，场景笔记里的 `底图:` 改写为这个相对名，
+  // 于是包解压到任何目录都能找到自己的底图
+  const world = opts.world ?? null;
+  const worldExt = world?.image ? (world.image.split(".").pop() || "png").toLowerCase() : "";
+  const worldName = world?.image ? `底图.${worldExt}` : null;
+
   for (const f of pick) {
     const rel = f.path.slice(prefix.length);
     const dest = joinPath(dir, rel);
     await ensureDir(app.vault.adapter, dest.split("/").slice(0, -1).join("/"));
 
     let text = await app.vault.read(f);
-    if (opts.scenePath && f.path === opts.scenePath) text = stripScope(text);
+    if (opts.scenePath && f.path === opts.scenePath) {
+      text = stripScope(text);
+      if (worldName) text = setField(text, "底图", worldName);
+    }
     await app.vault.adapter.write(dest, text);
     files.push(rel);
   }
@@ -132,6 +153,19 @@ export async function exportPack(
     files.push(rel);
   }
 
+  if (world?.image && worldName) {
+    const src = world.image.includes("/")
+      ? world.image
+      : `${world.source.split("/").slice(0, -1).join("/")}/${world.image}`;
+    if (await app.vault.adapter.exists(src)) {
+      const buf = await app.vault.readBinary(app.vault.getAbstractFileByPath(src) as TFile);
+      await app.vault.adapter.writeBinary(joinPath(dir, worldName), buf);
+      files.push(worldName);
+    } else {
+      skipped++;
+    }
+  }
+
   const manifest: PackManifest = {
     format: PACK_FORMAT,
     schema: PACK_SCHEMA,
@@ -143,6 +177,7 @@ export async function exportPack(
     created: new Date().toISOString(),
     source: app.vault.getName(),
     files,
+    world: world ? { id: world.id, image: worldName } : undefined,
     skipped,
   };
   await app.vault.adapter.write(

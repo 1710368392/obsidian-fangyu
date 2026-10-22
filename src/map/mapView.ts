@@ -107,6 +107,8 @@ export class FangyuMapView extends ItemView {
   private exportingFrames = false;
   private outline: Outline | null = null;
   private currentWorld = "";
+  /** 已加载的底图标识（世界 id + 图片路径）；变了才重新读图 */
+  private loadedWorldKey = "";
   private worldImage: ImageBitmap | null = null;
   private year: number | null = null;
   private timeMin = 1400;
@@ -635,6 +637,21 @@ export class FangyuMapView extends ItemView {
   // ---------- 数据 ----------
 
   refresh() {
+    // 场景自带底图：每次都从场景推导，不依赖视图存量状态
+    // （setState 恢复的 world 会把它冲掉，靠"变了才改"是修不住的）
+    const sw = this.plugin.index.sceneWorld;
+    const wantWorld = this.plugin.index.scope ? sw?.id ?? "" : this.currentWorld;
+
+    this.currentWorld = wantWorld;
+    this.plugin.index.activeWorld = wantWorld;
+    const worldKey = `${wantWorld}|${wantWorld && sw ? sw.image ?? "" : ""}`;
+    if (worldKey !== this.loadedWorldKey) {
+      this.loadedWorldKey = worldKey;
+      this.worldImage = null;
+      this.didFit = false;
+      void this.loadWorldImage();
+    }
+
     // 索引重建后 fx/keys/tempo 可能全变了，轨道缓存必须整体丢弃
     this.trackCache.clear();
     this.emphasisCache.clear();
@@ -2193,16 +2210,24 @@ export class FangyuMapView extends ItemView {
       this.invalidate();
       return;
     }
-    const def = this.plugin.settings.worlds.find((w) => w.id === this.currentWorld);
-    if (!def?.image) {
+    // 场景自带底图优先（包里的 `底图.png` 就是这种）；否则回落到插件设置里的世界
+    const sw = this.plugin.index.sceneWorld;
+    let imagePath: string | null = null;
+    if (sw && sw.id === this.currentWorld && sw.image) {
+      const dir = sw.source.split("/").slice(0, -1).join("/");
+      imagePath = sw.image.includes("/") || !dir ? sw.image : `${dir}/${sw.image}`;
+    } else {
+      imagePath = this.plugin.settings.worlds.find((w) => w.id === this.currentWorld)?.image ?? null;
+    }
+    if (!imagePath) {
       this.invalidate();
       return;
     }
     try {
-      const buf = await this.app.vault.adapter.readBinary(def.image);
+      const buf = await this.app.vault.adapter.readBinary(imagePath);
       this.worldImage = await createImageBitmap(new Blob([buf]));
     } catch (e) {
-      new Notice("方舆：底图加载失败 → " + def.image);
+      new Notice("方舆：底图加载失败 → " + imagePath);
       this.worldImage = null;
     }
     this.invalidate();
@@ -2791,6 +2816,12 @@ export class FangyuMapView extends ItemView {
     const diag = {
       at: new Date().toISOString(),
       view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr },
+      world: { current: this.currentWorld, active: this.plugin.index.activeWorld, hasImage: !!this.worldImage },
+      scene: {
+        scope: this.plugin.index.scope?.folder ?? null,
+        world: this.plugin.index.sceneWorld,
+        source: this.plugin.index.sceneSource || null,
+      },
       index: this.plugin.index.stats,
       visible: this.plugin.index.visible(this.hidden).length,
       hiddenLayers: Array.from(this.hidden),
