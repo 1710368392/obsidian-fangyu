@@ -84,6 +84,9 @@ export class FangyuMapView extends ItemView {
   private raf = 0;
   private needsDraw = true;
   private ro?: ResizeObserver;
+  private baseBtn?: HTMLButtonElement;
+  /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
+  private resizePending = false;
 
   private dragging = false;
   private moved = false;
@@ -208,6 +211,8 @@ export class FangyuMapView extends ItemView {
     this.registerKeys();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.mapWrap);
+    // 兜底：Obsidian 收起侧栏是动画过程，RO 有时只报一帧；窗口级 resize 再补一次
+    this.registerDomEvent(window, "resize", () => this.resize());
     this.basemap = this.plugin.settings.basemapMode || "outline";
     this.resize();
     this.refresh();
@@ -573,21 +578,17 @@ export class FangyuMapView extends ItemView {
       sel.onchange = () => this.setWorld(sel.value);
     }
 
+    // 简图 / 真实地图合成一个开关：点亮 = 简图（离线轮廓），熄灭 = 在线瓦片
     const baseGroup = bar.createDiv({ cls: "fy-group fy-base-group" });
-    for (const [mode, label] of [
-      ["outline", "简图"],
-      ["online", "地图"],
-    ] as Array<["outline" | "online", string]>) {
-      const b = baseGroup.createEl("button", { cls: "fy-btn", text: label });
-      b.dataset.mode = mode;
-      b.toggleClass("is-active", this.basemap === mode);
-      b.onclick = () => {
-        this.setBasemap(mode);
-        baseGroup.querySelectorAll("button").forEach((x: any) =>
-          x.toggleClass("is-active", x.dataset.mode === mode)
-        );
-      };
-    }
+    const baseBtn = baseGroup.createEl("button", { cls: "fy-btn", text: "简图" });
+    baseBtn.dataset.mode = "outline";
+    baseBtn.setAttr("aria-label", "简图：离线轮廓绘制；关闭则用在线地图");
+    this.baseBtn = baseBtn;
+    this.syncBaseBtn();
+    baseBtn.onclick = () => {
+      this.setBasemap(this.basemap === "outline" ? "online" : "outline");
+      this.syncBaseBtn();
+    };
 
     const levelGroup = bar.createDiv({ cls: "fy-group" });
     const presets: [string, number][] = [
@@ -1239,15 +1240,27 @@ export class FangyuMapView extends ItemView {
   }
 
   private resize() {
-    const rect = this.mapWrap.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    this.w = Math.round(rect.width);
-    this.h = Math.round(rect.height);
+    const w = this.mapWrap.clientWidth;
+    const h = this.mapWrap.clientHeight;
+    if (w <= 0 || h <= 0) {
+      // 侧栏收起 / 视图刚打开时布局还没落定，这时不能把旧尺寸当结果留着，
+      // 下一帧再量一次（只排一次，避免抖动）
+      if (!this.resizePending) {
+        this.resizePending = true;
+        requestAnimationFrame(() => {
+          this.resizePending = false;
+          this.resize();
+        });
+      }
+      return;
+    }
+    this.w = w;
+    this.h = h;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
-    this.canvas.style.width = this.w + "px";
-    this.canvas.style.height = this.h + "px";
+    // 显示尺寸不写内联 px：一旦写死，窗口变大画布也不跟，右侧就是一块空白。
+    // 交给 CSS 的 100% 跟随容器，这里只负责备份缓冲区大小。
     this.invalidate();
   }
 
@@ -2056,12 +2069,7 @@ export class FangyuMapView extends ItemView {
     }
     this.basemap = next;
     if (next === "outline") void this.ensureOutline();
-    const group = this.contentEl.querySelector(".fy-base-group");
-    if (group) {
-      group.querySelectorAll("button").forEach((b: any) => {
-        b.toggleClass("is-active", b.dataset.mode === next);
-      });
-    }
+    this.syncBaseBtn();
     this.invalidate();
   }
 
@@ -2078,8 +2086,14 @@ export class FangyuMapView extends ItemView {
     this.invalidate();
   }
 
+  /** 简图开关的亮灭与 basemap 保持一致 */
+  private syncBaseBtn() {
+    this.baseBtn?.toggleClass("is-active", this.basemap === "outline");
+  }
+
   private setBasemap(mode: "outline" | "online") {
     this.basemap = mode;
+    this.syncBaseBtn();
     this.plugin.settings.basemapMode = mode;
     void this.plugin.saveSettings();
     if (mode === "outline") void this.ensureOutline();

@@ -1418,6 +1418,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.dpr = 1;
     this.raf = 0;
     this.needsDraw = true;
+    /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
+    this.resizePending = false;
     this.dragging = false;
     this.moved = false;
     this.lastPointer = { x: 0, y: 0 };
@@ -1522,6 +1524,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.registerKeys();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.mapWrap);
+    this.registerDomEvent(window, "resize", () => this.resize());
     this.basemap = this.plugin.settings.basemapMode || "outline";
     this.resize();
     this.refresh();
@@ -1850,20 +1853,15 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       sel.onchange = () => this.setWorld(sel.value);
     }
     const baseGroup = bar.createDiv({ cls: "fy-group fy-base-group" });
-    for (const [mode, label] of [
-      ["outline", "\u7B80\u56FE"],
-      ["online", "\u5730\u56FE"]
-    ]) {
-      const b = baseGroup.createEl("button", { cls: "fy-btn", text: label });
-      b.dataset.mode = mode;
-      b.toggleClass("is-active", this.basemap === mode);
-      b.onclick = () => {
-        this.setBasemap(mode);
-        baseGroup.querySelectorAll("button").forEach(
-          (x) => x.toggleClass("is-active", x.dataset.mode === mode)
-        );
-      };
-    }
+    const baseBtn = baseGroup.createEl("button", { cls: "fy-btn", text: "\u7B80\u56FE" });
+    baseBtn.dataset.mode = "outline";
+    baseBtn.setAttr("aria-label", "\u7B80\u56FE\uFF1A\u79BB\u7EBF\u8F6E\u5ED3\u7ED8\u5236\uFF1B\u5173\u95ED\u5219\u7528\u5728\u7EBF\u5730\u56FE");
+    this.baseBtn = baseBtn;
+    this.syncBaseBtn();
+    baseBtn.onclick = () => {
+      this.setBasemap(this.basemap === "outline" ? "online" : "outline");
+      this.syncBaseBtn();
+    };
     const levelGroup = bar.createDiv({ cls: "fy-group" });
     const presets = [
       ["\u5730\u7403", 2.2],
@@ -2419,15 +2417,23 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     });
   }
   resize() {
-    const rect = this.mapWrap.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    this.w = Math.round(rect.width);
-    this.h = Math.round(rect.height);
+    const w = this.mapWrap.clientWidth;
+    const h = this.mapWrap.clientHeight;
+    if (w <= 0 || h <= 0) {
+      if (!this.resizePending) {
+        this.resizePending = true;
+        requestAnimationFrame(() => {
+          this.resizePending = false;
+          this.resize();
+        });
+      }
+      return;
+    }
+    this.w = w;
+    this.h = h;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
-    this.canvas.style.width = this.w + "px";
-    this.canvas.style.height = this.h + "px";
     this.invalidate();
   }
   draw() {
@@ -3092,12 +3098,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     }
     this.basemap = next;
     if (next === "outline") void this.ensureOutline();
-    const group = this.contentEl.querySelector(".fy-base-group");
-    if (group) {
-      group.querySelectorAll("button").forEach((b) => {
-        b.toggleClass("is-active", b.dataset.mode === next);
-      });
-    }
+    this.syncBaseBtn();
     this.invalidate();
   }
   async ensureOutline() {
@@ -3111,8 +3112,14 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
     this.invalidate();
   }
+  /** 简图开关的亮灭与 basemap 保持一致 */
+  syncBaseBtn() {
+    var _a;
+    (_a = this.baseBtn) == null ? void 0 : _a.toggleClass("is-active", this.basemap === "outline");
+  }
   setBasemap(mode) {
     this.basemap = mode;
+    this.syncBaseBtn();
     this.plugin.settings.basemapMode = mode;
     void this.plugin.saveSettings();
     if (mode === "outline") void this.ensureOutline();

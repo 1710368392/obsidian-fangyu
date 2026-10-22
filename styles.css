@@ -74,7 +74,13 @@
 }
 
 .fy-canvas {
+  /* 绝对定位 + 100%：画布不参与布局，只跟着容器走。
+     之前是普通流 + 内联 px，一旦尺寸写死，窗口变大右侧就留一块空白。 */
+  position: absolute;
+  inset: 0;
   display: block;
+  width: 100%;
+  height: 100%;
   cursor: grab;
   touch-action: none;
 }
