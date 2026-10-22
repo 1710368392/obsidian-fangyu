@@ -5,6 +5,7 @@ import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYTo
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
+import { LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
 import { drawMarker } from "./marker";
@@ -87,6 +88,7 @@ export class FangyuMapView extends ItemView {
   /** 尺寸巡检：RO 在某些布局变化（收起侧栏）下不报事件，用它兜底 */
   private sizeWatch = 0;
   private baseBtn?: HTMLButtonElement;
+  private levelBtns = new Map<keyof OutlineLevels, HTMLButtonElement>();
   /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
   private resizePending = false;
 
@@ -600,18 +602,24 @@ export class FangyuMapView extends ItemView {
       this.syncBaseBtn();
     };
 
-    const levelGroup = bar.createDiv({ cls: "fy-group" });
-    const presets: [string, number][] = [
-      ["地球", 2.2],
-      ["亚洲", 3.4],
-      ["中国", 4.6],
-      ["省", 7.2],
-      ["市", 10.4],
-    ];
-    for (const [label, z] of presets) {
+    // 详细度：点亮的层级才画边界。缩放交给滚轮/双击，不再占按钮
+    const levelGroup = bar.createDiv({ cls: "fy-group fy-level-group" });
+    this.levelBtns.clear();
+    for (const [key, label, title] of LEVEL_LABELS) {
       const b = levelGroup.createEl("button", { cls: "fy-btn", text: label });
-      b.onclick = () => this.animateTo({ ...this.center }, z, 380);
+      b.title = LEVEL_AVAILABLE[key] ? title : `${title} —— 尚未内置数据`;
+      b.dataset.level = key;
+      if (!LEVEL_AVAILABLE[key]) b.addClass("is-disabled"), (b.disabled = true);
+      b.onclick = () => {
+        const lv = this.plugin.settings.outlineLevels;
+        lv[key] = !lv[key];
+        void this.plugin.saveSettings();
+        this.syncLevelBtns();
+        this.invalidate();
+      };
+      this.levelBtns.set(key, b);
     }
+    this.syncLevelBtns();
 
     const spacer = bar.createDiv({ cls: "fy-spacer" });
     spacer.style.flex = "1";
@@ -1482,24 +1490,35 @@ export class FangyuMapView extends ItemView {
 
     if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
 
-    // 边界：省界细、国界粗
+    // 边界：按「详细度」开关决定画哪几层
+    const lv = this.plugin.settings.outlineLevels;
     ctx.save();
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
     ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(150,142,126,0.42)";
-    ctx.lineWidth = 0.7 / scale;
-    for (const p of o.provinces) ctx.stroke(p.path);
 
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 3.4 / scale;
-    ctx.stroke(o.country);
-    ctx.strokeStyle = "#8d8474";
-    ctx.lineWidth = 1.7 / scale;
-    ctx.stroke(o.country);
+    if (lv.province) {
+      ctx.strokeStyle = "rgba(150,142,126,0.42)";
+      ctx.lineWidth = 0.7 / scale;
+      for (const p of o.provinces) ctx.stroke(p.path);
+    }
+
+    // 海岸线永远画：省界单独开着时若没有海岸线，陆地会悬在半空
+    if (lv.country) {
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3.4 / scale;
+      ctx.stroke(o.country);
+      ctx.strokeStyle = "#8d8474";
+      ctx.lineWidth = 1.7 / scale;
+      ctx.stroke(o.country);
+    } else {
+      ctx.strokeStyle = "#a49b8b";
+      ctx.lineWidth = 1.1 / scale;
+      ctx.stroke(o.country);
+    }
     ctx.restore();
 
-    if (this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (lv.province && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
 
     if (showInset) ctx.restore();
 
@@ -1507,7 +1526,7 @@ export class FangyuMapView extends ItemView {
     if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx, showInset);
 
     // 南海诸岛小图：主图裁掉的部分在这里完整出现（国标要求南海必须在图上）
-    if (showInset) drawSouthSeaInset(ctx, o, this.w, this.h);
+    if (showInset && lv.country) drawSouthSeaInset(ctx, o, this.w, this.h);
 
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
@@ -2108,6 +2127,12 @@ export class FangyuMapView extends ItemView {
     // 轮廓就绪后按中国重新取景（此前 fitAll 拿不到边界）
     if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
     this.invalidate();
+  }
+
+  /** 详细度按钮的亮灭与设置保持一致 */
+  private syncLevelBtns() {
+    const lv = this.plugin.settings.outlineLevels;
+    for (const [key, b] of this.levelBtns) b.toggleClass("is-active", !!lv[key]);
   }
 
   /** 简图开关的亮灭与 basemap 保持一致 */

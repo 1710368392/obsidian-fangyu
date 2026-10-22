@@ -25,7 +25,7 @@ module.exports = __toCommonJS(main_exports);
 var import_obsidian7 = require("obsidian");
 
 // src/map/mapView.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 
 // src/geo/mercator.ts
 var TILE = 256;
@@ -264,6 +264,168 @@ var NewPlaceModal = class extends import_obsidian2.Modal {
   }
   onClose() {
     this.contentEl.empty();
+  }
+};
+
+// src/settings.ts
+var import_obsidian3 = require("obsidian");
+var LEVEL_LABELS = [
+  ["continent", "\u6D32", "\u5927\u6D32\u4E0E\u6D77\u6D0B\u8F6E\u5ED3\uFF08\u9700\u8981\u4E16\u754C\u6570\u636E\uFF09"],
+  ["country", "\u56FD", "\u56FD\u754C\u4E0E\u6D77\u5CB8\u7EBF"],
+  ["province", "\u7701", "\u7701\u7EA7\u8FB9\u754C\u4E0E\u7701\u540D"],
+  ["city", "\u5E02", "\u5730\u7EA7\u5E02\u8FB9\u754C\uFF08\u9700\u8981\u5E02\u7EA7\u6570\u636E\uFF09"],
+  ["county", "\u53BF", "\u53BF\u7EA7\u8FB9\u754C\uFF08\u9700\u8981\u53BF\u7EA7\u6570\u636E\uFF0C\u6309\u9700\u4E0B\u8F7D\uFF09"]
+];
+var LEVEL_AVAILABLE = {
+  continent: false,
+  country: true,
+  province: true,
+  city: false,
+  county: false
+};
+var DEFAULT_SETTINGS = {
+  basemapMode: "outline",
+  tileStyle: "8",
+  center: { lng: 105, lat: 35 },
+  zoom: 4.4,
+  screenshotFolder: "\u5DE5\u4F5C\u533A",
+  newNoteFolder: "\u5730\u56FE\u573A\u666F",
+  defaultLayer: "\u573A\u666F\u53C2\u8003",
+  worlds: [],
+  outlineLabels: true,
+  outlineGraticule: true,
+  outlineScaleBar: true,
+  outlineInset: true,
+  outlineLevels: { continent: false, country: true, province: true, city: false, county: false },
+  plateLandscape: false,
+  plateLegend: true,
+  markerIcons: true,
+  activeScene: ""
+};
+var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+  display() {
+    var _a;
+    const { containerEl } = this;
+    containerEl.empty();
+    new import_obsidian3.Setting(containerEl).setName("\u5E95\u56FE\u6A21\u5F0F").setDesc("\u7B80\u56FE\u53EA\u753B\u56FD\u754C\u7701\u754C\uFF0C\u6CA1\u6709\u9053\u8DEF\u548C\u6CE8\u8BB0\uFF0C\u5B8C\u5168\u79BB\u7EBF\uFF1B\u5728\u7EBF\u5730\u56FE\u7528\u4E8E\u6838\u5BF9\u5177\u4F53\u4F4D\u7F6E\u3002").addDropdown(
+      (d) => d.addOption("outline", "\u7B80\u56FE\uFF08\u8F6E\u5ED3 \xB7 \u79BB\u7EBF\uFF09").addOption("online", "\u5728\u7EBF\u5730\u56FE\uFF08\u9AD8\u5FB7\u74E6\u7247\uFF09").setValue(this.plugin.settings.basemapMode).onChange(async (v) => {
+        this.plugin.settings.basemapMode = v;
+        await this.plugin.saveSettings();
+        void this.plugin.applyBasemap();
+      })
+    );
+    containerEl.createEl("h3", { text: "\u7B80\u56FE\u56FE\u9762" });
+    const toggles = [
+      ["outlineLabels", "\u7701\u540D\u6807\u6CE8", "\u7A7A\u95F4\u591F\u65F6\u663E\u793A\u7701\u540D\u7B80\u79F0\uFF0C\u6324\u4E0D\u4E0B\u5C31\u8DF3\u8FC7\u3002"],
+      ["outlineGraticule", "\u7ECF\u7EAC\u7F51", "\u6BCF 10\xB0 \u4E00\u6761\uFF0C\u5F88\u6DE1\u3002"],
+      ["outlineScaleBar", "\u6BD4\u4F8B\u5C3A", "\u5DE6\u4E0B\u89D2\uFF0C\u957F\u5EA6\u81EA\u52A8\u53D6\u6574\u3002"],
+      ["outlineInset", "\u5357\u6D77\u8BF8\u5C9B\u5C0F\u56FE", "\u5168\u56FD\u5C3A\u5EA6\u4E0B\u5728\u53F3\u4E0B\u89D2\u8865\u4E00\u5757\u5357\u6D77\uFF0C\u4E3B\u56FE\u624D\u6846\u5F97\u6EE1\u3002"]
+    ];
+    for (const [key, name, desc] of toggles) {
+      new import_obsidian3.Setting(containerEl).setName(name).setDesc(desc).addToggle(
+        (t) => t.setValue(Boolean(this.plugin.settings[key])).onChange(async (v) => {
+          this.plugin.settings[key] = v;
+          await this.plugin.saveSettings();
+          void this.plugin.applyBasemap();
+        })
+      );
+    }
+    containerEl.createEl("h3", { text: "\u6807\u8BB0" });
+    new import_obsidian3.Setting(containerEl).setName("\u6309\u56FE\u5C42\u663E\u793A\u56FE\u6807").setDesc("\u9662\u6821\u753B\u6821\u820D\u3001\u53E4\u8FF9\u753B\u67F1\u5ECA\u3001\u9910\u9986\u753B\u9910\u5177\u2026\u2026\u592A\u5C0F\u7684\u5730\u65B9\u4ECD\u7528\u5706\u70B9\u3002\u60F3\u5F3A\u5236\u67D0\u4E2A\u5730\u70B9\u7528\u56FE\u6807\uFF0C\u5728\u7B14\u8BB0\u91CC\u5199\u300C\u56FE\u6807: school\u300D\u3002").addToggle(
+      (t) => t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
+        this.plugin.settings.markerIcons = v;
+        await this.plugin.saveSettings();
+        void this.plugin.applyBasemap();
+      })
+    );
+    containerEl.createEl("h3", { text: "\u56FE\u7248\u5BFC\u51FA" });
+    new import_obsidian3.Setting(containerEl).setName("\u7248\u5F0F").setDesc("\u7AD6\u7248\u63A5\u8FD1 A4\uFF0C\u9002\u5408\u8D34\u8FDB\u6587\u6863\uFF1B\u6A2A\u7248\u66F4\u5BBD\uFF0C\u9002\u5408\u505A\u5C01\u9762\u3002").addDropdown(
+      (d) => d.addOption("portrait", "\u7AD6\u7248").addOption("landscape", "\u6A2A\u7248").setValue(this.plugin.settings.plateLandscape ? "landscape" : "portrait").onChange(async (v) => {
+        this.plugin.settings.plateLandscape = v === "landscape";
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("\u663E\u793A\u56FE\u4F8B").setDesc("\u56FE\u7248\u4E0B\u65B9\u5217\u51FA\u56FE\u5C42\u7684\u989C\u8272\u4E0E\u540D\u79F0\u3002").addToggle(
+      (t) => t.setValue(this.plugin.settings.plateLegend).onChange(async (v) => {
+        this.plugin.settings.plateLegend = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("\u5E95\u56FE\u6837\u5F0F").setDesc("\u9AD8\u5FB7\u6805\u683C\u74E6\u7247\u65E0\u9700 key\u3002\u4E24\u79CD\u6837\u5F0F\u7684\u6CE8\u8BB0\u5BC6\u5EA6\u4E0D\u540C\uFF0C\u5207\u6362\u540E\u7ACB\u5373\u751F\u6548\u3002").addDropdown(
+      (d) => d.addOption("8", "\u6807\u51C6\uFF08\u542B\u6CE8\u8BB0\uFF09").addOption("7", "\u7B80\u6D01\uFF08\u5C11\u6CE8\u8BB0\uFF09").setValue(this.plugin.settings.tileStyle).onChange(async (v) => {
+        this.plugin.settings.tileStyle = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("\u65B0\u5EFA\u5730\u70B9\u76EE\u5F55").setDesc("\u5728\u5730\u56FE\u4E0A\u53F3\u952E\u300C\u5728\u6B64\u65B0\u5EFA\u5730\u70B9\u300D\u65F6\uFF0C\u7B14\u8BB0\u5199\u5230\u8FD9\u4E2A\u76EE\u5F55\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
+      (t) => t.setPlaceholder("\u5730\u56FE\u573A\u666F").setValue(this.plugin.settings.newNoteFolder).onChange(async (v) => {
+        this.plugin.settings.newNoteFolder = v.trim() || "\u5730\u56FE\u573A\u666F";
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("\u9ED8\u8BA4\u56FE\u5C42").setDesc("\u65B0\u5EFA\u5730\u70B9\u65F6\u9884\u9009\u7684\u56FE\u5C42\uFF0C\u53EF\u586B\u4EFB\u610F\u540D\u5B57\uFF08\u4E0D\u5B58\u5728\u4F1A\u81EA\u52A8\u6210\u4E3A\u65B0\u56FE\u5C42\uFF09\u3002").addText(
+      (t) => t.setPlaceholder("\u573A\u666F\u53C2\u8003").setValue(this.plugin.settings.defaultLayer).onChange(async (v) => {
+        this.plugin.settings.defaultLayer = v.trim() || "\u672A\u5206\u7C7B";
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("\u622A\u56FE\u76EE\u5F55").setDesc("\u5BFC\u51FA\u7684\u5730\u56FE\u622A\u56FE\u4E0E\u8BCA\u65AD JSON \u5B58\u653E\u4F4D\u7F6E\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
+      (t) => t.setPlaceholder("\u5DE5\u4F5C\u533A").setValue(this.plugin.settings.screenshotFolder).onChange(async (v) => {
+        this.plugin.settings.screenshotFolder = v || "\u5DE5\u4F5C\u533A";
+        await this.plugin.saveSettings();
+      })
+    );
+    containerEl.createEl("h3", { text: "\u81EA\u5B9A\u4E49\u4E16\u754C" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "\u628A\u624B\u7ED8\u56FE\u6216\u626B\u63CF\u56FE\u5F53\u5E95\u56FE\u3002\u7B14\u8BB0\u91CC\u5199\u300C\u4E16\u754C: \u540D\u5B57\u300D+\u300C\u4F4D\u7F6E: 62%, 37%\u300D\u5C31\u80FD\u6302\u4E0A\u53BB\uFF0C\u7F29\u653E\u3001\u62D6\u62FD\u3001\u65F6\u95F4\u8F74\u90FD\u7167\u5E38\u3002"
+    });
+    const list = containerEl.createDiv({ cls: "fy-worlds" });
+    this.renderWorlds(list);
+    const addBar = containerEl.createDiv({ cls: "fy-world-add" });
+    const nameInput = addBar.createEl("input", { type: "text", placeholder: "\u4E16\u754C\u540D\uFF0C\u5982 \u9B3C\u5B85" });
+    const imgInput = addBar.createEl("input", { type: "text", placeholder: "\u5E95\u56FE\u8DEF\u5F84\uFF0C\u5982 \u5DE5\u4F5C\u533A/\u9B3C\u5B85\u5E73\u9762\u56FE.png" });
+    const addBtn = addBar.createEl("button", { text: "\u6DFB\u52A0" });
+    addBtn.onclick = async () => {
+      const name = nameInput.value.trim();
+      const image = imgInput.value.trim();
+      if (!name) return;
+      this.plugin.settings.worlds.push({ id: name, name, image: image || void 0, kind: "image" });
+      await this.plugin.saveSettings();
+      list.empty();
+      this.renderWorlds(list);
+      nameInput.value = "";
+      imgInput.value = "";
+    };
+    const info = containerEl.createDiv({ cls: "fy-settings-info" });
+    const st = (_a = this.plugin.index) == null ? void 0 : _a.stats;
+    info.setText(
+      st ? `\u5F53\u524D\u7D22\u5F15\uFF1A${st.total} \u4E2A\u5730\u70B9 \xB7 ${st.layers.length} \u4E2A\u56FE\u5C42 \xB7 \u8017\u65F6 ${st.lastBuildMs}ms` : "\u7D22\u5F15\u5C1A\u672A\u5EFA\u7ACB"
+    );
+  }
+  renderWorlds(list) {
+    list.empty();
+    const worlds = this.plugin.settings.worlds;
+    if (worlds.length === 0) {
+      list.createDiv({ cls: "fy-muted", text: "\u8FD8\u6CA1\u6709\u81EA\u5B9A\u4E49\u4E16\u754C" });
+      return;
+    }
+    for (const w of worlds) {
+      const row = list.createDiv({ cls: "fy-world-row" });
+      row.createSpan({ cls: "fy-world-name", text: w.name });
+      row.createSpan({ cls: "fy-world-img", text: w.image || "\uFF08\u672A\u914D\u5E95\u56FE\uFF09" });
+      const del = row.createEl("button", { cls: "fy-btn", text: "\u5220\u9664" });
+      del.onclick = async () => {
+        this.plugin.settings.worlds = worlds.filter((x) => x.id !== w.id);
+        await this.plugin.saveSettings();
+        list.empty();
+        this.renderWorlds(list);
+      };
+    }
   }
 };
 
@@ -1403,7 +1565,7 @@ function hashId(s) {
   }
   return h >>> 0;
 }
-var FangyuMapView = class extends import_obsidian3.ItemView {
+var FangyuMapView = class extends import_obsidian4.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.center = { lng: 105, lat: 35 };
@@ -1420,6 +1582,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.needsDraw = true;
     /** 尺寸巡检：RO 在某些布局变化（收起侧栏）下不报事件，用它兜底 */
     this.sizeWatch = 0;
+    this.levelBtns = /* @__PURE__ */ new Map();
     /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
     this.resizePending = false;
     this.dragging = false;
@@ -1511,7 +1674,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
     const ctx = this.canvas.getContext("2d");
     if (!ctx) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA Canvas \u4E0A\u4E0B\u6587");
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA Canvas \u4E0A\u4E0B\u6587");
       return;
     }
     this.ctx = ctx;
@@ -1869,23 +2032,28 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.setBasemap(this.basemap === "outline" ? "online" : "outline");
       this.syncBaseBtn();
     };
-    const levelGroup = bar.createDiv({ cls: "fy-group" });
-    const presets = [
-      ["\u5730\u7403", 2.2],
-      ["\u4E9A\u6D32", 3.4],
-      ["\u4E2D\u56FD", 4.6],
-      ["\u7701", 7.2],
-      ["\u5E02", 10.4]
-    ];
-    for (const [label, z] of presets) {
+    const levelGroup = bar.createDiv({ cls: "fy-group fy-level-group" });
+    this.levelBtns.clear();
+    for (const [key, label, title] of LEVEL_LABELS) {
       const b = levelGroup.createEl("button", { cls: "fy-btn", text: label });
-      b.onclick = () => this.animateTo({ ...this.center }, z, 380);
+      b.title = LEVEL_AVAILABLE[key] ? title : `${title} \u2014\u2014 \u5C1A\u672A\u5185\u7F6E\u6570\u636E`;
+      b.dataset.level = key;
+      if (!LEVEL_AVAILABLE[key]) b.addClass("is-disabled"), b.disabled = true;
+      b.onclick = () => {
+        const lv = this.plugin.settings.outlineLevels;
+        lv[key] = !lv[key];
+        void this.plugin.saveSettings();
+        this.syncLevelBtns();
+        this.invalidate();
+      };
+      this.levelBtns.set(key, b);
     }
+    this.syncLevelBtns();
     const spacer = bar.createDiv({ cls: "fy-spacer" });
     spacer.style.flex = "1";
     const mk = (icon, title, fn) => {
       const b = bar.createEl("button", { cls: "fy-btn fy-icon-btn" });
-      (0, import_obsidian3.setIcon)(b, icon);
+      (0, import_obsidian4.setIcon)(b, icon);
       b.title = title;
       b.onclick = fn;
       return b;
@@ -1909,11 +2077,11 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       await this.plugin.rebuildIndex();
       this.didFit = false;
       this.refresh();
-      new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
+      new import_obsidian4.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
     });
     mk("camera", "\u5BFC\u51FA\u622A\u56FE", async () => {
       const p = await this.exportSnapshot();
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
     });
   }
   // ---------- 数据 ----------
@@ -2612,24 +2780,33 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.fill(o.all, "evenodd");
     ctx.restore();
     if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
+    const lv = this.plugin.settings.outlineLevels;
     ctx.save();
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
     ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(150,142,126,0.42)";
-    ctx.lineWidth = 0.7 / scale;
-    for (const p of o.provinces) ctx.stroke(p.path);
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 3.4 / scale;
-    ctx.stroke(o.country);
-    ctx.strokeStyle = "#8d8474";
-    ctx.lineWidth = 1.7 / scale;
-    ctx.stroke(o.country);
+    if (lv.province) {
+      ctx.strokeStyle = "rgba(150,142,126,0.42)";
+      ctx.lineWidth = 0.7 / scale;
+      for (const p of o.provinces) ctx.stroke(p.path);
+    }
+    if (lv.country) {
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3.4 / scale;
+      ctx.stroke(o.country);
+      ctx.strokeStyle = "#8d8474";
+      ctx.lineWidth = 1.7 / scale;
+      ctx.stroke(o.country);
+    } else {
+      ctx.strokeStyle = "#a49b8b";
+      ctx.lineWidth = 1.1 / scale;
+      ctx.stroke(o.country);
+    }
     ctx.restore();
-    if (this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (lv.province && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
     if (showInset) ctx.restore();
     if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx, showInset);
-    if (showInset) drawSouthSeaInset(ctx, o, this.w, this.h);
+    if (showInset && lv.country) drawSouthSeaInset(ctx, o, this.w, this.h);
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
   /** 每 10° 一条，极淡 */
@@ -2908,14 +3085,14 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       let lat = p.lat;
       let lng = p.lng;
       if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
-      const menu = new import_obsidian3.Menu();
+      const menu = new import_obsidian4.Menu();
       menu.addItem(
         (i) => i.setTitle("\u5728\u6B64\u65B0\u5EFA\u5730\u70B9").setIcon("map-pin").onClick(() => this.openNewPlaceModal(lat, lng))
       );
       menu.addItem(
         (i) => i.setTitle("\u590D\u5236\u5750\u6807").setIcon("clipboard").onClick(() => {
           void navigator.clipboard.writeText(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-          new import_obsidian3.Notice("\u5DF2\u590D\u5236\u5750\u6807");
+          new import_obsidian4.Notice("\u5DF2\u590D\u5236\u5750\u6807");
         })
       );
       menu.showAtPosition({ x: ev.clientX, y: ev.clientY });
@@ -3019,15 +3196,15 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     }
     const body = el.createDiv({ cls: "fy-preview-body markdown-rendered" });
     const file = this.app.vault.getAbstractFileByPath(p.path);
-    if (file instanceof import_obsidian3.TFile) {
+    if (file instanceof import_obsidian4.TFile) {
       const raw = await this.app.vault.cachedRead(file);
       const text = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
-      await import_obsidian3.MarkdownRenderer.render(this.app, text, body, p.path, this);
+      await import_obsidian4.MarkdownRenderer.render(this.app, text, body, p.path, this);
     }
     const actions = el.createDiv({ cls: "fy-preview-actions" });
     const open = actions.createEl("button", { cls: "fy-btn", text: "\u6253\u5F00\u7B14\u8BB0" });
     open.onclick = () => {
-      if (file instanceof import_obsidian3.TFile) void this.app.workspace.getLeaf(true).openFile(file);
+      if (file instanceof import_obsidian4.TFile) void this.app.workspace.getLeaf(true).openFile(file);
     };
     const focus = actions.createEl("button", { cls: "fy-btn", text: "\u5C45\u4E2D" });
     focus.onclick = () => this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.zoom, 11), 320);
@@ -3085,7 +3262,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.select(created);
       this.animateTo({ lng: created.gLng, lat: created.gLat }, Math.max(this.zoom, 12), 320);
     }
-    new import_obsidian3.Notice("\u5DF2\u521B\u5EFA\uFF1A" + path);
+    new import_obsidian4.Notice("\u5DF2\u521B\u5EFA\uFF1A" + path);
   }
   /** 命令面板用：在真实地理与自定义世界之间轮换 */
   cycleWorld() {
@@ -3095,7 +3272,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const sel = this.contentEl.querySelector(".fy-world-select");
     if (sel) sel.value = next;
     this.setWorld(next);
-    new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE \u2192 " + (next || "\u771F\u5B9E\u5730\u7406"));
+    new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE \u2192 " + (next || "\u771F\u5B9E\u5730\u7406"));
   }
   /** 切换底图世界：空字符串 = 真实地理 */
   setWorld(id) {
@@ -3125,12 +3302,17 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     if (this.outline) return;
     this.outline = await loadOutline(this.app);
     if (!this.outline) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u8F6E\u5ED3\u6570\u636E\u7F3A\u5931\uFF08data/china-outline.json\uFF09");
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u8F6E\u5ED3\u6570\u636E\u7F3A\u5931\uFF08data/china-outline.json\uFF09");
       this.invalidate();
       return;
     }
     if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
     this.invalidate();
+  }
+  /** 详细度按钮的亮灭与设置保持一致 */
+  syncLevelBtns() {
+    const lv = this.plugin.settings.outlineLevels;
+    for (const [key, b] of this.levelBtns) b.toggleClass("is-active", !!lv[key]);
   }
   /** 简图开关的亮灭与 basemap 保持一致 */
   syncBaseBtn() {
@@ -3174,7 +3356,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       const buf = await this.app.vault.adapter.readBinary(imagePath);
       this.worldImage = await createImageBitmap(new Blob([buf]));
     } catch (e) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + imagePath);
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + imagePath);
       this.worldImage = null;
     }
     this.invalidate();
@@ -3216,20 +3398,20 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   async commitPlaceCoord(p, gLat, gLng) {
     const file = this.app.vault.getAbstractFileByPath(p.path);
-    if (!(file instanceof import_obsidian3.TFile)) return;
+    if (!(file instanceof import_obsidian4.TFile)) return;
     if (p.world) {
       const before2 = await this.app.vault.read(file);
       const px = lngToWorldX(gLng, 0) / TILE;
       const py = latToWorldY(gLat, 0) / TILE;
       const after2 = rewriteCoord(before2, p, 0, 0, { x: px, y: py });
       if (!after2) {
-        new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u300C\u4F4D\u7F6E\u300D\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+        new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u300C\u4F4D\u7F6E\u300D\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
         return;
       }
       await this.app.vault.modify(file, after2);
       this.plugin.index.updateLocalWorld(p, px, py);
       this.select(p);
-      new import_obsidian3.Notice(
+      new import_obsidian4.Notice(
         `\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${(px * 100).toFixed(1)}%, ${(py * 100).toFixed(1)}% \xB7 Ctrl+Z \u53EF\u64A4\u9500`
       );
       return;
@@ -3242,7 +3424,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const before = await this.app.vault.read(file);
     const after = rewriteCoord(before, p, lat, lng);
     if (!after) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
       return;
     }
     await this.app.vault.modify(file, after);
@@ -3260,12 +3442,12 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       at: Date.now()
     });
     this.select(p);
-    new import_obsidian3.Notice(`\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${lat.toFixed(5)}, ${lng.toFixed(5)} \xB7 Ctrl+Z \u53EF\u64A4\u9500`);
+    new import_obsidian4.Notice(`\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${lat.toFixed(5)}, ${lng.toFixed(5)} \xB7 Ctrl+Z \u53EF\u64A4\u9500`);
   }
   /** 把当前年代的存在清单导出成一篇笔记 */
   async exportNarrative() {
     if (this.year == null) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5148\u628A\u65F6\u95F4\u8F74\u62D6\u5230\u67D0\u4E00\u5E74\uFF0C\u518D\u5BFC\u51FA");
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5148\u628A\u65F6\u95F4\u8F74\u62D6\u5230\u67D0\u4E00\u5E74\uFF0C\u518D\u5BFC\u51FA");
       return null;
     }
     const y = this.year;
@@ -3432,7 +3614,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     var _a, _b;
     const years = (_a = opts.years) != null ? _a : this.plugin.index.plateYears;
     if (!years || !years.length) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5E74\u4EFD \u2014\u2014 \u5728\u573A\u666F\u7B14\u8BB0\u91CC\u5199 `\u56FE\u7248: [184, 208, 234, 280]` \u6216 `\u56FE\u7248: \u6BCF20\u5E74`");
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5E74\u4EFD \u2014\u2014 \u5728\u573A\u666F\u7B14\u8BB0\u91CC\u5199 `\u56FE\u7248: [184, 208, 234, 280]` \u6216 `\u56FE\u7248: \u6BCF20\u5E74`");
       throw new Error("\u65B9\u8206\uFF1A\u56FE\u7248\u5E74\u4EFD\u4E3A\u7A7A");
     }
     const src = this.plugin.index.sceneSource || this.plugin.index.plateSource;
@@ -3453,7 +3635,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.syncTimeBar();
       this.invalidate();
     }
-    new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${done} \u5F20\u56FE\u7248 \u2192 ${dir}`);
+    new import_obsidian4.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${done} \u5F20\u56FE\u7248 \u2192 ${dir}`);
     return dir;
   }
   // ---------- 导出 ----------
@@ -3475,14 +3657,14 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       map = this.timeMap;
     }
     if (!map) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u8FD8\u6CA1\u6709\u65F6\u95F4\u8F74\uFF0C\u5148\u7ED9\u7B14\u8BB0\u5199 `\u5B58\u5728:`");
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u8FD8\u6CA1\u6709\u65F6\u95F4\u8F74\uFF0C\u5148\u7ED9\u7B14\u8BB0\u5199 `\u5B58\u5728:`");
       throw new Error("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u7528\u7684\u65F6\u95F4\u8F74");
     }
     const scene = this.plugin.index.sceneRange;
     const from = (_c = (_b = (_a = this.player) == null ? void 0 : _a.inPoint) != null ? _b : scene == null ? void 0 : scene.start) != null ? _c : map.min;
     const to = (_f = (_e = (_d = this.player) == null ? void 0 : _d.outPoint) != null ? _e : scene == null ? void 0 : scene.end) != null ? _f : map.max;
     if (!(to > from)) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u573A\u666F\u5165\u70B9/\u51FA\u70B9\u65E0\u6548\uFF0C\u65E0\u6CD5\u5BFC\u51FA");
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u573A\u666F\u5165\u70B9/\u51FA\u70B9\u65E0\u6548\uFF0C\u65E0\u6CD5\u5BFC\u51FA");
       throw new Error(`\u65B9\u8206\uFF1A\u65E0\u6548\u533A\u95F4 ${from}..${to}`);
     }
     const p0 = map.playAt(from);
@@ -3490,10 +3672,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const plan = planFrames(Math.max(0, p1 - p0), (_g = opts.fps) != null ? _g : 24, (_h = opts.maxFrames) != null ? _h : 3600);
     if (plan.capped) {
       const actual = plan.offsets.length > 1 ? (plan.count - 1) / Math.max(1e-9, plan.offsets[plan.count - 1]) : 0;
-      new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u5E27\u6570\u8D85\u8FC7\u4E0A\u9650\uFF0C\u5DF2\u538B\u7F29\u5230 ${plan.count} \u5E27\uFF08\u7EA6 ${actual.toFixed(1)} fps\uFF09`);
+      new import_obsidian4.Notice(`\u65B9\u8206\uFF1A\u5E27\u6570\u8D85\u8FC7\u4E0A\u9650\uFF0C\u5DF2\u538B\u7F29\u5230 ${plan.count} \u5E27\uFF08\u7EA6 ${actual.toFixed(1)} fps\uFF09`);
     }
     if (this.basemap === "online" && !this.currentWorld) {
-      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5728\u7EBF\u5E95\u56FE\u9010\u5E27\u5BFC\u51FA\u53EF\u80FD\u7F3A\u5757\uFF1B\u8981\u53EF\u590D\u73B0\u8BF7\u5148\u5207\u5230\u7B80\u56FE\u6216\u56FE\u7247\u4E16\u754C");
+      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5728\u7EBF\u5E95\u56FE\u9010\u5E27\u5BFC\u51FA\u53EF\u80FD\u7F3A\u5757\uFF1B\u8981\u53EF\u590D\u73B0\u8BF7\u5148\u5207\u5230\u7B80\u56FE\u6216\u56FE\u7247\u4E16\u754C");
     }
     if (!this.currentWorld && this.basemap === "outline" && !this.outline) await this.ensureOutline();
     if (this.currentWorld && !this.worldImage) await this.loadWorldImage();
@@ -3617,7 +3799,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.invalidate();
       this.renderRoutes();
     }
-    new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${written} \u5E27 \u2192 ${folder}`);
+    new import_obsidian4.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${written} \u5E27 \u2192 ${folder}`);
     return folder;
   }
   async exportSnapshot() {
@@ -4874,8 +5056,8 @@ async function extractForFile(file, raw, gaz) {
 }
 
 // src/ui/batchCoordModal.ts
-var import_obsidian4 = require("obsidian");
-var BatchCoordModal = class extends import_obsidian4.Modal {
+var import_obsidian5 = require("obsidian");
+var BatchCoordModal = class extends import_obsidian5.Modal {
   constructor(app, rows, onApply) {
     super(app);
     this.rows = rows;
@@ -4961,8 +5143,8 @@ var BatchCoordModal = class extends import_obsidian4.Modal {
 };
 
 // src/ui/sceneSwitchModal.ts
-var import_obsidian5 = require("obsidian");
-var SceneSwitchModal = class extends import_obsidian5.SuggestModal {
+var import_obsidian6 = require("obsidian");
+var SceneSwitchModal = class extends import_obsidian6.SuggestModal {
   constructor(app, items, onPick) {
     super(app);
     this.items = items;
@@ -5141,153 +5323,6 @@ async function rewriteLinks(app, text, sourcePath, relFrom, packDir, inScope, li
   out += text.slice(last);
   return out;
 }
-
-// src/settings.ts
-var import_obsidian6 = require("obsidian");
-var DEFAULT_SETTINGS = {
-  basemapMode: "outline",
-  tileStyle: "8",
-  center: { lng: 105, lat: 35 },
-  zoom: 4.4,
-  screenshotFolder: "\u5DE5\u4F5C\u533A",
-  newNoteFolder: "\u5730\u56FE\u573A\u666F",
-  defaultLayer: "\u573A\u666F\u53C2\u8003",
-  worlds: [],
-  outlineLabels: true,
-  outlineGraticule: true,
-  outlineScaleBar: true,
-  outlineInset: true,
-  plateLandscape: false,
-  plateLegend: true,
-  markerIcons: true,
-  activeScene: ""
-};
-var FangyuSettingTab = class extends import_obsidian6.PluginSettingTab {
-  constructor(app, plugin) {
-    super(app, plugin);
-    this.plugin = plugin;
-  }
-  display() {
-    var _a;
-    const { containerEl } = this;
-    containerEl.empty();
-    new import_obsidian6.Setting(containerEl).setName("\u5E95\u56FE\u6A21\u5F0F").setDesc("\u7B80\u56FE\u53EA\u753B\u56FD\u754C\u7701\u754C\uFF0C\u6CA1\u6709\u9053\u8DEF\u548C\u6CE8\u8BB0\uFF0C\u5B8C\u5168\u79BB\u7EBF\uFF1B\u5728\u7EBF\u5730\u56FE\u7528\u4E8E\u6838\u5BF9\u5177\u4F53\u4F4D\u7F6E\u3002").addDropdown(
-      (d) => d.addOption("outline", "\u7B80\u56FE\uFF08\u8F6E\u5ED3 \xB7 \u79BB\u7EBF\uFF09").addOption("online", "\u5728\u7EBF\u5730\u56FE\uFF08\u9AD8\u5FB7\u74E6\u7247\uFF09").setValue(this.plugin.settings.basemapMode).onChange(async (v) => {
-        this.plugin.settings.basemapMode = v;
-        await this.plugin.saveSettings();
-        void this.plugin.applyBasemap();
-      })
-    );
-    containerEl.createEl("h3", { text: "\u7B80\u56FE\u56FE\u9762" });
-    const toggles = [
-      ["outlineLabels", "\u7701\u540D\u6807\u6CE8", "\u7A7A\u95F4\u591F\u65F6\u663E\u793A\u7701\u540D\u7B80\u79F0\uFF0C\u6324\u4E0D\u4E0B\u5C31\u8DF3\u8FC7\u3002"],
-      ["outlineGraticule", "\u7ECF\u7EAC\u7F51", "\u6BCF 10\xB0 \u4E00\u6761\uFF0C\u5F88\u6DE1\u3002"],
-      ["outlineScaleBar", "\u6BD4\u4F8B\u5C3A", "\u5DE6\u4E0B\u89D2\uFF0C\u957F\u5EA6\u81EA\u52A8\u53D6\u6574\u3002"],
-      ["outlineInset", "\u5357\u6D77\u8BF8\u5C9B\u5C0F\u56FE", "\u5168\u56FD\u5C3A\u5EA6\u4E0B\u5728\u53F3\u4E0B\u89D2\u8865\u4E00\u5757\u5357\u6D77\uFF0C\u4E3B\u56FE\u624D\u6846\u5F97\u6EE1\u3002"]
-    ];
-    for (const [key, name, desc] of toggles) {
-      new import_obsidian6.Setting(containerEl).setName(name).setDesc(desc).addToggle(
-        (t) => t.setValue(Boolean(this.plugin.settings[key])).onChange(async (v) => {
-          this.plugin.settings[key] = v;
-          await this.plugin.saveSettings();
-          void this.plugin.applyBasemap();
-        })
-      );
-    }
-    containerEl.createEl("h3", { text: "\u6807\u8BB0" });
-    new import_obsidian6.Setting(containerEl).setName("\u6309\u56FE\u5C42\u663E\u793A\u56FE\u6807").setDesc("\u9662\u6821\u753B\u6821\u820D\u3001\u53E4\u8FF9\u753B\u67F1\u5ECA\u3001\u9910\u9986\u753B\u9910\u5177\u2026\u2026\u592A\u5C0F\u7684\u5730\u65B9\u4ECD\u7528\u5706\u70B9\u3002\u60F3\u5F3A\u5236\u67D0\u4E2A\u5730\u70B9\u7528\u56FE\u6807\uFF0C\u5728\u7B14\u8BB0\u91CC\u5199\u300C\u56FE\u6807: school\u300D\u3002").addToggle(
-      (t) => t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
-        this.plugin.settings.markerIcons = v;
-        await this.plugin.saveSettings();
-        void this.plugin.applyBasemap();
-      })
-    );
-    containerEl.createEl("h3", { text: "\u56FE\u7248\u5BFC\u51FA" });
-    new import_obsidian6.Setting(containerEl).setName("\u7248\u5F0F").setDesc("\u7AD6\u7248\u63A5\u8FD1 A4\uFF0C\u9002\u5408\u8D34\u8FDB\u6587\u6863\uFF1B\u6A2A\u7248\u66F4\u5BBD\uFF0C\u9002\u5408\u505A\u5C01\u9762\u3002").addDropdown(
-      (d) => d.addOption("portrait", "\u7AD6\u7248").addOption("landscape", "\u6A2A\u7248").setValue(this.plugin.settings.plateLandscape ? "landscape" : "portrait").onChange(async (v) => {
-        this.plugin.settings.plateLandscape = v === "landscape";
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian6.Setting(containerEl).setName("\u663E\u793A\u56FE\u4F8B").setDesc("\u56FE\u7248\u4E0B\u65B9\u5217\u51FA\u56FE\u5C42\u7684\u989C\u8272\u4E0E\u540D\u79F0\u3002").addToggle(
-      (t) => t.setValue(this.plugin.settings.plateLegend).onChange(async (v) => {
-        this.plugin.settings.plateLegend = v;
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian6.Setting(containerEl).setName("\u5E95\u56FE\u6837\u5F0F").setDesc("\u9AD8\u5FB7\u6805\u683C\u74E6\u7247\u65E0\u9700 key\u3002\u4E24\u79CD\u6837\u5F0F\u7684\u6CE8\u8BB0\u5BC6\u5EA6\u4E0D\u540C\uFF0C\u5207\u6362\u540E\u7ACB\u5373\u751F\u6548\u3002").addDropdown(
-      (d) => d.addOption("8", "\u6807\u51C6\uFF08\u542B\u6CE8\u8BB0\uFF09").addOption("7", "\u7B80\u6D01\uFF08\u5C11\u6CE8\u8BB0\uFF09").setValue(this.plugin.settings.tileStyle).onChange(async (v) => {
-        this.plugin.settings.tileStyle = v;
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian6.Setting(containerEl).setName("\u65B0\u5EFA\u5730\u70B9\u76EE\u5F55").setDesc("\u5728\u5730\u56FE\u4E0A\u53F3\u952E\u300C\u5728\u6B64\u65B0\u5EFA\u5730\u70B9\u300D\u65F6\uFF0C\u7B14\u8BB0\u5199\u5230\u8FD9\u4E2A\u76EE\u5F55\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
-      (t) => t.setPlaceholder("\u5730\u56FE\u573A\u666F").setValue(this.plugin.settings.newNoteFolder).onChange(async (v) => {
-        this.plugin.settings.newNoteFolder = v.trim() || "\u5730\u56FE\u573A\u666F";
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian6.Setting(containerEl).setName("\u9ED8\u8BA4\u56FE\u5C42").setDesc("\u65B0\u5EFA\u5730\u70B9\u65F6\u9884\u9009\u7684\u56FE\u5C42\uFF0C\u53EF\u586B\u4EFB\u610F\u540D\u5B57\uFF08\u4E0D\u5B58\u5728\u4F1A\u81EA\u52A8\u6210\u4E3A\u65B0\u56FE\u5C42\uFF09\u3002").addText(
-      (t) => t.setPlaceholder("\u573A\u666F\u53C2\u8003").setValue(this.plugin.settings.defaultLayer).onChange(async (v) => {
-        this.plugin.settings.defaultLayer = v.trim() || "\u672A\u5206\u7C7B";
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian6.Setting(containerEl).setName("\u622A\u56FE\u76EE\u5F55").setDesc("\u5BFC\u51FA\u7684\u5730\u56FE\u622A\u56FE\u4E0E\u8BCA\u65AD JSON \u5B58\u653E\u4F4D\u7F6E\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
-      (t) => t.setPlaceholder("\u5DE5\u4F5C\u533A").setValue(this.plugin.settings.screenshotFolder).onChange(async (v) => {
-        this.plugin.settings.screenshotFolder = v || "\u5DE5\u4F5C\u533A";
-        await this.plugin.saveSettings();
-      })
-    );
-    containerEl.createEl("h3", { text: "\u81EA\u5B9A\u4E49\u4E16\u754C" });
-    containerEl.createEl("p", {
-      cls: "setting-item-description",
-      text: "\u628A\u624B\u7ED8\u56FE\u6216\u626B\u63CF\u56FE\u5F53\u5E95\u56FE\u3002\u7B14\u8BB0\u91CC\u5199\u300C\u4E16\u754C: \u540D\u5B57\u300D+\u300C\u4F4D\u7F6E: 62%, 37%\u300D\u5C31\u80FD\u6302\u4E0A\u53BB\uFF0C\u7F29\u653E\u3001\u62D6\u62FD\u3001\u65F6\u95F4\u8F74\u90FD\u7167\u5E38\u3002"
-    });
-    const list = containerEl.createDiv({ cls: "fy-worlds" });
-    this.renderWorlds(list);
-    const addBar = containerEl.createDiv({ cls: "fy-world-add" });
-    const nameInput = addBar.createEl("input", { type: "text", placeholder: "\u4E16\u754C\u540D\uFF0C\u5982 \u9B3C\u5B85" });
-    const imgInput = addBar.createEl("input", { type: "text", placeholder: "\u5E95\u56FE\u8DEF\u5F84\uFF0C\u5982 \u5DE5\u4F5C\u533A/\u9B3C\u5B85\u5E73\u9762\u56FE.png" });
-    const addBtn = addBar.createEl("button", { text: "\u6DFB\u52A0" });
-    addBtn.onclick = async () => {
-      const name = nameInput.value.trim();
-      const image = imgInput.value.trim();
-      if (!name) return;
-      this.plugin.settings.worlds.push({ id: name, name, image: image || void 0, kind: "image" });
-      await this.plugin.saveSettings();
-      list.empty();
-      this.renderWorlds(list);
-      nameInput.value = "";
-      imgInput.value = "";
-    };
-    const info = containerEl.createDiv({ cls: "fy-settings-info" });
-    const st = (_a = this.plugin.index) == null ? void 0 : _a.stats;
-    info.setText(
-      st ? `\u5F53\u524D\u7D22\u5F15\uFF1A${st.total} \u4E2A\u5730\u70B9 \xB7 ${st.layers.length} \u4E2A\u56FE\u5C42 \xB7 \u8017\u65F6 ${st.lastBuildMs}ms` : "\u7D22\u5F15\u5C1A\u672A\u5EFA\u7ACB"
-    );
-  }
-  renderWorlds(list) {
-    list.empty();
-    const worlds = this.plugin.settings.worlds;
-    if (worlds.length === 0) {
-      list.createDiv({ cls: "fy-muted", text: "\u8FD8\u6CA1\u6709\u81EA\u5B9A\u4E49\u4E16\u754C" });
-      return;
-    }
-    for (const w of worlds) {
-      const row = list.createDiv({ cls: "fy-world-row" });
-      row.createSpan({ cls: "fy-world-name", text: w.name });
-      row.createSpan({ cls: "fy-world-img", text: w.image || "\uFF08\u672A\u914D\u5E95\u56FE\uFF09" });
-      const del = row.createEl("button", { cls: "fy-btn", text: "\u5220\u9664" });
-      del.onclick = async () => {
-        this.plugin.settings.worlds = worlds.filter((x) => x.id !== w.id);
-        await this.plugin.saveSettings();
-        list.empty();
-        this.renderWorlds(list);
-      };
-    }
-  }
-};
 
 // src/main.ts
 var FangyuPlugin = class extends import_obsidian7.Plugin {

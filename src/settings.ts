@@ -11,6 +11,32 @@ export interface WorldDef {
   kind?: "geo" | "image";
 }
 
+/** 简图详细度：点亮的层级才画。洲/市/县的数据还没内置，按钮先灰着 */
+export interface OutlineLevels {
+  continent: boolean;
+  country: boolean;
+  province: boolean;
+  city: boolean;
+  county: boolean;
+}
+
+export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
+  ["continent", "洲", "大洲与海洋轮廓（需要世界数据）"],
+  ["country", "国", "国界与海岸线"],
+  ["province", "省", "省级边界与省名"],
+  ["city", "市", "地级市边界（需要市级数据）"],
+  ["county", "县", "县级边界（需要县级数据，按需下载）"],
+];
+
+/** 某些层级的数据是否已内置（目前只有国/省） */
+export const LEVEL_AVAILABLE: Record<keyof OutlineLevels, boolean> = {
+  continent: false,
+  country: true,
+  province: true,
+  city: false,
+  county: false,
+};
+
 export interface FangyuSettings {
   /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
   basemapMode: "outline" | "online";
@@ -32,6 +58,8 @@ export interface FangyuSettings {
   outlineScaleBar: boolean;
   /** 简图：全国尺度下画南海诸岛小图 */
   outlineInset: boolean;
+  /** 简图详细度：哪些层级的边界参与绘制 */
+  outlineLevels: OutlineLevels;
   /** 图版：横版（默认竖版 A4） */
   plateLandscape: boolean;
   /** 图版：显示图例 */
@@ -55,6 +83,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   outlineGraticule: true,
   outlineScaleBar: true,
   outlineInset: true,
+  outlineLevels: { continent: false, country: true, province: true, city: false, county: false },
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,
