@@ -3,6 +3,7 @@ import { TimeMap } from "../src/anim/timeMap";
 import { NEUTRAL, blend, compileTrack, presenceTrack, pulseTrack, sampleTrack } from "../src/anim/track";
 import { formatSpan, formatYear, parseYearRange, parseYearToken } from "../src/geo/year";
 import { parseCamera, parsePlateYears, parseTempo } from "../src/scene/parse";
+import { rewriteLinks } from "../src/pack/pack";
 import { parseInterval, PlaceIndex } from "../src/index/placeIndex";
 
 let pass = 0;
@@ -407,6 +408,82 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(scoped.routes.length === 1, "范围内：路线跟着过滤");
   ok(scoped.scope?.folder === "地图场景/三国", "范围取自 `范围:` 字段");
   ok(scoped.sceneRange?.start === 184 && scoped.sceneRange?.end === 280, "范围内：场景区间仍在");
+}
+
+// ---------- 18. 打包：包外链接的处理 ----------
+{
+  // 极简 vault：链接解析 + 二进制读 + 写盘记录
+  const table: Record<string, any> = {
+    "场景/笔记A.md": { path: "场景/笔记A.md", name: "笔记A.md" },
+    "场景/笔记B.md": { path: "场景/笔记B.md", name: "笔记B.md" },
+    "场景/图内.png": { path: "场景/图内.png", name: "图内.png" },
+    "多媒体引用/照片.jpg": { path: "多媒体引用/照片.jpg", name: "照片.jpg" },
+  };
+  const written: Record<string, any> = {};
+  const app: any = {
+    metadataCache: {
+      // 真实 Obsidian 认「不带扩展名的名字」，这里也要照做
+      getFirstLinkpathDest: (target: string) =>
+        Object.values(table).find(
+          (f) =>
+            f.path === target ||
+            f.name === target ||
+            f.path.split("/").pop()!.replace(/\.[^.]+$/, "") === target
+        ) ?? null,
+    },
+    vault: {
+      readBinary: async (f: any) => new TextEncoder().encode("bytes:" + f.path),
+      adapter: {
+        exists: async (p: string) => p in written,
+        mkdir: async () => undefined,
+        writeBinary: async (p: string, b: any) => {
+          written[p] = b;
+        },
+      },
+    },
+  };
+
+  const linkedOutside: Array<{ from: string; target: string }> = [];
+  const copied = new Set<string>();
+  const added: string[] = [];
+  const inScope = (p: string) => p.startsWith("场景/");
+
+  const src = [
+    "包内：[[笔记B]]",
+    "包外带别名：[[外部笔记|别名文字]]",
+    "包外无别名：[[外部笔记二]]",
+    "包内图：![[图内.png]]",
+    "包外图：![[照片.jpg]]",
+    "自链接：[[#小节]]",
+    "重复外图：![[照片.jpg]]",
+  ].join("\n");
+
+  const out = await rewriteLinks(
+    app,
+    src,
+    "场景/笔记A.md",
+    "笔记A.md",
+    "包/名字.fangyu",
+    inScope,
+    linkedOutside,
+    copied,
+    (rel) => added.push(rel)
+  );
+
+  ok(out.includes("[[笔记B]]"), "包内链接原样保留");
+  ok(out.includes("![[图内.png]]"), "包内图片原样保留");
+  ok(out.includes("[[#小节]]"), "自链接原样保留");
+  ok(out.includes("别名文字") && !out.includes("[[外部笔记|"), "包外链接优先用别名剥成文字");
+  ok(out.includes("外部笔记二") && !out.includes("[[外部笔记二]]"), "包外链接无别名时用路径文字");
+  ok(out.includes("![[附件/照片.jpg]]"), "包外图片改写为 附件/ 路径");
+  ok(written["包/名字.fangyu/附件/照片.jpg"] instanceof Uint8Array, "包外图片已抄进包里");
+  ok(added.filter((x) => x === "附件/照片.jpg").length === 1, "同一张外图只登记一次");
+  ok(copied.size === 1, "同一张外图只复制一次");
+  ok(linkedOutside.length === 2, `包外笔记链接各记一条（实际 ${linkedOutside.length}）`);
+  ok(linkedOutside[0].from === "笔记A.md", "记录用的是包内相对路径");
+  ok(linkedOutside[0].target === "外部笔记", "记录保留原始链接目标");
+  ok(!out.includes("[[外部笔记]]"), "剥掉的链接不残留双层方括号");
+  ok(out.split("\n").length === src.split("\n").length, "行数不变（只改行内链接）");
 }
 
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);

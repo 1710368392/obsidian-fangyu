@@ -224,7 +224,7 @@ function splitLink(inner: string): { target: string; alias: string } {
  * 把包外链接处理成包内自洽的形态。
  * 纯函数以外的副作用只有：往包里抄图片、往 files 里登记。
  */
-async function rewriteLinks(
+export async function rewriteLinks(
   app: App,
   text: string,
   sourcePath: string,
