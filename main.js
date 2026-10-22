@@ -433,6 +433,158 @@ function drawSouthSeaInset(ctx, outline, w, h, style = INSET_LIGHT, align = "lef
   ctx.restore();
 }
 
+// src/anim/ease.ts
+var C1 = 1.70158;
+var C3 = C1 + 1;
+var TABLE = {
+  linear: (u) => u,
+  inOut: (u) => u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2,
+  outCubic: (u) => 1 - Math.pow(1 - u, 3),
+  inCubic: (u) => u * u * u,
+  outQuad: (u) => 1 - (1 - u) * (1 - u),
+  inQuad: (u) => u * u,
+  outBack: (u) => 1 + C3 * Math.pow(u - 1, 3) + C1 * Math.pow(u - 1, 2),
+  inBack: (u) => C3 * u * u * u - C1 * u * u
+};
+var ALIAS = {
+  linear: "linear",
+  none: "linear",
+  inout: "inOut",
+  ease: "inOut",
+  outcubic: "outCubic",
+  incubic: "inCubic",
+  outquad: "outQuad",
+  inquad: "inQuad",
+  outback: "outBack",
+  inback: "inBack"
+};
+function easeOf(name) {
+  var _a;
+  if (!name) return TABLE.inOut;
+  const k = String(name).trim().toLowerCase().replace(/[-_\s]/g, "");
+  const canon = (_a = ALIAS[k]) != null ? _a : Object.prototype.hasOwnProperty.call(TABLE, k) ? k : null;
+  return canon ? TABLE[canon] : TABLE.inOut;
+}
+function ease(name, u) {
+  var _a;
+  const f = name ? (_a = TABLE[name]) != null ? _a : TABLE.inOut : TABLE.inOut;
+  return f(u < 0 ? 0 : u > 1 ? 1 : u);
+}
+
+// src/map/camera.ts
+function sampleCamera(keys, year, limits) {
+  if (!keys.length) return null;
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+  if (year < first.t - 0.5 || year > last.t + 0.5) return null;
+  const z = (v) => clamp(v, limits.minZoom, limits.maxZoom);
+  if (year <= first.t || keys.length === 1) return { lng: first.lng, lat: first.lat, zoom: z(first.zoom) };
+  if (year >= last.t) return { lng: last.lng, lat: last.lat, zoom: z(last.zoom) };
+  for (let i = 1; i < keys.length; i++) {
+    if (year <= keys[i].t) {
+      const a = keys[i - 1];
+      const b = keys[i];
+      const span = b.t - a.t;
+      const u = span > 0 ? clamp((year - a.t) / span, 0, 1) : 1;
+      const e = easeOf(b.ease)(u);
+      return {
+        lng: a.lng + (b.lng - a.lng) * e,
+        lat: a.lat + (b.lat - a.lat) * e,
+        zoom: z(a.zoom + (b.zoom - a.zoom) * e)
+      };
+    }
+  }
+  return null;
+}
+
+// src/map/overlay.ts
+var SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+function drawGraticule(ctx, f, step = 10) {
+  ctx.save();
+  ctx.strokeStyle = "rgba(118,114,102,0.12)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let lng = -180; lng <= 180; lng += step) {
+    const x = f.project(lng, 0).x;
+    if (x < -2 || x > f.w + 2) continue;
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, f.h);
+  }
+  for (let lat = -80; lat <= 80; lat += step) {
+    const y = f.project(0, lat).y;
+    if (y < -2 || y > f.h + 2) continue;
+    ctx.moveTo(0, y);
+    ctx.lineTo(f.w, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+function drawProvinceLabels(ctx, f, provinces, opts = {}) {
+  var _a, _b, _c;
+  if (!provinces.length) return;
+  const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
+  const dim = (_a = opts.dim) != null ? _a : 1;
+  ctx.save();
+  ctx.font = `12px ${SERIF}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = `rgba(122,114,98,${0.8 * dim})`;
+  const placed = [];
+  for (const m of (_b = opts.markers) != null ? _b : []) {
+    const sp = f.project(m.gLng, m.gLat);
+    const rr = clamp(4.4 + 2.2 * ((_c = m.weight) != null ? _c : 1), 4.4, 12) * 1.9;
+    placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
+  }
+  const sorted = provinces.filter((p) => !p.skipLabel && p.short !== "\u9999\u6E2F" && p.short !== "\u6FB3\u95E8").sort((a, b) => b.weight - a.weight);
+  for (const p of sorted) {
+    if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
+    const s = f.project(p.anchor.lng, p.anchor.lat);
+    if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
+    const bw = ctx.measureText(p.short).width + 8;
+    const bh = 17;
+    const box = [s.x - bw / 2, s.y - bh / 2, bw, bh];
+    const clash = placed.some(
+      (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
+    );
+    if (clash) continue;
+    placed.push(box);
+    ctx.fillText(p.short, s.x, s.y);
+  }
+  ctx.restore();
+}
+function drawScaleBar(ctx, f, centerLat, alignRight = false) {
+  const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
+  const kmPerDeg = 111.32 * Math.cos(centerLat * Math.PI / 180);
+  const kmPerPx = kmPerDeg / pxPerDeg;
+  if (!isFinite(kmPerPx) || kmPerPx <= 0) return;
+  const target = 110 * kmPerPx;
+  const pow = Math.pow(10, Math.floor(Math.log10(target)));
+  const n = target / pow;
+  const nice = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
+  const km = nice * pow;
+  const px = km / kmPerPx;
+  if (px < 20 || px > f.w * 0.5) return;
+  const x0 = alignRight ? f.w - 24 - px : 24;
+  const y0 = f.h - 28;
+  ctx.save();
+  ctx.strokeStyle = "rgba(90,86,76,0.65)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x0 + px, y0);
+  ctx.moveTo(x0, y0 - 3.5);
+  ctx.lineTo(x0, y0 + 3.5);
+  ctx.moveTo(x0 + px, y0 - 3.5);
+  ctx.lineTo(x0 + px, y0 + 3.5);
+  ctx.stroke();
+  ctx.font = `10px ${SERIF}`;
+  ctx.fillStyle = "rgba(90,86,76,0.75)";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.fillText(`${km.toLocaleString()} \u516C\u91CC`, x0 + px / 2, y0 - 5);
+  ctx.restore();
+}
+
 // src/map/icons.ts
 var ICON_VIEWBOX = 256;
 var ICON_PATHS = {
@@ -813,44 +965,6 @@ var Player = class {
     this.pause();
   }
 };
-
-// src/anim/ease.ts
-var C1 = 1.70158;
-var C3 = C1 + 1;
-var TABLE = {
-  linear: (u) => u,
-  inOut: (u) => u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2,
-  outCubic: (u) => 1 - Math.pow(1 - u, 3),
-  inCubic: (u) => u * u * u,
-  outQuad: (u) => 1 - (1 - u) * (1 - u),
-  inQuad: (u) => u * u,
-  outBack: (u) => 1 + C3 * Math.pow(u - 1, 3) + C1 * Math.pow(u - 1, 2),
-  inBack: (u) => C3 * u * u * u - C1 * u * u
-};
-var ALIAS = {
-  linear: "linear",
-  none: "linear",
-  inout: "inOut",
-  ease: "inOut",
-  outcubic: "outCubic",
-  incubic: "inCubic",
-  outquad: "outQuad",
-  inquad: "inQuad",
-  outback: "outBack",
-  inback: "inBack"
-};
-function easeOf(name) {
-  var _a;
-  if (!name) return TABLE.inOut;
-  const k = String(name).trim().toLowerCase().replace(/[-_\s]/g, "");
-  const canon = (_a = ALIAS[k]) != null ? _a : Object.prototype.hasOwnProperty.call(TABLE, k) ? k : null;
-  return canon ? TABLE[canon] : TABLE.inOut;
-}
-function ease(name, u) {
-  var _a;
-  const f = name ? (_a = TABLE[name]) != null ? _a : TABLE.inOut : TABLE.inOut;
-  return f(u < 0 ? 0 : u > 1 ? 1 : u);
-}
 
 // src/anim/track.ts
 var PROP_KEYS = [
@@ -2385,94 +2499,31 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
   /** 每 10° 一条，极淡 */
+  /** 覆盖物都只要「尺寸 + 投影」，实现放 overlay.ts，网页版图志也能复用 */
+  frame() {
+    return {
+      w: this.w,
+      h: this.h,
+      zoom: this.zoom,
+      project: (lng, lat) => this.project({ gLng: lng, gLat: lat })
+    };
+  }
   drawGraticule(ctx) {
-    const step = 10;
-    ctx.save();
-    ctx.strokeStyle = "rgba(118,114,102,0.12)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let lng = -180; lng <= 180; lng += step) {
-      const x = this.project({ gLng: lng, gLat: this.center.lat }).x;
-      if (x < -2 || x > this.w + 2) continue;
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, this.h);
-    }
-    for (let lat = -80; lat <= 80; lat += step) {
-      const y = this.project({ gLng: this.center.lng, gLat: lat }).y;
-      if (y < -2 || y > this.h + 2) continue;
-      ctx.moveTo(0, y);
-      ctx.lineTo(this.w, y);
-    }
-    ctx.stroke();
-    ctx.restore();
+    drawGraticule(ctx, this.frame());
   }
   /** 省名：按面积从大到小放，放不下就跳过 */
   drawProvinceLabels(ctx) {
-    var _a, _b;
+    var _a;
     const o = this.outline;
     if (!o) return;
-    const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
-    ctx.save();
-    ctx.font = '12px "Songti SC","SimSun","Noto Serif CJK SC",serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const dim = ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1;
-    ctx.fillStyle = `rgba(122,114,98,${0.8 * dim})`;
-    const placed = [];
-    for (const pl of this.plugin.index.visible(this.hidden)) {
-      const sp = this.project(pl);
-      const rr = clamp(4.4 + 2.2 * ((_b = pl.weight) != null ? _b : 1), 4.4, 12) * 1.9;
-      placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
-    }
-    const sorted = o.provinces.filter((p) => !p.skipLabel && p.short !== "\u9999\u6E2F" && p.short !== "\u6FB3\u95E8").sort((a, b) => b.weight - a.weight);
-    for (const p of sorted) {
-      if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
-      const s = this.project({ gLng: p.anchor.lng, gLat: p.anchor.lat });
-      if (s.x < 24 || s.x > this.w - 24 || s.y < 20 || s.y > this.h - 20) continue;
-      const w = ctx.measureText(p.short).width + 8;
-      const h = 17;
-      const box = [s.x - w / 2, s.y - h / 2, w, h];
-      const clash = placed.some(
-        (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
-      );
-      if (clash) continue;
-      placed.push(box);
-      ctx.fillText(p.short, s.x, s.y);
-    }
-    ctx.restore();
+    drawProvinceLabels(ctx, this.frame(), o.provinces, {
+      dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
+      markers: this.plugin.index.visible(this.hidden)
+    });
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
   drawScaleBar(ctx, alignRight = false) {
-    const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
-    const kmPerDeg = 111.32 * Math.cos(this.center.lat * Math.PI / 180);
-    const kmPerPx = kmPerDeg / pxPerDeg;
-    if (!isFinite(kmPerPx) || kmPerPx <= 0) return;
-    const target = 110 * kmPerPx;
-    const pow = Math.pow(10, Math.floor(Math.log10(target)));
-    const n = target / pow;
-    const nice = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
-    const km = nice * pow;
-    const px = km / kmPerPx;
-    if (px < 20 || px > this.w * 0.5) return;
-    const x0 = alignRight ? this.w - 24 - px : 24;
-    const y0 = this.h - 28;
-    ctx.save();
-    ctx.strokeStyle = "rgba(90,86,76,0.65)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x0 + px, y0);
-    ctx.moveTo(x0, y0 - 3.5);
-    ctx.lineTo(x0, y0 + 3.5);
-    ctx.moveTo(x0 + px, y0 - 3.5);
-    ctx.lineTo(x0 + px, y0 + 3.5);
-    ctx.stroke();
-    ctx.font = '10px "Songti SC","SimSun","Noto Serif CJK SC",serif';
-    ctx.fillStyle = "rgba(90,86,76,0.75)";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    ctx.fillText(`${km.toLocaleString()} \u516C\u91CC`, x0 + px / 2, y0 - 5);
-    ctx.restore();
+    drawScaleBar(ctx, this.frame(), this.center.lat, alignRight);
   }
   drawMarkers(ctx) {
     var _a;
@@ -3061,35 +3112,13 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
    *  只在镜头关键帧覆盖的年份区间内生效：超出后松开镜头，用户可自由查看其它年代。 */
   applyCamera(y) {
     if (!this.cameraFollow) return;
-    const keys = this.plugin.index.camera;
-    if (!keys.length) return;
-    const first = keys[0];
-    const last = keys[keys.length - 1];
-    if (y < first.t - 0.5 || y > last.t + 0.5) return;
-    const set = (k) => {
-      this.center = { lng: k.lng, lat: k.lat };
-      this.zoom = clamp(k.zoom, this.minZoom, this.maxZoom);
-    };
-    if (y <= first.t || keys.length === 1) {
-      set(first);
-      return;
-    }
-    if (y >= last.t) {
-      set(last);
-      return;
-    }
-    for (let i = 1; i < keys.length; i++) {
-      if (y <= keys[i].t) {
-        const a = keys[i - 1];
-        const b = keys[i];
-        const span = b.t - a.t;
-        const u = span > 0 ? clamp((y - a.t) / span, 0, 1) : 1;
-        const e = easeOf(b.ease)(u);
-        this.center = { lng: a.lng + (b.lng - a.lng) * e, lat: a.lat + (b.lat - a.lat) * e };
-        this.zoom = clamp(a.zoom + (b.zoom - a.zoom) * e, this.minZoom, this.maxZoom);
-        return;
-      }
-    }
+    const hit = sampleCamera(this.plugin.index.camera, y, {
+      minZoom: this.minZoom,
+      maxZoom: this.maxZoom
+    });
+    if (!hit) return;
+    this.center = { lng: hit.lng, lat: hit.lat };
+    this.zoom = hit.zoom;
   }
   /** 设定时间轴年份（null = 全部年代） */
   setYear(y) {

@@ -4,6 +4,7 @@ import { NEUTRAL, blend, compileTrack, presenceTrack, pulseTrack, sampleTrack } 
 import { formatSpan, formatYear, parseYearRange, parseYearToken } from "../src/geo/year";
 import { parseCamera, parsePlateYears, parseTempo } from "../src/scene/parse";
 import { rewriteLinks } from "../src/pack/pack";
+import { sampleCamera } from "../src/map/camera";
 import { parseInterval, PlaceIndex } from "../src/index/placeIndex";
 
 let pass = 0;
@@ -486,6 +487,32 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(linkedOutside[0].target === "外部笔记", "记录保留原始链接目标");
   ok(!out.includes("[[外部笔记]]"), "剥掉的链接不残留双层方括号");
   ok(out.split("\n").length === src.split("\n").length, "行数不变（只改行内链接）");
+}
+
+// ---------- 19. 镜头采样（视图与网页版共用） ----------
+{
+  const keys = [
+    { t: 184, lng: 112.5, lat: 34.5, zoom: 4 },
+    { t: 208, lng: 113.9, lat: 30, zoom: 6.2, ease: "linear" as const },
+    { t: 219, lng: 108, lat: 33, zoom: 5.6 },
+  ];
+  const lim = { minZoom: 3, maxZoom: 8 };
+
+  const first = sampleCamera(keys, 184, lim)!;
+  ok(first.lng === 112.5 && first.zoom === 4, "年份等于首个关键帧：直接落位");
+  const mid = sampleCamera(keys, 196, lim)!;
+  near(mid.lng, (112.5 + 113.9) / 2, 1e-9, "线性缓动：经度取中点");
+  near(mid.lat, (34.5 + 30) / 2, 1e-9, "线性缓动：纬度取中点");
+  near(mid.zoom, (4 + 6.2) / 2, 1e-9, "线性缓动：缩放取中点");
+  ok(sampleCamera(keys, 170, lim) === null, "关键帧覆盖区之外不抢镜头");
+  ok(sampleCamera(keys, 230, lim) === null, "末尾之后也不抢镜头");
+  ok(sampleCamera([], 200, lim) === null, "没有镜头数据返回 null");
+
+  const clamped = sampleCamera([{ t: 200, lng: 110, lat: 30, zoom: 20 }], 200, lim)!;
+  ok(clamped.zoom === 8, "缩放被夹到上限");
+  const single = sampleCamera([{ t: 200, lng: 110, lat: 30, zoom: 5 }], 200.3, lim)!;
+  ok(single.zoom === 5, "只有一帧时就一直用这一帧");
+  ok(sampleCamera([{ t: 200, lng: 110, lat: 30, zoom: 5 }], 201, lim) === null, "单帧的咬合区也只有半年的余量");
 }
 
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);

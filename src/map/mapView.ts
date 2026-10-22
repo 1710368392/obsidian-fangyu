@@ -7,6 +7,8 @@ import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
+import { sampleCamera } from "./camera";
+import { ViewFrame, drawGraticule as paintGraticule, drawProvinceLabels as paintLabels, drawScaleBar as paintScaleBar } from "./overlay";
 import { ICON_VIEWBOX, iconForLayer, iconPath } from "./icons";
 import { CoordRef } from "../edit/history";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
@@ -14,7 +16,7 @@ import { planFrames } from "../anim/frames";
 import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "../export/png";
 import { PLATE_SERIF, plateFileName, plateLayout, safeFileName, stampNow } from "../export/plate";
 import { Player } from "../anim/player";
-import { EaseName, easeOf } from "../anim/ease";
+import { EaseName } from "../anim/ease";
 import {
   AnimProps,
   CompiledTrack,
@@ -1472,114 +1474,32 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 每 10° 一条，极淡 */
-  private drawGraticule(ctx: CanvasRenderingContext2D) {
-    const step = 10;
-    ctx.save();
-    ctx.strokeStyle = "rgba(118,114,102,0.12)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-
-    for (let lng = -180; lng <= 180; lng += step) {
-      const x = this.project({ gLng: lng, gLat: this.center.lat } as any).x;
-      if (x < -2 || x > this.w + 2) continue;
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, this.h);
-    }
-    for (let lat = -80; lat <= 80; lat += step) {
-      const y = this.project({ gLng: this.center.lng, gLat: lat } as any).y;
-      if (y < -2 || y > this.h + 2) continue;
-      ctx.moveTo(0, y);
-      ctx.lineTo(this.w, y);
-    }
-    ctx.stroke();
-    ctx.restore();
+  /** 覆盖物都只要「尺寸 + 投影」，实现放 overlay.ts，网页版图志也能复用 */
+  private frame(): ViewFrame {
+    return {
+      w: this.w,
+      h: this.h,
+      zoom: this.zoom,
+      project: (lng: number, lat: number) => this.project({ gLng: lng, gLat: lat } as any),
+    };
   }
 
+  private drawGraticule(ctx: CanvasRenderingContext2D) {
+    paintGraticule(ctx, this.frame());
+  }
   /** 省名：按面积从大到小放，放不下就跳过 */
   private drawProvinceLabels(ctx: CanvasRenderingContext2D) {
     const o = this.outline;
     if (!o) return;
-
-    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
-    ctx.save();
-    ctx.font = '12px "Songti SC","SimSun","Noto Serif CJK SC",serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    // 播放中把省名压暗：观众要看的是点，不是底图注记
-    const dim = this.player?.playing ? 0.3 : 1;
-    ctx.fillStyle = `rgba(122,114,98,${0.8 * dim})`;
-
-    // 先把标记占的位置标成禁区，省名不要再压上去
-    const placed: Array<[number, number, number, number]> = [];
-    for (const pl of this.plugin.index.visible(this.hidden)) {
-      const sp = this.project(pl);
-      const rr = clamp(4.4 + 2.2 * (pl.weight ?? 1), 4.4, 12) * 1.9;
-      placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
-    }
-
-    const sorted = o.provinces
-      .filter((p) => !p.skipLabel && p.short !== "香港" && p.short !== "澳门")
-      .sort((a, b) => b.weight - a.weight);
-
-    for (const p of sorted) {
-      // 屏幕上太小就不标，避免字挤成一团
-      if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
-
-      const s = this.project({ gLng: p.anchor.lng, gLat: p.anchor.lat } as any);
-      if (s.x < 24 || s.x > this.w - 24 || s.y < 20 || s.y > this.h - 20) continue;
-
-      const w = ctx.measureText(p.short).width + 8;
-      const h = 17;
-      const box: [number, number, number, number] = [s.x - w / 2, s.y - h / 2, w, h];
-      const clash = placed.some(
-        (r) =>
-          !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
-      );
-      if (clash) continue;
-
-      placed.push(box);
-      ctx.fillText(p.short, s.x, s.y);
-    }
-    ctx.restore();
+    paintLabels(ctx, this.frame(), o.provinces, {
+      dim: this.player?.playing ? 0.3 : 1,
+      markers: this.plugin.index.visible(this.hidden),
+    });
   }
-
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
   private drawScaleBar(ctx: CanvasRenderingContext2D, alignRight = false) {
-    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
-    const kmPerDeg = 111.32 * Math.cos((this.center.lat * Math.PI) / 180);
-    const kmPerPx = kmPerDeg / pxPerDeg;
-    if (!isFinite(kmPerPx) || kmPerPx <= 0) return;
-
-    const target = 110 * kmPerPx;
-    const pow = Math.pow(10, Math.floor(Math.log10(target)));
-    const n = target / pow;
-    const nice = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
-    const km = nice * pow;
-    const px = km / kmPerPx;
-    if (px < 20 || px > this.w * 0.5) return;
-
-    const x0 = alignRight ? this.w - 24 - px : 24;
-    const y0 = this.h - 28;
-    ctx.save();
-    ctx.strokeStyle = "rgba(90,86,76,0.65)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x0 + px, y0);
-    ctx.moveTo(x0, y0 - 3.5);
-    ctx.lineTo(x0, y0 + 3.5);
-    ctx.moveTo(x0 + px, y0 - 3.5);
-    ctx.lineTo(x0 + px, y0 + 3.5);
-    ctx.stroke();
-
-    ctx.font = '10px "Songti SC","SimSun","Noto Serif CJK SC",serif';
-    ctx.fillStyle = "rgba(90,86,76,0.75)";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    ctx.fillText(`${km.toLocaleString()} 公里`, x0 + px / 2, y0 - 5);
-    ctx.restore();
+    paintScaleBar(ctx, this.frame(), this.center.lat, alignRight);
   }
-
   private drawMarkers(ctx: CanvasRenderingContext2D) {
     const places = this.plugin.index.visible(this.hidden);
     this.lastMarkerInfo = {
@@ -2280,38 +2200,14 @@ export class FangyuMapView extends ItemView {
    *  只在镜头关键帧覆盖的年份区间内生效：超出后松开镜头，用户可自由查看其它年代。 */
   private applyCamera(y: number) {
     if (!this.cameraFollow) return;
-    const keys = this.plugin.index.camera;
-    if (!keys.length) return;
-    const first = keys[0];
-    const last = keys[keys.length - 1];
-    // 给端点留半年的咬合区；再往外就不抢镜头了
-    if (y < first.t - 0.5 || y > last.t + 0.5) return;
-    const set = (k: CameraKey) => {
-      this.center = { lng: k.lng, lat: k.lat };
-      this.zoom = clamp(k.zoom, this.minZoom, this.maxZoom);
-    };
-    if (y <= first.t || keys.length === 1) {
-      set(first);
-      return;
-    }
-    if (y >= last.t) {
-      set(last);
-      return;
-    }
-    for (let i = 1; i < keys.length; i++) {
-      if (y <= keys[i].t) {
-        const a = keys[i - 1];
-        const b = keys[i];
-        const span = b.t - a.t;
-        const u = span > 0 ? clamp((y - a.t) / span, 0, 1) : 1;
-        const e = easeOf(b.ease)(u);
-        this.center = { lng: a.lng + (b.lng - a.lng) * e, lat: a.lat + (b.lat - a.lat) * e };
-        this.zoom = clamp(a.zoom + (b.zoom - a.zoom) * e, this.minZoom, this.maxZoom);
-        return;
-      }
-    }
+    const hit = sampleCamera(this.plugin.index.camera, y, {
+      minZoom: this.minZoom,
+      maxZoom: this.maxZoom,
+    });
+    if (!hit) return;
+    this.center = { lng: hit.lng, lat: hit.lat };
+    this.zoom = hit.zoom;
   }
-
   /** 设定时间轴年份（null = 全部年代） */
   setYear(y: number | null) {
     // 用户把播放头拖出路线区间 → 路线播放结束，归还入/出点
