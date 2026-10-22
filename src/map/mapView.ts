@@ -84,6 +84,8 @@ export class FangyuMapView extends ItemView {
   private raf = 0;
   private needsDraw = true;
   private ro?: ResizeObserver;
+  /** 尺寸巡检：RO 在某些布局变化（收起侧栏）下不报事件，用它兜底 */
+  private sizeWatch = 0;
   private baseBtn?: HTMLButtonElement;
   /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
   private resizePending = false;
@@ -211,8 +213,10 @@ export class FangyuMapView extends ItemView {
     this.registerKeys();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.mapWrap);
-    // 兜底：Obsidian 收起侧栏是动画过程，RO 有时只报一帧；窗口级 resize 再补一次
     this.registerDomEvent(window, "resize", () => this.resize());
+    // 不依赖 RO 的兜底：每 400ms 比对一次容器尺寸。
+    // 收起侧栏时 RO 只报了一次（甚至一次不报），画布就一直卡在旧宽度，右侧留一条空白。
+    this.sizeWatch = window.setInterval(() => this.ensureSize(), 400);
     this.basemap = this.plugin.settings.basemapMode || "outline";
     this.resize();
     this.refresh();
@@ -558,6 +562,7 @@ export class FangyuMapView extends ItemView {
 
   async onClose() {
     this.ro?.disconnect();
+    if (this.sizeWatch) window.clearInterval(this.sizeWatch);
     if (this.raf) cancelAnimationFrame(this.raf);
     this.player?.dispose();
     this.stopPlay();
@@ -1237,6 +1242,13 @@ export class FangyuMapView extends ItemView {
         this.draw();
       }
     });
+  }
+
+  /** 容器尺寸变了就重排——不依赖任何事件 */
+  private ensureSize() {
+    const w = this.mapWrap?.clientWidth ?? 0;
+    const h = this.mapWrap?.clientHeight ?? 0;
+    if (w > 0 && h > 0 && (w !== this.w || h !== this.h)) this.resize();
   }
 
   private resize() {

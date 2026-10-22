@@ -1418,6 +1418,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.dpr = 1;
     this.raf = 0;
     this.needsDraw = true;
+    /** 尺寸巡检：RO 在某些布局变化（收起侧栏）下不报事件，用它兜底 */
+    this.sizeWatch = 0;
     /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
     this.resizePending = false;
     this.dragging = false;
@@ -1525,6 +1527,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.mapWrap);
     this.registerDomEvent(window, "resize", () => this.resize());
+    this.sizeWatch = window.setInterval(() => this.ensureSize(), 400);
     this.basemap = this.plugin.settings.basemapMode || "outline";
     this.resize();
     this.refresh();
@@ -1836,6 +1839,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   async onClose() {
     var _a, _b, _c;
     (_a = this.ro) == null ? void 0 : _a.disconnect();
+    if (this.sizeWatch) window.clearInterval(this.sizeWatch);
     if (this.raf) cancelAnimationFrame(this.raf);
     (_b = this.player) == null ? void 0 : _b.dispose();
     this.stopPlay();
@@ -2415,6 +2419,13 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
         this.draw();
       }
     });
+  }
+  /** 容器尺寸变了就重排——不依赖任何事件 */
+  ensureSize() {
+    var _a, _b, _c, _d;
+    const w = (_b = (_a = this.mapWrap) == null ? void 0 : _a.clientWidth) != null ? _b : 0;
+    const h = (_d = (_c = this.mapWrap) == null ? void 0 : _c.clientHeight) != null ? _d : 0;
+    if (w > 0 && h > 0 && (w !== this.w || h !== this.h)) this.resize();
   }
   resize() {
     const w = this.mapWrap.clientWidth;
