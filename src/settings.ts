@@ -62,6 +62,8 @@ export interface FangyuSettings {
   outlineInset: boolean;
   /** 简图详细度：哪些层级的边界参与绘制 */
   outlineLevels: OutlineLevels;
+  /** 底图聚焦：只画这个国家（及其一级行政区）。空 = 不聚焦 */
+  focus: { country: string; admin1: string };
   /** 图版：横版（默认竖版 A4） */
   plateLandscape: boolean;
   /** 图版：显示图例 */
@@ -86,6 +88,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   outlineScaleBar: true,
   outlineInset: true,
   outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
+  focus: { country: "", admin1: "" },
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,

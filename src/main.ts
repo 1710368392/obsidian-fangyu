@@ -234,6 +234,26 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
+    // 聚焦的重置入口：聚焦状态存在设置里，用命令可以一键回全图
+    this.addCommand({
+      id: "focus-reset",
+      name: "聚焦：重置为全图",
+      callback: async () => {
+        this.settings.focus = { country: "", admin1: "" };
+        await this.saveSettings();
+        for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+          const v = leaf.view;
+          if (v instanceof FangyuMapView) {
+            v.syncFocusCountryOptions();
+            v.syncFocusAdmin1Options();
+            v.fitToFocus();
+            v.invalidate();
+          }
+        }
+        new Notice("方舆：聚焦已重置为全图");
+      },
+    });
+
     this.addCommand({
       id: "switch-scene",
       name: "切换图志范围（全库 / 某个场景）",

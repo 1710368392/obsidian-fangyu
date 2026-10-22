@@ -19,6 +19,8 @@ export interface WorldCountry {
 export interface WorldOutline {
   land: Path2D;
   countries: WorldCountry[];
+  /** 名字 → 国家（聚焦系统用） */
+  byName: Map<string, WorldCountry>;
 }
 
 interface RawFile {
@@ -43,6 +45,46 @@ function buildRings(rings: number[][], path: Path2D) {
   }
 }
 
+/** 外国一级行政区：key = "国家/名字" */
+export interface WorldAdmin1 {
+  byKey: Map<string, { name: string; country: string; box: [number, number, number, number]; path: Path2D }>;
+}
+
+let a1Cache: WorldAdmin1 | null = null;
+let a1Loading: Promise<WorldAdmin1 | null> | null = null;
+
+export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
+  if (a1Cache) return a1Cache;
+  if (a1Loading) return a1Loading;
+  a1Loading = (async () => {
+    try {
+      const path = `${app.vault.configDir}/plugins/fangyu/data/world-admin1.json`;
+      const data = JSON.parse(await app.vault.adapter.read(path)) as {
+        admin1: Array<{ n: string; c: string; b: number[]; rings: number[][] }>;
+      };
+      const byKey = new Map<string, { name: string; country: string; box: [number, number, number, number]; path: Path2D }>();
+      for (const a of data.admin1 || []) {
+        const p = new Path2D();
+        buildRings(a.rings, p);
+        byKey.set(`${a.c}/${a.n}`, {
+          name: a.n,
+          country: a.c,
+          box: (a.b as [number, number, number, number]) ?? [-180, -90, 180, 90],
+          path: p,
+        });
+      }
+      a1Cache = { byKey };
+      return a1Cache;
+    } catch (e) {
+      console.error("[fangyu] 世界一级行政区加载失败", e);
+      return null;
+    } finally {
+      a1Loading = null;
+    }
+  })();
+  return a1Loading;
+}
+
 export async function loadWorldOutline(app: App): Promise<WorldOutline | null> {
   if (cache) return cache;
   if (loading) return loading;
@@ -65,7 +107,9 @@ export async function loadWorldOutline(app: App): Promise<WorldOutline | null> {
           path: p,
         });
       }
-      cache = { land, countries };
+      const byName = new Map<string, WorldCountry>();
+      for (const c of countries) byName.set(c.name, c);
+      cache = { land, countries, byName };
       return cache;
     } catch (e) {
       console.error("[fangyu] 世界边界加载失败", e);

@@ -11,6 +11,8 @@ export interface OutlineProvince {
   anchor: { lng: number; lat: number };
   /** 面积代理（包围盒，度²），用于标注优先级 */
   weight: number;
+  /** [minLng, minLat, maxLng, maxLat] —— 聚焦某省时取景用 */
+  box: [number, number, number, number];
   skipLabel?: boolean;
 }
 
@@ -91,6 +93,14 @@ export async function loadOutline(app: App): Promise<Outline | null> {
         const weight = buildRings(f.g || [], p);
         if (weight <= 0) continue;
         all.addPath(p);
+        // 每个行政区的包围盒：聚焦该省时取景用
+        let bMinX = 999, bMaxX = -999, bMinY = 999, bMaxY = -999;
+        for (const ring of f.g || []) {
+          for (let i = 0; i < ring.length; i += 2) {
+            bMinX = Math.min(bMinX, ring[i]); bMaxX = Math.max(bMaxX, ring[i]);
+            bMinY = Math.min(bMinY, ring[i + 1]); bMaxY = Math.max(bMaxY, ring[i + 1]);
+          }
+        }
         const [alng, alat] = wgs84ToGcj02(f.c?.[0] ?? 0, f.c?.[1] ?? 0);
         provinces.push({
           name: f.n,
@@ -98,6 +108,7 @@ export async function loadOutline(app: App): Promise<Outline | null> {
           path: p,
           anchor: { lng: alng, lat: alat },
           weight,
+          box: [bMinX, bMinY, bMaxX, bMaxY],
           skipLabel: f.skipLabel,
         });
         for (const ring of f.g || []) {

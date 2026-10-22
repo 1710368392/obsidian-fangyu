@@ -297,6 +297,7 @@ var DEFAULT_SETTINGS = {
   outlineScaleBar: true,
   outlineInset: true,
   outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
+  focus: { country: "", admin1: "" },
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,
@@ -476,6 +477,15 @@ async function loadOutline(app) {
         const weight = buildRings(f.g || [], p);
         if (weight <= 0) continue;
         all.addPath(p);
+        let bMinX = 999, bMaxX = -999, bMinY = 999, bMaxY = -999;
+        for (const ring of f.g || []) {
+          for (let i = 0; i < ring.length; i += 2) {
+            bMinX = Math.min(bMinX, ring[i]);
+            bMaxX = Math.max(bMaxX, ring[i]);
+            bMinY = Math.min(bMinY, ring[i + 1]);
+            bMaxY = Math.max(bMaxY, ring[i + 1]);
+          }
+        }
         const [alng, alat] = wgs84ToGcj02((_b = (_a = f.c) == null ? void 0 : _a[0]) != null ? _b : 0, (_d = (_c = f.c) == null ? void 0 : _c[1]) != null ? _d : 0);
         provinces.push({
           name: f.n,
@@ -483,6 +493,7 @@ async function loadOutline(app) {
           path: p,
           anchor: { lng: alng, lat: alat },
           weight,
+          box: [bMinX, bMinY, bMaxX, bMaxY],
           skipLabel: f.skipLabel
         });
         for (const ring of f.g || []) {
@@ -611,6 +622,38 @@ function buildRings2(rings, path) {
     path.closePath();
   }
 }
+var a1Cache = null;
+var a1Loading = null;
+async function loadWorldAdmin1(app) {
+  if (a1Cache) return a1Cache;
+  if (a1Loading) return a1Loading;
+  a1Loading = (async () => {
+    var _a;
+    try {
+      const path = `${app.vault.configDir}/plugins/fangyu/data/world-admin1.json`;
+      const data = JSON.parse(await app.vault.adapter.read(path));
+      const byKey = /* @__PURE__ */ new Map();
+      for (const a of data.admin1 || []) {
+        const p = new Path2D();
+        buildRings2(a.rings, p);
+        byKey.set(`${a.c}/${a.n}`, {
+          name: a.n,
+          country: a.c,
+          box: (_a = a.b) != null ? _a : [-180, -90, 180, 90],
+          path: p
+        });
+      }
+      a1Cache = { byKey };
+      return a1Cache;
+    } catch (e) {
+      console.error("[fangyu] \u4E16\u754C\u4E00\u7EA7\u884C\u653F\u533A\u52A0\u8F7D\u5931\u8D25", e);
+      return null;
+    } finally {
+      a1Loading = null;
+    }
+  })();
+  return a1Loading;
+}
 async function loadWorldOutline(app) {
   if (cache2) return cache2;
   if (loading2) return loading2;
@@ -631,7 +674,9 @@ async function loadWorldOutline(app) {
           path: p
         });
       }
-      cache2 = { land, countries };
+      const byName = /* @__PURE__ */ new Map();
+      for (const c of countries) byName.set(c.name, c);
+      cache2 = { land, countries, byName };
       return cache2;
     } catch (e) {
       console.error("[fangyu] \u4E16\u754C\u8FB9\u754C\u52A0\u8F7D\u5931\u8D25", e);
@@ -1717,6 +1762,8 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
     this.world = null;
     this.worldLoading = false;
+    /** 外国一级行政区（聚焦系统的第二级下拉用） */
+    this.worldAdmin1 = null;
     /** 市级边界（按需下载，首次约 4MB） */
     this.admin2 = null;
     this.admin2Loading = false;
@@ -2186,6 +2233,28 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       this.levelBtns.set(key, b);
     }
     this.syncLevelBtns();
+    const focusGroup = bar.createDiv({ cls: "fy-group fy-focus-group" });
+    this.focusCountrySel = focusGroup.createEl("select", { cls: "dropdown" });
+    this.focusAdmin1Sel = focusGroup.createEl("select", { cls: "dropdown" });
+    this.focusCountrySel.onchange = async () => {
+      this.plugin.settings.focus = { country: this.focusCountrySel.value, admin1: "" };
+      await this.plugin.saveSettings();
+      if (this.focusCountrySel.value && this.focusCountrySel.value !== "\u4E2D\u56FD") await this.ensureWorldAdmin1();
+      this.syncFocusAdmin1Options();
+      this.fitToFocus();
+      this.invalidate();
+    };
+    this.focusAdmin1Sel.onchange = async () => {
+      this.plugin.settings.focus.admin1 = this.focusAdmin1Sel.value;
+      await this.plugin.saveSettings();
+      this.fitToFocus();
+      this.invalidate();
+    };
+    void this.ensureWorld().then(() => {
+      this.syncFocusCountryOptions();
+      this.syncFocusAdmin1Options();
+    });
+    this.focusCountrySel.value = this.plugin.settings.focus.country;
     const spacer = bar.createDiv({ cls: "fy-spacer" });
     spacer.style.flex = "1";
     const mk = (icon, title, fn) => {
@@ -2882,6 +2951,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
   drawOutline(ctx) {
+    var _a, _b, _c, _d;
     ctx.fillStyle = "#eef2f6";
     ctx.fillRect(0, 0, this.w, this.h);
     const o = this.outline;
@@ -2898,11 +2968,76 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     const scale = Math.pow(2, this.zoom);
     const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
     const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
+    const focus = this.plugin.settings.focus;
+    const fc = focus.country;
+    const fa = focus.admin1;
+    const lv = this.plugin.settings.outlineLevels;
+    if (fa) {
+      const prov = (_a = this.outline) == null ? void 0 : _a.provinces.find((p) => p.name === fa);
+      const foreign = fc && fc !== "\u4E2D\u56FD" ? (_b = this.worldAdmin1) == null ? void 0 : _b.byKey.get(`${fc}/${fa}`) : void 0;
+      const path = (_c = prov == null ? void 0 : prov.path) != null ? _c : foreign == null ? void 0 : foreign.path;
+      if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
+      if (path) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = "#f8f6f0";
+        ctx.fill(path, "evenodd");
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.6 / scale;
+        ctx.stroke(path);
+        if (lv.admin2) {
+          if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+          if (this.admin2) {
+            ctx.save();
+            ctx.clip(path, "evenodd");
+            ctx.strokeStyle = "rgba(150,142,126,0.3)";
+            ctx.lineWidth = 0.8 / scale;
+            ctx.stroke(this.admin2);
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+      }
+      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+    if (fc && fc !== "\u4E2D\u56FD") {
+      const c = (_d = this.world) == null ? void 0 : _d.byName.get(fc);
+      if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
+      if (c) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = "#f8f6f0";
+        ctx.fill(c.path, "evenodd");
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.6 / scale;
+        ctx.stroke(c.path);
+        if (lv.admin1 && this.worldAdmin1) {
+          ctx.save();
+          ctx.clip(c.path, "evenodd");
+          ctx.strokeStyle = "rgba(120,113,98,0.55)";
+          ctx.lineWidth = 1.1 / scale;
+          for (const a of this.worldAdmin1.byKey.values()) {
+            if (a.country === fc) ctx.stroke(a.path);
+          }
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
     const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
     const spanLng = this.w / pxPerDeg;
     const bottomLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / Math.pow(2, this.zoom), 0);
     const showInset = this.plugin.settings.outlineInset !== false && !this.currentWorld && spanLng > 45 && spanLng < 120 && // 世界视角（跨度几百上千度）不裁，否则整条南半球被切掉
-    bottomLat < 20;
+    bottomLat < 20 && !fa;
     const cutY = oy + latToWorldY(17.5, 0) * scale;
     if (showInset) {
       ctx.save();
@@ -2912,7 +3047,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     }
     const lv0 = this.plugin.settings.outlineLevels;
     const anyLevel = lv0.continent || lv0.country || lv0.admin1 || lv0.admin2 || lv0.admin3;
-    if (!this.currentWorld && (lv0.continent || lv0.country) && this.zoom <= 7) {
+    if (!this.currentWorld && !fc && (lv0.continent || lv0.country) && this.zoom <= 7) {
       if (!this.world && !this.worldLoading) void this.ensureWorld();
       const wd = this.world;
       if (wd) {
@@ -2955,7 +3090,6 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       ctx.restore();
     }
     if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
-    const lv = this.plugin.settings.outlineLevels;
     ctx.save();
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
@@ -3482,6 +3616,9 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.invalidate();
   }
   /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */
+  async ensureWorldAdmin1ForTest() {
+    await this.ensureWorldAdmin1();
+  }
   async ensureAdmin2() {
     if (this.admin2 || this.admin2Loading) return;
     this.admin2Loading = true;
@@ -3520,6 +3657,74 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     }
     if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
     this.invalidate();
+  }
+  /** 聚焦第一级：不聚焦 / 中国 / 世界各国 */
+  syncFocusCountryOptions() {
+    var _a;
+    const sel = this.focusCountrySel;
+    if (!sel) return;
+    sel.empty();
+    sel.createEl("option", { value: "", text: "\u805A\u7126\uFF1A\u5168\u56FE" });
+    sel.createEl("option", { value: "\u4E2D\u56FD", text: "\u4E2D\u56FD" });
+    const names = (((_a = this.world) == null ? void 0 : _a.countries) || []).map((c) => c.name).sort((a, b) => a.localeCompare(b, "zh"));
+    for (const n of names) sel.createEl("option", { value: n, text: n });
+    sel.value = this.plugin.settings.focus.country || "";
+  }
+  /** 聚焦第二级：聚焦国家的一级行政区；不聚焦国家时没有意义 */
+  syncFocusAdmin1Options() {
+    var _a;
+    const sel = this.focusAdmin1Sel;
+    if (!sel) return;
+    const fc = this.plugin.settings.focus.country;
+    sel.empty();
+    sel.createEl("option", { value: "", text: fc ? "\u5168\u90E8" : "\u5148\u9009\u56FD\u5BB6" });
+    if (!fc) {
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    if (fc === "\u4E2D\u56FD") {
+      for (const p of ((_a = this.outline) == null ? void 0 : _a.provinces) || []) sel.createEl("option", { value: p.name, text: p.name });
+    } else if (this.worldAdmin1) {
+      const names = [];
+      for (const a of this.worldAdmin1.byKey.values()) if (a.country === fc) names.push(a.name);
+      names.sort((a, b) => a.localeCompare(b, "zh"));
+      for (const n of names) sel.createEl("option", { value: n, text: n });
+    }
+    sel.value = this.plugin.settings.focus.admin1 || "";
+  }
+  /** 聚焦变化后取景到对应范围 */
+  /** 聚焦变化后取景到对应范围 */
+  fitToFocus() {
+    var _a, _b, _c, _d;
+    const { country, admin1 } = this.plugin.settings.focus;
+    const corners = (b) => this.fitToPlaces(
+      [
+        { gLat: b[1], gLng: b[0] },
+        { gLat: b[3], gLng: b[2] }
+      ],
+      false
+    );
+    if (admin1) {
+      const p = (_a = this.outline) == null ? void 0 : _a.provinces.find((x) => x.name === admin1);
+      if (p) return corners(p.box);
+      const a = (_b = this.worldAdmin1) == null ? void 0 : _b.byKey.get(`${country}/${admin1}`);
+      if (a) return corners(a.box);
+    }
+    if (country === "\u4E2D\u56FD") {
+      const b = (_c = this.outline) == null ? void 0 : _c.boundsMain;
+      if (b) return corners([b.minLng, b.minLat, b.maxLng, b.maxLat]);
+    }
+    if (country) {
+      const c = (_d = this.world) == null ? void 0 : _d.byName.get(country);
+      if (c) return corners(c.box);
+    }
+    this.fitAll(false);
+  }
+  async ensureWorldAdmin1() {
+    if (this.worldAdmin1) return;
+    this.worldAdmin1 = await loadWorldAdmin1(this.app);
+    this.syncFocusAdmin1Options();
   }
   /** 详细度按钮的亮灭与设置保持一致 */
   syncLevelBtns() {
@@ -5735,6 +5940,24 @@ var FangyuPlugin = class extends import_obsidian8.Plugin {
           console.error("[fangyu] \u6253\u5305\u5931\u8D25", e);
           new import_obsidian8.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6253\u5305\u5931\u8D25"));
         }
+      }
+    });
+    this.addCommand({
+      id: "focus-reset",
+      name: "\u805A\u7126\uFF1A\u91CD\u7F6E\u4E3A\u5168\u56FE",
+      callback: async () => {
+        this.settings.focus = { country: "", admin1: "" };
+        await this.saveSettings();
+        for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+          const v = leaf.view;
+          if (v instanceof FangyuMapView) {
+            v.syncFocusCountryOptions();
+            v.syncFocusAdmin1Options();
+            v.fitToFocus();
+            v.invalidate();
+          }
+        }
+        new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u805A\u7126\u5DF2\u91CD\u7F6E\u4E3A\u5168\u56FE");
       }
     });
     this.addCommand({

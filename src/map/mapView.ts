@@ -8,7 +8,7 @@ import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
-import { WorldOutline, loadWorldOutline } from "./worldOutline";
+import { WorldAdmin1, WorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { fetchChinaAdmin2, readAdmin2Cache } from "./remoteOutline";
 import { drawMarker } from "./marker";
 import { desaturate, withAlpha } from "../util/color";
@@ -94,6 +94,10 @@ export class FangyuMapView extends ItemView {
   /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
   private world: WorldOutline | null = null;
   private worldLoading = false;
+  /** 外国一级行政区（聚焦系统的第二级下拉用） */
+  private worldAdmin1: WorldAdmin1 | null = null;
+  private focusCountrySel?: HTMLSelectElement;
+  private focusAdmin1Sel?: HTMLSelectElement;
   /** 市级边界（按需下载，首次约 4MB） */
   private admin2: Path2D | null = null;
   private admin2Loading = false;
@@ -628,6 +632,30 @@ export class FangyuMapView extends ItemView {
       this.levelBtns.set(key, b);
     }
     this.syncLevelBtns();
+
+    // 聚焦：从大到小选一块地域，底图只画它（数据不受影响）
+    const focusGroup = bar.createDiv({ cls: "fy-group fy-focus-group" });
+    this.focusCountrySel = focusGroup.createEl("select", { cls: "dropdown" });
+    this.focusAdmin1Sel = focusGroup.createEl("select", { cls: "dropdown" });
+    this.focusCountrySel.onchange = async () => {
+      this.plugin.settings.focus = { country: this.focusCountrySel!.value, admin1: "" };
+      await this.plugin.saveSettings();
+      if (this.focusCountrySel!.value && this.focusCountrySel!.value !== "中国") await this.ensureWorldAdmin1();
+      this.syncFocusAdmin1Options();
+      this.fitToFocus();
+      this.invalidate();
+    };
+    this.focusAdmin1Sel.onchange = async () => {
+      this.plugin.settings.focus.admin1 = this.focusAdmin1Sel!.value;
+      await this.plugin.saveSettings();
+      this.fitToFocus();
+      this.invalidate();
+    };
+    void this.ensureWorld().then(() => {
+      this.syncFocusCountryOptions();
+      this.syncFocusAdmin1Options();
+    });
+    this.focusCountrySel.value = this.plugin.settings.focus.country;
 
     const spacer = bar.createDiv({ cls: "fy-spacer" });
     spacer.style.flex = "1";
@@ -1247,7 +1275,7 @@ export class FangyuMapView extends ItemView {
 
   // ---------- 渲染 ----------
 
-  private invalidate() {
+  invalidate() {
     this.needsDraw = true;
     if (!this.isViewActive()) {
       // 非激活标签页 rAF 不跑，直接同步绘制
@@ -1466,6 +1494,79 @@ export class FangyuMapView extends ItemView {
     const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
     const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
 
+    // —— 聚焦：底图只画选中的地域（数据笔记不受影响，那是「图志范围」的事）——
+    const focus = this.plugin.settings.focus;
+    const fc = focus.country;
+    const fa = focus.admin1;
+    const lv = this.plugin.settings.outlineLevels;
+
+    if (fa) {
+      // 聚焦到一级行政区：连国家都不画
+      const prov = this.outline?.provinces.find((p) => p.name === fa);
+      const foreign = fc && fc !== "中国" ? this.worldAdmin1?.byKey.get(`${fc}/${fa}`) : undefined;
+      const path = prov?.path ?? foreign?.path;
+      if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
+      if (path) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = "#f8f6f0";
+        ctx.fill(path, "evenodd");
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.6 / scale;
+        ctx.stroke(path);
+        // 省内还想看市界：把市界裁剪在省的范围里，省外的不会漏出来
+        if (lv.admin2) {
+          if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+          if (this.admin2) {
+            ctx.save();
+            ctx.clip(path, "evenodd");
+            ctx.strokeStyle = "rgba(150,142,126,0.3)";
+            ctx.lineWidth = 0.8 / scale;
+            ctx.stroke(this.admin2);
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+      }
+      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+
+    if (fc && fc !== "中国") {
+      // 聚焦到外国：只画这个国家
+      const c = this.world?.byName.get(fc);
+      if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
+      if (c) {
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = "#f8f6f0";
+        ctx.fill(c.path, "evenodd");
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.6 / scale;
+        ctx.stroke(c.path);
+        if (lv.admin1 && this.worldAdmin1) {
+          ctx.save();
+          ctx.clip(c.path, "evenodd");
+          ctx.strokeStyle = "rgba(120,113,98,0.55)";
+          ctx.lineWidth = 1.1 / scale;
+          for (const a of this.worldAdmin1.byKey.values()) {
+            if (a.country === fc) ctx.stroke(a.path);
+          }
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+    // 不聚焦 或 聚焦中国 → 走常规流程（聚焦中国时不画世界其他国家）
+
     // 全国尺度下：主图裁到 17.5°N，南海诸岛交给右下角小图。
     // 不裁的话同一批岛礁会同时出现在主图和小图里，像重影。
     // 什么时候该有小图：画面足够宽（看得出是全国）且底边已经伸到南海纬度带。
@@ -1478,7 +1579,8 @@ export class FangyuMapView extends ItemView {
       !this.currentWorld &&
       spanLng > 45 &&
       spanLng < 120 && // 世界视角（跨度几百上千度）不裁，否则整条南半球被切掉
-      bottomLat < 20;
+      bottomLat < 20 &&
+      !fa; // 聚焦到省时不裁不出小图
     const cutY = oy + latToWorldY(17.5, 0) * scale;
 
     if (showInset) {
@@ -1494,7 +1596,7 @@ export class FangyuMapView extends ItemView {
       lv0.continent || lv0.country || lv0.admin1 || lv0.admin2 || lv0.admin3;
 
     // 世界底：洲（陆地轮廓）与国（国界）。中国另有更精确的一套，画在它上面
-    if (!this.currentWorld && (lv0.continent || lv0.country) && this.zoom <= 7) {
+    if (!this.currentWorld && !fc && (lv0.continent || lv0.country) && this.zoom <= 7) {
       if (!this.world && !this.worldLoading) void this.ensureWorld();
       const wd = this.world;
       if (wd) {
@@ -1545,7 +1647,6 @@ export class FangyuMapView extends ItemView {
     if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
 
     // 边界：按「详细度」开关决定画哪几层
-    const lv = this.plugin.settings.outlineLevels;
     ctx.save();
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
@@ -2181,6 +2282,10 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */
+  async ensureWorldAdmin1ForTest() {
+    await this.ensureWorldAdmin1();
+  }
+
   private async ensureAdmin2() {
     if (this.admin2 || this.admin2Loading) return;
     this.admin2Loading = true;
@@ -2222,6 +2327,76 @@ export class FangyuMapView extends ItemView {
     // 轮廓就绪后按中国重新取景（此前 fitAll 拿不到边界）
     if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
     this.invalidate();
+  }
+
+  /** 聚焦第一级：不聚焦 / 中国 / 世界各国 */
+  syncFocusCountryOptions() {
+    const sel = this.focusCountrySel;
+    if (!sel) return;
+    sel.empty();
+    sel.createEl("option", { value: "", text: "聚焦：全图" });
+    sel.createEl("option", { value: "中国", text: "中国" });
+    const names = (this.world?.countries || []).map((c) => c.name).sort((a, b) => a.localeCompare(b, "zh"));
+    for (const n of names) sel.createEl("option", { value: n, text: n });
+    sel.value = this.plugin.settings.focus.country || "";
+  }
+
+  /** 聚焦第二级：聚焦国家的一级行政区；不聚焦国家时没有意义 */
+  syncFocusAdmin1Options() {
+    const sel = this.focusAdmin1Sel;
+    if (!sel) return;
+    const fc = this.plugin.settings.focus.country;
+    sel.empty();
+    sel.createEl("option", { value: "", text: fc ? "全部" : "先选国家" });
+    if (!fc) {
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    if (fc === "中国") {
+      for (const p of this.outline?.provinces || []) sel.createEl("option", { value: p.name, text: p.name });
+    } else if (this.worldAdmin1) {
+      const names: string[] = [];
+      for (const a of this.worldAdmin1.byKey.values()) if (a.country === fc) names.push(a.name);
+      names.sort((a, b) => a.localeCompare(b, "zh"));
+      for (const n of names) sel.createEl("option", { value: n, text: n });
+    }
+    sel.value = this.plugin.settings.focus.admin1 || "";
+  }
+
+  /** 聚焦变化后取景到对应范围 */
+  /** 聚焦变化后取景到对应范围 */
+  fitToFocus() {
+    const { country, admin1 } = this.plugin.settings.focus;
+    const corners = (b: [number, number, number, number]) =>
+      this.fitToPlaces(
+        [
+          { gLat: b[1], gLng: b[0] },
+          { gLat: b[3], gLng: b[2] },
+        ] as any,
+        false
+      );
+    if (admin1) {
+      const p = this.outline?.provinces.find((x) => x.name === admin1);
+      if (p) return corners(p.box);
+      const a = this.worldAdmin1?.byKey.get(`${country}/${admin1}`);
+      if (a) return corners(a.box);
+    }
+    if (country === "中国") {
+      const b = this.outline?.boundsMain;
+      if (b) return corners([b.minLng, b.minLat, b.maxLng, b.maxLat]);
+    }
+    if (country) {
+      const c = this.world?.byName.get(country);
+      if (c) return corners(c.box);
+    }
+    this.fitAll(false);
+  }
+
+  private async ensureWorldAdmin1() {
+    if (this.worldAdmin1) return;
+    this.worldAdmin1 = await loadWorldAdmin1(this.app);
+    this.syncFocusAdmin1Options();
   }
 
   /** 详细度按钮的亮灭与设置保持一致 */
