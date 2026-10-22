@@ -6,6 +6,7 @@ import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
 import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai/extract";
 import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
 import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
+import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
 
 export default class FangyuPlugin extends Plugin {
@@ -206,6 +207,33 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "export-pack",
+      name: "导出地图包（当前场景 → <场景>.fangyu）",
+      callback: async () => {
+        const scope = this.index.scope;
+        if (!this.settings.activeScene || !scope) {
+          new Notice("方舆：先切到一个场景再打包（命令「切换图志范围」）");
+          return;
+        }
+        try {
+          const title = scope.folder.split("/").filter(Boolean).pop() || "图志";
+          const base = (this.settings.screenshotFolder || "工作区").replace(/\/$/, "");
+          const r = await exportPack(this.app, {
+            folder: scope.folder,
+            scenePath: this.index.sceneSource || null,
+            title,
+            version: this.manifest.version,
+            destRoot: `${base ? base + "/" : ""}方舆包`,
+          });
+          new Notice(`方舆：已打包 ${r.files} 篇 → ${r.dir}`);
+        } catch (e: any) {
+          console.error("[fangyu] 打包失败", e);
+          new Notice("方舆：" + (e?.message || "打包失败"));
+        }
+      },
+    });
+
+    this.addCommand({
       id: "switch-scene",
       name: "切换图志范围（全库 / 某个场景）",
       callback: () => {
@@ -291,6 +319,20 @@ export default class FangyuPlugin extends Plugin {
     await this.saveSettings();
     const st = await this.index.rebuild({ activeScene: path });
     this.refreshViews();
+
+    // 包里带 schema 版本：比插件新就明确提示，不做静默降级
+    const cut = path.indexOf(".fangyu/");
+    if (cut > 0) {
+      try {
+        const root = path.slice(0, cut + ".fangyu".length);
+        const mf = JSON.parse(await this.app.vault.adapter.read(`${root}/manifest.json`));
+        if (Number(mf?.schema) > PACK_SCHEMA) {
+          new Notice(`方舆：这个包是 v${mf.schema} 格式，当前插件只支持到 v${PACK_SCHEMA}，可能有字段读不出来`);
+        }
+      } catch (e) {
+        /* 没有 manifest 就当普通目录 */
+      }
+    }
     // 切范围后年份会落在旧区间外，统一回到「全部年代」再重新取景：
     // 场景取景按范围里的点，全库仍按轮廓
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {

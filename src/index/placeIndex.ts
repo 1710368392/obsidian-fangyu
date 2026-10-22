@@ -320,7 +320,17 @@ export class PlaceIndex {
       scene: boolean;
     }> = [];
 
+    // 地图包是导出物/导入物：里面的副本不该和原库重复计数，
+    // 但**正在使用的那个包**要正常索引，否则切不过去
+    const packRootOf = (path: string): string | null => {
+      const i = path.indexOf(".fangyu/");
+      return i < 0 ? null : path.slice(0, i + ".fangyu".length);
+    };
+    const activePack = packRootOf(activeScene);
+
     for (const file of files) {
+      const pack = packRootOf(file.path);
+      if (pack && pack !== activePack) continue;
       const cache = this.app.metadataCache.getFileCache(file);
       const fm = cache?.frontmatter;
       if (!fm) continue;

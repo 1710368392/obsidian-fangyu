@@ -1,0 +1,159 @@
+/** 地图包：一个图志的可分享快照。
+ *
+ *  包 = 一个目录：
+ *    三国.fangyu/
+ *      manifest.json     版本、来源、文件清单
+ *      00-场景.md         场景主控（范围/节奏/镜头/图版）
+ *      都邑/*.md
+ *      战事/*.md
+ *
+ *  关键决定（见 05-需求澄清 A3/A4）：
+ *   - 包内是**副本**，不是指针；manifest 记来源，便于回溯版本
+ *   - 包内场景笔记去掉 `范围:`，让它按「自己所在的目录」算范围 —— 这样解压到任何地方都自洽
+ */
+
+import { App, DataAdapter, TFile } from "obsidian";
+import { safeFileName } from "../export/plate";
+
+export const PACK_FORMAT = "fangyu-pack/1";
+export const PACK_SCHEMA = 1;
+
+export interface PackManifest {
+  format: typeof PACK_FORMAT;
+  schema: number;
+  app: "fangyu";
+  /** 打包时的插件版本 */
+  version: string;
+  title: string;
+  /** 包根内的相对路径；"." 表示包根 */
+  scope: string;
+  scene: string | null;
+  created: string;
+  /** 来源库名，纯记录 */
+  source: string;
+  files: string[];
+  /** 打包时被跳过的文件（目前只有非 md） */
+  skipped: number;
+}
+
+export interface PackResult {
+  /** 包目录（库内相对路径） */
+  dir: string;
+  files: number;
+  skipped: number;
+  manifest: PackManifest;
+}
+
+/** 逐级建目录（adapter.mkdir 不递归） */
+async function ensureDir(adapter: DataAdapter, path: string): Promise<void> {
+  if (!path) return;
+  const segs = path.split("/").filter(Boolean);
+  let cur = "";
+  for (const s of segs) {
+    cur = cur ? cur + "/" + s : s;
+    if (!(await adapter.exists(cur))) await adapter.mkdir(cur);
+  }
+}
+
+function joinPath(a: string, b: string): string {
+  if (!a) return b;
+  if (!b) return a;
+  return a.replace(/\/$/, "") + "/" + b;
+}
+
+/** 场景笔记进包前去掉 `范围:`：包里的范围由「包根」决定，不该带着原库的路径 */
+function stripScope(content: string): string {
+  return content
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*范围\s*[:：]/.test(line))
+    .join("\n");
+}
+
+/**
+ * 把一个范围导成地图包。
+ *
+ * @param folder 范围内的目录（库内相对路径）
+ * @param scenePath 场景笔记路径（在 folder 内）；null 表示没有主控
+ * @param destRoot 包落在哪（库内相对路径）
+ */
+export async function exportPack(
+  app: App,
+  opts: {
+    folder: string;
+    scenePath: string | null;
+    title: string;
+    version: string;
+    destRoot: string;
+  }
+): Promise<PackResult> {
+  const scope = opts.folder.replace(/\/$/, "");
+  const prefix = scope + "/";
+  const pick = app.vault
+    .getFiles()
+    .filter((f: TFile) => f.path.startsWith(prefix) && f.extension === "md")
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  if (!pick.length) throw new Error(`方舆：${scope} 里没有笔记可以打包`);
+
+  const dir = joinPath(opts.destRoot, packFolderName(opts.title));
+  await ensureDir(app.vault.adapter, dir);
+
+  const files: string[] = [];
+  let skipped = 0;
+
+  for (const f of pick) {
+    const rel = f.path.slice(prefix.length);
+    const dest = joinPath(dir, rel);
+    await ensureDir(app.vault.adapter, dest.split("/").slice(0, -1).join("/"));
+
+    let text = await app.vault.read(f);
+    if (opts.scenePath && f.path === opts.scenePath) text = stripScope(text);
+    await app.vault.adapter.write(dest, text);
+    files.push(rel);
+  }
+
+  // 范围内的图片附件一起带走（底图、示意图）。只收图片：
+  // 包是数据，成片（mp4）和图版是产物，塞进来只会让包变重
+  const ASSET_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
+  const assets = app.vault
+    .getFiles()
+    .filter(
+      (f: TFile) =>
+        f.path.startsWith(prefix) &&
+        ASSET_EXT.has(f.extension.toLowerCase()) &&
+        !f.path.includes(".fangyu/")
+    );
+  for (const f of assets) {
+    const rel = f.path.slice(prefix.length);
+    const dest = joinPath(dir, rel);
+    await ensureDir(app.vault.adapter, dest.split("/").slice(0, -1).join("/"));
+    const buf = await app.vault.readBinary(f);
+    await app.vault.adapter.writeBinary(dest, buf);
+    files.push(rel);
+  }
+
+  const manifest: PackManifest = {
+    format: PACK_FORMAT,
+    schema: PACK_SCHEMA,
+    app: "fangyu",
+    version: opts.version,
+    title: opts.title,
+    scope: ".",
+    scene: opts.scenePath ? opts.scenePath.slice(prefix.length) : null,
+    created: new Date().toISOString(),
+    source: app.vault.getName(),
+    files,
+    skipped,
+  };
+  await app.vault.adapter.write(
+    joinPath(dir, "manifest.json"),
+    JSON.stringify(manifest, null, 2)
+  );
+
+  return { dir, files: files.length, skipped, manifest };
+}
+
+/** 包目录名：<标题>.fangyu */
+export function packFolderName(title: string): string {
+  return `${safeFileName(title)}.fangyu`;
+}

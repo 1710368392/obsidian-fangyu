@@ -3982,7 +3982,14 @@ var PlaceIndex = class {
     const sceneNotes = [];
     let activeScope = null;
     const plateCandidates = [];
+    const packRootOf = (path) => {
+      const i = path.indexOf(".fangyu/");
+      return i < 0 ? null : path.slice(0, i + ".fangyu".length);
+    };
+    const activePack = packRootOf(activeScene);
     for (const file of files) {
+      const pack = packRootOf(file.path);
+      if (pack && pack !== activePack) continue;
       const cache4 = this.app.metadataCache.getFileCache(file);
       const fm = cache4 == null ? void 0 : cache4.frontmatter;
       if (!fm) continue;
@@ -4722,6 +4729,79 @@ var SceneSwitchModal = class extends import_obsidian5.SuggestModal {
   }
 };
 
+// src/pack/pack.ts
+var PACK_FORMAT = "fangyu-pack/1";
+var PACK_SCHEMA = 1;
+async function ensureDir(adapter, path) {
+  if (!path) return;
+  const segs = path.split("/").filter(Boolean);
+  let cur = "";
+  for (const s of segs) {
+    cur = cur ? cur + "/" + s : s;
+    if (!await adapter.exists(cur)) await adapter.mkdir(cur);
+  }
+}
+function joinPath(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return a.replace(/\/$/, "") + "/" + b;
+}
+function stripScope(content) {
+  return content.split(/\r?\n/).filter((line) => !/^\s*范围\s*[:：]/.test(line)).join("\n");
+}
+async function exportPack(app, opts) {
+  const scope = opts.folder.replace(/\/$/, "");
+  const prefix = scope + "/";
+  const pick2 = app.vault.getFiles().filter((f) => f.path.startsWith(prefix) && f.extension === "md").sort((a, b) => a.path.localeCompare(b.path));
+  if (!pick2.length) throw new Error(`\u65B9\u8206\uFF1A${scope} \u91CC\u6CA1\u6709\u7B14\u8BB0\u53EF\u4EE5\u6253\u5305`);
+  const dir = joinPath(opts.destRoot, packFolderName(opts.title));
+  await ensureDir(app.vault.adapter, dir);
+  const files = [];
+  let skipped = 0;
+  for (const f of pick2) {
+    const rel = f.path.slice(prefix.length);
+    const dest = joinPath(dir, rel);
+    await ensureDir(app.vault.adapter, dest.split("/").slice(0, -1).join("/"));
+    let text = await app.vault.read(f);
+    if (opts.scenePath && f.path === opts.scenePath) text = stripScope(text);
+    await app.vault.adapter.write(dest, text);
+    files.push(rel);
+  }
+  const ASSET_EXT = /* @__PURE__ */ new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
+  const assets = app.vault.getFiles().filter(
+    (f) => f.path.startsWith(prefix) && ASSET_EXT.has(f.extension.toLowerCase()) && !f.path.includes(".fangyu/")
+  );
+  for (const f of assets) {
+    const rel = f.path.slice(prefix.length);
+    const dest = joinPath(dir, rel);
+    await ensureDir(app.vault.adapter, dest.split("/").slice(0, -1).join("/"));
+    const buf = await app.vault.readBinary(f);
+    await app.vault.adapter.writeBinary(dest, buf);
+    files.push(rel);
+  }
+  const manifest = {
+    format: PACK_FORMAT,
+    schema: PACK_SCHEMA,
+    app: "fangyu",
+    version: opts.version,
+    title: opts.title,
+    scope: ".",
+    scene: opts.scenePath ? opts.scenePath.slice(prefix.length) : null,
+    created: (/* @__PURE__ */ new Date()).toISOString(),
+    source: app.vault.getName(),
+    files,
+    skipped
+  };
+  await app.vault.adapter.write(
+    joinPath(dir, "manifest.json"),
+    JSON.stringify(manifest, null, 2)
+  );
+  return { dir, files: files.length, skipped, manifest };
+}
+function packFolderName(title) {
+  return `${safeFileName(title)}.fangyu`;
+}
+
 // src/settings.ts
 var import_obsidian6 = require("obsidian");
 var DEFAULT_SETTINGS = {
@@ -5040,6 +5120,32 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       }
     });
     this.addCommand({
+      id: "export-pack",
+      name: "\u5BFC\u51FA\u5730\u56FE\u5305\uFF08\u5F53\u524D\u573A\u666F \u2192 <\u573A\u666F>.fangyu\uFF09",
+      callback: async () => {
+        const scope = this.index.scope;
+        if (!this.settings.activeScene || !scope) {
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5148\u5207\u5230\u4E00\u4E2A\u573A\u666F\u518D\u6253\u5305\uFF08\u547D\u4EE4\u300C\u5207\u6362\u56FE\u5FD7\u8303\u56F4\u300D\uFF09");
+          return;
+        }
+        try {
+          const title = scope.folder.split("/").filter(Boolean).pop() || "\u56FE\u5FD7";
+          const base = (this.settings.screenshotFolder || "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
+          const r = await exportPack(this.app, {
+            folder: scope.folder,
+            scenePath: this.index.sceneSource || null,
+            title,
+            version: this.manifest.version,
+            destRoot: `${base ? base + "/" : ""}\u65B9\u8206\u5305`
+          });
+          new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u5DF2\u6253\u5305 ${r.files} \u7BC7 \u2192 ${r.dir}`);
+        } catch (e) {
+          console.error("[fangyu] \u6253\u5305\u5931\u8D25", e);
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6253\u5305\u5931\u8D25"));
+        }
+      }
+    });
+    this.addCommand({
       id: "switch-scene",
       name: "\u5207\u6362\u56FE\u5FD7\u8303\u56F4\uFF08\u5168\u5E93 / \u67D0\u4E2A\u573A\u666F\uFF09",
       callback: () => {
@@ -5115,6 +5221,17 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
     await this.saveSettings();
     const st = await this.index.rebuild({ activeScene: path });
     this.refreshViews();
+    const cut = path.indexOf(".fangyu/");
+    if (cut > 0) {
+      try {
+        const root = path.slice(0, cut + ".fangyu".length);
+        const mf = JSON.parse(await this.app.vault.adapter.read(`${root}/manifest.json`));
+        if (Number(mf == null ? void 0 : mf.schema) > PACK_SCHEMA) {
+          new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u8FD9\u4E2A\u5305\u662F v${mf.schema} \u683C\u5F0F\uFF0C\u5F53\u524D\u63D2\u4EF6\u53EA\u652F\u6301\u5230 v${PACK_SCHEMA}\uFF0C\u53EF\u80FD\u6709\u5B57\u6BB5\u8BFB\u4E0D\u51FA\u6765`);
+        }
+      } catch (e) {
+      }
+    }
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
       const v = leaf.view;
       if (!(v instanceof FangyuMapView)) continue;
