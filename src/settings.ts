@@ -30,6 +30,8 @@ export interface FangyuSettings {
   outlineGraticule: boolean;
   /** 简图：比例尺 */
   outlineScaleBar: boolean;
+  /** 简图：全国尺度下画南海诸岛小图 */
+  outlineInset: boolean;
   /** 图版：横版（默认竖版 A4） */
   plateLandscape: boolean;
   /** 图版：显示图例 */
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   outlineLabels: true,
   outlineGraticule: true,
   outlineScaleBar: true,
+  outlineInset: true,
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,
@@ -91,6 +94,7 @@ export class FangyuSettingTab extends PluginSettingTab {
       ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
       ["outlineGraticule", "经纬网", "每 10° 一条，很淡。"],
       ["outlineScaleBar", "比例尺", "左下角，长度自动取整。"],
+      ["outlineInset", "南海诸岛小图", "全国尺度下在右下角补一块南海，主图才框得满。"],
     ];
     for (const [key, name, desc] of toggles) {
       new Setting(containerEl)

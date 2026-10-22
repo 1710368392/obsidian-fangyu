@@ -21,6 +21,8 @@ export interface Outline {
   /** 国界单独一份，可以画得更粗更深 */
   country: Path2D;
   bounds: { minLng: number; maxLng: number; minLat: number; maxLat: number };
+  /** 去掉南海诸岛后的主图范围（lat ≥ 17.5），主图取景用它，南海走 inset */
+  boundsMain: { minLng: number; maxLng: number; minLat: number; maxLat: number };
 }
 
 interface RawFeature {
@@ -111,8 +113,38 @@ export async function loadOutline(app: App): Promise<Outline | null> {
       const country = new Path2D();
       buildRings(data.country || [], country);
 
+      // 主图范围：把 17.5°N 以南（南海诸岛与九段线）排除在外。
+      // 不排的话主图会被拉到 3°N，中国只占画面一半。
+      let mMinLng = 180;
+      let mMaxLng = -180;
+      let mMinLat = 90;
+      let mMaxLat = -90;
+      const scan = (rings: number[][]) => {
+        for (const ring of rings || []) {
+          for (let i = 0; i < ring.length; i += 2) {
+            const lat = ring[i + 1];
+            if (lat < 17.5) continue;
+            if (ring[i] < mMinLng) mMinLng = ring[i];
+            if (ring[i] > mMaxLng) mMaxLng = ring[i];
+            if (lat < mMinLat) mMinLat = lat;
+            if (lat > mMaxLat) mMaxLat = lat;
+          }
+        }
+      };
+      for (const f of data.features || []) scan(f.g || []);
+      scan(data.country || []);
+
       if (!provinces.length) return null;
-      cache = { provinces, all, country, bounds: { minLng, maxLng, minLat, maxLat } };
+      cache = {
+        provinces,
+        all,
+        country,
+        bounds: { minLng, maxLng, minLat, maxLat },
+        boundsMain:
+          mMinLat < mMaxLat
+            ? { minLng: mMinLng, maxLng: mMaxLng, minLat: mMinLat, maxLat: mMaxLat }
+            : { minLng, maxLng, minLat, maxLat },
+      };
       return cache;
     } catch (e: any) {
       console.error("[fangyu] 轮廓数据加载失败", e);

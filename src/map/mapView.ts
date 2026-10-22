@@ -6,6 +6,7 @@ import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { loadOutline, Outline } from "./outline";
+import { drawSouthSeaInset } from "./inset";
 import { ICON_VIEWBOX, iconForLayer, iconPath } from "./icons";
 import { CoordRef } from "../edit/history";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
@@ -834,7 +835,8 @@ export class FangyuMapView extends ItemView {
     // 简图模式：整张中国就是画框，不按点位裁
     if (this.basemap === "outline") {
       if (this.outline) {
-        const b = this.outline.bounds;
+        // 主图范围不含南海诸岛（走右下角 inset），否则中国只占画面一半
+        const b = this.outline.boundsMain ?? this.outline.bounds;
         this.fitRetries = 0;
         this.fitToPlaces(
           [
@@ -868,7 +870,15 @@ export class FangyuMapView extends ItemView {
       minLng = Math.min(minLng, p.gLng);
       maxLng = Math.max(maxLng, p.gLng);
     }
-    const center = { lng: (minLng + maxLng) / 2, lat: (minLat + maxLat) / 2 };
+    // 中心取墨卡托中点，不是纬度算术平均：跨度大时两者差好几度，
+    // 用算术平均会把北边（黑龙江）顶出画外、南边留一大片海
+    const nyOf = (lat: number) => {
+      const s = Math.sin((lat * Math.PI) / 180);
+      return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+    };
+    const nyMid = (nyOf(minLat) + nyOf(maxLat)) / 2;
+    const centerLat = worldYToLat(nyMid * 256, 0);
+    const center = { lng: (minLng + maxLng) / 2, lat: centerLat };
     if (this.w === 0 || this.h === 0) this.resize();
     if (this.w === 0 || this.h === 0) {
       // 布局还没完成，稍后再试（不用 rAF，后台窗口也不受影响）
@@ -1399,6 +1409,27 @@ export class FangyuMapView extends ItemView {
     const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
     const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
 
+    // 全国尺度下：主图裁到 17.5°N，南海诸岛交给右下角小图。
+    // 不裁的话同一批岛礁会同时出现在主图和小图里，像重影。
+    // 什么时候该有小图：画面足够宽（看得出是全国）且底边已经伸到南海纬度带。
+    // 用 zoom 判断不行——A4 竖版图版的 zoom 比屏幕高，但画面同样是全国。
+    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
+    const spanLng = this.w / pxPerDeg;
+    const bottomLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / Math.pow(2, this.zoom), 0);
+    const showInset =
+      this.plugin.settings.outlineInset !== false &&
+      !this.currentWorld &&
+      spanLng > 45 &&
+      bottomLat < 20;
+    const cutY = oy + latToWorldY(17.5, 0) * scale;
+
+    if (showInset) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, this.w, Math.max(0, Math.min(this.h, cutY)));
+      ctx.clip();
+    }
+
     // 陆地
     ctx.save();
     ctx.translate(ox, oy);
@@ -1428,7 +1459,14 @@ export class FangyuMapView extends ItemView {
     ctx.restore();
 
     if (this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
-    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+
+    if (showInset) ctx.restore();
+
+    // 比例尺在裁剪之外，否则会被一起裁掉；画了南海小图就让到右边，别和小图打架
+    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx, showInset);
+
+    // 南海诸岛小图：主图裁掉的部分在这里完整出现（国标要求南海必须在图上）
+    if (showInset) drawSouthSeaInset(ctx, o, this.w, this.h);
 
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
@@ -1506,7 +1544,7 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
-  private drawScaleBar(ctx: CanvasRenderingContext2D) {
+  private drawScaleBar(ctx: CanvasRenderingContext2D, alignRight = false) {
     const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
     const kmPerDeg = 111.32 * Math.cos((this.center.lat * Math.PI) / 180);
     const kmPerPx = kmPerDeg / pxPerDeg;
@@ -1520,7 +1558,7 @@ export class FangyuMapView extends ItemView {
     const px = km / kmPerPx;
     if (px < 20 || px > this.w * 0.5) return;
 
-    const x0 = 24;
+    const x0 = alignRight ? this.w - 24 - px : 24;
     const y0 = this.h - 28;
     ctx.save();
     ctx.strokeStyle = "rgba(90,86,76,0.65)";
@@ -2435,11 +2473,12 @@ export class FangyuMapView extends ItemView {
     // 图版取景：优先按「全部可见地点」的范围框，这样同一场景的每一张图版
     // 尺度完全一致，横排拼进设定集不会一张大一张小；一个点都没有才退回整张轮廓
     // （轮廓含南海诸岛，纵向会被拉长，画面会空掉一半）。
+    // 有范围（场景）时按点取景，一张图版画一个图志；
+    // 全库图版按国界取景——按点取景会把新疆、西藏裁在画外，标题还写着「中国」。
     const vis = this.plugin.index.visible(this.hidden);
-    if (vis.length) {
-      this.fitToPlaces(vis, false);
-    } else if (!this.currentWorld && this.basemap === "outline" && this.outline) {
-      const b = this.outline.bounds;
+    const national = !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline" && !!this.outline;
+    if (national) {
+      const b = this.outline!.boundsMain ?? this.outline!.bounds;
       this.fitToPlaces(
         [
           { gLat: b.minLat, gLng: b.minLng } as any,
@@ -2447,6 +2486,8 @@ export class FangyuMapView extends ItemView {
         ],
         false
       );
+    } else if (vis.length) {
+      this.fitToPlaces(vis, false);
     }
 
     this.renderingPlate = true;

@@ -334,8 +334,32 @@ async function loadOutline(app) {
       }
       const country = new Path2D();
       buildRings(data.country || [], country);
+      let mMinLng = 180;
+      let mMaxLng = -180;
+      let mMinLat = 90;
+      let mMaxLat = -90;
+      const scan = (rings) => {
+        for (const ring of rings || []) {
+          for (let i = 0; i < ring.length; i += 2) {
+            const lat = ring[i + 1];
+            if (lat < 17.5) continue;
+            if (ring[i] < mMinLng) mMinLng = ring[i];
+            if (ring[i] > mMaxLng) mMaxLng = ring[i];
+            if (lat < mMinLat) mMinLat = lat;
+            if (lat > mMaxLat) mMaxLat = lat;
+          }
+        }
+      };
+      for (const f of data.features || []) scan(f.g || []);
+      scan(data.country || []);
       if (!provinces.length) return null;
-      cache = { provinces, all, country, bounds: { minLng, maxLng, minLat, maxLat } };
+      cache = {
+        provinces,
+        all,
+        country,
+        bounds: { minLng, maxLng, minLat, maxLat },
+        boundsMain: mMinLat < mMaxLat ? { minLng: mMinLng, maxLng: mMaxLng, minLat: mMinLat, maxLat: mMaxLat } : { minLng, maxLng, minLat, maxLat }
+      };
       return cache;
     } catch (e) {
       console.error("[fangyu] \u8F6E\u5ED3\u6570\u636E\u52A0\u8F7D\u5931\u8D25", e);
@@ -352,6 +376,61 @@ async function loadOutline(app) {
     }
   })();
   return loading;
+}
+
+// src/map/inset.ts
+var SOUTH_SEA = { minLng: 106.5, maxLng: 121.5, minLat: 2.5, maxLat: 22 };
+var INSET_LIGHT = {
+  sea: "#eef2f6",
+  land: "#f8f6f0",
+  line: "#8d8474",
+  label: "#8a8172"
+};
+function insetRect(w, h, align = "left") {
+  const boxW = Math.round(Math.min(200, Math.max(96, w * 0.17)));
+  const boxH = Math.round(boxW * 1.12);
+  const pad = Math.round(Math.min(w, h) * 0.035);
+  const x = align === "right" ? w - pad - boxW : pad;
+  return { x, y: h - pad - boxH, w: boxW, h: boxH };
+}
+function drawSouthSeaInset(ctx, outline, w, h, style = INSET_LIGHT, align = "left") {
+  const box = insetRect(w, h, align);
+  const labelH = 18;
+  ctx.save();
+  ctx.fillStyle = style.sea;
+  ctx.fillRect(box.x, box.y, box.w, box.h);
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.w, box.h);
+  ctx.clip();
+  const x0 = lngToWorldX(SOUTH_SEA.minLng, 0);
+  const x1 = lngToWorldX(SOUTH_SEA.maxLng, 0);
+  const y0 = latToWorldY(SOUTH_SEA.maxLat, 0);
+  const y1 = latToWorldY(SOUTH_SEA.minLat, 0);
+  const usableW = box.w - 10;
+  const usableH = box.h - labelH - 8;
+  const s = Math.min(usableW / (x1 - x0), usableH / (y1 - y0));
+  ctx.translate(
+    box.x + (box.w - (x1 - x0) * s) / 2 - x0 * s,
+    box.y + 4 + (usableH - (y1 - y0) * s) / 2 - y0 * s
+  );
+  ctx.scale(s, s);
+  ctx.lineJoin = "round";
+  ctx.fillStyle = style.land;
+  ctx.fill(outline.all, "evenodd");
+  ctx.strokeStyle = style.line;
+  ctx.lineWidth = 0.9 / s;
+  ctx.stroke(outline.country);
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = style.line;
+  ctx.lineWidth = 0.8;
+  ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
+  ctx.fillStyle = style.label;
+  ctx.font = '10px "Songti SC","SimSun",serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText("\u5357\u6D77\u8BF8\u5C9B", box.x + box.w / 2, box.y + box.h - 4);
+  ctx.restore();
 }
 
 // src/map/icons.ts
@@ -1766,6 +1845,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.animGuard = window.setTimeout(settle, ms + 400);
   }
   fitAll(animate = true) {
+    var _a;
     const places = this.plugin.index.visible(this.hidden);
     if (this.currentWorld) {
       this.fitWorld();
@@ -1777,7 +1857,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     }
     if (this.basemap === "outline") {
       if (this.outline) {
-        const b = this.outline.bounds;
+        const b = (_a = this.outline.boundsMain) != null ? _a : this.outline.bounds;
         this.fitRetries = 0;
         this.fitToPlaces(
           [
@@ -1806,7 +1886,13 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       minLng = Math.min(minLng, p.gLng);
       maxLng = Math.max(maxLng, p.gLng);
     }
-    const center = { lng: (minLng + maxLng) / 2, lat: (minLat + maxLat) / 2 };
+    const nyOf = (lat) => {
+      const s = Math.sin(lat * Math.PI / 180);
+      return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+    };
+    const nyMid = (nyOf(minLat) + nyOf(maxLat)) / 2;
+    const centerLat = worldYToLat(nyMid * 256, 0);
+    const center = { lng: (minLng + maxLng) / 2, lat: centerLat };
     if (this.w === 0 || this.h === 0) this.resize();
     if (this.w === 0 || this.h === 0) {
       window.setTimeout(() => this.fitToPlaces(places, animate), 80);
@@ -2253,6 +2339,17 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const scale = Math.pow(2, this.zoom);
     const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
     const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
+    const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
+    const spanLng = this.w / pxPerDeg;
+    const bottomLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / Math.pow(2, this.zoom), 0);
+    const showInset = this.plugin.settings.outlineInset !== false && !this.currentWorld && spanLng > 45 && bottomLat < 20;
+    const cutY = oy + latToWorldY(17.5, 0) * scale;
+    if (showInset) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, this.w, Math.max(0, Math.min(this.h, cutY)));
+      ctx.clip();
+    }
     ctx.save();
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
@@ -2276,7 +2373,9 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.stroke(o.country);
     ctx.restore();
     if (this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
-    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+    if (showInset) ctx.restore();
+    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx, showInset);
+    if (showInset) drawSouthSeaInset(ctx, o, this.w, this.h);
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
   /** 每 10° 一条，极淡 */
@@ -2337,7 +2436,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     ctx.restore();
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
-  drawScaleBar(ctx) {
+  drawScaleBar(ctx, alignRight = false) {
     const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
     const kmPerDeg = 111.32 * Math.cos(this.center.lat * Math.PI / 180);
     const kmPerPx = kmPerDeg / pxPerDeg;
@@ -2349,7 +2448,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const km = nice * pow;
     const px = km / kmPerPx;
     if (px < 20 || px > this.w * 0.5) return;
-    const x0 = 24;
+    const x0 = alignRight ? this.w - 24 - px : 24;
     const y0 = this.h - 28;
     ctx.save();
     ctx.strokeStyle = "rgba(90,86,76,0.65)";
@@ -3099,7 +3198,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
    * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
    */
   async exportPlate(opts = {}) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     const st = this.plugin.settings;
     const { W, H, M, mapX, mapY, mapW, mapH } = plateLayout({
       portrait: !st.plateLandscape,
@@ -3127,10 +3226,9 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.h = mapH;
     this.dpr = 2;
     const vis = this.plugin.index.visible(this.hidden);
-    if (vis.length) {
-      this.fitToPlaces(vis, false);
-    } else if (!this.currentWorld && this.basemap === "outline" && this.outline) {
-      const b = this.outline.bounds;
+    const national = !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline" && !!this.outline;
+    if (national) {
+      const b = (_b = this.outline.boundsMain) != null ? _b : this.outline.bounds;
       this.fitToPlaces(
         [
           { gLat: b.minLat, gLng: b.minLng },
@@ -3138,6 +3236,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
         ],
         false
       );
+    } else if (vis.length) {
+      this.fitToPlaces(vis, false);
     }
     this.renderingPlate = true;
     this.stillExport = true;
@@ -3201,7 +3301,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const credit = this.currentWorld ? "\u5E95\u56FE\uFF1A\u81EA\u6709\u56FE\u7247" : this.basemap === "outline" ? "\u8FB9\u754C\u6570\u636E\uFF1ADataV.GeoAtlas" : "\u5E95\u56FE\uFF1A\xA9 \u9AD8\u5FB7\u5730\u56FE";
     p.fillText(`${credit} \xB7 ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`, M, H - M + 10);
     const buf = dataUrlPngBytes(plate.toDataURL("image/png"));
-    const dir = ((_c = (_b = opts.dir) != null ? _b : st.screenshotFolder) != null ? _c : "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
+    const dir = ((_d = (_c = opts.dir) != null ? _c : st.screenshotFolder) != null ? _d : "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
     if (dir && !await this.app.vault.adapter.exists(dir)) await this.app.vault.adapter.mkdir(dir);
     const path = `${dir ? dir + "/" : ""}${plateFileName(title, year)}`;
     await this.app.vault.adapter.writeBinary(path, buf.buffer);
@@ -4944,6 +5044,7 @@ var DEFAULT_SETTINGS = {
   outlineLabels: true,
   outlineGraticule: true,
   outlineScaleBar: true,
+  outlineInset: true,
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,
@@ -4969,7 +5070,8 @@ var FangyuSettingTab = class extends import_obsidian6.PluginSettingTab {
     const toggles = [
       ["outlineLabels", "\u7701\u540D\u6807\u6CE8", "\u7A7A\u95F4\u591F\u65F6\u663E\u793A\u7701\u540D\u7B80\u79F0\uFF0C\u6324\u4E0D\u4E0B\u5C31\u8DF3\u8FC7\u3002"],
       ["outlineGraticule", "\u7ECF\u7EAC\u7F51", "\u6BCF 10\xB0 \u4E00\u6761\uFF0C\u5F88\u6DE1\u3002"],
-      ["outlineScaleBar", "\u6BD4\u4F8B\u5C3A", "\u5DE6\u4E0B\u89D2\uFF0C\u957F\u5EA6\u81EA\u52A8\u53D6\u6574\u3002"]
+      ["outlineScaleBar", "\u6BD4\u4F8B\u5C3A", "\u5DE6\u4E0B\u89D2\uFF0C\u957F\u5EA6\u81EA\u52A8\u53D6\u6574\u3002"],
+      ["outlineInset", "\u5357\u6D77\u8BF8\u5C9B\u5C0F\u56FE", "\u5168\u56FD\u5C3A\u5EA6\u4E0B\u5728\u53F3\u4E0B\u89D2\u8865\u4E00\u5757\u5357\u6D77\uFF0C\u4E3B\u56FE\u624D\u6846\u5F97\u6EE1\u3002"]
     ];
     for (const [key, name, desc] of toggles) {
       new import_obsidian6.Setting(containerEl).setName(name).setDesc(desc).addToggle(
