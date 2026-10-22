@@ -2438,19 +2438,22 @@ export class FangyuMapView extends ItemView {
    */
   async exportPlate(opts: { year?: number; title?: string; dir?: string } = {}): Promise<string> {
     const st = this.plugin.settings;
+    // 简图模式：等轮廓就绪，否则图版里只有"加载中"
+    // （要在排版之前等：全国图版要不要转横版，取决于当前是不是在看全国）
+    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
+      await this.ensureOutline();
+    }
+    // 全国图版自动横版：中国是横向的，A4 竖版上下会空掉一半。
+    // 场景图版仍按用户设置（设定集多为竖版）。
+    const national = !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline";
     const { W, H, M, mapX, mapY, mapW, mapH } = plateLayout({
-      portrait: !st.plateLandscape,
+      portrait: national ? false : !st.plateLandscape,
       legend: st.plateLegend,
     });
     // 批量导出按给定年份出图；画完必须还原，不能把屏幕上的时间轴带走
     const year = opts.year ?? this.year;
     const savedYear = this.year;
     if (opts.year !== undefined) this.year = opts.year;
-
-    // 简图模式：等轮廓就绪，否则图版里只有"加载中"
-    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
-      await this.ensureOutline();
-    }
 
     const off = document.createElement("canvas");
     off.width = Math.max(1, Math.round(mapW * 2));
@@ -2476,8 +2479,7 @@ export class FangyuMapView extends ItemView {
     // 有范围（场景）时按点取景，一张图版画一个图志；
     // 全库图版按国界取景——按点取景会把新疆、西藏裁在画外，标题还写着「中国」。
     const vis = this.plugin.index.visible(this.hidden);
-    const national = !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline" && !!this.outline;
-    if (national) {
+    if (national && this.outline) {
       const b = this.outline!.boundsMain ?? this.outline!.bounds;
       this.fitToPlaces(
         [

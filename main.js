@@ -3200,16 +3200,17 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   async exportPlate(opts = {}) {
     var _a, _b, _c, _d;
     const st = this.plugin.settings;
+    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
+      await this.ensureOutline();
+    }
+    const national = !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline";
     const { W, H, M, mapX, mapY, mapW, mapH } = plateLayout({
-      portrait: !st.plateLandscape,
+      portrait: national ? false : !st.plateLandscape,
       legend: st.plateLegend
     });
     const year = (_a = opts.year) != null ? _a : this.year;
     const savedYear = this.year;
     if (opts.year !== void 0) this.year = opts.year;
-    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
-      await this.ensureOutline();
-    }
     const off = document.createElement("canvas");
     off.width = Math.max(1, Math.round(mapW * 2));
     off.height = Math.max(1, Math.round(mapH * 2));
@@ -3226,8 +3227,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.h = mapH;
     this.dpr = 2;
     const vis = this.plugin.index.visible(this.hidden);
-    const national = !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline" && !!this.outline;
-    if (national) {
+    if (national && this.outline) {
       const b = (_b = this.outline.boundsMain) != null ? _b : this.outline.bounds;
       this.fitToPlaces(
         [
