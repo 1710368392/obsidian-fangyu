@@ -207,3 +207,41 @@ export function parseCamera(v: any): RawCameraKey[] | undefined {
   out.sort((a, b) => a.t - b.t);
   return out.length ? out : undefined;
 }
+
+/** 解析 `图版:`：显式年份列表，或「每 N 年」按场景区间自动生成。
+ *  批量出图版只换年份、不换版式，所以这里只产世界年，不碰渲染。 */
+export function parsePlateYears(
+  v: any,
+  range: { start: number; end: number } | null
+): number[] | null {
+  if (v == null) return null;
+  const asYear = (x: any): number | null => {
+    if (typeof x === "number") return isFinite(x) ? x : null;
+    return parseYearToken(String(x));
+  };
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+
+  if (Array.isArray(v)) {
+    const out: number[] = [];
+    for (const x of v) {
+      const y = asYear(x);
+      if (y != null) out.push(y);
+    }
+    return out.length ? out.sort((a, b) => a - b) : null;
+  }
+
+  const s = toStr(v);
+  const m = s.match(/^每\s*(\d+(?:\.\d+)?)\s*年$/);
+  if (m) {
+    const step = Number(m[1]);
+    if (!(step > 0) || !range || !(range.end > range.start)) return null;
+    const out: number[] = [];
+    for (let y = range.start; y <= range.end + 1e-9 && out.length < 60; y += step) out.push(round(y));
+    const last = out[out.length - 1];
+    if (last == null || last < range.end - 1e-6) out.push(round(range.end));
+    return out.length ? out : null;
+  }
+
+  const one = asYear(s);
+  return one == null ? null : [one];
+}

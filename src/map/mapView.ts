@@ -10,6 +10,8 @@ import { ICON_VIEWBOX, iconForLayer, iconPath } from "./icons";
 import { CoordRef } from "../edit/history";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
 import { planFrames } from "../anim/frames";
+import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "../export/png";
+import { PLATE_SERIF, plateFileName, plateLayout, safeFileName, stampNow } from "../export/plate";
 import { Player } from "../anim/player";
 import { EaseName, easeOf } from "../anim/ease";
 import {
@@ -46,16 +48,6 @@ function hashId(s: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
-}
-
-/** PNG 字节的 FNV-1a 指纹：不依赖 crypto.subtle，用来比对两次导出的帧 */
-function hashBytes(bytes: Uint8Array): string {
-  let h = 2166136261;
-  for (let i = 0; i < bytes.length; i++) {
-    h ^= bytes[i];
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
 }
 
 export class FangyuMapView extends ItemView {
@@ -2364,19 +2356,16 @@ export class FangyuMapView extends ItemView {
    * 导出「图版」：留白 + 标题 + 图例 + 出处。
    * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
    */
-  async exportPlate(): Promise<string> {
+  async exportPlate(opts: { year?: number; title?: string; dir?: string } = {}): Promise<string> {
     const st = this.plugin.settings;
-    const portrait = !st.plateLandscape;
-    const W = portrait ? 1600 : 2263;
-    const H = portrait ? 2263 : 1600;
-    const M = 96;
-    const headH = 150;
-    const footH = st.plateLegend ? 200 : 100;
-
-    const mapX = M;
-    const mapY = M + headH;
-    const mapW = W - M * 2;
-    const mapH = H - mapY - M - footH;
+    const { W, H, M, mapX, mapY, mapW, mapH } = plateLayout({
+      portrait: !st.plateLandscape,
+      legend: st.plateLegend,
+    });
+    // 批量导出按给定年份出图；画完必须还原，不能把屏幕上的时间轴带走
+    const year = opts.year ?? this.year;
+    const savedYear = this.year;
+    if (opts.year !== undefined) this.year = opts.year;
 
     // 简图模式：等轮廓就绪，否则图版里只有"加载中"
     if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
@@ -2401,8 +2390,13 @@ export class FangyuMapView extends ItemView {
     this.h = mapH;
     this.dpr = 2;
 
-    // 图版比例和屏幕不同，按图版内框重新取景（简图=整张中国）
-    if (!this.currentWorld && this.basemap === "outline" && this.outline) {
+    // 图版取景：优先按「全部可见地点」的范围框，这样同一场景的每一张图版
+    // 尺度完全一致，横排拼进设定集不会一张大一张小；一个点都没有才退回整张轮廓
+    // （轮廓含南海诸岛，纵向会被拉长，画面会空掉一半）。
+    const vis = this.plugin.index.visible(this.hidden);
+    if (vis.length) {
+      this.fitToPlaces(vis, false);
+    } else if (!this.currentWorld && this.basemap === "outline" && this.outline) {
       const b = this.outline.bounds;
       this.fitToPlaces(
         [
@@ -2437,16 +2431,16 @@ export class FangyuMapView extends ItemView {
     p.lineWidth = 1.5;
     p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
 
-    const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
-    const title = this.currentWorld || "中国";
+    const serif = PLATE_SERIF;
+    const title = opts.title || this.currentWorld || "中国";
     p.textAlign = "left";
     p.textBaseline = "alphabetic";
     p.fillStyle = "#2f2b25";
     p.font = `500 54px ${serif}`;
     p.fillText(title, M, M + 62);
 
-    const n = this.plugin.index.visible(this.hidden).length;
-    const sub = `${this.year == null ? "全部年代" : this.yearText(this.year)} · ${n} 处`;
+    const n = vis.filter((p) => year == null || this.aliveAt(p, year)).length;
+    const sub = `${year == null ? "全部年代" : this.yearText(year)} · 存 ${n} 处`;
     p.fillStyle = "#8a8172";
     p.font = `24px ${serif}`;
     p.fillText(sub, M, M + 102);
@@ -2484,32 +2478,56 @@ export class FangyuMapView extends ItemView {
       : "底图：© 高德地图";
     p.fillText(`${credit} · ${new Date().toISOString().slice(0, 10)}`, M, H - M + 10);
 
-    const b64 = plate.toDataURL("image/png").split(",")[1];
-    const bin = atob(b64);
-    const buf = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const buf = dataUrlPngBytes(plate.toDataURL("image/png"));
 
-    const dir = (st.screenshotFolder || "工作区").replace(/\/$/, "");
+    const dir = (opts.dir ?? st.screenshotFolder ?? "工作区").replace(/\/$/, "");
     if (dir && !(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
-    const safe = title.replace(/[\\/:*?"<>|]/g, "_");
-    const name = `方舆图版-${safe}${this.year == null ? "" : "-" + this.year + "年"}.png`;
-    const path = `${dir ? dir + "/" : ""}${name}`;
-    await this.app.vault.adapter.writeBinary(path, buf.buffer);
+    const path = `${dir ? dir + "/" : ""}${plateFileName(title, year)}`;
+    await this.app.vault.adapter.writeBinary(path, buf.buffer as ArrayBuffer);
+    if (opts.year !== undefined) {
+      this.year = savedYear;
+      this.syncTimeBar();
+      this.invalidate();
+    }
     return path;
   }
 
-  // ---------- 导出 ----------
+  /**
+   * 批量导出图版：同一套版式，只换年份。
+   *
+   * 年份来自场景笔记的 `图版:`（`[184, 208, 234, 280]` 或 `每20年`）。
+   * 版式由 plateLayout 固定，所以一组图拼进设定集时尺度和图例是对齐的。
+   */
+  async exportPlateBatch(opts: { years?: number[]; title?: string } = {}): Promise<string> {
+    const years = opts.years ?? this.plugin.index.plateYears;
+    if (!years || !years.length) {
+      new Notice("方舆：没有可导出的年份 —— 在场景笔记里写 `图版: [184, 208, 234, 280]` 或 `图版: 每20年`");
+      throw new Error("方舆：图版年份为空");
+    }
+    const src = this.plugin.index.sceneSource || this.plugin.index.plateSource;
+    const title = opts.title || (src ? src.split("/").slice(-2, -1)[0] || "图版" : "图版");
+    const base = (this.plugin.settings.screenshotFolder || "工作区").replace(/\/$/, "");
+    const dir = `${base ? base + "/" : ""}方舆图版-${safeFileName(title)}-${stampNow()}`;
 
-  /** 把离屏画布编码成 PNG 字节；优先 toBlob，失败再退回 dataURL */
-  private async canvasPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (blob) return new Uint8Array(await blob.arrayBuffer());
-    const b64 = canvas.toDataURL("image/png").split(",")[1] ?? "";
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+    const saved = this.year;
+    let done = 0;
+    try {
+      for (const y of years) {
+        await this.exportPlate({ year: y, title, dir });
+        done++;
+        this.hudEl?.setText(`图版 ${done}/${years.length} · ${this.yearText(y)}`);
+        await new Promise<void>((r) => window.setTimeout(r, 0));
+      }
+    } finally {
+      this.year = saved;
+      this.syncTimeBar();
+      this.invalidate();
+    }
+    new Notice(`方舆：已导出 ${done} 张图版 → ${dir}`);
+    return dir;
   }
+
+  // ---------- 导出 ----------
 
   /**
    * 三期：固定步长导出 PNG 帧序列。
@@ -2632,7 +2650,7 @@ export class FangyuMapView extends ItemView {
         this.applyCamera(year);
         this.draw();
 
-        const bytes = await this.canvasPngBytes(off);
+        const bytes = await canvasPngBytes(off);
         hashes.push(hashBytes(bytes));
         // canvasPngBytes 产出的 buffer 一定由 ArrayBuffer 支撑；TS 的 Uint8Array.buffer
         // 声明成 ArrayBufferLike（含 SharedArrayBuffer），这里按 writeBinary 的签名收窄。
@@ -2740,10 +2758,7 @@ export class FangyuMapView extends ItemView {
     }
     this.draw();
 
-    const png = this.canvas.toDataURL("image/png").split(",")[1];
-    const bin = atob(png);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const bytes = dataUrlPngBytes(this.canvas.toDataURL("image/png"));
 
     const folder = this.plugin.settings.screenshotFolder.replace(/\/$/, "");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -2752,7 +2767,7 @@ export class FangyuMapView extends ItemView {
       await this.app.vault.adapter.mkdir(dir);
     }
     const path = `${dir ? dir + "/" : ""}方舆截图-${stamp}.png`;
-    await this.app.vault.adapter.writeBinary(path, bytes.buffer);
+    await this.app.vault.adapter.writeBinary(path, bytes.buffer as ArrayBuffer);
 
     const diag = {
       at: new Date().toISOString(),

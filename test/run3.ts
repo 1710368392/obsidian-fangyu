@@ -2,7 +2,7 @@
 import { TimeMap } from "../src/anim/timeMap";
 import { NEUTRAL, blend, compileTrack, presenceTrack, pulseTrack, sampleTrack } from "../src/anim/track";
 import { formatSpan, formatYear, parseYearRange, parseYearToken } from "../src/geo/year";
-import { parseCamera, parseTempo } from "../src/scene/parse";
+import { parseCamera, parsePlateYears, parseTempo } from "../src/scene/parse";
 import { parseInterval, PlaceIndex } from "../src/index/placeIndex";
 
 let pass = 0;
@@ -351,6 +351,20 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(!!route, "路线解析成功");
   near(route.start!, 200 + 2 / 12, 1e-9, "路线起点取首站日期（月份落到月初）");
   near(route.end!, 208 + 6 / 12, 1e-9, "路线终点取末站日期");
+}
+
+// ---------- 场景图版年份（批量导出用） ----------
+{
+  const r = { start: 184, end: 280 };
+  const list = parsePlateYears([184, 208, 234, 280], r);
+  ok(!!list && list.length === 4 && list[0] === 184 && list[3] === 280, "图版年份：显式列表");
+  near(parsePlateYears("208-07", r)![0], 208 + 6 / 12, 1e-9, "图版年份：支持月份写法");
+  const step = parsePlateYears("每20年", { start: 184, end: 260 })!;
+  ok(step[0] === 184, "图版年份：每 N 年从场景起点开始");
+  ok(step[step.length - 1] === 260, "图版年份：每 N 年补上场景终点");
+  ok(parsePlateYears("每20年", null) === null, "图版年份：没有场景区间时无法按步长生成");
+  ok(parsePlateYears(null, r) === null, "图版年份：没写就是 null");
+  ok(parsePlateYears("每0年", r) === null, "图版年份：非法步长返回 null");
 }
 
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);

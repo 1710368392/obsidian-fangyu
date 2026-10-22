@@ -178,6 +178,33 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "export-plates",
+      name: "批量导出图版（按场景的 `图版:` 年份）",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new Notice("方舆：地图视图创建失败");
+          return;
+        }
+        try {
+          const p = await view.exportPlateBatch();
+          new Notice("方舆：图版已导出 → " + p);
+        } catch (e: any) {
+          console.error("[fangyu] 批量图版导出失败", e);
+          try {
+            await this.app.vault.adapter.write(
+              `${this.app.vault.configDir}/plugins/fangyu/plates-error.txt`,
+              String(e?.stack || e)
+            );
+          } catch (e2) {
+            /* ignore */
+          }
+          new Notice("方舆：" + (e?.message || "批量图版导出失败，详见控制台"));
+        }
+      },
+    });
+
+    this.addCommand({
       id: "export-frames",
       name: "导出帧序列（PNG 1280×720 / 24fps）",
       callback: async () => {

@@ -529,6 +529,54 @@ function planFrames(seconds, fps, maxFrames = 3600) {
   return { fps: safeFps, count, step, offsets, capped };
 }
 
+// src/export/png.ts
+async function canvasPngBytes(canvas) {
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (blob) return new Uint8Array(await blob.arrayBuffer());
+  return dataUrlPngBytes(canvas.toDataURL("image/png"));
+}
+function dataUrlPngBytes(url) {
+  var _a;
+  const b64 = (_a = url.split(",")[1]) != null ? _a : "";
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function hashBytes(bytes) {
+  let h = 2166136261;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+// src/export/plate.ts
+function plateLayout(opts) {
+  const portrait = opts.portrait;
+  const W = portrait ? 1600 : 2263;
+  const H = portrait ? 2263 : 1600;
+  const M = 96;
+  const headH = 150;
+  const footH = opts.legend ? 200 : 100;
+  const mapX = M;
+  const mapY = M + headH;
+  const mapW = W - M * 2;
+  const mapH = H - mapY - M - footH;
+  return { portrait, W, H, M, headH, footH, mapX, mapY, mapW, mapH };
+}
+var PLATE_SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+function safeFileName(s) {
+  return s.replace(/[\\/:*?"<>|]/g, "_");
+}
+function plateFileName(title, year) {
+  return `\u65B9\u8206\u56FE\u7248-${safeFileName(title)}${year == null ? "" : "-" + year + "\u5E74"}.png`;
+}
+function stampNow() {
+  return (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+}
+
 // src/anim/player.ts
 var Player = class {
   constructor(map, year) {
@@ -1047,14 +1095,6 @@ function hashId(s) {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
-}
-function hashBytes(bytes) {
-  let h = 2166136261;
-  for (let i = 0; i < bytes.length; i++) {
-    h ^= bytes[i];
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
 }
 var FangyuMapView = class extends import_obsidian3.ItemView {
   constructor(leaf, plugin) {
@@ -3025,18 +3065,16 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
    * 导出「图版」：留白 + 标题 + 图例 + 出处。
    * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
    */
-  async exportPlate() {
+  async exportPlate(opts = {}) {
+    var _a, _b, _c;
     const st = this.plugin.settings;
-    const portrait = !st.plateLandscape;
-    const W = portrait ? 1600 : 2263;
-    const H = portrait ? 2263 : 1600;
-    const M = 96;
-    const headH = 150;
-    const footH = st.plateLegend ? 200 : 100;
-    const mapX = M;
-    const mapY = M + headH;
-    const mapW = W - M * 2;
-    const mapH = H - mapY - M - footH;
+    const { W, H, M, mapX, mapY, mapW, mapH } = plateLayout({
+      portrait: !st.plateLandscape,
+      legend: st.plateLegend
+    });
+    const year = (_a = opts.year) != null ? _a : this.year;
+    const savedYear = this.year;
+    if (opts.year !== void 0) this.year = opts.year;
     if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
       await this.ensureOutline();
     }
@@ -3055,7 +3093,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.w = mapW;
     this.h = mapH;
     this.dpr = 2;
-    if (!this.currentWorld && this.basemap === "outline" && this.outline) {
+    const vis = this.plugin.index.visible(this.hidden);
+    if (vis.length) {
+      this.fitToPlaces(vis, false);
+    } else if (!this.currentWorld && this.basemap === "outline" && this.outline) {
       const b = this.outline.bounds;
       this.fitToPlaces(
         [
@@ -3086,15 +3127,15 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     p.strokeStyle = "#cfc7b8";
     p.lineWidth = 1.5;
     p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
-    const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
-    const title = this.currentWorld || "\u4E2D\u56FD";
+    const serif = PLATE_SERIF;
+    const title = opts.title || this.currentWorld || "\u4E2D\u56FD";
     p.textAlign = "left";
     p.textBaseline = "alphabetic";
     p.fillStyle = "#2f2b25";
     p.font = `500 54px ${serif}`;
     p.fillText(title, M, M + 62);
-    const n = this.plugin.index.visible(this.hidden).length;
-    const sub = `${this.year == null ? "\u5168\u90E8\u5E74\u4EE3" : this.yearText(this.year)} \xB7 ${n} \u5904`;
+    const n = vis.filter((p2) => year == null || this.aliveAt(p2, year)).length;
+    const sub = `${year == null ? "\u5168\u90E8\u5E74\u4EE3" : this.yearText(year)} \xB7 \u5B58 ${n} \u5904`;
     p.fillStyle = "#8a8172";
     p.font = `24px ${serif}`;
     p.fillText(sub, M, M + 102);
@@ -3107,15 +3148,15 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       p.textAlign = "left";
       p.font = `20px ${serif}`;
       let lx = M;
-      for (const [name2, color] of this.layerColors) {
-        const tw = p.measureText(name2).width;
+      for (const [name, color] of this.layerColors) {
+        const tw = p.measureText(name).width;
         if (lx + 22 + tw > W - M) break;
         p.fillStyle = color;
         p.beginPath();
         p.arc(lx + 7, ly - 7, 7, 0, Math.PI * 2);
         p.fill();
         p.fillStyle = "#5f5a50";
-        p.fillText(name2, lx + 22, ly);
+        p.fillText(name, lx + 22, ly);
         lx += 22 + tw + 34;
       }
     }
@@ -3124,30 +3165,53 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     p.font = `17px ${serif}`;
     const credit = this.currentWorld ? "\u5E95\u56FE\uFF1A\u81EA\u6709\u56FE\u7247" : this.basemap === "outline" ? "\u8FB9\u754C\u6570\u636E\uFF1ADataV.GeoAtlas" : "\u5E95\u56FE\uFF1A\xA9 \u9AD8\u5FB7\u5730\u56FE";
     p.fillText(`${credit} \xB7 ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`, M, H - M + 10);
-    const b64 = plate.toDataURL("image/png").split(",")[1];
-    const bin = atob(b64);
-    const buf = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-    const dir = (st.screenshotFolder || "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
+    const buf = dataUrlPngBytes(plate.toDataURL("image/png"));
+    const dir = ((_c = (_b = opts.dir) != null ? _b : st.screenshotFolder) != null ? _c : "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
     if (dir && !await this.app.vault.adapter.exists(dir)) await this.app.vault.adapter.mkdir(dir);
-    const safe = title.replace(/[\\/:*?"<>|]/g, "_");
-    const name = `\u65B9\u8206\u56FE\u7248-${safe}${this.year == null ? "" : "-" + this.year + "\u5E74"}.png`;
-    const path = `${dir ? dir + "/" : ""}${name}`;
+    const path = `${dir ? dir + "/" : ""}${plateFileName(title, year)}`;
     await this.app.vault.adapter.writeBinary(path, buf.buffer);
+    if (opts.year !== void 0) {
+      this.year = savedYear;
+      this.syncTimeBar();
+      this.invalidate();
+    }
     return path;
   }
-  // ---------- 导出 ----------
-  /** 把离屏画布编码成 PNG 字节；优先 toBlob，失败再退回 dataURL */
-  async canvasPngBytes(canvas) {
-    var _a;
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (blob) return new Uint8Array(await blob.arrayBuffer());
-    const b64 = (_a = canvas.toDataURL("image/png").split(",")[1]) != null ? _a : "";
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+  /**
+   * 批量导出图版：同一套版式，只换年份。
+   *
+   * 年份来自场景笔记的 `图版:`（`[184, 208, 234, 280]` 或 `每20年`）。
+   * 版式由 plateLayout 固定，所以一组图拼进设定集时尺度和图例是对齐的。
+   */
+  async exportPlateBatch(opts = {}) {
+    var _a, _b;
+    const years = (_a = opts.years) != null ? _a : this.plugin.index.plateYears;
+    if (!years || !years.length) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5E74\u4EFD \u2014\u2014 \u5728\u573A\u666F\u7B14\u8BB0\u91CC\u5199 `\u56FE\u7248: [184, 208, 234, 280]` \u6216 `\u56FE\u7248: \u6BCF20\u5E74`");
+      throw new Error("\u65B9\u8206\uFF1A\u56FE\u7248\u5E74\u4EFD\u4E3A\u7A7A");
+    }
+    const src = this.plugin.index.sceneSource || this.plugin.index.plateSource;
+    const title = opts.title || (src ? src.split("/").slice(-2, -1)[0] || "\u56FE\u7248" : "\u56FE\u7248");
+    const base = (this.plugin.settings.screenshotFolder || "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
+    const dir = `${base ? base + "/" : ""}\u65B9\u8206\u56FE\u7248-${safeFileName(title)}-${stampNow()}`;
+    const saved = this.year;
+    let done = 0;
+    try {
+      for (const y of years) {
+        await this.exportPlate({ year: y, title, dir });
+        done++;
+        (_b = this.hudEl) == null ? void 0 : _b.setText(`\u56FE\u7248 ${done}/${years.length} \xB7 ${this.yearText(y)}`);
+        await new Promise((r) => window.setTimeout(r, 0));
+      }
+    } finally {
+      this.year = saved;
+      this.syncTimeBar();
+      this.invalidate();
+    }
+    new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${done} \u5F20\u56FE\u7248 \u2192 ${dir}`);
+    return dir;
   }
+  // ---------- 导出 ----------
   /**
    * 三期：固定步长导出 PNG 帧序列。
    *
@@ -3248,7 +3312,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
         this.year = year;
         this.applyCamera(year);
         this.draw();
-        const bytes = await this.canvasPngBytes(off);
+        const bytes = await canvasPngBytes(off);
         hashes.push(hashBytes(bytes));
         await this.app.vault.adapter.writeBinary(
           `${folder}/frame-${String(i + 1).padStart(5, "0")}.png`,
@@ -3340,10 +3404,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       }
     }
     this.draw();
-    const png = this.canvas.toDataURL("image/png").split(",")[1];
-    const bin = atob(png);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const bytes = dataUrlPngBytes(this.canvas.toDataURL("image/png"));
     const folder = this.plugin.settings.screenshotFolder.replace(/\/$/, "");
     const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const dir = folder || "";
@@ -3701,6 +3762,35 @@ function parseCamera(v) {
   out.sort((a, b) => a.t - b.t);
   return out.length ? out : void 0;
 }
+function parsePlateYears(v, range) {
+  if (v == null) return null;
+  const asYear = (x) => {
+    if (typeof x === "number") return isFinite(x) ? x : null;
+    return parseYearToken(String(x));
+  };
+  const round = (n) => Math.round(n * 1e3) / 1e3;
+  if (Array.isArray(v)) {
+    const out = [];
+    for (const x of v) {
+      const y = asYear(x);
+      if (y != null) out.push(y);
+    }
+    return out.length ? out.sort((a, b) => a - b) : null;
+  }
+  const s = toStr(v);
+  const m = s.match(/^每\s*(\d+(?:\.\d+)?)\s*年$/);
+  if (m) {
+    const step = Number(m[1]);
+    if (!(step > 0) || !range || !(range.end > range.start)) return null;
+    const out = [];
+    for (let y = range.start; y <= range.end + 1e-9 && out.length < 60; y += step) out.push(round(y));
+    const last = out[out.length - 1];
+    if (last == null || last < range.end - 1e-6) out.push(round(range.end));
+    return out.length ? out : null;
+  }
+  const one = asYear(s);
+  return one == null ? null : [one];
+}
 
 // src/scene/elect.ts
 function electPreferred(arr) {
@@ -3738,6 +3828,7 @@ var PLACES_KEYS = ["\u5730\u70B9", "\u591A\u5904", "places", "locations", "sites
 var LAYER_KEYS = ["\u56FE\u5C42", "\u7C7B\u522B", "layer", "category"];
 var HIERARCHY_KEYS = ["\u5C42\u7EA7", "\u5F52\u5C5E", "hierarchy", "region"];
 var EXIST_KEYS = ["\u5B58\u5728", "\u5B58\u7EED", "existed", "period", "\u5E74\u4EE3"];
+var PLATE_KEYS = ["\u56FE\u7248", "plates", "plateYears"];
 var FALLBACK_LAYER = "\u672A\u5206\u7C7B";
 function pick(fm, keys) {
   for (const k of keys) {
@@ -3835,6 +3926,9 @@ var PlaceIndex = class {
     /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
     this.tempo = null;
     this.tempoSource = "";
+    /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
+    this.plateYears = null;
+    this.plateSource = "";
     /** 场景主控笔记自己的 `存在:`：全局播放时当默认入点/出点，让一场戏能自动停 */
     this.sceneRange = null;
     this.sceneSource = "";
@@ -3847,7 +3941,7 @@ var PlaceIndex = class {
     this.timer = null;
   }
   async rebuild() {
-    var _a;
+    var _a, _b, _c, _d;
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out = [];
@@ -3866,6 +3960,7 @@ var PlaceIndex = class {
     const tempoCandidates = [];
     const cameraCandidates = [];
     const sceneCandidates = [];
+    const plateCandidates = [];
     for (const file of files) {
       const cache4 = this.app.metadataCache.getFileCache(file);
       const fm = cache4 == null ? void 0 : cache4.frontmatter;
@@ -3890,6 +3985,16 @@ var PlaceIndex = class {
       if (tp) tempoCandidates.push({ tempo: tp, source: file.path, mtime: file.stat.mtime, scene: isScene });
       const cam = parseCamera(pick(fm, CAMERA_KEYS));
       if (cam) cameraCandidates.push({ keys: cam, source: file.path, mtime: file.stat.mtime, scene: isScene });
+      const plateRaw = pick(fm, PLATE_KEYS);
+      if (plateRaw != null) {
+        plateCandidates.push({
+          raw: plateRaw,
+          range: baseIv.start != null ? { start: baseIv.start, end: (_b = baseIv.end) != null ? _b : baseIv.start } : null,
+          source: file.path,
+          mtime: file.stat.mtime,
+          scene: isScene
+        });
+      }
       const fx = parseFx(pick(fm, FX_KEYS));
       const kfs = parseKeyframes(pick(fm, KEYFRAME_KEYS));
       const manual = Number(pick(fm, ["\u6743\u91CD", "weight"]));
@@ -4025,6 +4130,9 @@ var PlaceIndex = class {
     this.camera = scene.camera;
     this.cameraSource = scene.cameraSource;
     this.sceneRange = scene.sceneRange;
+    const plateBest = electPreferred(plateCandidates);
+    this.plateYears = plateBest ? parsePlateYears(plateBest.raw, (_c = plateBest.range) != null ? _c : scene.sceneRange) : null;
+    this.plateSource = (_d = plateBest == null ? void 0 : plateBest.source) != null ? _d : "";
     this.sceneSource = scene.sceneSource;
     const counts = /* @__PURE__ */ new Map();
     for (const p of out) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
@@ -4836,6 +4944,31 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
           } catch (e2) {
           }
           new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+        }
+      }
+    });
+    this.addCommand({
+      id: "export-plates",
+      name: "\u6279\u91CF\u5BFC\u51FA\u56FE\u7248\uFF08\u6309\u573A\u666F\u7684 `\u56FE\u7248:` \u5E74\u4EFD\uFF09",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          return;
+        }
+        try {
+          const p = await view.exportPlateBatch();
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5DF2\u5BFC\u51FA \u2192 " + p);
+        } catch (e) {
+          console.error("[fangyu] \u6279\u91CF\u56FE\u7248\u5BFC\u51FA\u5931\u8D25", e);
+          try {
+            await this.app.vault.adapter.write(
+              `${this.app.vault.configDir}/plugins/fangyu/plates-error.txt`,
+              String((e == null ? void 0 : e.stack) || e)
+            );
+          } catch (e2) {
+          }
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6279\u91CF\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0"));
         }
       }
     });

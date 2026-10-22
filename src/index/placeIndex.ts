@@ -15,9 +15,10 @@ import {
   parseCamera,
   parseFx,
   parseKeyframes,
+  parsePlateYears,
   parseTempo,
 } from "../scene/parse";
-import { pickScene } from "../scene/elect";
+import { electPreferred, pickScene } from "../scene/elect";
 import type { PlaceFx, PlaceKeyframe, TempoData, CameraKey, RawCameraKey } from "../scene/types";
 
 export interface Place {
@@ -66,6 +67,7 @@ const PLACES_KEYS = ["地点", "多处", "places", "locations", "sites"];
 const LAYER_KEYS = ["图层", "类别", "layer", "category"];
 const HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
 const EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
+const PLATE_KEYS = ["图版", "plates", "plateYears"];
 const FALLBACK_LAYER = "未分类";
 
 function pick(fm: Record<string, any>, keys: string[]): any {
@@ -251,6 +253,9 @@ export class PlaceIndex {
   /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
   tempo: TempoData | null = null;
   tempoSource = "";
+  /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
+  plateYears: number[] | null = null;
+  plateSource = "";
   /** 场景主控笔记自己的 `存在:`：全局播放时当默认入点/出点，让一场戏能自动停 */
   sceneRange: { start: number; end: number } | null = null;
   sceneSource = "";
@@ -299,6 +304,13 @@ export class PlaceIndex {
     const tempoCandidates: Array<{ tempo: TempoData; source: string; mtime: number; scene: boolean }> = [];
     const cameraCandidates: Array<{ keys: RawCameraKey[]; source: string; mtime: number; scene: boolean }> = [];
     const sceneCandidates: Array<{ start: number; end: number; source: string; mtime: number }> = [];
+    const plateCandidates: Array<{
+      raw: any;
+      range: { start: number; end: number } | null;
+      source: string;
+      mtime: number;
+      scene: boolean;
+    }> = [];
 
     for (const file of files) {
       const cache = this.app.metadataCache.getFileCache(file);
@@ -336,6 +348,19 @@ export class PlaceIndex {
       if (tp) tempoCandidates.push({ tempo: tp, source: file.path, mtime: file.stat.mtime, scene: isScene });
       const cam = parseCamera(pick(fm, CAMERA_KEYS));
       if (cam) cameraCandidates.push({ keys: cam, source: file.path, mtime: file.stat.mtime, scene: isScene });
+      const plateRaw = pick(fm, PLATE_KEYS);
+      if (plateRaw != null) {
+        plateCandidates.push({
+          raw: plateRaw,
+          range:
+            baseIv.start != null
+              ? { start: baseIv.start, end: baseIv.end ?? baseIv.start }
+              : null,
+          source: file.path,
+          mtime: file.stat.mtime,
+          scene: isScene,
+        });
+      }
 
       const fx = parseFx(pick(fm, FX_KEYS));
       const kfs = parseKeyframes(pick(fm, KEYFRAME_KEYS));
@@ -492,6 +517,11 @@ export class PlaceIndex {
     this.camera = scene.camera;
     this.cameraSource = scene.cameraSource;
     this.sceneRange = scene.sceneRange;
+    const plateBest = electPreferred(plateCandidates);
+    this.plateYears = plateBest
+      ? parsePlateYears(plateBest.raw, plateBest.range ?? scene.sceneRange)
+      : null;
+    this.plateSource = plateBest?.source ?? "";
     this.sceneSource = scene.sceneSource;
 
     const counts = new Map<string, number>();
