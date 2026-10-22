@@ -990,7 +990,7 @@ function pulseKeys(t0, map, o = {}) {
   if (period <= 0) return [];
   const keys = [];
   for (let i = 0; i < times; i++) {
-    const b = t0 + i * period;
+    const b = t0 - period * 0.5 + i * period;
     keys.push({ t: b, ease: "linear", props: { aura: 0, auraAlpha: alpha } });
     keys.push({ t: b + period * 0.5, ease: "outCubic", props: { aura: peak, auraAlpha: alpha * 0.55 } });
     keys.push({ t: b + period, ease: "linear", props: { aura: peak * 1.15, auraAlpha: 0 } });
@@ -1007,12 +1007,18 @@ function presenceTrack(id, map, start, end, o = {}) {
       keys: [{ t: map.min, props: { opacity: 1, scale: 1 } }]
     });
   }
+  const appearDur = map.yearsForMs((_b = (_a = o.appear) == null ? void 0 : _a.dur) != null ? _b : DEF.appear.dur, start);
+  const appearFrom = Math.max(map.min, start - appearDur);
   const keys = [];
-  keys.push({ t: map.min, props: { opacity: 0, scale: (_b = (_a = o.appear) == null ? void 0 : _a.fromScale) != null ? _b : DEF.appear.fromScale, aura: 0, auraAlpha: 0 } });
-  keys.push(...appearKeys(start, map, o.appear));
+  if (appearFrom > map.min) {
+    keys.push({
+      t: map.min,
+      props: { opacity: 0, scale: (_d = (_c = o.appear) == null ? void 0 : _c.fromScale) != null ? _d : DEF.appear.fromScale, aura: 0, auraAlpha: 0 }
+    });
+  }
+  keys.push(...appearKeys(appearFrom, map, o.appear));
   if (end != null) {
-    const appearDur = map.yearsForMs((_d = (_c = o.appear) == null ? void 0 : _c.dur) != null ? _d : DEF.appear.dur, start);
-    keys.push(...vanishKeys(Math.max(end, start + appearDur), map, o.vanish));
+    keys.push(...vanishKeys(Math.max(end, start), map, o.vanish));
   }
   const range = [map.min, map.max];
   return compileTrack({ id, kind: "presence", range, keys });

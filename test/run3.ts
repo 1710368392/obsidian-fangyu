@@ -101,10 +101,10 @@ function near(a: number, b: number, eps: number, msg: string) {
   const s = (y: number) => sampleTrack(tr, y).opacity;
 
   near(s(170), 0, 1e-6, "区间起点之前：不可见");
-  near(s(207.999), 0, 1e-6, "出现前一刻：不可见");
-  near(s(208), 0, 1e-6, "出现瞬间：从 0 起步");
-  // 420ms × 6 年/秒 = 2.52 年
-  near(s(208 + 2.52), 1, 1e-6, "出现结束：完全可见");
+  // 420ms × 6 年/秒 = 2.52 年；出现提前起跑，208 时已立满
+  near(s(208 - 2.52), 0, 1e-6, "起跑线：从此开始淡入");
+  ok(s(205.6) > 0 && s(205.6) < 1, `出现过程发生在年份之前（205.6 → ${s(205.6)}）`);
+  near(s(208), 1, 1e-6, "年份到达时已经立满（停顿时也看得见）");
   near(s(214), 1, 1e-6, "存在期间：完全可见");
   near(s(220), 1, 1e-6, "消失开始：仍是 1");
   // 520ms × 6 年/秒 = 3.12 年
@@ -114,8 +114,8 @@ function near(a: number, b: number, eps: number, msg: string) {
   // 单峰：先升后降，中间不抖
   let up = true;
   let bumps = 0;
-  let prev = s(208);
-  for (let y = 208; y <= 223; y += 0.05) {
+  let prev = s(205.5);
+  for (let y = 205.5; y <= 223; y += 0.05) {
     const v = s(y);
     if (up && v < prev - 1e-6) {
       up = false;
@@ -134,14 +134,13 @@ function near(a: number, b: number, eps: number, msg: string) {
     vanish: { toScale: 0.82, saturate: 0.1, ghost: 0.16 },
   });
   const s = (y: number) => sampleTrack(tr, y).opacity;
-  near(s(207.9), 0, 1e-6, "单年事件：出现前不可见");
-  near(s(208), 0, 1e-6, "单年事件：出现瞬间从 0 起步");
-  near(s(210.52), 1, 1e-6, "单年事件：出现结束完全可见");
-  ok(s(211.5) > 0.5, `单年事件：完全可见期不会立刻塌下去（${s(211.5)}）`);
-  near(s(213.64), 0.16, 1e-6, "单年事件：淡出结束停在灰影");
+  near(s(205.4), 0, 1e-6, "单年事件：起跑线之前不可见");
+  near(s(208), 1, 1e-6, "单年事件：年份当帧就是满强度");
+  ok(s(209.5) > 0.16 && s(209.5) < 1, `单年事件：之后才开始淡出（${s(209.5)}）`);
+  near(s(211.12), 0.16, 1e-6, "单年事件：淡出结束停在灰影");
   ok(s(216) === 0.16, "单年事件：之后一直保持灰影");
-  const mid = sampleTrack(tr, 209.2);
-  ok(mid.aura > 1.5 && mid.auraAlpha > 0.2, `单年事件：出现期间有光环（${mid.aura}/${mid.auraAlpha}）`);
+  const mid = sampleTrack(tr, 206.5);
+  ok(mid.aura > 1.5 && mid.auraAlpha > 0.2, `单年事件：淡入时有光环（${mid.aura}/${mid.auraAlpha}）`);
   ok(sampleTrack(tr, 214).auraAlpha <= 0.001, "单年事件：光环最终归零");
 }
 
@@ -189,8 +188,9 @@ function near(a: number, b: number, eps: number, msg: string) {
 {
   const m = new TimeMap(184, 280, { rate: 6 });
   const tr = pulseTrack("e", m, 208, { times: 2, period: 600, aura: 2.6 });
-  const a1 = sampleTrack(tr, 208 + 1.8).auraAlpha;
-  const a2 = sampleTrack(tr, 208 + 5.4).auraAlpha;
+  // 600ms × 6 年/秒 = 3.6 年一个周期；峰值对准事件年份，第二次峰值在 +3.6
+  const a1 = sampleTrack(tr, 208).auraAlpha;
+  const a2 = sampleTrack(tr, 208 + 3.6).auraAlpha;
   ok(a1 > 0.01, `第一次脉冲有光环（${a1}）`);
   ok(a2 > 0.01, `第二次脉冲有光环（${a2}）`);
   ok(sampleTrack(tr, 208 + 20).auraAlpha <= 0.01, "脉冲结束后光环归零");
@@ -278,10 +278,11 @@ function near(a: number, b: number, eps: number, msg: string) {
     appear: { dur: 420, delay: 1000, lift: -12 },
   });
   near(sampleTrack(tr, 208).opacity, 0, 1e-6, "延迟期间不可见");
-  near(sampleTrack(tr, 213.9).opacity, 0, 1e-6, "延迟未结束仍不可见");
-  near(sampleTrack(tr, 214).lift, -12, 1e-6, "出现帧从浮现位移起步");
-  near(sampleTrack(tr, 214 + 6 * 0.42).lift, 0, 1e-6, "出现结束回到原位");
-  near(sampleTrack(tr, 214 + 6 * 0.42).opacity, 1, 1e-6, "延迟后正常出现");
+  near(sampleTrack(tr, 211.4).opacity, 0, 1e-6, "延迟未结束仍不可见");
+  // 提前起跑 + 延迟：出现窗口 205.48..208 整体后移 6 年 → 211.48..214
+  near(sampleTrack(tr, 211.48).lift, -12, 1e-6, "出现帧从浮现位移起步");
+  near(sampleTrack(tr, 214).lift, 0, 1e-6, "出现结束回到原位");
+  near(sampleTrack(tr, 214).opacity, 1, 1e-6, "延迟后已立满");
 }
 
 // ---------- 15. presence + emphasis 混合 ----------
@@ -289,10 +290,11 @@ function near(a: number, b: number, eps: number, msg: string) {
   const m = new TimeMap(184, 280, { rate: 6 });
   const pres = presenceTrack("赤壁", m, 208, 209);
   const em = pulseTrack("赤壁", m, 208, { times: 1, period: 600, aura: 3.2, alpha: 0.9 });
-  const at = 208 + 1.8;
-  const o = blend({ ...NEUTRAL }, sampleTrack(pres, at), sampleTrack(em, at));
-  ok(o.opacity > 0 && o.opacity < 1, `混合后透明度来自 presence（${o.opacity}）`);
-  ok(o.aura > 2, `混合后光环来自 emphasis（${o.aura}）`);
+  // 脉冲峰值对准事件年份：208.6 时光环最强；211 已进入淡出，透明度可查
+  const oAura = blend({ ...NEUTRAL }, sampleTrack(pres, 208.6), sampleTrack(em, 208.6));
+  ok(oAura.aura > 2, `混合后光环来自 emphasis（${oAura.aura}）`);
+  const oFade = blend({ ...NEUTRAL }, sampleTrack(pres, 211), sampleTrack(em, 211));
+  ok(oFade.opacity > 0 && oFade.opacity < 1, `混合后透明度来自 presence（${oFade.opacity}）`);
 }
 
 // ---------- 16. 索引：场景主控 / 镜头 / 路线日期 ----------

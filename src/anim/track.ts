@@ -253,7 +253,8 @@ export function pulseKeys(t0: number, map: TimeMap, o: PulseOpts = {}): Keyframe
   if (period <= 0) return [];
   const keys: Keyframe[] = [];
   for (let i = 0; i < times; i++) {
-    const b = t0 + i * period;
+    // 让第一个峰值落在 t0：停顿停在事件年时，光环正好最亮
+    const b = t0 - period * 0.5 + i * period;
     keys.push({ t: b, ease: "linear", props: { aura: 0, auraAlpha: alpha } });
     keys.push({ t: b + period * 0.5, ease: "outCubic", props: { aura: peak, auraAlpha: alpha * 0.55 } });
     keys.push({ t: b + period, ease: "linear", props: { aura: peak * 1.15, auraAlpha: 0 } });
@@ -280,12 +281,23 @@ export function presenceTrack(
       keys: [{ t: map.min, props: { opacity: 1, scale: 1 } }],
     });
   }
+  const appearDur = map.yearsForMs(o.appear?.dur ?? DEF.appear.dur, start);
+  // 出现提前起跑：年份到达时已经立满。
+  // 原来从 start 才开始淡入，一撞上「停顿卡在事件年」就整段停在透明度 0，
+  // 观众看到的是一张空图（208 年停 1.2 秒，赤壁却还没出现）。
+  const appearFrom = Math.max(map.min, start - appearDur);
   const keys: Keyframe[] = [];
-  keys.push({ t: map.min, props: { opacity: 0, scale: o.appear?.fromScale ?? DEF.appear.fromScale, aura: 0, auraAlpha: 0 } });
-  keys.push(...appearKeys(start, map, o.appear));
+  if (appearFrom > map.min) {
+    keys.push({
+      t: map.min,
+      props: { opacity: 0, scale: o.appear?.fromScale ?? DEF.appear.fromScale, aura: 0, auraAlpha: 0 },
+    });
+  }
+  keys.push(...appearKeys(appearFrom, map, o.appear));
   if (end != null) {
-    const appearDur = map.yearsForMs(o.appear?.dur ?? DEF.appear.dur, start);
-    keys.push(...vanishKeys(Math.max(end, start + appearDur), map, o.vanish));
+    // 出现既然在 start 就结束，消失从 max(end, start) 起算即可，
+    // 单年事件（208..208）当帧仍然是满强度，随后才淡出
+    keys.push(...vanishKeys(Math.max(end, start), map, o.vanish));
   }
   const range: [number, number] = [map.min, map.max];
   return compileTrack({ id, kind: "presence", range, keys });
