@@ -1531,7 +1531,7 @@ export class FangyuMapView extends ItemView {
 
   /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
   private drawOutline(ctx: CanvasRenderingContext2D) {
-    ctx.fillStyle = "#eef2f6";
+    ctx.fillStyle = "#e8eff5";
     ctx.fillRect(0, 0, this.w, this.h);
 
     const o = this.outline;
@@ -1831,7 +1831,7 @@ export class FangyuMapView extends ItemView {
     ctx.save();
     ctx.beginPath();
     ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
-    ctx.fillStyle = "#eef2f6";
+    ctx.fillStyle = "#e8eff5";
     ctx.fill();
     ctx.strokeStyle = "rgba(141,132,116,0.55)";
     ctx.lineWidth = 1.2;
@@ -1993,13 +1993,13 @@ export class FangyuMapView extends ItemView {
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
 
-  /** 球面经纬网：与平面那套（直线）不同，按步长采样成折线，过地平线自然断开 */
+  /** 球面经纬网：与平面那套（直线、10°）不同，按 30° 采样成折线，过地平线自然断开 */
   private drawGlobeGraticule(ctx: CanvasRenderingContext2D, cam: GlobeCam) {
     ctx.save();
     ctx.strokeStyle = "rgba(118,114,102,0.12)";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    globeGraticule(ctx, cam, 10, 9);
+    globeGraticule(ctx, cam);
     ctx.stroke();
     ctx.restore();
   }

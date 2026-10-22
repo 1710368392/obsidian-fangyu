@@ -296,18 +296,18 @@ export function strokeGlobeLine(
   }
 }
 
-/** 球面经纬网：经线每 step 度一条（lat 采样），纬线每 step 度一条（lng 采样）。 */
-export function globeGraticule(
-  ctx: CanvasRenderingContext2D,
-  cam: GlobeCam,
-  step = 10,
-  sample = 5
-) {
+/** 球面经纬网：经线每 step 度一条（lat 采样），纬线每 step 度一条（lng 采样）。
+ *  步长默认 30°：10° 在平面地图上是淡直线很合适，但球面上 36 条经线往极点
+ *  收敛会炸成一片扇骨（极区视图尤其明显），30° 才像一颗正经地球的经纬网。
+ *  采样密度随球半径自适应：弦切差压到 ~2px 以内，大球上画出来的才是弧线。 */
+export function globeGraticule(ctx: CanvasRenderingContext2D, cam: GlobeCam, step = 30) {
+  const R = globeRadius(cam.zoom);
+  const seg = Math.max(6, Math.min(72, Math.round(Math.sqrt(R) * 1.2)));
   for (let lng = -180; lng < 180; lng += step) {
-    strokeGlobeLine(ctx, cam, (t) => [lng, -90 + t * 180], sample);
+    strokeGlobeLine(ctx, cam, (t) => [lng, -90 + t * 180], seg);
   }
-  for (let lat = -80; lat <= 80; lat += step) {
-    strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, lat], sample * 4);
+  for (const lat of [-80, -60, -30, 0, 30, 60, 80]) {
+    strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, lat], seg * 2);
   }
 }
 
