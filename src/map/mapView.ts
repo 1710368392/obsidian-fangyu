@@ -3160,8 +3160,16 @@ export class FangyuMapView extends ItemView {
 
   async setState(state: any) {
     if (!state) return;
-    if (state.center) this.center = state.center;
-    if (typeof state.zoom === "number") this.zoom = state.zoom;
+    // 有激活场景时场景取景优先：重启/重载恢复布局会把上次的手动视图
+    // （例如缩到看洲的世界视图）原样恢复，盖掉场景取景——切换路径
+    // （switchScope）切完会重取景，恢复这条路径同样要重取景
+    const scopeActive = !!this.plugin.index.scope;
+    if (!scopeActive) {
+      if (state.center) this.center = state.center;
+      if (typeof state.zoom === "number") this.zoom = state.zoom;
+    } else {
+      this.didFit = false;
+    }
     if (Array.isArray(state.hidden)) this.hidden = new Set(state.hidden);
     if (typeof state.world === "string" && state.world !== this.currentWorld) {
       this.setWorld(state.world);
@@ -3172,6 +3180,12 @@ export class FangyuMapView extends ItemView {
       this.syncTimeBar();
     }
     this.invalidate();
+    // 场景激活：年份统一回「全部」（场景可能变过，旧年份未必落在新区间内，
+    // 与 switchScope 一致），再让 refresh 的 first-fit 按场景取景
+    if (scopeActive) {
+      this.setYear(null);
+      this.refresh();
+    }
   }
 }
 
