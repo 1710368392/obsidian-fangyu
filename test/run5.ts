@@ -1,6 +1,7 @@
 // 第五组单测：球模式投影数学（正交投影 / 反投影 / 旋转拖拽 / limb 裁剪）
 import {
   GLOBE_SWITCH_ZOOM,
+  clipPolylineToDisk,
   globeBoxVisible,
   globeGraticule,
   globeProject,
@@ -188,6 +189,62 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
   ok(globeBoxVisible(CAM, alaska), "阿拉斯加在背面但张角大，保守判可见");
   const tiny: [number, number, number, number] = [-30, -30, -29, -29];
   ok(!globeBoxVisible(CAM, tiny), "对蹠点附近小盒子判不可见");
+}
+
+// —— 路线折线裁进圆盘：冲出球面的部分必须被切掉 ——
+{
+  const cx = 500;
+  const cy = 400;
+  const R = 300;
+  // 整条在球内：原样返回一条
+  {
+    const r = clipPolylineToDisk([{ x: 400, y: 400 }, { x: 600, y: 400 }], cx, cy, R);
+    ok(r.length === 1 && r[0].length === 2, "整条在球内 → 一条子路径");
+  }
+  // 横穿球面（两端都在外但线段过球）：可见的弦独立成条
+  {
+    const r = clipPolylineToDisk([{ x: 0, y: 400 }, { x: 1000, y: 400 }], cx, cy, R);
+    ok(r.length === 1 && r[0].length === 2, `横穿球面 → 一条弦（实际 ${r.length} 条）`);
+    let allIn = true;
+    for (const sub of r) for (const p of sub) {
+      if (Math.hypot(p.x - cx, p.y - cy) > R + 0.01) allIn = false;
+    }
+    ok(allIn, "裁剪后所有点都在圆盘内");
+    ok(r.length === 1 && Math.abs(r[0][0].x - 200) < 0.01, "弦起点在左切点 x=200");
+    ok(r.length === 1 && Math.abs(r[0][1].x - 800) < 0.01, "弦终点在右切点 x=800");
+  }
+  // 从外进球再出土：一条连续子路径
+  {
+    const r = clipPolylineToDisk(
+      [{ x: 0, y: 400 }, { x: 500, y: 400 }, { x: 1000, y: 400 }],
+      cx,
+      cy,
+      R
+    );
+    ok(r.length === 1 && r[0].length === 3, `进-穿-出 → 一条子路径（实际 ${r.length} 条 / ${r[0]?.length ?? 0} 点）`);
+    ok(r.length === 1 && Math.abs(r[0][0].x - 200) < 0.01 && Math.abs(r[0][2].x - 800) < 0.01, "切点位置正确");
+  }
+  // 整条在球外：空
+  {
+    const r = clipPolylineToDisk([{ x: 0, y: 0 }, { x: 100, y: 0 }], cx, cy, R);
+    ok(r.length === 0, "整条在球外 → 空");
+  }
+  // 模拟 bug 场景：远处两点贴近球缘的段 + 大鼓包（折线顶点冲到球外）
+  {
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20;
+      // 一条从 (500,150) 鼓到 (950,400) 的弧（模拟贝塞尔鼓包冲出右 limb）
+      pts.push({ x: 500 + 450 * t, y: 150 + 250 * t - 300 * Math.sin(Math.PI * t) });
+    }
+    const r = clipPolylineToDisk(pts, cx, cy, R);
+    ok(r.length >= 1, "鼓包折线至少剩一截");
+    let allIn = true;
+    for (const sub of r) for (const p of sub) {
+      if (Math.hypot(p.x - cx, p.y - cy) > R + 0.01) allIn = false;
+    }
+    ok(allIn, "鼓包冲出球面的部分被裁掉");
+  }
 }
 
 console.log(`\n球投影数学：${pass} 项通过，${fail} 项失败`);

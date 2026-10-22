@@ -51,6 +51,32 @@ function easeInOut(t) {
   return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
 }
 
+// src/geo/wrap.ts
+function wrapLng(lng) {
+  const x = lng % 360;
+  if (x >= 180) return x - 360;
+  if (x < -180) return x + 360;
+  return x;
+}
+function deltaLng(from, to) {
+  return wrapLng(to - from);
+}
+function visibleWorldCopies(v0, v1) {
+  const out = [];
+  for (let k = Math.floor(v0 / TILE); k <= Math.floor(v1 / TILE); k++) out.push(k);
+  return out;
+}
+function lngBoxVisible(centerLng, halfLng, box) {
+  if (halfLng * 2 >= 360) return true;
+  const d0 = deltaLng(centerLng, box[0]);
+  const d1 = deltaLng(centerLng, box[2]);
+  const a0 = Math.abs(d0);
+  const a1 = Math.abs(d1);
+  const crossZero = d0 > 0 !== d1 > 0 && a0 + a1 <= 180;
+  const dist = crossZero ? 0 : Math.min(a0, a1);
+  return dist <= halfLng;
+}
+
 // src/geo/gcj02.ts
 var PI = Math.PI;
 var A = 6378245;
@@ -269,6 +295,276 @@ var NewPlaceModal = class extends import_obsidian2.Modal {
 
 // src/settings.ts
 var import_obsidian3 = require("obsidian");
+
+// src/map/globe.ts
+var PI2 = Math.PI;
+var D2R = PI2 / 180;
+function globeRadius(zoom) {
+  return 256 * Math.pow(2, zoom) / (2 * PI2);
+}
+function globeProject(lng, lat, cam) {
+  const R = globeRadius(cam.zoom);
+  const lat0 = cam.lat * D2R;
+  const la = lat * D2R;
+  const lo = ((lng - cam.lng + 540) % 360 - 180) * D2R;
+  const sinLa = Math.sin(la);
+  const cosLa = Math.cos(la);
+  const sinLo = Math.sin(lo);
+  const cosLo = Math.cos(lo);
+  const sinLat0 = Math.sin(lat0);
+  const cosLat0 = Math.cos(lat0);
+  const z = sinLat0 * sinLa + cosLat0 * cosLa * cosLo;
+  return {
+    x: cam.w / 2 + R * cosLa * sinLo,
+    y: cam.h / 2 - R * (cosLat0 * sinLa - sinLat0 * cosLa * cosLo),
+    z,
+    visible: z > 0
+  };
+}
+function globeUnproject(sx, sy, cam) {
+  const R = globeRadius(cam.zoom);
+  const dx = (sx - cam.w / 2) / R;
+  const dy = (cam.h / 2 - sy) / R;
+  const r2 = dx * dx + dy * dy;
+  if (r2 > 1) return null;
+  const z = Math.sqrt(Math.max(0, 1 - r2));
+  const lat0 = cam.lat * D2R;
+  const sinLat0 = Math.sin(lat0);
+  const cosLat0 = Math.cos(lat0);
+  const lat = Math.asin(Math.max(-1, Math.min(1, sinLat0 * z + cosLat0 * dy))) / D2R;
+  const lng = cam.lng + Math.atan2(dx, cosLat0 * z - sinLat0 * dy) / D2R;
+  return { lng: wrapLng(lng), lat };
+}
+function rotateCamera(cam, dx, dy, radius) {
+  const cosLat = Math.max(0.25, Math.cos(cam.lat * D2R));
+  const dLng = -dx / (radius * cosLat) / D2R;
+  const dLat = dy / radius / D2R;
+  return {
+    lng: wrapLng(cam.lng + dLng),
+    lat: Math.max(-85, Math.min(85, cam.lat + dLat))
+  };
+}
+var GLOBE_SWITCH_ZOOM = 6.5;
+function shouldUseGlobe(zoom, mode, opts) {
+  if (!opts.outlineBasemap || opts.imageWorld) return false;
+  if (mode === "globe") return true;
+  if (mode === "flat") return false;
+  return zoom < GLOBE_SWITCH_ZOOM;
+}
+function limbPen(ctx) {
+  let open = false;
+  let prev = null;
+  return {
+    push(p) {
+      if (prev) {
+        if (prev.visible && p.visible) {
+          if (!open) {
+            ctx.moveTo(prev.x, prev.y);
+            open = true;
+          }
+          ctx.lineTo(p.x, p.y);
+        } else if (prev.visible !== p.visible) {
+          const t = prev.z / (prev.z - p.z);
+          const hx = prev.x + (p.x - prev.x) * t;
+          const hy = prev.y + (p.y - prev.y) * t;
+          if (prev.visible) {
+            if (!open) {
+              ctx.moveTo(prev.x, prev.y);
+              open = true;
+            }
+            ctx.lineTo(hx, hy);
+            open = false;
+          } else {
+            ctx.moveTo(hx, hy);
+            ctx.lineTo(p.x, p.y);
+            open = true;
+          }
+        }
+      } else if (p.visible) {
+        ctx.moveTo(p.x, p.y);
+        open = true;
+      }
+      prev = p;
+    },
+    isOpen() {
+      return open;
+    }
+  };
+}
+function traceGlobeRing(ctx, ring, cam) {
+  const n = ring.length / 2;
+  if (n < 2) return;
+  let minLng = 180;
+  let maxLng = -180;
+  let minLat = 90;
+  let maxLat = -90;
+  for (let i = 0; i < n; i++) {
+    const lng = ring[i * 2];
+    const lat = ring[i * 2 + 1];
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  if (!globeBoxVisible(cam, [minLng, minLat, maxLng, maxLat])) return;
+  const pts = new Array(n + 1);
+  for (let i = 0; i <= n; i++) {
+    const j = i % n;
+    pts[i] = globeProject(ring[j * 2], ring[j * 2 + 1], cam);
+  }
+  let start = -1;
+  for (let i = 0; i < n; i++) {
+    if (pts[i].visible) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return;
+  let gx = 0;
+  let gy = 0;
+  let gn = 0;
+  for (let i = 0; i < n; i++) {
+    if (pts[i].visible) {
+      gx += pts[i].x;
+      gy += pts[i].y;
+      gn++;
+    }
+  }
+  gx /= gn;
+  gy /= gn;
+  const ccx = cam.w / 2;
+  const ccy = cam.h / 2;
+  const R = globeRadius(cam.zoom);
+  const TWO_PI = Math.PI * 2;
+  const limbArc = (a0, a1, steps = 4) => {
+    const sample = (sweep2, at) => {
+      const ang = a0 + sweep2 * at / steps;
+      return [ccx + R * Math.cos(ang), ccy + R * Math.sin(ang)];
+    };
+    const cw = ((a1 - a0) % TWO_PI + TWO_PI) % TWO_PI;
+    const ccw = TWO_PI - cw;
+    const mid = (sweep2) => sample(sweep2, steps / 2);
+    const d = (p) => Math.hypot(p[0] - gx, p[1] - gy);
+    const sweep = d(mid(cw)) >= d(mid(ccw)) ? cw : ccw;
+    const out = [];
+    for (let s = 1; s < steps; s++) out.push(sample(sweep, s));
+    return out;
+  };
+  ctx.beginPath();
+  let started = false;
+  let outAngle = 0;
+  for (let k = 0; k < n; k++) {
+    const i = (start + k) % n;
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (a.visible && b.visible) {
+      if (!started) {
+        ctx.moveTo(a.x, a.y);
+        started = true;
+      }
+      ctx.lineTo(b.x, b.y);
+    } else if (a.visible !== b.visible) {
+      const t = a.z / (a.z - b.z);
+      const hx = a.x + (b.x - a.x) * t;
+      const hy = a.y + (b.y - a.y) * t;
+      if (a.visible) {
+        if (!started) {
+          ctx.moveTo(a.x, a.y);
+          started = true;
+        }
+        ctx.lineTo(hx, hy);
+        outAngle = Math.atan2(hy - ccy, hx - ccx);
+      } else {
+        for (const [px, py] of limbArc(outAngle, Math.atan2(hy - ccy, hx - ccx))) {
+          ctx.lineTo(px, py);
+        }
+        ctx.lineTo(hx, hy);
+        ctx.lineTo(b.x, b.y);
+        started = true;
+      }
+    }
+  }
+}
+function strokeGlobeLine(ctx, cam, at, samples = 24) {
+  const pen = limbPen(ctx);
+  for (let i = 0; i <= samples; i++) {
+    const [lng, lat] = at(i / samples);
+    pen.push(globeProject(lng, lat, cam));
+  }
+}
+function globeGraticule(ctx, cam, step = 30) {
+  const R = globeRadius(cam.zoom);
+  const seg = Math.max(6, Math.min(72, Math.round(Math.sqrt(R) * 1.2)));
+  for (let lng = -180; lng < 180; lng += step) {
+    strokeGlobeLine(ctx, cam, (t) => [lng, -90 + t * 180], seg);
+  }
+  for (const lat of [-80, -60, -30, 0, 30, 60, 80]) {
+    strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, lat], seg * 2);
+  }
+}
+function globeBoxVisible(cam, box) {
+  const p = globeProject((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, cam);
+  if (p.z > 0) return true;
+  const theta = Math.acos(Math.max(-1, Math.min(1, p.z))) / D2R;
+  const r = Math.max(box[2] - box[0], box[3] - box[1]) / 2;
+  return theta < 90 + r;
+}
+function clipPolylineToDisk(pts, cx, cy, R) {
+  const out = [];
+  let cur = [];
+  const r2 = R * R;
+  const d2 = (p) => (p.x - cx) ** 2 + (p.y - cy) ** 2;
+  const flush = () => {
+    if (cur.length > 1) out.push(cur);
+    cur = [];
+  };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const ia = d2(a) <= r2;
+    const ib = d2(b) <= r2;
+    if (ia && ib) {
+      if (!cur.length) cur.push({ ...a });
+      cur.push({ ...b });
+      continue;
+    }
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const fx = a.x - cx;
+    const fy = a.y - cy;
+    const qa = dx * dx + dy * dy;
+    const qb = 2 * (fx * dx + fy * dy);
+    const qc = fx * fx + fy * fy - r2;
+    const disc = qb * qb - 4 * qa * qc;
+    const roots = [];
+    if (disc >= 0 && qa > 0) {
+      const sq = Math.sqrt(disc);
+      for (const t of [(-qb - sq) / (2 * qa), (-qb + sq) / (2 * qa)]) {
+        if (t >= 0 && t <= 1) roots.push(t);
+      }
+    }
+    const at = (t) => ({ x: a.x + dx * t, y: a.y + dy * t });
+    if (ia && !ib) {
+      if (roots.length) {
+        if (!cur.length) cur.push({ ...a });
+        cur.push(at(roots[0]));
+      }
+      flush();
+    } else if (!ia && ib) {
+      flush();
+      cur = roots.length ? [at(roots[0]), { ...b }] : [{ ...b }];
+    } else if (roots.length >= 2) {
+      flush();
+      out.push([at(roots[0]), at(roots[1])]);
+    } else {
+      flush();
+    }
+  }
+  flush();
+  return out;
+}
+
+// src/settings.ts
 var LEVEL_LABELS = [
   ["continent", "\u6D32", "\u9646\u5730\u4E0E\u5927\u6D32\u6D77\u5CB8\u7EBF\uFF08\u4E16\u754C\uFF09"],
   ["country", "\u56FD", "\u56FD\u754C\u4E0E\u6D77\u5CB8\u7EBF"],
@@ -297,6 +593,7 @@ var DEFAULT_SETTINGS = {
   outlineScaleBar: true,
   outlineInset: true,
   outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
+  globeView: "auto",
   focus: { country: "", admin1: "" },
   plateLandscape: false,
   plateLegend: true,
@@ -335,6 +632,15 @@ var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
         })
       );
     }
+    new import_obsidian3.Setting(containerEl).setName("\u7403\u4F53\u89C6\u56FE").setDesc(
+      `\u81EA\u52A8\uFF1A\u7F29\u653E\u4F4E\u4E8E ${GLOBE_SWITCH_ZOOM} \u753B\u6210\u7403\uFF08\u62D6\u62FD\u65CB\u8F6C\uFF09\uFF0C\u4EE5\u4E0A\u5C55\u6210\u5E73\u9762\u2014\u2014\u7B80\u56FE\u5373\u7403\u4F53\u3002\u4E5F\u53EF\u5F3A\u5236\u59CB\u7EC8\u7403\u4F53\u6216\u59CB\u7EC8\u5E73\u9762\u3002`
+    ).addDropdown(
+      (d) => d.addOption("auto", "\u81EA\u52A8\uFF08\u7403 \u2194 \u5E73\u9762\uFF09").addOption("globe", "\u59CB\u7EC8\u7403\u4F53").addOption("flat", "\u59CB\u7EC8\u5E73\u9762").setValue(this.plugin.settings.globeView).onChange(async (v) => {
+        this.plugin.settings.globeView = v;
+        await this.plugin.saveSettings();
+        void this.plugin.applyBasemap();
+      })
+    );
     containerEl.createEl("h3", { text: "\u8FB9\u754C\u6570\u636E" });
     containerEl.createEl("p", {
       text: "\u7B80\u56FE\u6309\u5C42\u7EA7\u753B\u8FB9\u754C\u3002\u5185\u7F6E\u7684\u968F\u63D2\u4EF6\u5206\u53D1\uFF1B\u5E02\u7EA7\u6570\u636E\u8F83\u5927\uFF0C\u9996\u6B21\u4F7F\u7528\u65F6\u8054\u7F51\u4E0B\u8F7D\uFF0C\u4E4B\u540E\u79BB\u7EBF\u3002",
@@ -483,7 +789,7 @@ var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
 // src/map/outline.ts
 var cache = null;
 var loading = null;
-function buildRings(rings, path) {
+function buildRings(rings, path, out) {
   let weight = 0;
   for (const ring of rings || []) {
     if (!Array.isArray(ring) || ring.length < 6) continue;
@@ -491,8 +797,10 @@ function buildRings(rings, path) {
     let maxX = -180;
     let minY = 90;
     let maxY = -90;
+    const conv = [];
     for (let i = 0; i < ring.length; i += 2) {
       const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      conv.push(lng, lat);
       const x = lngToWorldX(lng, 0);
       const y = latToWorldY(lat, 0);
       if (i === 0) path.moveTo(x, y);
@@ -503,6 +811,7 @@ function buildRings(rings, path) {
       if (ring[i + 1] > maxY) maxY = ring[i + 1];
     }
     path.closePath();
+    if (out) out.push(conv);
     weight = Math.max(weight, (maxX - minX) * (maxY - minY));
   }
   return weight;
@@ -524,7 +833,8 @@ async function loadOutline(app) {
       let maxLat = -90;
       for (const f of data.features || []) {
         const p = new Path2D();
-        const weight = buildRings(f.g || [], p);
+        const rings = [];
+        const weight = buildRings(f.g || [], p, rings);
         if (weight <= 0) continue;
         all.addPath(p);
         let bMinX = 999, bMaxX = -999, bMinY = 999, bMaxY = -999;
@@ -541,6 +851,7 @@ async function loadOutline(app) {
           name: f.n,
           short: f.s || f.n,
           path: p,
+          rings,
           anchor: { lng: alng, lat: alat },
           weight,
           box: [bMinX, bMinY, bMaxX, bMaxY],
@@ -556,7 +867,8 @@ async function loadOutline(app) {
         }
       }
       const country = new Path2D();
-      buildRings(data.country || [], country);
+      const countryRings = [];
+      buildRings(data.country || [], country, countryRings);
       let mMinLng = 180;
       let mMaxLng = -180;
       let mMinLat = 90;
@@ -580,6 +892,7 @@ async function loadOutline(app) {
         provinces,
         all,
         country,
+        countryRings,
         bounds: { minLng, maxLng, minLat, maxLat },
         boundsMain: mMinLat < mMaxLat ? { minLng: mMinLng, maxLng: mMaxLng, minLat: mMinLat, maxLat: mMaxLat } : { minLng, maxLng, minLat, maxLat }
       };
@@ -659,17 +972,20 @@ function drawSouthSeaInset(ctx, outline, w, h, style = INSET_LIGHT, align = "lef
 // src/map/worldOutline.ts
 var cache2 = null;
 var loading2 = null;
-function buildRings2(rings, path) {
+function buildRings2(rings, path, out) {
   for (const ring of rings || []) {
     if (!Array.isArray(ring) || ring.length < 6) continue;
+    const conv = [];
     for (let i = 0; i < ring.length; i += 2) {
       const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      conv.push(lng, lat);
       const x = lngToWorldX(lng, 0);
       const y = latToWorldY(lat, 0);
       if (i === 0) path.moveTo(x, y);
       else path.lineTo(x, y);
     }
     path.closePath();
+    if (out) out.push(conv);
   }
 }
 var a1Cache = null;
@@ -685,12 +1001,14 @@ async function loadWorldAdmin1(app) {
       const byKey = /* @__PURE__ */ new Map();
       for (const a of data.admin1 || []) {
         const p = new Path2D();
-        buildRings2(a.rings, p);
+        const rings = [];
+        buildRings2(a.rings, p, rings);
         byKey.set(`${a.c}/${a.n}`, {
           name: a.n,
           country: a.c,
           box: (_a = a.b) != null ? _a : [-180, -90, 180, 90],
-          path: p
+          path: p,
+          rings
         });
       }
       a1Cache = { byKey };
@@ -713,20 +1031,23 @@ async function loadWorldOutline(app) {
       const path = `${app.vault.configDir}/plugins/fangyu/data/world-outline.json`;
       const data = JSON.parse(await app.vault.adapter.read(path));
       const land = new Path2D();
-      buildRings2(data.land || [], land);
+      const landRings = [];
+      buildRings2(data.land || [], land, landRings);
       const countries = [];
       for (const c of data.countries || []) {
         const p = new Path2D();
-        buildRings2(c.rings, p);
+        const rings = [];
+        buildRings2(c.rings, p, rings);
         countries.push({
           name: c.n,
           box: (_a = c.b) != null ? _a : [-180, -90, 180, 90],
-          path: p
+          path: p,
+          rings
         });
       }
       const byName = /* @__PURE__ */ new Map();
       for (const c of countries) byName.set(c.name, c);
-      cache2 = { land, countries, byName };
+      cache2 = { land, landRings, countries, byName };
       return cache2;
     } catch (e) {
       console.error("[fangyu] \u4E16\u754C\u8FB9\u754C\u52A0\u8F7D\u5931\u8D25", e);
@@ -793,14 +1114,25 @@ async function fetchJson(url) {
 function cachePath(app) {
   return `${app.vault.configDir}/plugins/fangyu/data/${CACHE}`;
 }
+function toGcjRings(rings) {
+  return rings.map((ring) => {
+    const out = [];
+    for (let i = 0; i < ring.length; i += 2) {
+      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      out.push(lng, lat);
+    }
+    return out;
+  });
+}
 async function readAdmin2Cache(app) {
   try {
     const p = cachePath(app);
     if (!await app.vault.adapter.exists(p)) return null;
     const data = JSON.parse(await app.vault.adapter.read(p));
+    const rings = data.rings || [];
     const path = new Path2D();
-    addRings(path, data.rings || []);
-    return path;
+    addRings(path, rings);
+    return { path, rings: toGcjRings(rings) };
   } catch (e) {
     return null;
   }
@@ -829,7 +1161,7 @@ async function fetchChinaAdmin2(app, onProgress) {
     await app.vault.adapter.write(cachePath(app), JSON.stringify({ rings: all }));
     const path = new Path2D();
     addRings(path, all);
-    return path;
+    return { path, rings: toGcjRings(all) };
   } catch (e) {
     console.error("[fangyu] \u5E02\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25", e);
     return null;
@@ -1185,6 +1517,7 @@ function drawProvinceLabels(ctx, f, provinces, opts = {}) {
   const placed = [];
   for (const m of (_b = opts.markers) != null ? _b : []) {
     const sp = f.project(m.gLng, m.gLat);
+    if (sp.visible === false) continue;
     const rr = clamp(4.4 + 2.2 * ((_c = m.weight) != null ? _c : 1), 4.4, 12) * 1.9;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
@@ -1192,6 +1525,7 @@ function drawProvinceLabels(ctx, f, provinces, opts = {}) {
   for (const p of sorted) {
     if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
     const s = f.project(p.anchor.lng, p.anchor.lat);
+    if (s.visible === false) continue;
     if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
     const bw = ctx.measureText(p.short).width + 8;
     const bh = 17;
@@ -2543,22 +2877,43 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   // ---------- 视图变换 ----------
   project(p) {
+    if (this.globeActive) {
+      const g = globeProject(p.gLng, p.gLat, this.globeCam());
+      return { x: g.x, y: g.y, visible: g.visible };
+    }
     const z = Math.round(this.zoom);
     const scale = Math.pow(2, this.zoom - z);
-    const cx = lngToWorldX(this.center.lng, z);
+    const dx = deltaLng(this.center.lng, p.gLng) / 360 * TILE * Math.pow(2, z);
     const cy = latToWorldY(this.center.lat, z);
     return {
-      x: (lngToWorldX(p.gLng, z) - cx) * scale + this.w / 2,
-      y: (latToWorldY(p.gLat, z) - cy) * scale + this.h / 2
+      x: dx * scale + this.w / 2,
+      y: (latToWorldY(p.gLat, z) - cy) * scale + this.h / 2,
+      visible: true
     };
   }
+  /**
+   * 这一帧画不画球——派生属性，不落状态：
+   *  「简图」本身就是球体，缩放到阈值以上自动展成平面（GLOBE_SWITCH_ZOOM）。
+   *  在线瓦片与图片世界没有球面形态，恒为平面。设置可强制始终球/始终平。
+   */
+  get globeActive() {
+    return shouldUseGlobe(this.zoom, this.plugin.settings.globeView, {
+      outlineBasemap: this.basemap === "outline",
+      imageWorld: !!this.currentWorld
+    });
+  }
+  /** 球模式的相机：center/zoom 与平面同语义（R = 256·2^z/2π，中心地面尺度连续） */
+  globeCam() {
+    return { lng: this.center.lng, lat: this.center.lat, zoom: this.zoom, w: this.w, h: this.h };
+  }
   unproject(sx, sy) {
+    if (this.globeActive) return globeUnproject(sx, sy, this.globeCam());
     const z = Math.round(this.zoom);
     const scale = Math.pow(2, this.zoom - z);
     const cx = lngToWorldX(this.center.lng, z);
     const cy = latToWorldY(this.center.lat, z);
     return {
-      lng: worldXToLng(cx + (sx - this.w / 2) / scale, z),
+      lng: wrapLng(worldXToLng(cx + (sx - this.w / 2) / scale, z)),
       lat: worldYToLat(cy + (sy - this.h / 2) / scale, z)
     };
   }
@@ -2575,13 +2930,14 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     if (!this.isViewActive() || ms <= 0) {
       if (this.anim) cancelAnimationFrame(this.anim);
       this.anim = 0;
-      this.center = { lng: center.lng, lat: center.lat };
+      this.center = { lng: wrapLng(center.lng), lat: center.lat };
       this.zoom = zoom;
       this.invalidate();
       this.draw();
       return;
     }
     const from = { ...this.center, zoom: this.zoom };
+    const dLng = deltaLng(from.lng, center.lng);
     const to = { lng: center.lng, lat: center.lat, zoom };
     const t0 = performance.now();
     if (this.anim) cancelAnimationFrame(this.anim);
@@ -2590,7 +2946,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       if (!this.anim) return;
       cancelAnimationFrame(this.anim);
       this.anim = 0;
-      this.center = { lng: to.lng, lat: to.lat };
+      this.center = { lng: wrapLng(to.lng), lat: to.lat };
       this.zoom = to.zoom;
       this.invalidate();
       this.draw();
@@ -2599,7 +2955,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       const t = clamp((performance.now() - t0) / ms, 0, 1);
       const e = easeInOut(t);
       this.center = {
-        lng: from.lng + (to.lng - from.lng) * e,
+        lng: wrapLng(from.lng + dLng * e),
         lat: from.lat + (to.lat - from.lat) * e
       };
       this.zoom = from.zoom + (to.zoom - from.zoom) * e;
@@ -2683,7 +3039,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.lastFit = { minLng, maxLng, minLat, maxLat, zLng, zLat, z, w: this.w, h: this.h };
     if (animate) this.animateTo(center, z, 420);
     else {
-      this.center = center;
+      this.center = { lng: wrapLng(center.lng), lat: center.lat };
       this.zoom = z;
       this.invalidate();
     }
@@ -2856,7 +3212,9 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     if (!routes.length) return;
     if (!this.exportingFrames) this.ensureFlow();
     for (const r of routes) {
-      const anchors = r.stops.map((s) => this.project(s));
+      let anchors = r.stops.map((s) => this.project(s));
+      if (this.globeActive) anchors = anchors.filter((a) => a.visible !== false);
+      if (anchors.length < 2) continue;
       const pts = this.curveRoute(anchors, r.curve);
       const isActive = this.activeRoute === r.path;
       const isLegacy = !!this.routePlay && this.routePlay.path === r.path;
@@ -2864,13 +3222,19 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       const spanEnd = r.start != null ? r.end != null && r.end > r.start ? r.end : r.start + 1 : null;
       const inSpan = isActive && this.year != null && spanEnd != null && this.year >= r.start - 1e-9 && this.year <= spanEnd + 1e-9;
       const showProgress = inSpan || isLegacy;
-      const trace = (endIdx = pts.length) => {
+      const R = globeRadius(this.zoom);
+      const clipPaths = (list) => this.globeActive ? clipPolylineToDisk(list, this.w / 2, this.h / 2, R) : [list];
+      const inDisk = (p) => !this.globeActive || (p.x - this.w / 2) ** 2 + (p.y - this.h / 2) ** 2 <= R * R + 1;
+      const strokePaths = (list) => {
         ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < endIdx; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        for (const sub of list) {
+          if (sub.length < 2) continue;
+          ctx.moveTo(sub[0].x, sub[0].y);
+          for (let i = 1; i < sub.length; i++) ctx.lineTo(sub[i].x, sub[i].y);
+        }
       };
       ctx.save();
-      trace();
+      strokePaths(clipPaths(pts));
       this.applyDash(ctx, r.dash);
       ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
       ctx.strokeStyle = this.hexA(r.color, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
@@ -2880,26 +3244,28 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         const total = pts.length - 1;
         const cut = Math.max(1, Math.floor(total * playing));
         ctx.setLineDash([]);
-        trace(cut + 1);
+        strokePaths(clipPaths(pts.slice(0, cut + 1)));
         ctx.strokeStyle = this.hexA(r.color, 0.95);
         ctx.lineWidth = r.width + 0.8;
         ctx.stroke();
         const head = pts[cut];
-        ctx.beginPath();
-        ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
-        ctx.fillStyle = "#ffffff";
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = r.color;
-        ctx.stroke();
+        if (inDisk(head)) {
+          ctx.beginPath();
+          ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#ffffff";
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = r.color;
+          ctx.stroke();
+        }
       }
       ctx.setLineDash([]);
       const tail = pts[pts.length - 1];
       const before = pts[pts.length - 2] || pts[0];
-      if (r.arrow === "end" || r.arrow === "both") {
+      if ((r.arrow === "end" || r.arrow === "both") && inDisk(tail)) {
         this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), this.hexA(r.color, 0.95), 7);
       }
-      if (r.arrow === "both" || r.arrow === "start") {
+      if ((r.arrow === "both" || r.arrow === "start") && inDisk(pts[0])) {
         const second = pts[1] || tail;
         this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), this.hexA(r.color, 0.95), 7);
       }
@@ -3002,6 +3368,29 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = "#eeece7";
     ctx.fillRect(0, 0, this.w, this.h);
+    if (this.globeActive) {
+      const R = globeRadius(this.zoom);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
+      ctx.fillStyle = "#e8eff5";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(141,132,116,0.55)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
+      ctx.clip();
+      this.drawGlobe(ctx);
+      this.drawRoutes(ctx);
+      this.drawMarkers(ctx);
+      ctx.restore();
+      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+      this.drawHud(ctx);
+      return;
+    }
     if (this.currentWorld) this.drawWorldImage(ctx);
     else if (this.basemap === "online") this.drawTiles(ctx);
     else this.drawOutline(ctx);
@@ -3118,7 +3507,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
   drawOutline(ctx) {
     var _a, _b, _c, _d;
-    ctx.fillStyle = "#eef2f6";
+    ctx.fillStyle = "#e8eff5";
     ctx.fillRect(0, 0, this.w, this.h);
     const o = this.outline;
     if (!o) {
@@ -3134,6 +3523,10 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     const scale = Math.pow(2, this.zoom);
     const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
     const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
+    const copies = visibleWorldCopies(
+      lngToWorldX(this.center.lng, 0) - this.w / 2 / scale,
+      lngToWorldX(this.center.lng, 0) + this.w / 2 / scale
+    );
     const focus = this.plugin.settings.focus;
     const fc = focus.country;
     const fa = focus.admin1;
@@ -3144,38 +3537,40 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       const path = (_c = prov == null ? void 0 : prov.path) != null ? _c : foreign == null ? void 0 : foreign.path;
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (path) {
-        ctx.save();
-        ctx.translate(ox, oy);
-        ctx.scale(scale, scale);
-        ctx.lineJoin = "round";
-        ctx.fillStyle = "#f8f6f0";
-        ctx.fill(path, "evenodd");
-        ctx.strokeStyle = "#8d8474";
-        ctx.lineWidth = 1.6 / scale;
-        ctx.stroke(path);
-        if (lv.admin3 && this.admin3) {
-          const pr = this.admin3.find((x) => x.name === fa);
-          if (pr) {
-            ctx.save();
-            ctx.clip(path, "evenodd");
-            ctx.strokeStyle = "rgba(150,142,126,0.22)";
-            ctx.lineWidth = 0.5 / scale;
-            ctx.stroke(pr.path);
-            ctx.restore();
+        for (const k of copies) {
+          ctx.save();
+          ctx.translate(ox + k * TILE * scale, oy);
+          ctx.scale(scale, scale);
+          ctx.lineJoin = "round";
+          ctx.fillStyle = "#f8f6f0";
+          ctx.fill(path, "evenodd");
+          ctx.strokeStyle = "#8d8474";
+          ctx.lineWidth = 1.6 / scale;
+          ctx.stroke(path);
+          if (lv.admin3 && this.admin3) {
+            const pr = this.admin3.find((x) => x.name === fa);
+            if (pr) {
+              ctx.save();
+              ctx.clip(path, "evenodd");
+              ctx.strokeStyle = "rgba(150,142,126,0.22)";
+              ctx.lineWidth = 0.5 / scale;
+              ctx.stroke(pr.path);
+              ctx.restore();
+            }
           }
-        }
-        if (lv.admin2) {
-          if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
-          if (this.admin2) {
-            ctx.save();
-            ctx.clip(path, "evenodd");
-            ctx.strokeStyle = "rgba(150,142,126,0.3)";
-            ctx.lineWidth = 0.8 / scale;
-            ctx.stroke(this.admin2);
-            ctx.restore();
+          if (lv.admin2) {
+            if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+            if (this.admin2) {
+              ctx.save();
+              ctx.clip(path, "evenodd");
+              ctx.strokeStyle = "rgba(150,142,126,0.3)";
+              ctx.lineWidth = 0.8 / scale;
+              ctx.stroke(this.admin2.path);
+              ctx.restore();
+            }
           }
+          ctx.restore();
         }
-        ctx.restore();
       }
       if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
@@ -3185,26 +3580,28 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       const c = (_d = this.world) == null ? void 0 : _d.byName.get(fc);
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (c) {
-        ctx.save();
-        ctx.translate(ox, oy);
-        ctx.scale(scale, scale);
-        ctx.lineJoin = "round";
-        ctx.fillStyle = "#f8f6f0";
-        ctx.fill(c.path, "evenodd");
-        ctx.strokeStyle = "#8d8474";
-        ctx.lineWidth = 1.6 / scale;
-        ctx.stroke(c.path);
-        if (lv.admin1 && this.worldAdmin1) {
+        for (const k of copies) {
           ctx.save();
-          ctx.clip(c.path, "evenodd");
-          ctx.strokeStyle = "rgba(120,113,98,0.55)";
-          ctx.lineWidth = 1.1 / scale;
-          for (const a of this.worldAdmin1.byKey.values()) {
-            if (a.country === fc) ctx.stroke(a.path);
+          ctx.translate(ox + k * TILE * scale, oy);
+          ctx.scale(scale, scale);
+          ctx.lineJoin = "round";
+          ctx.fillStyle = "#f8f6f0";
+          ctx.fill(c.path, "evenodd");
+          ctx.strokeStyle = "#8d8474";
+          ctx.lineWidth = 1.6 / scale;
+          ctx.stroke(c.path);
+          if (lv.admin1 && this.worldAdmin1) {
+            ctx.save();
+            ctx.clip(c.path, "evenodd");
+            ctx.strokeStyle = "rgba(120,113,98,0.55)";
+            ctx.lineWidth = 1.1 / scale;
+            for (const a of this.worldAdmin1.byKey.values()) {
+              if (a.country === fc) ctx.stroke(a.path);
+            }
+            ctx.restore();
           }
           ctx.restore();
         }
-        ctx.restore();
       }
       if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
@@ -3214,7 +3611,14 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     const spanLng = this.w / pxPerDeg;
     const bottomLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / Math.pow(2, this.zoom), 0);
     const showInset = this.plugin.settings.outlineInset !== false && !this.currentWorld && spanLng > 45 && spanLng < 120 && // 世界视角（跨度几百上千度）不裁，否则整条南半球被切掉
-    bottomLat < 20 && !fa;
+    bottomLat < 20 && !fa && // 聚焦到省时不裁不出小图
+    // 中国得真在画面里：跨 180° 后用最短差值判断，中心拖到太平洋时不出小图
+    lngBoxVisible(this.center.lng, spanLng / 2, [
+      o.boundsMain.minLng,
+      o.boundsMain.minLat,
+      o.boundsMain.maxLng,
+      o.boundsMain.maxLat
+    ]);
     const cutY = oy + latToWorldY(17.5, 0) * scale;
     if (showInset) {
       ctx.save();
@@ -3229,97 +3633,262 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       const wd = this.world;
       if (wd) {
         const halfLng = this.w / 2 / pxPerDeg;
-        const minLng = this.center.lng - halfLng;
-        const maxLng = this.center.lng + halfLng;
         const zs = Math.pow(2, this.zoom);
         const maxLat = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs, 0);
         const minLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs, 0);
-        ctx.save();
-        ctx.translate(ox, oy);
-        ctx.scale(scale, scale);
-        ctx.lineJoin = "round";
-        ctx.fillStyle = "#f8f6f0";
-        ctx.fill(wd.land, "evenodd");
-        if (lv0.continent) {
-          ctx.strokeStyle = "#c9c2b4";
-          ctx.lineWidth = 0.9 / scale;
-          ctx.stroke(wd.land);
-        }
-        if (lv0.country) {
-          ctx.strokeStyle = "rgba(150,142,126,0.55)";
-          ctx.lineWidth = 0.8 / scale;
-          for (const c of wd.countries) {
-            const [a, b, x2, y2] = c.box;
-            if (x2 < minLng || a > maxLng || y2 < minLat || b > maxLat) continue;
-            ctx.stroke(c.path);
+        for (const k of copies) {
+          ctx.save();
+          ctx.translate(ox + k * TILE * scale, oy);
+          ctx.scale(scale, scale);
+          ctx.lineJoin = "round";
+          ctx.fillStyle = "#f8f6f0";
+          ctx.fill(wd.land, "evenodd");
+          if (lv0.continent) {
+            ctx.strokeStyle = "#c9c2b4";
+            ctx.lineWidth = 0.9 / scale;
+            ctx.stroke(wd.land);
           }
+          if (lv0.country) {
+            ctx.strokeStyle = "rgba(150,142,126,0.55)";
+            ctx.lineWidth = 0.8 / scale;
+            for (const c of wd.countries) {
+              const [, b, , y2] = c.box;
+              if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
+              if (y2 < minLat || b > maxLat) continue;
+              ctx.stroke(c.path);
+            }
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
     }
     if (anyLevel) {
-      ctx.save();
-      ctx.translate(ox, oy);
-      ctx.scale(scale, scale);
-      ctx.lineJoin = "round";
-      ctx.fillStyle = "#f8f6f0";
-      ctx.fill(o.all, "evenodd");
-      ctx.restore();
+      for (const k of copies) {
+        ctx.save();
+        ctx.translate(ox + k * TILE * scale, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = "#f8f6f0";
+        ctx.fill(o.all, "evenodd");
+        ctx.restore();
+      }
     }
     if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
-    ctx.save();
-    ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
-    ctx.lineJoin = "round";
-    if (lv.admin1) {
-      ctx.strokeStyle = "rgba(150,142,126,0.42)";
-      ctx.lineWidth = 0.7 / scale;
-      for (const p of o.provinces) ctx.stroke(p.path);
-    }
-    if (lv.admin3 && this.zoom >= 7) {
-      if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
-      if (this.admin3) {
-        const halfLng3 = this.w / 2 / pxPerDeg;
-        const minLng3 = this.center.lng - halfLng3;
-        const maxLng3 = this.center.lng + halfLng3;
-        const zs3 = Math.pow(2, this.zoom);
-        const maxLat3 = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs3, 0);
-        const minLat3 = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs3, 0);
-        ctx.strokeStyle = "rgba(150,142,126,0.22)";
-        ctx.lineWidth = 0.5 / scale;
-        for (const pr of this.admin3) {
-          const [a, b, x2, y2] = pr.box;
-          if (x2 < minLng3 || a > maxLng3 || y2 < minLat3 || b > maxLat3) continue;
-          ctx.stroke(pr.path);
+    for (const k of copies) {
+      ctx.save();
+      ctx.translate(ox + k * TILE * scale, oy);
+      ctx.scale(scale, scale);
+      ctx.lineJoin = "round";
+      if (lv.admin1) {
+        ctx.strokeStyle = "rgba(150,142,126,0.42)";
+        ctx.lineWidth = 0.7 / scale;
+        for (const p of o.provinces) ctx.stroke(p.path);
+      }
+      if (lv.admin3 && this.zoom >= 7) {
+        if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
+        if (this.admin3) {
+          const halfLng3 = this.w / 2 / pxPerDeg;
+          const zs3 = Math.pow(2, this.zoom);
+          const maxLat3 = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs3, 0);
+          const minLat3 = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs3, 0);
+          ctx.strokeStyle = "rgba(150,142,126,0.22)";
+          ctx.lineWidth = 0.5 / scale;
+          for (const pr of this.admin3) {
+            const [, b, , y2] = pr.box;
+            if (!lngBoxVisible(this.center.lng, halfLng3, pr.box)) continue;
+            if (y2 < minLat3 || b > maxLat3) continue;
+            ctx.stroke(pr.path);
+          }
         }
       }
-    }
-    if (lv.admin2 && this.zoom >= 5.5) {
-      if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
-      if (this.admin2) {
-        ctx.strokeStyle = "rgba(150,142,126,0.28)";
-        ctx.lineWidth = 0.6 / scale;
-        ctx.stroke(this.admin2);
+      if (lv.admin2 && this.zoom >= 5.5) {
+        if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+        if (this.admin2) {
+          ctx.strokeStyle = "rgba(150,142,126,0.28)";
+          ctx.lineWidth = 0.6 / scale;
+          ctx.stroke(this.admin2.path);
+        }
       }
+      if (lv.country) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3.4 / scale;
+        ctx.stroke(o.country);
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.7 / scale;
+        ctx.stroke(o.country);
+      } else if (lv.admin1) {
+        ctx.strokeStyle = "#a49b8b";
+        ctx.lineWidth = 1.1 / scale;
+        ctx.stroke(o.country);
+      }
+      ctx.restore();
     }
-    if (lv.country) {
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 3.4 / scale;
-      ctx.stroke(o.country);
-      ctx.strokeStyle = "#8d8474";
-      ctx.lineWidth = 1.7 / scale;
-      ctx.stroke(o.country);
-    } else if (lv.admin1) {
-      ctx.strokeStyle = "#a49b8b";
-      ctx.lineWidth = 1.1 / scale;
-      ctx.stroke(o.country);
-    }
-    ctx.restore();
     if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
     if (showInset) ctx.restore();
     if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx, showInset);
     if (showInset && lv.country) drawSouthSeaInset(ctx, o, this.w, this.h);
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+  }
+  /** 球模式：整颗地球（正交投影）。center/zoom 与平面同语义——
+   *  R = 256·2^z/2π，相机正下方的地面尺度与 Mercator 一致，第三期做
+   *  球↔平面自动过渡时不需要在切换瞬间修正相机。 */
+  drawGlobe(ctx) {
+    var _a, _b, _c;
+    const cam = this.globeCam();
+    const o = this.outline;
+    if (!o) {
+      void this.ensureOutline();
+      ctx.fillStyle = "#8b9098";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("\u8F6E\u5ED3\u6570\u636E\u52A0\u8F7D\u4E2D\u2026", this.w / 2, this.h / 2);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+    const lv = this.plugin.settings.outlineLevels;
+    const focus = this.plugin.settings.focus;
+    const fc = focus.country;
+    const fa = focus.admin1;
+    if (fa) {
+      const prov = o.provinces.find((p) => p.name === fa);
+      const foreign = fc && fc !== "\u4E2D\u56FD" ? (_a = this.worldAdmin1) == null ? void 0 : _a.byKey.get(`${fc}/${fa}`) : void 0;
+      const rings = (_b = prov == null ? void 0 : prov.rings) != null ? _b : foreign == null ? void 0 : foreign.rings;
+      if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+      if (rings) {
+        ctx.save();
+        ctx.fillStyle = "#f8f6f0";
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (const ring of rings) traceGlobeRing(ctx, ring, cam);
+        ctx.fill("evenodd");
+        ctx.stroke();
+        ctx.restore();
+      }
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+    if (fc && fc !== "\u4E2D\u56FD") {
+      const c = (_c = this.world) == null ? void 0 : _c.byName.get(fc);
+      if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+      if (c) {
+        ctx.save();
+        ctx.fillStyle = "#f8f6f0";
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+        ctx.fill("evenodd");
+        ctx.stroke();
+        if (lv.admin1 && this.worldAdmin1) {
+          ctx.strokeStyle = "rgba(120,113,98,0.55)";
+          ctx.lineWidth = 1.1;
+          for (const a of this.worldAdmin1.byKey.values()) {
+            if (a.country !== fc) continue;
+            ctx.beginPath();
+            for (const ring of a.rings) traceGlobeRing(ctx, ring, cam);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+    if ((lv.continent || lv.country) && this.zoom <= 7) {
+      if (!this.world && !this.worldLoading) void this.ensureWorld();
+      const wd = this.world;
+      if (wd) {
+        ctx.save();
+        ctx.fillStyle = "#f8f6f0";
+        ctx.beginPath();
+        for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
+        ctx.fill("evenodd");
+        if (lv.continent) {
+          ctx.strokeStyle = "#c9c2b4";
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        }
+        if (lv.country) {
+          ctx.strokeStyle = "rgba(150,142,126,0.55)";
+          ctx.lineWidth = 0.8;
+          for (const c of wd.countries) {
+            if (!globeBoxVisible(cam, c.box)) continue;
+            ctx.beginPath();
+            for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+    if (lv.country || lv.admin1 || lv.admin2 || lv.admin3) {
+      ctx.save();
+      ctx.fillStyle = "#f8f6f0";
+      ctx.beginPath();
+      for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
+      ctx.fill("evenodd");
+      ctx.restore();
+    }
+    if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+    if (lv.admin1) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(150,142,126,0.42)";
+      ctx.lineWidth = 0.7;
+      ctx.lineJoin = "round";
+      for (const p of o.provinces) {
+        ctx.beginPath();
+        for (const ring of p.rings) traceGlobeRing(ctx, ring, cam);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (lv.admin2 && this.zoom >= 5.5) {
+      if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+      if (this.admin2) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(150,142,126,0.28)";
+        ctx.lineWidth = 0.6;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (const ring of this.admin2.rings) traceGlobeRing(ctx, ring, cam);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    if (lv.country || lv.admin1) {
+      ctx.save();
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
+      if (lv.country) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3.4;
+        ctx.stroke();
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.7;
+      } else {
+        ctx.strokeStyle = "#a49b8b";
+        ctx.lineWidth = 1.1;
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+  }
+  /** 球面经纬网：与平面那套（直线、10°）不同，按 30° 采样成折线，过地平线自然断开 */
+  drawGlobeGraticule(ctx, cam) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(118,114,102,0.12)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    globeGraticule(ctx, cam);
+    ctx.stroke();
+    ctx.restore();
   }
   /** 每 10° 一条，极淡 */
   /** 覆盖物都只要「尺寸 + 投影」，实现放 overlay.ts，网页版图志也能复用 */
@@ -3396,9 +3965,12 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   drawPoint(ctx, p, s) {
     var _a, _b;
+    if (s.visible === false) return;
     if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return;
     const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
-    const pos = isDragging ? this.project({ gLng: this.dragCoord.lng, gLat: this.dragCoord.lat }) : s;
+    const dragged = isDragging ? this.project({ gLng: this.dragCoord.lng, gLat: this.dragCoord.lat }) : null;
+    if (isDragging && (!dragged || dragged.visible === false)) return;
+    const pos = dragged != null ? dragged : s;
     const a = this.propsFor(p);
     const alpha = isDragging ? 1 : a.opacity;
     if (alpha <= 4e-3) return;
@@ -3438,13 +4010,17 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     for (const [key, arr] of groups) {
       let sx = 0;
       let sy = 0;
+      let nVis = 0;
       for (const p of arr) {
         const s = this.project(p);
+        if (s.visible === false) continue;
         sx += s.x;
         sy += s.y;
+        nVis++;
       }
-      const cx = sx / arr.length;
-      const cy = sy / arr.length;
+      if (nVis === 0) continue;
+      const cx = sx / nVis;
+      const cy = sy / nVis;
       if (arr.length === 1) {
         this.drawPoint(ctx, arr[0], { x: cx, y: cy });
         continue;
@@ -3554,6 +4130,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       this.lastPointer = { x: ev.clientX, y: ev.clientY };
       if (this.dragMode === "place" && this.draggingPlace) {
         const p = this.unproject(mx, my);
+        if (!p) return;
         this.dragCoord = { lat: p.lat, lng: p.lng };
         this.hudEl.setText(
           `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} \xB7 \u677E\u624B\u5199\u56DE\u7B14\u8BB0`
@@ -3561,11 +4138,17 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         this.invalidate();
         return;
       }
+      if (this.globeActive) {
+        const c2 = rotateCamera(this.center, dx, dy, globeRadius(this.zoom));
+        this.center = { lng: c2.lng, lat: c2.lat };
+        this.invalidate();
+        return;
+      }
       const z = Math.round(this.zoom);
       const scale = Math.pow(2, this.zoom - z);
       const wx = lngToWorldX(this.center.lng, z) - dx / scale;
       const wy = latToWorldY(this.center.lat, z) - dy / scale;
-      this.center = { lng: worldXToLng(wx, z), lat: worldYToLat(wy, z) };
+      this.center = { lng: wrapLng(worldXToLng(wx, z)), lat: worldYToLat(wy, z) };
       this.invalidate();
     });
     const end = (ev) => {
@@ -3594,6 +4177,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       ev.preventDefault();
       const rect = c.getBoundingClientRect();
       const p = this.unproject(ev.clientX - rect.left, ev.clientY - rect.top);
+      if (!p) return;
       let lat = p.lat;
       let lng = p.lng;
       if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
@@ -3621,10 +4205,12 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         this.interactions++;
         this.zoom = clamp(this.zoom + dz, this.minZoom, this.maxZoom);
         const after = this.unproject(mx, my);
-        this.center = {
-          lng: this.center.lng + (before.lng - after.lng),
-          lat: this.center.lat + (before.lat - after.lat)
-        };
+        if (before && after) {
+          this.center = {
+            lng: wrapLng(this.center.lng + deltaLng(after.lng, before.lng)),
+            lat: this.center.lat + (before.lat - after.lat)
+          };
+        }
         this.invalidate();
       },
       { passive: false }
@@ -3634,6 +4220,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       const mx = ev.clientX - rect.left;
       const my = ev.clientY - rect.top;
       const p = this.unproject(mx, my);
+      if (!p) return;
       this.animateTo(p, clamp(this.zoom + 1.4, this.minZoom, this.maxZoom), 260);
     });
   }
@@ -3644,6 +4231,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     let bestD = 13;
     for (const p of places) {
       const s = this.project(p);
+      if (s.visible === false) continue;
       const d = Math.hypot(s.x - mx, s.y - my);
       if (d < bestD) {
         bestD = d;
@@ -3811,8 +4399,8 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.invalidate();
   }
   /** 设置面板用：注入/清空市级边界（下载或清缓存后调用） */
-  setAdmin2(path) {
-    this.admin2 = path;
+  setAdmin2(data) {
+    this.admin2 = data;
     this.invalidate();
   }
   /** 设置面板用：注入/清空县级边界 */
@@ -4011,8 +4599,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   /** 命令面板用的层级跳转 */
   setZoomLevel(z) {
     if (this.w === 0 || this.h === 0) this.resize();
-    const worldFit = this.w > 0 ? Math.log2(this.w / 256) : 0;
-    this.animateTo({ ...this.center }, Math.max(z, worldFit), 380);
+    this.animateTo({ ...this.center }, clamp(z, this.minZoom, this.maxZoom), 380);
   }
   /** 按 `镜头:` 采样中心与缩放。没有镜头数据 / 关闭跟随时不动。
    *  只在镜头关键帧覆盖的年份区间内生效：超出后松开镜头，用户可自由查看其它年代。 */
@@ -4421,6 +5008,8 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         tempo: map.spec,
         camera: this.plugin.index.camera,
         basemap: this.basemap,
+        globeMode: this.globeActive,
+        globeView: this.plugin.settings.globeView,
         world: this.currentWorld,
         reducedMotion: !!((_o = this.player) == null ? void 0 : _o.reduced),
         hiddenLayers: Array.from(this.hidden),
@@ -4493,7 +5082,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     await this.app.vault.adapter.writeBinary(path, bytes.buffer);
     const diag = {
       at: (/* @__PURE__ */ new Date()).toISOString(),
-      view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr },
+      view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr, globeMode: this.globeActive, globeView: this.plugin.settings.globeView, basemap: this.basemap },
       world: { current: this.currentWorld, active: this.plugin.index.activeWorld, hasImage: !!this.worldImage },
       scene: {
         scope: (_b = (_a = this.plugin.index.scope) == null ? void 0 : _a.folder) != null ? _b : null,
@@ -4506,7 +5095,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
-      routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing })),
+      routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
       preview: this.selected ? {
         path: this.selected.path,
         nodes: this.previewEl.childElementCount,
@@ -4541,8 +5130,13 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   async setState(state) {
     if (!state) return;
-    if (state.center) this.center = state.center;
-    if (typeof state.zoom === "number") this.zoom = state.zoom;
+    const scopeActive = !!this.plugin.index.scope;
+    if (!scopeActive) {
+      if (state.center) this.center = state.center;
+      if (typeof state.zoom === "number") this.zoom = state.zoom;
+    } else {
+      this.didFit = false;
+    }
     if (Array.isArray(state.hidden)) this.hidden = new Set(state.hidden);
     if (typeof state.world === "string" && state.world !== this.currentWorld) {
       this.setWorld(state.world);
@@ -4553,6 +5147,10 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       this.syncTimeBar();
     }
     this.invalidate();
+    if (scopeActive) {
+      this.setYear(null);
+      this.refresh();
+    }
   }
 };
 function escapeRe(s) {
@@ -6084,6 +6682,18 @@ var FangyuPlugin = class extends import_obsidian8.Plugin {
       id: "cycle-world",
       name: "\u5207\u6362\u5E95\u56FE\u4E16\u754C",
       callback: () => void this.mapView().then((v) => v == null ? void 0 : v.cycleWorld())
+    });
+    this.addCommand({
+      id: "cycle-globe-view",
+      name: "\u5207\u6362\u7403\u4F53\u89C6\u56FE\u6A21\u5F0F\uFF08\u81EA\u52A8 / \u59CB\u7EC8\u7403\u4F53 / \u59CB\u7EC8\u5E73\u9762\uFF09",
+      callback: async () => {
+        const order = ["auto", "globe", "flat"];
+        const next = order[(order.indexOf(this.settings.globeView) + 1) % order.length];
+        this.settings.globeView = next;
+        await this.saveSettings();
+        const label = next === "auto" ? "\u81EA\u52A8\uFF08\u7403 \u2194 \u5E73\u9762\uFF09" : next === "globe" ? "\u59CB\u7EC8\u7403\u4F53" : "\u59CB\u7EC8\u5E73\u9762";
+        new import_obsidian8.Notice(`\u65B9\u8206\uFF1A\u7403\u4F53\u89C6\u56FE \u2192 ${label}`);
+      }
     });
     this.addCommand({
       id: "rebuild-view",

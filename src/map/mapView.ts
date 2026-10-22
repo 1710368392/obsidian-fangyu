@@ -25,6 +25,7 @@ import { ViewFrame, drawGraticule as paintGraticule, drawProvinceLabels as paint
 import {
   GlobeCam,
   GlobeViewMode,
+  clipPolylineToDisk,
   globeBoxVisible,
   globeGraticule,
   globeProject,
@@ -1230,16 +1231,29 @@ export class FangyuMapView extends ItemView {
         isActive && this.year != null && spanEnd != null && this.year >= r.start! - 1e-9 && this.year <= spanEnd + 1e-9;
       const showProgress = inSpan || isLegacy;
 
-      const trace = (endIdx = pts.length) => {
+      // 球模式：整条折线裁进球面圆盘——停靠点全在正面也不代表安全，
+      // 停得远的段贴着球缘走，贝塞尔鼓包会冲出球面画到纸面上
+      const R = globeRadius(this.zoom);
+      const clipPaths = (list: Array<{ x: number; y: number }>) =>
+        this.globeActive
+          ? clipPolylineToDisk(list, this.w / 2, this.h / 2, R)
+          : [list];
+      const inDisk = (p: { x: number; y: number }) =>
+        !this.globeActive ||
+        (p.x - this.w / 2) ** 2 + (p.y - this.h / 2) ** 2 <= R * R + 1;
+      const strokePaths = (list: Array<Array<{ x: number; y: number }>>) => {
         ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < endIdx; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        for (const sub of list) {
+          if (sub.length < 2) continue;
+          ctx.moveTo(sub[0].x, sub[0].y);
+          for (let i = 1; i < sub.length; i++) ctx.lineTo(sub[i].x, sub[i].y);
+        }
       };
 
       ctx.save();
 
       // 底层：整条线
-      trace();
+      strokePaths(clipPaths(pts));
       this.applyDash(ctx, r.dash);
       ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
       ctx.strokeStyle = this.hexA(r.color, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
@@ -1251,29 +1265,31 @@ export class FangyuMapView extends ItemView {
         const total = pts.length - 1;
         const cut = Math.max(1, Math.floor(total * playing));
         ctx.setLineDash([]);
-        trace(cut + 1);
+        strokePaths(clipPaths(pts.slice(0, cut + 1)));
         ctx.strokeStyle = this.hexA(r.color, 0.95);
         ctx.lineWidth = r.width + 0.8;
         ctx.stroke();
 
         const head = pts[cut];
-        ctx.beginPath();
-        ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
-        ctx.fillStyle = "#ffffff";
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = r.color;
-        ctx.stroke();
+        if (inDisk(head)) {
+          ctx.beginPath();
+          ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#ffffff";
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = r.color;
+          ctx.stroke();
+        }
       }
 
-      // 箭头
+      // 箭头（球模式箭头在球面外就不画）
       ctx.setLineDash([]);
       const tail = pts[pts.length - 1];
       const before = pts[pts.length - 2] || pts[0];
-      if (r.arrow === "end" || r.arrow === "both") {
+      if ((r.arrow === "end" || r.arrow === "both") && inDisk(tail)) {
         this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), this.hexA(r.color, 0.95), 7);
       }
-      if (r.arrow === "both" || r.arrow === "start") {
+      if ((r.arrow === "both" || r.arrow === "start") && inDisk(pts[0])) {
         const second = pts[1] || tail;
         this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), this.hexA(r.color, 0.95), 7);
       }
@@ -1394,9 +1410,37 @@ export class FangyuMapView extends ItemView {
     ctx.fillStyle = "#eeece7";
     ctx.fillRect(0, 0, this.w, this.h);
 
+    if (this.globeActive) {
+      // 球模式：整帧地理内容裁进球盘。陆地/经纬网/路线/标记不管因为什么原因
+      // （贝塞尔鼓包、陈旧画布、模式切换帧）都漏不出去；球外只留纸面底色，
+      // 比例尺与出处角标裁完再画。球体盘和球缘不裁——压在裁切边上会细一半
+      const R = globeRadius(this.zoom);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
+      ctx.fillStyle = "#e8eff5";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(141,132,116,0.55)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
+      ctx.clip();
+      this.drawGlobe(ctx);
+      this.drawRoutes(ctx);
+      this.drawMarkers(ctx);
+      ctx.restore();
+
+      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+      this.drawHud(ctx);
+      return;
+    }
+
     if (this.currentWorld) this.drawWorldImage(ctx);
     else if (this.basemap === "online") this.drawTiles(ctx);
-    else if (this.globeActive) this.drawGlobe(ctx);
     else this.drawOutline(ctx);
 
     this.drawRoutes(ctx);
@@ -1809,11 +1853,6 @@ export class FangyuMapView extends ItemView {
    *  球↔平面自动过渡时不需要在切换瞬间修正相机。 */
   private drawGlobe(ctx: CanvasRenderingContext2D) {
     const cam = this.globeCam();
-    const R = globeRadius(this.zoom);
-
-    // 球外是「纸面」底色，球体一颗淡海洋色——和图版的纸感一致
-    ctx.fillStyle = "#eeece7";
-    ctx.fillRect(0, 0, this.w, this.h);
 
     const o = this.outline;
     if (!o) {
@@ -1826,17 +1865,6 @@ export class FangyuMapView extends ItemView {
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
       return;
     }
-
-    // 球体：海洋盘 + 一道淡淡的球缘
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
-    ctx.fillStyle = "#e8eff5";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(141,132,116,0.55)";
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.restore();
 
     const lv = this.plugin.settings.outlineLevels;
     const focus = this.plugin.settings.focus;
@@ -1861,7 +1889,6 @@ export class FangyuMapView extends ItemView {
         ctx.stroke();
         ctx.restore();
       }
-      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
       return;
     }
@@ -1892,7 +1919,6 @@ export class FangyuMapView extends ItemView {
         }
         ctx.restore();
       }
-      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
       return;
     }
@@ -1988,7 +2014,6 @@ export class FangyuMapView extends ItemView {
     }
 
     if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
-    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
 
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
@@ -3410,7 +3435,7 @@ export class FangyuMapView extends ItemView {
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
-      routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing })),
+      routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
       preview: this.selected
         ? {
             path: this.selected.path,

@@ -323,3 +323,74 @@ export function globeBoxVisible(
   const r = Math.max(box[2] - box[0], box[3] - box[1]) / 2;
   return theta < 90 + r;
 }
+
+/**
+ * 把屏幕空间折线裁进球面圆盘：跨 limb 的段切在圆上，球后的部分不画。
+ * 路线停靠点全在正面也不代表安全——停靠点离相机远时段线贴着球缘走，
+ * 贝塞尔的垂直鼓包会冲出球面画到「纸面」上（平面模式没有球边界所以看不出）。
+ * 球后面就该消失，而不是穿球画弦。返回若干子路径（可能为空）。
+ */
+export function clipPolylineToDisk(
+  pts: Array<{ x: number; y: number }>,
+  cx: number,
+  cy: number,
+  R: number
+): Array<Array<{ x: number; y: number }>> {
+  const out: Array<Array<{ x: number; y: number }>> = [];
+  let cur: Array<{ x: number; y: number }> = [];
+  const r2 = R * R;
+  const d2 = (p: { x: number; y: number }) => (p.x - cx) ** 2 + (p.y - cy) ** 2;
+  const flush = () => {
+    if (cur.length > 1) out.push(cur);
+    cur = [];
+  };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const ia = d2(a) <= r2;
+    const ib = d2(b) <= r2;
+    if (ia && ib) {
+      if (!cur.length) cur.push({ ...a });
+      cur.push({ ...b });
+      continue;
+    }
+    // 线段与圆的交点（0/1/2 个根落在 [0,1] 内）
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const fx = a.x - cx;
+    const fy = a.y - cy;
+    const qa = dx * dx + dy * dy;
+    const qb = 2 * (fx * dx + fy * dy);
+    const qc = fx * fx + fy * fy - r2;
+    const disc = qb * qb - 4 * qa * qc;
+    const roots: number[] = [];
+    if (disc >= 0 && qa > 0) {
+      const sq = Math.sqrt(disc);
+      for (const t of [(-qb - sq) / (2 * qa), (-qb + sq) / (2 * qa)]) {
+        if (t >= 0 && t <= 1) roots.push(t);
+      }
+    }
+    const at = (t: number) => ({ x: a.x + dx * t, y: a.y + dy * t });
+    if (ia && !ib) {
+      // 内 → 外：连到切点后断开
+      if (roots.length) {
+        if (!cur.length) cur.push({ ...a });
+        cur.push(at(roots[0]));
+      }
+      flush();
+    } else if (!ia && ib) {
+      // 外 → 内：从切点起
+      flush();
+      cur = roots.length ? [at(roots[0]), { ...b }] : [{ ...b }];
+    } else if (roots.length >= 2) {
+      // 两端都在外但线段穿过球面：中间有一段可见的弦，独立成条
+      flush();
+      out.push([at(roots[0]), at(roots[1])]);
+    } else {
+      // 两端都在外且不穿过：断开
+      flush();
+    }
+  }
+  flush();
+  return out;
+}
