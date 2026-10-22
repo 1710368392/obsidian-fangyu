@@ -1,5 +1,6 @@
 import { ItemView, MarkdownRenderer, Menu, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
-import { CameraKey, FangyuRoute, Place } from "../index/placeIndex";
+import { FangyuRoute, Place } from "../index/placeIndex";
+import type { CameraKey } from "../scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";

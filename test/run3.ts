@@ -2,7 +2,8 @@
 import { TimeMap } from "../src/anim/timeMap";
 import { NEUTRAL, blend, compileTrack, presenceTrack, pulseTrack, sampleTrack } from "../src/anim/track";
 import { formatSpan, formatYear, parseYearRange, parseYearToken } from "../src/geo/year";
-import { parseCamera, parseInterval, parseTempo, PlaceIndex } from "../src/index/placeIndex";
+import { parseCamera, parseTempo } from "../src/scene/parse";
+import { parseInterval, PlaceIndex } from "../src/index/placeIndex";
 
 let pass = 0;
 let fail = 0;

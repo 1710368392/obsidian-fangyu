@@ -3447,29 +3447,7 @@ function rewriteCoord(content, place, lat, lng, percent) {
   return null;
 }
 
-// src/index/placeIndex.ts
-var COORD_KEYS = ["\u5750\u6807", "\u7ECF\u7EAC\u5EA6", "coordinates", "coordinate", "location", "geo"];
-var WORLD_KEYS = ["\u4E16\u754C", "world"];
-var POS_KEYS = ["\u4F4D\u7F6E", "position", "pos"];
-var PLACES_KEYS = ["\u5730\u70B9", "\u591A\u5904", "places", "locations", "sites"];
-var LAYER_KEYS = ["\u56FE\u5C42", "\u7C7B\u522B", "layer", "category"];
-var HIERARCHY_KEYS = ["\u5C42\u7EA7", "\u5F52\u5C5E", "hierarchy", "region"];
-var EXIST_KEYS = ["\u5B58\u5728", "\u5B58\u7EED", "existed", "period", "\u5E74\u4EE3"];
-var FALLBACK_LAYER = "\u672A\u5206\u7C7B";
-function pick(fm, keys) {
-  for (const k of keys) {
-    const v = fm[k];
-    if (v !== void 0 && v !== null && v !== "") return v;
-  }
-  return void 0;
-}
-function pickWithKey(fm, keys) {
-  for (const k of keys) {
-    const v = fm[k];
-    if (v !== void 0 && v !== null && v !== "") return { key: k, value: v };
-  }
-  return null;
-}
+// src/geo/coord.ts
 function parseCoord(v) {
   var _a, _b, _c;
   let a = null;
@@ -3498,9 +3476,6 @@ function normalize(a, b) {
   if (Math.abs(a) <= 180 && Math.abs(b) <= 90) return [b, a];
   return null;
 }
-function parseInterval(v, openEndBare = false) {
-  return parseYearRange(v, openEndBare);
-}
 function parsePercentPair(v) {
   if (v == null) return null;
   let a = null;
@@ -3523,55 +3498,20 @@ function parsePercentPair(v) {
   if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
   return [nx, ny];
 }
-function parsePlaceList(v) {
-  var _a, _b, _c, _d, _e, _f;
-  if (!Array.isArray(v)) return [];
-  const out = [];
-  for (const raw of v) {
-    if (raw == null) continue;
-    if (typeof raw === "string") {
-      const s = raw.trim();
-      let name = "";
-      let coordRaw = s;
-      let interval = { start: null, end: null };
-      let hierarchy = "";
-      if (s.includes("|")) {
-        const parts = s.split("|").map((x) => x.trim());
-        name = parts[0];
-        coordRaw = parts[1] || "";
-        if (parts[2]) interval = parseInterval(parts[2], true);
-        if (parts[3]) hierarchy = parts[3];
-      } else {
-        const m = s.match(/^(.*?)[\s：:]+(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
-        if (m) {
-          name = m[1].trim();
-          coordRaw = `${m[2]},${m[3]}`;
-        }
-      }
-      const c = parseCoord(coordRaw);
-      if (c) out.push({ name, coord: c, interval, hierarchy: hierarchy || void 0 });
-      continue;
-    }
-    if (typeof raw === "object") {
-      const c = parseCoord((_c = (_b = (_a = raw.\u5750\u6807) != null ? _a : raw.coord) != null ? _b : raw.location) != null ? _c : raw.coordinates);
-      if (!c) continue;
-      const layer = (_d = raw.\u56FE\u5C42) != null ? _d : raw.layer;
-      out.push({
-        name: toStr((_e = raw.\u540D\u79F0) != null ? _e : raw.name),
-        coord: c,
-        layer: layer ? toStr(layer) : void 0,
-        hierarchy: raw.\u5C42\u7EA7 ? toStr(raw.\u5C42\u7EA7) : void 0,
-        interval: parseInterval((_f = raw.\u5B58\u5728) != null ? _f : raw.existed, true)
-      });
-    }
-  }
-  return out;
-}
+
+// src/util/str.ts
 function toStr(v) {
   if (v == null) return "";
   if (Array.isArray(v)) return v.map(toStr).join("/");
   return String(v).trim();
 }
+var normKey = (k) => String(k).trim().toLowerCase().replace(/[\s_-]/g, "");
+function numOr(v) {
+  const n = Number(v);
+  return isFinite(n) ? n : void 0;
+}
+
+// src/scene/parse.ts
 var FX_KEYS = ["\u52A8\u6548", "\u52A8\u753B", "fx", "anim", "animation"];
 var KEYFRAME_KEYS = ["\u5173\u952E\u5E27", "keyframes", "frames"];
 var TEMPO_KEYS = ["\u8282\u594F", "tempo", "pacing"];
@@ -3620,11 +3560,6 @@ var KF_FIELD = {
   \u9971\u548C\u5EA6: "saturate",
   saturate: "saturate"
 };
-var normKey = (k) => String(k).trim().toLowerCase().replace(/[\s_-]/g, "");
-function numOr(v) {
-  const n = Number(v);
-  return isFinite(n) ? n : void 0;
-}
 function parseFx(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return void 0;
   const out = {};
@@ -3766,6 +3701,105 @@ function parseCamera(v) {
   out.sort((a, b) => a.t - b.t);
   return out.length ? out : void 0;
 }
+
+// src/scene/elect.ts
+function electPreferred(arr) {
+  var _a;
+  if (!arr.length) return null;
+  return (_a = arr.slice().sort(
+    (a, b) => Number(b.scene) - Number(a.scene) || b.mtime - a.mtime || a.source.localeCompare(b.source)
+  )[0]) != null ? _a : null;
+}
+function electLatest(arr) {
+  var _a;
+  if (!arr.length) return null;
+  return (_a = arr.slice().sort((a, b) => b.mtime - a.mtime || a.source.localeCompare(b.source))[0]) != null ? _a : null;
+}
+function pickScene(tempoCandidates, cameraCandidates, sceneCandidates, resolveCamera2) {
+  var _a, _b, _c, _d, _e;
+  const tempoBest = electPreferred(tempoCandidates);
+  const cameraBest = electPreferred(cameraCandidates);
+  const sceneBest = electLatest(sceneCandidates);
+  return {
+    tempo: (_a = tempoBest == null ? void 0 : tempoBest.tempo) != null ? _a : null,
+    tempoSource: (_b = tempoBest == null ? void 0 : tempoBest.source) != null ? _b : "",
+    camera: resolveCamera2((_c = cameraBest == null ? void 0 : cameraBest.keys) != null ? _c : []),
+    cameraSource: (_d = cameraBest == null ? void 0 : cameraBest.source) != null ? _d : "",
+    sceneRange: sceneBest ? { start: sceneBest.start, end: sceneBest.end } : null,
+    sceneSource: (_e = sceneBest == null ? void 0 : sceneBest.source) != null ? _e : ""
+  };
+}
+
+// src/index/placeIndex.ts
+var COORD_KEYS = ["\u5750\u6807", "\u7ECF\u7EAC\u5EA6", "coordinates", "coordinate", "location", "geo"];
+var WORLD_KEYS = ["\u4E16\u754C", "world"];
+var POS_KEYS = ["\u4F4D\u7F6E", "position", "pos"];
+var PLACES_KEYS = ["\u5730\u70B9", "\u591A\u5904", "places", "locations", "sites"];
+var LAYER_KEYS = ["\u56FE\u5C42", "\u7C7B\u522B", "layer", "category"];
+var HIERARCHY_KEYS = ["\u5C42\u7EA7", "\u5F52\u5C5E", "hierarchy", "region"];
+var EXIST_KEYS = ["\u5B58\u5728", "\u5B58\u7EED", "existed", "period", "\u5E74\u4EE3"];
+var FALLBACK_LAYER = "\u672A\u5206\u7C7B";
+function pick(fm, keys) {
+  for (const k of keys) {
+    const v = fm[k];
+    if (v !== void 0 && v !== null && v !== "") return v;
+  }
+  return void 0;
+}
+function pickWithKey(fm, keys) {
+  for (const k of keys) {
+    const v = fm[k];
+    if (v !== void 0 && v !== null && v !== "") return { key: k, value: v };
+  }
+  return null;
+}
+function parseInterval(v, openEndBare = false) {
+  return parseYearRange(v, openEndBare);
+}
+function parsePlaceList(v) {
+  var _a, _b, _c, _d, _e, _f;
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const raw of v) {
+    if (raw == null) continue;
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      let name = "";
+      let coordRaw = s;
+      let interval = { start: null, end: null };
+      let hierarchy = "";
+      if (s.includes("|")) {
+        const parts = s.split("|").map((x) => x.trim());
+        name = parts[0];
+        coordRaw = parts[1] || "";
+        if (parts[2]) interval = parseInterval(parts[2], true);
+        if (parts[3]) hierarchy = parts[3];
+      } else {
+        const m = s.match(/^(.*?)[\s：:]+(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
+        if (m) {
+          name = m[1].trim();
+          coordRaw = `${m[2]},${m[3]}`;
+        }
+      }
+      const c = parseCoord(coordRaw);
+      if (c) out.push({ name, coord: c, interval, hierarchy: hierarchy || void 0 });
+      continue;
+    }
+    if (typeof raw === "object") {
+      const c = parseCoord((_c = (_b = (_a = raw.\u5750\u6807) != null ? _a : raw.coord) != null ? _b : raw.location) != null ? _c : raw.coordinates);
+      if (!c) continue;
+      const layer = (_d = raw.\u56FE\u5C42) != null ? _d : raw.layer;
+      out.push({
+        name: toStr((_e = raw.\u540D\u79F0) != null ? _e : raw.name),
+        coord: c,
+        layer: layer ? toStr(layer) : void 0,
+        hierarchy: raw.\u5C42\u7EA7 ? toStr(raw.\u5C42\u7EA7) : void 0,
+        interval: parseInterval((_f = raw.\u5B58\u5728) != null ? _f : raw.existed, true)
+      });
+    }
+  }
+  return out;
+}
 var ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
 var ROUTE_PRESETS = {
   // —— 行进 ——
@@ -3813,7 +3847,7 @@ var PlaceIndex = class {
     this.timer = null;
   }
   async rebuild() {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a;
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out = [];
@@ -3980,19 +4014,18 @@ var PlaceIndex = class {
     out.sort((a, b) => b.mtime - a.mtime);
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
-    const best = (arr) => {
-      var _a2;
-      return (_a2 = arr.slice().sort((a, b) => Number(b.scene) - Number(a.scene) || b.mtime - a.mtime || a.source.localeCompare(b.source))[0]) != null ? _a2 : null;
-    };
-    const tempoBest = best(tempoCandidates);
-    this.tempo = (_b = tempoBest == null ? void 0 : tempoBest.tempo) != null ? _b : null;
-    this.tempoSource = (_c = tempoBest == null ? void 0 : tempoBest.source) != null ? _c : "";
-    const cameraBest = best(cameraCandidates);
-    this.camera = resolveCamera((_d = cameraBest == null ? void 0 : cameraBest.keys) != null ? _d : [], out);
-    this.cameraSource = (_e = cameraBest == null ? void 0 : cameraBest.source) != null ? _e : "";
-    const sceneBest = (_f = sceneCandidates.slice().sort((a, b) => b.mtime - a.mtime || a.source.localeCompare(b.source))[0]) != null ? _f : null;
-    this.sceneRange = sceneBest ? { start: sceneBest.start, end: sceneBest.end } : null;
-    this.sceneSource = (_g = sceneBest == null ? void 0 : sceneBest.source) != null ? _g : "";
+    const scene = pickScene(
+      tempoCandidates,
+      cameraCandidates,
+      sceneCandidates,
+      (raw) => resolveCamera(raw, out)
+    );
+    this.tempo = scene.tempo;
+    this.tempoSource = scene.tempoSource;
+    this.camera = scene.camera;
+    this.cameraSource = scene.cameraSource;
+    this.sceneRange = scene.sceneRange;
+    this.sceneSource = scene.sceneSource;
     const counts = /* @__PURE__ */ new Map();
     for (const p of out) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
     this.stats = {

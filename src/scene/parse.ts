@@ -1,0 +1,209 @@
+/** 场景字段的解析：`动效:` / `关键帧:` / `节奏:` / `镜头:`。
+ *
+ *  只做 YAML → 结构，不查库、不合并。谁用谁决定「认哪一篇」（见 elect.ts）。
+ */
+
+import type { AnimProps } from "../anim/track";
+import { parseCoord } from "../geo/coord";
+import { parseYearToken } from "../geo/year";
+import { normKey, numOr, toStr } from "../util/str";
+import type { PlaceFx, PlaceKeyframe, RawCameraKey, TempoData } from "./types";
+
+const FX_KEYS = ["动效", "动画", "fx", "anim", "animation"];
+const KEYFRAME_KEYS = ["关键帧", "keyframes", "frames"];
+const TEMPO_KEYS = ["节奏", "tempo", "pacing"];
+const CAMERA_KEYS = ["镜头", "camera", "cameras", "运镜"];
+const SCENE_TYPE_KEYS = ["类型", "type", "kind"];
+
+export { FX_KEYS, KEYFRAME_KEYS, TEMPO_KEYS, CAMERA_KEYS, SCENE_TYPE_KEYS };
+
+const FX_FIELD: Record<string, string> = {
+  原语: "prim",
+  prim: "prim",
+  primitive: "prim",
+  时长: "dur",
+  dur: "dur",
+  duration: "dur",
+  毫秒: "dur",
+  延迟: "delay",
+  delay: "delay",
+  缓动: "ease",
+  ease: "ease",
+  easing: "ease",
+  光环: "aura",
+  aura: "aura",
+  次数: "times",
+  times: "times",
+  周期: "period",
+  period: "period",
+  浮现: "lift",
+  lift: "lift",
+  缩放: "scale",
+  scale: "scale",
+  错峰: "stagger",
+  stagger: "stagger",
+};
+
+const KF_FIELD: Record<string, keyof Omit<AnimProps, "trail">> = {
+  透明度: "opacity",
+  opacity: "opacity",
+  透明: "opacity",
+  缩放: "scale",
+  scale: "scale",
+  光环: "aura",
+  aura: "aura",
+  光环透明度: "auraAlpha",
+  光环透明: "auraAlpha",
+  auraalpha: "auraAlpha",
+  浮现: "lift",
+  lift: "lift",
+  饱和: "saturate",
+  饱和度: "saturate",
+  saturate: "saturate",
+};
+
+export function parseFx(v: any): PlaceFx | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const out: PlaceFx = {};
+  for (const [k, val] of Object.entries(v as Record<string, any>)) {
+    const key = FX_FIELD[normKey(k)];
+    if (!key) continue;
+    if (key === "prim" || key === "ease") {
+      const s = toStr(val);
+      if (s) (out as any)[key] = s;
+    } else {
+      const n = numOr(val);
+      if (n !== undefined) (out as any)[key] = n;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function parseKeyframes(v: any): PlaceKeyframe[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: PlaceKeyframe[] = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object") continue;
+    let t: number | undefined;
+    let ease: string | undefined;
+    const props: Partial<Omit<AnimProps, "trail">> = {};
+    for (const [k, val] of Object.entries(raw as Record<string, any>)) {
+      const nk = normKey(k);
+      if (nk === "年" || nk === "year" || nk === "t" || nk === "at" || nk === "时间") {
+        t = parseYearToken(String(val)) ?? numOr(val);
+        continue;
+      }
+      if (nk === "缓动" || nk === "ease" || nk === "easing") {
+        ease = toStr(val) || undefined;
+        continue;
+      }
+      const pk = KF_FIELD[nk];
+      if (!pk) continue;
+      const n = numOr(val);
+      if (n !== undefined) (props as any)[pk] = n;
+    }
+    if (t === undefined) continue;
+    out.push({ t, ease, props });
+  }
+  return out.length ? out : undefined;
+}
+
+export function parseTempo(v: any): TempoData | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const data: TempoData = { rate: 6, segments: [], holds: [] };
+  let any = false;
+  const asYear = (x: any): number | undefined => (typeof x === "number" ? x : parseYearToken(String(x)) ?? numOr(x));
+
+  for (const [k, val] of Object.entries(v as Record<string, any>)) {
+    const nk = normKey(k);
+
+    if (nk === "基础速度" || nk === "速度" || nk === "rate" || nk === "base") {
+      const n = numOr(val);
+      if (n !== undefined && n > 0) {
+        data.rate = n;
+        any = true;
+      }
+      continue;
+    }
+
+    if (nk === "分段" || nk === "segments" || nk === "段") {
+      if (!Array.isArray(val)) continue;
+      for (const raw of val) {
+        if (!raw || typeof raw !== "object") continue;
+        let from: number | undefined;
+        let to: number | undefined;
+        let rate: number | undefined;
+        for (const [sk, sv] of Object.entries(raw as Record<string, any>)) {
+          const snk = normKey(sk);
+          if (snk === "起" || snk === "始" || snk === "from" || snk === "start") from = asYear(sv);
+          else if (snk === "止" || snk === "终" || snk === "至" || snk === "to" || snk === "end") to = asYear(sv);
+          else if (snk === "速度" || snk === "rate" || snk === "倍") rate = numOr(sv);
+        }
+        if (from !== undefined && to !== undefined && rate && rate > 0 && to > from) {
+          data.segments.push({ from, to, rate });
+          any = true;
+        }
+      }
+      continue;
+    }
+
+    if (nk === "停顿" || nk === "停留" || nk === "停" || nk === "holds" || nk === "pause") {
+      if (!Array.isArray(val)) continue;
+      for (const raw of val) {
+        if (!raw || typeof raw !== "object") continue;
+        let year: number | undefined;
+        let sec: number | undefined;
+        for (const [sk, sv] of Object.entries(raw as Record<string, any>)) {
+          const snk = normKey(sk);
+          if (snk === "年" || snk === "year" || snk === "at") year = asYear(sv);
+          else if (snk === "秒" || snk === "seconds" || snk === "sec" || snk === "时长") sec = numOr(sv);
+        }
+        if (year !== undefined && sec !== undefined && sec > 0) {
+          data.holds.push({ year, seconds: sec });
+          any = true;
+        }
+      }
+    }
+  }
+  return any ? data : undefined;
+}
+
+export function parseCamera(v: any): RawCameraKey[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: RawCameraKey[] = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object") continue;
+    let t: number | undefined;
+    let lng: number | undefined;
+    let lat: number | undefined;
+    let hierarchy: string | undefined;
+    let zoom: number | undefined;
+    let ease: RawCameraKey["ease"];
+
+    for (const [k, val] of Object.entries(raw as Record<string, any>)) {
+      const nk = normKey(k);
+      if (nk === "年" || nk === "year" || nk === "t" || nk === "at" || nk === "时间") {
+        t = parseYearToken(String(val)) ?? numOr(val);
+      } else if (nk === "中心" || nk === "center" || nk === "坐标" || nk === "coord") {
+        const c = parseCoord(val);
+        if (c) {
+          lat = c[0];
+          lng = c[1];
+        }
+      } else if (nk === "层级" || nk === "hierarchy" || nk === "区域" || nk === "region") {
+        hierarchy = toStr(val) || undefined;
+      } else if (nk === "缩放" || nk === "zoom") {
+        zoom = numOr(val);
+      } else if (nk === "缓动" || nk === "ease" || nk === "easing") {
+        const e = toStr(val);
+        if (e) ease = e as RawCameraKey["ease"];
+      }
+    }
+
+    if (t === undefined) continue;
+    if (lng === undefined && !hierarchy) continue;
+    out.push({ t, lng, lat, hierarchy, zoom, ease });
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out.length ? out : undefined;
+}
