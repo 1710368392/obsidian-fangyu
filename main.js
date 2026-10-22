@@ -335,6 +335,36 @@ var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
         })
       );
     }
+    containerEl.createEl("h3", { text: "\u8FB9\u754C\u6570\u636E" });
+    containerEl.createEl("p", {
+      text: "\u7B80\u56FE\u6309\u5C42\u7EA7\u753B\u8FB9\u754C\u3002\u5185\u7F6E\u7684\u968F\u63D2\u4EF6\u5206\u53D1\uFF1B\u5E02\u7EA7\u6570\u636E\u8F83\u5927\uFF0C\u9996\u6B21\u4F7F\u7528\u65F6\u8054\u7F51\u4E0B\u8F7D\uFF0C\u4E4B\u540E\u79BB\u7EBF\u3002",
+      cls: "setting-item-description"
+    });
+    const kb = (n) => n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${(n / 1024).toFixed(0)}KB`;
+    new import_obsidian3.Setting(containerEl).setName("\u6D32 / \u56FD / \u7701").setDesc("\u5DF2\u5185\u7F6E\uFF1A\u4E16\u754C\u9646\u5730\u4E0E 176 \u56FD\uFF08Natural Earth 1:110m\uFF09+ \u4E2D\u56FD\u7701\u7EA7\uFF08DataV\uFF09\uFF0C\u5171\u7EA6 700KB");
+    new import_obsidian3.Setting(containerEl).setName("\u5916\u56FD\u4E00\u7EA7\u884C\u653F\u533A").setDesc("\u5DF2\u5185\u7F6E\uFF1ANatural Earth 50m admin-1\uFF0C881KB\uFF08\u76EE\u524D\u8986\u76D6\u4FC4/\u7F8E/\u5370/\u5370\u5C3C/\u5DF4\u897F/\u52A0/\u5357\u975E/\u6FB3\uFF09");
+    const citySetting = new import_obsidian3.Setting(containerEl).setName("\u5E02\uFF08\u4E2D\u56FD\u5730\u7EA7\u5E02\uFF09");
+    const refreshCityDesc = async () => {
+      const info2 = await this.plugin.admin2CacheInfo();
+      citySetting.setDesc(
+        info2.cached ? `\u5DF2\u4E0B\u8F7D\u7F13\u5B58\uFF08${kb(info2.size)}\uFF09\u3002\u6570\u636E\u6E90\u66F4\u65B0\u540E\u53EF\u91CD\u65B0\u4E0B\u8F7D\u3002` : "\u672A\u4E0B\u8F7D\u3002\u70B9\u4EAE\u5DE5\u5177\u680F\u7684\u300C\u5E02\u300D\u6216\u5728\u4E0B\u9762\u70B9\u300C\u4E0B\u8F7D\u300D\u3002"
+      );
+    };
+    void refreshCityDesc();
+    citySetting.addButton(
+      (b) => b.setButtonText("\u4E0B\u8F7D / \u66F4\u65B0").onClick(async () => {
+        b.setDisabled(true);
+        await this.plugin.redownloadAdmin2();
+        b.setDisabled(false);
+        void refreshCityDesc();
+      })
+    ).addButton(
+      (b) => b.setButtonText("\u6E05\u9664\u7F13\u5B58").onClick(async () => {
+        await this.plugin.clearAdmin2Cache();
+        void refreshCityDesc();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("\u53BF\uFF08\u4E2D\u56FD\u53BF\u7EA7\uFF09").setDesc("\u6682\u672A\u63A5\u5165\uFF08\u6570\u636E\u91CF\u5927\uFF0C\u8BA1\u5212\u505A\u6210\u4E0E\u5E02\u7EA7\u76F8\u540C\u7684\u6309\u9700\u4E0B\u8F7D\uFF09");
     containerEl.createEl("h3", { text: "\u6807\u8BB0" });
     new import_obsidian3.Setting(containerEl).setName("\u6309\u56FE\u5C42\u663E\u793A\u56FE\u6807").setDesc("\u9662\u6821\u753B\u6821\u820D\u3001\u53E4\u8FF9\u753B\u67F1\u5ECA\u3001\u9910\u9986\u753B\u9910\u5177\u2026\u2026\u592A\u5C0F\u7684\u5730\u65B9\u4ECD\u7528\u5706\u70B9\u3002\u60F3\u5F3A\u5236\u67D0\u4E2A\u5730\u70B9\u7528\u56FE\u6807\uFF0C\u5728\u7B14\u8BB0\u91CC\u5199\u300C\u56FE\u6807: school\u300D\u3002").addToggle(
       (t) => t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
@@ -3615,6 +3645,11 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.syncBaseBtn();
     this.invalidate();
   }
+  /** 设置面板用：注入/清空市级边界（下载或清缓存后调用） */
+  setAdmin2(path) {
+    this.admin2 = path;
+    this.invalidate();
+  }
   /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */
   async ensureWorldAdmin1ForTest() {
     await this.ensureWorldAdmin1();
@@ -6029,6 +6064,47 @@ var FangyuPlugin = class extends import_obsidian8.Plugin {
     const stats = await this.index.rebuild({ activeScene: this.settings.activeScene });
     this.refreshViews();
     return stats;
+  }
+  /** 市级边界缓存状态（给设置面板显示） */
+  async admin2CacheInfo() {
+    const p = `${this.app.vault.configDir}/plugins/fangyu/data/world-cache/admin2-cn.json`;
+    try {
+      if (!await this.app.vault.adapter.exists(p)) return { cached: false, size: 0 };
+      const text = await this.app.vault.adapter.read(p);
+      return { cached: true, size: text.length };
+    } catch (e) {
+      return { cached: false, size: 0 };
+    }
+  }
+  /** 重新下载市级边界并推给打开的视图 */
+  async redownloadAdmin2() {
+    const n = new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u91CD\u65B0\u4E0B\u8F7D\u5E02\u7EA7\u8FB9\u754C\u2026", 0);
+    const path = await fetchChinaAdmin2(this.app, (d, t) => n.setMessage(`\u65B9\u8206\uFF1A\u91CD\u65B0\u4E0B\u8F7D\u5E02\u7EA7\u8FB9\u754C ${d}/${t}`));
+    n.hide();
+    if (!path) {
+      new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5E02\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25\uFF0C\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5");
+      return false;
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.setAdmin2(path);
+    }
+    new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5E02\u7EA7\u8FB9\u754C\u5DF2\u66F4\u65B0");
+    return true;
+  }
+  /** 清掉市级缓存 */
+  async clearAdmin2Cache() {
+    const p = `${this.app.vault.configDir}/plugins/fangyu/data/world-cache/admin2-cn.json`;
+    try {
+      if (await this.app.vault.adapter.exists(p)) await this.app.vault.adapter.remove(p);
+    } catch (e) {
+      console.error("[fangyu] \u6E05\u9664\u5E02\u7EA7\u7F13\u5B58\u5931\u8D25", e);
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) v.setAdmin2(null);
+    }
+    new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5E02\u7EA7\u8FB9\u754C\u7F13\u5B58\u5DF2\u6E05\u9664");
   }
   /** 切换图志范围：写设置 → 重建索引 → 打开的视图重新取景 */
   async switchScope(path, name) {

@@ -2281,6 +2281,12 @@ export class FangyuMapView extends ItemView {
     this.invalidate();
   }
 
+  /** 设置面板用：注入/清空市级边界（下载或清缓存后调用） */
+  setAdmin2(path: Path2D | null) {
+    this.admin2 = path;
+    this.invalidate();
+  }
+
   /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */
   async ensureWorldAdmin1ForTest() {
     await this.ensureWorldAdmin1();

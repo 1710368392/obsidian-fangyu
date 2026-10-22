@@ -143,6 +143,52 @@ export class FangyuSettingTab extends PluginSettingTab {
         );
     }
 
+    // ---------- 边界数据 ----------
+    containerEl.createEl("h3", { text: "边界数据" });
+    containerEl.createEl("p", {
+      text: "简图按层级画边界。内置的随插件分发；市级数据较大，首次使用时联网下载，之后离线。",
+      cls: "setting-item-description",
+    });
+    const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${(n / 1024).toFixed(0)}KB`);
+
+    new Setting(containerEl)
+      .setName("洲 / 国 / 省")
+      .setDesc("已内置：世界陆地与 176 国（Natural Earth 1:110m）+ 中国省级（DataV），共约 700KB");
+
+    new Setting(containerEl)
+      .setName("外国一级行政区")
+      .setDesc("已内置：Natural Earth 50m admin-1，881KB（目前覆盖俄/美/印/印尼/巴西/加/南非/澳）");
+
+    const citySetting = new Setting(containerEl).setName("市（中国地级市）");
+    const refreshCityDesc = async () => {
+      const info = await this.plugin.admin2CacheInfo();
+      citySetting.setDesc(
+        info.cached
+          ? `已下载缓存（${kb(info.size)}）。数据源更新后可重新下载。`
+          : "未下载。点亮工具栏的「市」或在下面点「下载」。",
+      );
+    };
+    void refreshCityDesc();
+    citySetting
+      .addButton((b) =>
+        b.setButtonText("下载 / 更新").onClick(async () => {
+          b.setDisabled(true);
+          await this.plugin.redownloadAdmin2();
+          b.setDisabled(false);
+          void refreshCityDesc();
+        }),
+      )
+      .addButton((b) =>
+        b.setButtonText("清除缓存").onClick(async () => {
+          await this.plugin.clearAdmin2Cache();
+          void refreshCityDesc();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("县（中国县级）")
+      .setDesc("暂未接入（数据量大，计划做成与市级相同的按需下载）");
+
     containerEl.createEl("h3", { text: "标记" });
 
     new Setting(containerEl)
