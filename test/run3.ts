@@ -1,6 +1,8 @@
 // 第三组单测：动画系统的时间域 / 映射表 / 轨道采样器（纯数学，不碰 DOM）
 import { TimeMap } from "../src/anim/timeMap";
 import { NEUTRAL, blend, compileTrack, presenceTrack, pulseTrack, sampleTrack } from "../src/anim/track";
+import { formatSpan, formatYear, parseYearRange, parseYearToken } from "../src/geo/year";
+import { parseCamera, parseInterval, parseTempo, PlaceIndex } from "../src/index/placeIndex";
 
 let pass = 0;
 let fail = 0;
@@ -201,6 +203,153 @@ function near(a: number, b: number, eps: number, msg: string) {
   );
   near(out.opacity, 0.4, 1e-9, "透明度相乘");
   ok(out.auraAlpha === 0.9 && out.aura === 1.2, "光环取最强的那一条，而不是相乘");
+}
+
+// ---------- 12. 年份 / 月份解析 ----------
+{
+  near(parseYearToken("1937-08")!, 1937 + 7 / 12, 1e-9, "1937-08 → 8 月月初");
+  near(parseYearToken("1937-11", true)!, 1937 + 11 / 12, 1e-9, "1937-11 作为结束 → 补到 12 月月初");
+  near(parseYearToken("1937.08")!, 1937 + 7 / 12, 1e-9, "旧写法 1937.08 仍按月份");
+  near(parseYearToken("184.6")!, 184.6, 1e-9, "184.6 是十进制年，不是月份");
+  near(parseYearToken("前221")!, -221, 1e-9, "「前221」→ -221");
+  near(parseYearToken("221 BC")!, -221, 1e-9, "BC 后缀 → 负数");
+  ok(parseYearToken("十三月") === null, "非法输入返回 null");
+
+  const r1 = parseYearRange("1937-08..1937-11");
+  near(r1.start!, 1937 + 7 / 12, 1e-9, "区间起点是 8 月");
+  near(r1.end!, 1937 + 11 / 12, 1e-9, "区间终点含 11 月");
+  ok(parseYearRange("1406", true).end === null, "「存在: 1406」默认开放区间");
+  near(parseYearRange("1406", false).end!, 1406, 1e-9, "单年不开开放区间时 end=start");
+  const r2 = parseYearRange("-221..1912");
+  near(r2.start!, -221, 1e-9, "负年区间起点");
+  near(r2.end!, 1912, 1e-9, "负年区间终点");
+  const r3 = parseYearRange("1406-1420");
+  near(r3.start!, 1406, 1e-9, "连字符区间起点");
+  near(r3.end!, 1420, 1e-9, "连字符区间终点");
+  const r4 = parseYearRange("1937-08", true);
+  near(r4.start!, 1937 + 7 / 12, 1e-9, "单独月份不能被当成连字符区间");
+  ok(r4.end === null, "单独月份默认开放");
+  ok(parseYearRange("1406..至今").end === null, "「至今」→ 开放区间");
+
+  ok(formatYear(1937) === "1937", "整数年显示");
+  ok(formatYear(1937 + 7 / 12) === "1937-08", "月份显示");
+  ok(formatYear(-221) === "前 221 年", "负年显示");
+  ok(formatYear(184.6) === "184.6", "十进制小数年显示");
+  ok(formatSpan(1937 + 7 / 12, 1937 + 11 / 12) === "1937-08–1937-11", "月份区间显示");
+  ok(formatSpan(1937, null) === "1937 起", "开放区间显示");
+}
+
+// ---------- 13. 节奏 / 镜头的解析 ----------
+{
+  const tp = parseTempo({
+    基础速度: 6,
+    分段: [{ 起: 184, 止: 190, 速度: 12 }],
+    停顿: [{ 年: "208-01", 秒: 2 }],
+  });
+  ok(!!tp, "节奏能解析");
+  near(tp!.rate, 6, 1e-9, "基础速度");
+  near(tp!.segments[0].from, 184, 1e-9, "分段起点");
+  near(tp!.segments[0].rate, 12, 1e-9, "分段速度");
+  near(tp!.holds[0].year, 208, 1e-9, "停顿年份支持月份写法");
+
+  const cam = parseCamera([
+    { 年: "184-06", 中心: "35.0, 111.0", 缩放: 5, 缓动: "outCubic" },
+    { 年: 280, 层级: "中国/河南", 缩放: 6 },
+  ]);
+  ok(!!cam && cam.length === 2, "镜头能解析");
+  near(cam![0].t, 184 + 5 / 12, 1e-9, "镜头年份支持月份写法");
+  near(cam![0].lat!, 35, 1e-6, "中心纬度");
+  near(cam![0].lng!, 111, 1e-6, "中心经度");
+  ok(cam![0].zoom === 5 && cam![0].ease === "outCubic", "缩放与缓动");
+  ok(cam![1].hierarchy === "中国/河南", "层级镜头保留待解析");
+
+  // parseInterval 是 parseYearRange 的代理，行为一致
+  const iv = parseInterval("1937-08..1937-11");
+  near(iv.start!, 1937 + 7 / 12, 1e-9, "parseInterval 走同一套解析");
+}
+
+// ---------- 14. 动效参数：延迟 / 浮现 ----------
+{
+  const m = new TimeMap(184, 280, { rate: 6 });
+  // 1000ms 延迟在 6 年/秒的速率下 = 6 年
+  const tr = presenceTrack("延迟", m, 208, null, {
+    appear: { dur: 420, delay: 1000, lift: -12 },
+  });
+  near(sampleTrack(tr, 208).opacity, 0, 1e-6, "延迟期间不可见");
+  near(sampleTrack(tr, 213.9).opacity, 0, 1e-6, "延迟未结束仍不可见");
+  near(sampleTrack(tr, 214).lift, -12, 1e-6, "出现帧从浮现位移起步");
+  near(sampleTrack(tr, 214 + 6 * 0.42).lift, 0, 1e-6, "出现结束回到原位");
+  near(sampleTrack(tr, 214 + 6 * 0.42).opacity, 1, 1e-6, "延迟后正常出现");
+}
+
+// ---------- 15. presence + emphasis 混合 ----------
+{
+  const m = new TimeMap(184, 280, { rate: 6 });
+  const pres = presenceTrack("赤壁", m, 208, 209);
+  const em = pulseTrack("赤壁", m, 208, { times: 1, period: 600, aura: 3.2, alpha: 0.9 });
+  const at = 208 + 1.8;
+  const o = blend({ ...NEUTRAL }, sampleTrack(pres, at), sampleTrack(em, at));
+  ok(o.opacity > 0 && o.opacity < 1, `混合后透明度来自 presence（${o.opacity}）`);
+  ok(o.aura > 2, `混合后光环来自 emphasis（${o.aura}）`);
+}
+
+// ---------- 16. 索引：场景主控 / 镜头 / 路线日期 ----------
+{
+  const files: any[] = [];
+  const caches = new Map<string, any>();
+  const app: any = {
+    vault: { getMarkdownFiles: () => files },
+    metadataCache: {
+      getFileCache: (f: any) => caches.get(f.path) ?? null,
+      getFirstLinkpathDest: () => null,
+    },
+  };
+  const add = (path: string, fm: any, mtime: number) => {
+    const basename = path.replace(/\.md$/, "").split("/").pop()!;
+    files.push({ path, basename, stat: { mtime, size: 2048 } });
+    caches.set(path, { frontmatter: fm, links: [], tags: [] });
+  };
+
+  add(
+    "场景.md",
+    {
+      类型: "场景",
+      存在: "184..280",
+      节奏: { 基础速度: 3, 停顿: [{ 年: 208, 秒: 1 }] },
+      镜头: [
+        { 年: 184, 层级: "中国/河南", 缩放: 5 },
+        { 年: 280, 中心: "30.5, 110.5", 缩放: 6 },
+      ],
+    },
+    100
+  );
+  // 更新、但不是场景主控 → 不能抢走节奏
+  add("普通笔记.md", { 类型: "笔记", 节奏: { 基础速度: 9 } }, 900);
+  add("城A.md", { 类型: "地点", 坐标: "34.75, 114.05", 层级: "中国/河南/郑州", 存在: "184..280" }, 300);
+  add("城B.md", { 类型: "地点", 坐标: "30.0, 104.0", 层级: "中国/四川", 存在: "200..250" }, 300);
+  add(
+    "路线.md",
+    { 类型: "路线", 路线: "测试路", 途经: ["城A | 200-03 | 出发", "城B | 208-07"] },
+    300
+  );
+
+  const idx = new PlaceIndex(app);
+  await idx.rebuild();
+  ok(idx.tempo?.rate === 3, "场景笔记的节奏生效，不被更新的普通笔记覆盖");
+  ok(idx.tempoSource === "场景.md", "tempoSource 指向场景笔记");
+  ok(idx.sceneRange?.start === 184 && idx.sceneRange?.end === 280, "场景区间来自 `类型: 场景` 的 `存在:`");
+  ok(idx.sceneSource === "场景.md", "sceneSource 指向场景笔记");
+  ok(idx.places.length === 2, "场景笔记与路线笔记不产生地点");
+  ok(idx.camera.length === 2, "镜头解析出两条");
+  near(idx.camera[0].lat, 34.75, 1e-6, "层级镜头取该层级地点的纬度中心");
+  near(idx.camera[0].lng, 114.05, 1e-6, "层级镜头取该层级地点的经度中心");
+  ok(idx.camera[0].zoom === 5, "层级镜头保留手工缩放");
+  near(idx.camera[1].lng, 110.5, 1e-6, "显式中心镜头");
+
+  const route = idx.routes[0];
+  ok(!!route, "路线解析成功");
+  near(route.start!, 200 + 2 / 12, 1e-9, "路线起点取首站日期（月份落到月初）");
+  near(route.end!, 208 + 6 / 12, 1e-9, "路线终点取末站日期");
 }
 
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);

@@ -1,0 +1,169 @@
+/**
+ * 年份 / 月份解析与显示。
+ *
+ * 内部统一用「十进制年」存：1937.5 = 1937 年年中。
+ * 但用户输入允许三种写法：
+ *   1937          整数年
+ *   1937-08       月份（推荐）
+ *   1937.08       兼容旧写法：4 位年份 + 两位月份 → 月份
+ *   184.6         其它小数 → 十进制年
+ *
+ * 区间结束若是月份，会补到该月结束（1937-08..1937-11 含 11 月）。
+ */
+
+const EPS = 1e-6;
+const MONTH = 1 / 12;
+const DAY = 1 / 365.2425;
+
+function isMonthBoundary(y: number): boolean {
+  return Math.abs(y * 12 - Math.round(y * 12)) < 1e-5;
+}
+
+function isWhole(y: number): boolean {
+  return Math.abs(y - Math.round(y)) < 1e-6;
+}
+
+/** 解析单个年份 token。asEnd=true 时，月份/日期补到区间末尾。 */
+export function parseYearToken(raw: string, asEnd = false): number | null {
+  let s = String(raw ?? "").trim();
+  if (!s) return null;
+
+  s = s
+    .replace(/^约\s*/, "")
+    .replace(/^公元\s*/, "")
+    .replace(/^c\.?\s*/i, "")
+    .replace(/^ca\.?\s*/i, "")
+    .replace(/\s*年\s*$/, "")
+    .replace(/[．]/g, ".")
+    .trim();
+
+  let negative = false;
+  if (/^前/.test(s)) {
+    negative = true;
+    s = s.replace(/^前\s*/, "");
+  }
+  if (/\s*(BC|BCE)$/i.test(s)) {
+    negative = true;
+    s = s.replace(/\s*(BC|BCE)$/i, "");
+  }
+  if (/\s*(AD|CE)$/i.test(s)) {
+    s = s.replace(/\s*(AD|CE)$/i, "");
+  }
+
+  // YYYY-MM 或 YYYY-MM-DD
+  let m = s.match(/^(-?\d{1,4})-(\d{1,2})(?:-(\d{1,2}))?$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3] ?? 1);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    let v = y + (mo - 1) * MONTH + (d - 1) * DAY;
+    if (asEnd) v += m[3] ? DAY : MONTH;
+    return negative ? -Math.abs(v) : v;
+  }
+
+  // 兼容 1937.08：4 位年份 + 两位月份
+  m = s.match(/^(\d{3,4})\.(\d{2})$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    if (mo >= 1 && mo <= 12) {
+      let v = y + (mo - 1) * MONTH;
+      if (asEnd) v += MONTH;
+      return negative ? -v : v;
+    }
+  }
+
+  // 普通小数年 / 整数年
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
+    const v = Number(s);
+    if (!isFinite(v)) return null;
+    return negative ? -Math.abs(v) : v;
+  }
+
+  return null;
+}
+
+function findSeparator(s: string): { left: string; right: string } | null {
+  for (const sep of ["..", "~", "～", "至", "—", "–", "－"]) {
+    const i = s.indexOf(sep);
+    if (i > 0) return { left: s.slice(0, i), right: s.slice(i + sep.length) };
+  }
+  // 纯整数年的连字符区间：-221-1912 / 1406-1420
+  // 注意 1937-08 是月份，不能当区间
+  const m = s.match(/^(-?\d{1,4})\s*-\s*(-?\d{1,4})$/);
+  if (m) return { left: m[1], right: m[2] };
+  return null;
+}
+
+export function parseYearRange(
+  v: any,
+  openEndBare = false
+): { start: number | null; end: number | null } {
+  if (v == null) return { start: null, end: null };
+  if (typeof v === "number" && isFinite(v)) {
+    return { start: v, end: openEndBare ? null : v };
+  }
+
+  let s = String(v).trim();
+  if (!s) return { start: null, end: null };
+
+  // 「至今」「present」→ 开放区间
+  if (/(?:至今|迄今|present|now)\s*$/i.test(s)) {
+    s = s.replace(/(?:至今|迄今|present|now)\s*$/i, "..");
+  }
+
+  // 1937-08-15 这类单日期，不能被当成连字符区间
+  const singleDate = s.match(/^-?\d{1,4}-\d{1,2}(?:-\d{1,2})?$/);
+  if (singleDate) {
+    const one = parseYearToken(s, false);
+    if (one == null) return { start: null, end: null };
+    return { start: one, end: openEndBare ? null : one };
+  }
+
+  const sep = findSeparator(s);
+  if (sep) {
+    const a = parseYearToken(sep.left, false);
+    if (a == null) return { start: null, end: null };
+    if (!sep.right.trim()) return { start: a, end: null };
+    const b = parseYearToken(sep.right, true);
+    if (b == null) return { start: null, end: null };
+    return { start: a, end: b };
+  }
+
+  const one = parseYearToken(s, false);
+  if (one == null) return { start: null, end: null };
+  return { start: one, end: openEndBare ? null : one };
+}
+
+/** 显示一个年份：整数年 / 月份 / 小数年。 */
+export function formatYear(y: number): string {
+  if (!isFinite(y)) return "?";
+  const neg = y < 0;
+  const ay = Math.abs(y);
+  const whole = Math.floor(ay + EPS);
+  const frac = ay - whole;
+
+  // 月份边界：0 = 1 月，1/12 = 2 月……
+  if (frac > EPS && frac < 1 - EPS) {
+    const monthIndex = Math.round(frac * 12);
+    if (monthIndex >= 1 && monthIndex <= 11 && Math.abs(frac - monthIndex * MONTH) < 1e-5) {
+      const m = monthIndex + 1;
+      return neg ? `前 ${whole} 年 ${m} 月` : `${whole}-${String(m).padStart(2, "0")}`;
+    }
+  }
+
+  if (frac < EPS) return neg ? `前 ${whole} 年` : String(whole);
+  return neg ? `前 ${ay.toFixed(1)} 年` : ay.toFixed(1);
+}
+
+/** 显示一个存在区间；结束若是月份，退到该月月初再显示。 */
+export function formatSpan(start: number | null, end: number | null): string {
+  if (start == null) return "";
+  if (end == null) return `${formatYear(start)} 起`;
+  let e = end;
+  if (e > start && isMonthBoundary(e) && !isWhole(e)) e -= MONTH;
+  const a = formatYear(start);
+  const b = formatYear(e);
+  return a === b ? a : `${a}–${b}`;
+}

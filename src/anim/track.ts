@@ -175,6 +175,8 @@ export interface AppearOpts {
   fromScale?: number;
   /** 光环峰值半径倍率 */
   aura?: number;
+  /** 浮现位移 px（负值向上） */
+  lift?: number;
 }
 
 export interface VanishOpts {
@@ -186,6 +188,8 @@ export interface VanishOpts {
   saturate?: number;
   /** 收尾不透明度：0 = 彻底消失；给一个正值就留一抹灰影 */
   ghost?: number;
+  /** 下沉位移 px（正值向下） */
+  lift?: number;
 }
 
 export interface PulseOpts {
@@ -206,30 +210,37 @@ const DEF = {
 
 /** 出现：淡入 + 弹一下 + 光环扩散后消失 */
 export function appearKeys(t0: number, map: TimeMap, o: AppearOpts = {}): Keyframe[] {
-  const dur = map.yearsForMs(o.dur ?? DEF.appear.dur, t0);
+  const delay = map.yearsForMs(o.delay ?? 0, t0);
+  const t = t0 + delay;
+  const dur = map.yearsForMs(o.dur ?? DEF.appear.dur, t);
   const from = o.fromScale ?? DEF.appear.fromScale;
   const peak = o.aura ?? DEF.appear.aura;
   const e = o.ease ?? "outBack";
-  if (dur <= 0) return [{ t: t0, ease: "linear", props: { opacity: 1, scale: 1, aura: 0, auraAlpha: 0 } }];
+  const lift = o.lift ?? 0;
+  if (dur <= 0)
+    return [{ t, ease: "linear", props: { opacity: 1, scale: 1, aura: 0, auraAlpha: 0, lift: 0 } }];
   return [
-    { t: t0, ease: "linear", props: { opacity: 0, scale: from, aura: 0, auraAlpha: 0.85, saturate: 1 } },
-    { t: t0 + dur * 0.45, ease: "outCubic", props: { aura: peak, auraAlpha: 0.5 } },
-    { t: t0 + dur, ease: e, props: { opacity: 1, scale: 1, aura: peak * 1.18, auraAlpha: 0 } },
+    { t, ease: "linear", props: { opacity: 0, scale: from, aura: 0, auraAlpha: 0.85, saturate: 1, lift } },
+    { t: t + dur * 0.45, ease: "outCubic", props: { aura: peak, auraAlpha: 0.5, lift: lift * 0.35 } },
+    { t: t + dur, ease: e, props: { opacity: 1, scale: 1, aura: peak * 1.18, auraAlpha: 0, lift: 0 } },
   ];
 }
 
 /** 消失：淡出 + 褪色 + 缩小（可选留一抹灰影） */
 export function vanishKeys(t0: number, map: TimeMap, o: VanishOpts = {}): Keyframe[] {
-  const dur = map.yearsForMs(o.dur ?? DEF.vanish.dur, t0);
+  const delay = map.yearsForMs(o.delay ?? 0, t0);
+  const t = t0 + delay;
+  const dur = map.yearsForMs(o.dur ?? DEF.vanish.dur, t);
   const to = o.toScale ?? DEF.vanish.toScale;
   const sat = o.saturate ?? DEF.vanish.saturate;
   const endOp = Math.max(0, o.ghost ?? 0);
   const e = o.ease ?? "inOut";
+  const lift = o.lift ?? 0;
   if (dur <= 0)
-    return [{ t: t0, ease: "linear", props: { opacity: endOp, scale: to, saturate: sat } }];
+    return [{ t, ease: "linear", props: { opacity: endOp, scale: to, saturate: sat, lift } }];
   return [
-    { t: t0, ease: "linear", props: { opacity: 1, scale: 1, saturate: 1 } },
-    { t: t0 + dur, ease: e, props: { opacity: endOp, scale: to, saturate: sat, aura: 0, auraAlpha: 0 } },
+    { t, ease: "linear", props: { opacity: 1, scale: 1, saturate: 1, lift: 0 } },
+    { t: t + dur, ease: e, props: { opacity: endOp, scale: to, saturate: sat, aura: 0, auraAlpha: 0, lift } },
   ];
 }
 

@@ -177,22 +177,54 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "export-frames",
+      name: "导出帧序列（PNG 1280×720 / 24fps）",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new Notice("方舆：地图视图创建失败");
+          return;
+        }
+        try {
+          const p = await view.exportFrames({ fps: 24, width: 1280, height: 720 });
+          new Notice("方舆：已导出帧序列 " + p);
+        } catch (e: any) {
+          console.error("[fangyu] 帧序列导出失败", e);
+          try {
+            await this.app.vault.adapter.write(
+              `${this.app.vault.configDir}/plugins/fangyu/frames-error.txt`,
+              String(e?.stack || e)
+            );
+          } catch (e2) {
+            /* ignore */
+          }
+          new Notice("方舆：帧序列导出失败，详见控制台");
+        }
+      },
+    });
+
     this.addSettingTab(new FangyuSettingTab(this.app, this));
 
-    this.app.workspace.onLayoutReady(async () => {
+    // 监听要在 onload 里无条件注册：插件若在布局就绪之后才加载（在设置里启用、
+    // 或热重载），onLayoutReady 的回调不会再触发，索引就永远不建、也不更新。
+    this.registerEvent(
+      this.app.metadataCache.on("changed", () => {
+        this.index.scheduleRebuild(() => this.refreshViews());
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.refreshViews()))
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
+    );
+
+    if (this.app.workspace.layoutReady) {
       await this.rebuildIndex();
-      this.registerEvent(
-        this.app.metadataCache.on("changed", () => {
-          this.index.scheduleRebuild(() => this.refreshViews());
-        })
-      );
-      this.registerEvent(
-        this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.refreshViews()))
-      );
-      this.registerEvent(
-        this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
-      );
-    });
+    } else {
+      this.app.workspace.onLayoutReady(() => void this.rebuildIndex());
+    }
   }
 
   /** 底图模式变了：通知打开的视图重画 */

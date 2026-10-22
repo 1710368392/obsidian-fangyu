@@ -512,6 +512,23 @@ var TimeMap = class {
   }
 };
 
+// src/anim/frames.ts
+function planFrames(seconds, fps, maxFrames = 3600) {
+  const safeFps = Math.max(1, Math.min(120, Math.round(fps) || 24));
+  const span = Math.max(0, seconds);
+  let count = Math.max(1, Math.round(span * safeFps) + 1);
+  let step = 1 / safeFps;
+  let capped = false;
+  if (count > maxFrames) {
+    count = Math.max(2, Math.floor(maxFrames));
+    step = span / (count - 1);
+    capped = true;
+  }
+  const offsets = new Array(count);
+  for (let i = 0; i < count; i++) offsets[i] = Math.min(span, i * step);
+  return { fps: safeFps, count, step, offsets, capped };
+}
+
 // src/anim/player.ts
 var Player = class {
   constructor(map, year) {
@@ -683,6 +700,25 @@ var TABLE = {
   outBack: (u) => 1 + C3 * Math.pow(u - 1, 3) + C1 * Math.pow(u - 1, 2),
   inBack: (u) => C3 * u * u * u - C1 * u * u
 };
+var ALIAS = {
+  linear: "linear",
+  none: "linear",
+  inout: "inOut",
+  ease: "inOut",
+  outcubic: "outCubic",
+  incubic: "inCubic",
+  outquad: "outQuad",
+  inquad: "inQuad",
+  outback: "outBack",
+  inback: "inBack"
+};
+function easeOf(name) {
+  var _a;
+  if (!name) return TABLE.inOut;
+  const k = String(name).trim().toLowerCase().replace(/[-_\s]/g, "");
+  const canon = (_a = ALIAS[k]) != null ? _a : Object.prototype.hasOwnProperty.call(TABLE, k) ? k : null;
+  return canon ? TABLE[canon] : TABLE.inOut;
+}
 function ease(name, u) {
   var _a;
   const f = name ? (_a = TABLE[name]) != null ? _a : TABLE.inOut : TABLE.inOut;
@@ -785,31 +821,54 @@ var DEF = {
   pulse: { times: 2, period: 600, aura: 2.6, alpha: 0.6 }
 };
 function appearKeys(t0, map, o = {}) {
-  var _a, _b, _c, _d;
-  const dur = map.yearsForMs((_a = o.dur) != null ? _a : DEF.appear.dur, t0);
-  const from = (_b = o.fromScale) != null ? _b : DEF.appear.fromScale;
-  const peak = (_c = o.aura) != null ? _c : DEF.appear.aura;
-  const e = (_d = o.ease) != null ? _d : "outBack";
-  if (dur <= 0) return [{ t: t0, ease: "linear", props: { opacity: 1, scale: 1, aura: 0, auraAlpha: 0 } }];
+  var _a, _b, _c, _d, _e, _f;
+  const delay = map.yearsForMs((_a = o.delay) != null ? _a : 0, t0);
+  const t = t0 + delay;
+  const dur = map.yearsForMs((_b = o.dur) != null ? _b : DEF.appear.dur, t);
+  const from = (_c = o.fromScale) != null ? _c : DEF.appear.fromScale;
+  const peak = (_d = o.aura) != null ? _d : DEF.appear.aura;
+  const e = (_e = o.ease) != null ? _e : "outBack";
+  const lift = (_f = o.lift) != null ? _f : 0;
+  if (dur <= 0)
+    return [{ t, ease: "linear", props: { opacity: 1, scale: 1, aura: 0, auraAlpha: 0, lift: 0 } }];
   return [
-    { t: t0, ease: "linear", props: { opacity: 0, scale: from, aura: 0, auraAlpha: 0.85, saturate: 1 } },
-    { t: t0 + dur * 0.45, ease: "outCubic", props: { aura: peak, auraAlpha: 0.5 } },
-    { t: t0 + dur, ease: e, props: { opacity: 1, scale: 1, aura: peak * 1.18, auraAlpha: 0 } }
+    { t, ease: "linear", props: { opacity: 0, scale: from, aura: 0, auraAlpha: 0.85, saturate: 1, lift } },
+    { t: t + dur * 0.45, ease: "outCubic", props: { aura: peak, auraAlpha: 0.5, lift: lift * 0.35 } },
+    { t: t + dur, ease: e, props: { opacity: 1, scale: 1, aura: peak * 1.18, auraAlpha: 0, lift: 0 } }
   ];
 }
 function vanishKeys(t0, map, o = {}) {
-  var _a, _b, _c, _d, _e;
-  const dur = map.yearsForMs((_a = o.dur) != null ? _a : DEF.vanish.dur, t0);
-  const to = (_b = o.toScale) != null ? _b : DEF.vanish.toScale;
-  const sat = (_c = o.saturate) != null ? _c : DEF.vanish.saturate;
-  const endOp = Math.max(0, (_d = o.ghost) != null ? _d : 0);
-  const e = (_e = o.ease) != null ? _e : "inOut";
+  var _a, _b, _c, _d, _e, _f, _g;
+  const delay = map.yearsForMs((_a = o.delay) != null ? _a : 0, t0);
+  const t = t0 + delay;
+  const dur = map.yearsForMs((_b = o.dur) != null ? _b : DEF.vanish.dur, t);
+  const to = (_c = o.toScale) != null ? _c : DEF.vanish.toScale;
+  const sat = (_d = o.saturate) != null ? _d : DEF.vanish.saturate;
+  const endOp = Math.max(0, (_e = o.ghost) != null ? _e : 0);
+  const e = (_f = o.ease) != null ? _f : "inOut";
+  const lift = (_g = o.lift) != null ? _g : 0;
   if (dur <= 0)
-    return [{ t: t0, ease: "linear", props: { opacity: endOp, scale: to, saturate: sat } }];
+    return [{ t, ease: "linear", props: { opacity: endOp, scale: to, saturate: sat, lift } }];
   return [
-    { t: t0, ease: "linear", props: { opacity: 1, scale: 1, saturate: 1 } },
-    { t: t0 + dur, ease: e, props: { opacity: endOp, scale: to, saturate: sat, aura: 0, auraAlpha: 0 } }
+    { t, ease: "linear", props: { opacity: 1, scale: 1, saturate: 1, lift: 0 } },
+    { t: t + dur, ease: e, props: { opacity: endOp, scale: to, saturate: sat, aura: 0, auraAlpha: 0, lift } }
   ];
+}
+function pulseKeys(t0, map, o = {}) {
+  var _a, _b, _c, _d;
+  const times = Math.max(1, Math.round((_a = o.times) != null ? _a : DEF.pulse.times));
+  const period = map.yearsForMs((_b = o.period) != null ? _b : DEF.pulse.period, t0);
+  const peak = (_c = o.aura) != null ? _c : DEF.pulse.aura;
+  const alpha = (_d = o.alpha) != null ? _d : DEF.pulse.alpha;
+  if (period <= 0) return [];
+  const keys = [];
+  for (let i = 0; i < times; i++) {
+    const b = t0 + i * period;
+    keys.push({ t: b, ease: "linear", props: { aura: 0, auraAlpha: alpha } });
+    keys.push({ t: b + period * 0.5, ease: "outCubic", props: { aura: peak, auraAlpha: alpha * 0.55 } });
+    keys.push({ t: b + period, ease: "linear", props: { aura: peak * 1.15, auraAlpha: 0 } });
+  }
+  return keys;
 }
 function presenceTrack(id, map, start, end, o = {}) {
   var _a, _b, _c, _d;
@@ -830,6 +889,10 @@ function presenceTrack(id, map, start, end, o = {}) {
   }
   const range = [map.min, map.max];
   return compileTrack({ id, kind: "presence", range, keys });
+}
+function pulseTrack(id, map, year, o = {}) {
+  const keys = pulseKeys(year, map, o);
+  return compileTrack({ id, kind: "emphasis", range: [map.min, map.max], keys: keys.length ? keys : [{ t: year, props: { aura: 0, auraAlpha: 0 } }] });
 }
 function blend(out, ...srcs) {
   const o = out;
@@ -854,11 +917,145 @@ function blend(out, ...srcs) {
   return o;
 }
 
+// src/geo/year.ts
+var EPS = 1e-6;
+var MONTH = 1 / 12;
+var DAY = 1 / 365.2425;
+function isMonthBoundary(y) {
+  return Math.abs(y * 12 - Math.round(y * 12)) < 1e-5;
+}
+function isWhole(y) {
+  return Math.abs(y - Math.round(y)) < 1e-6;
+}
+function parseYearToken(raw, asEnd = false) {
+  var _a;
+  let s = String(raw != null ? raw : "").trim();
+  if (!s) return null;
+  s = s.replace(/^约\s*/, "").replace(/^公元\s*/, "").replace(/^c\.?\s*/i, "").replace(/^ca\.?\s*/i, "").replace(/\s*年\s*$/, "").replace(/[．]/g, ".").trim();
+  let negative = false;
+  if (/^前/.test(s)) {
+    negative = true;
+    s = s.replace(/^前\s*/, "");
+  }
+  if (/\s*(BC|BCE)$/i.test(s)) {
+    negative = true;
+    s = s.replace(/\s*(BC|BCE)$/i, "");
+  }
+  if (/\s*(AD|CE)$/i.test(s)) {
+    s = s.replace(/\s*(AD|CE)$/i, "");
+  }
+  let m = s.match(/^(-?\d{1,4})-(\d{1,2})(?:-(\d{1,2}))?$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number((_a = m[3]) != null ? _a : 1);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    let v = y + (mo - 1) * MONTH + (d - 1) * DAY;
+    if (asEnd) v += m[3] ? DAY : MONTH;
+    return negative ? -Math.abs(v) : v;
+  }
+  m = s.match(/^(\d{3,4})\.(\d{2})$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    if (mo >= 1 && mo <= 12) {
+      let v = y + (mo - 1) * MONTH;
+      if (asEnd) v += MONTH;
+      return negative ? -v : v;
+    }
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
+    const v = Number(s);
+    if (!isFinite(v)) return null;
+    return negative ? -Math.abs(v) : v;
+  }
+  return null;
+}
+function findSeparator(s) {
+  for (const sep of ["..", "~", "\uFF5E", "\u81F3", "\u2014", "\u2013", "\uFF0D"]) {
+    const i = s.indexOf(sep);
+    if (i > 0) return { left: s.slice(0, i), right: s.slice(i + sep.length) };
+  }
+  const m = s.match(/^(-?\d{1,4})\s*-\s*(-?\d{1,4})$/);
+  if (m) return { left: m[1], right: m[2] };
+  return null;
+}
+function parseYearRange(v, openEndBare = false) {
+  if (v == null) return { start: null, end: null };
+  if (typeof v === "number" && isFinite(v)) {
+    return { start: v, end: openEndBare ? null : v };
+  }
+  let s = String(v).trim();
+  if (!s) return { start: null, end: null };
+  if (/(?:至今|迄今|present|now)\s*$/i.test(s)) {
+    s = s.replace(/(?:至今|迄今|present|now)\s*$/i, "..");
+  }
+  const singleDate = s.match(/^-?\d{1,4}-\d{1,2}(?:-\d{1,2})?$/);
+  if (singleDate) {
+    const one2 = parseYearToken(s, false);
+    if (one2 == null) return { start: null, end: null };
+    return { start: one2, end: openEndBare ? null : one2 };
+  }
+  const sep = findSeparator(s);
+  if (sep) {
+    const a = parseYearToken(sep.left, false);
+    if (a == null) return { start: null, end: null };
+    if (!sep.right.trim()) return { start: a, end: null };
+    const b = parseYearToken(sep.right, true);
+    if (b == null) return { start: null, end: null };
+    return { start: a, end: b };
+  }
+  const one = parseYearToken(s, false);
+  if (one == null) return { start: null, end: null };
+  return { start: one, end: openEndBare ? null : one };
+}
+function formatYear(y) {
+  if (!isFinite(y)) return "?";
+  const neg = y < 0;
+  const ay = Math.abs(y);
+  const whole = Math.floor(ay + EPS);
+  const frac = ay - whole;
+  if (frac > EPS && frac < 1 - EPS) {
+    const monthIndex = Math.round(frac * 12);
+    if (monthIndex >= 1 && monthIndex <= 11 && Math.abs(frac - monthIndex * MONTH) < 1e-5) {
+      const m = monthIndex + 1;
+      return neg ? `\u524D ${whole} \u5E74 ${m} \u6708` : `${whole}-${String(m).padStart(2, "0")}`;
+    }
+  }
+  if (frac < EPS) return neg ? `\u524D ${whole} \u5E74` : String(whole);
+  return neg ? `\u524D ${ay.toFixed(1)} \u5E74` : ay.toFixed(1);
+}
+function formatSpan(start, end) {
+  if (start == null) return "";
+  if (end == null) return `${formatYear(start)} \u8D77`;
+  let e = end;
+  if (e > start && isMonthBoundary(e) && !isWhole(e)) e -= MONTH;
+  const a = formatYear(start);
+  const b = formatYear(e);
+  return a === b ? a : `${a}\u2013${b}`;
+}
+
 // src/map/mapView.ts
 var VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 var PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
 var GHOST_ALPHA = 0.16;
 var SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
+function hashId(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function hashBytes(bytes) {
+  let h = 2166136261;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
 var FangyuMapView = class extends import_obsidian3.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -885,6 +1082,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.basemap = "outline";
     /** 导出图版时为 true：跳过画布上的出处文字（图版自己画） */
     this.renderingPlate = false;
+    /** 逐帧导出时为 true：路线流动相位固定，保证两次导出帧一致 */
+    this.exportingFrames = false;
     this.outline = null;
     this.currentWorld = "";
     this.worldImage = null;
@@ -896,8 +1095,18 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.timeMap = null;
     /** place.id → 存在轨道（缓存，索引重建时清空） */
     this.trackCache = /* @__PURE__ */ new Map();
+    /** place.id → 强调轨道（pulse / flash），与存在轨道混合 */
+    this.emphasisCache = /* @__PURE__ */ new Map();
     this.propsA = { ...NEUTRAL };
     this.propsB = { ...NEUTRAL };
+    this.propsC = { ...NEUTRAL };
+    this.lastPlaying = false;
+    /** 镜头跟随：拖动时间轴/播放时，按 `镜头:` 采样中心与缩放 */
+    this.cameraFollow = true;
+    /** 当前正在播放的「有日期路线」；它借用统一播放头，不再单开 rAF */
+    this.activeRoute = null;
+    /** inPoint/outPoint 是否由路线播放设置，停止时归还 */
+    this.routeInOut = false;
     this.didFit = false;
     this.fitRetries = 0;
     this.anim = 0;
@@ -1055,8 +1264,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.timeAlive = bar.createDiv({ cls: "fy-alive" });
   }
   yearText(y) {
-    const n = Math.abs(y % 1) < 1e-6 ? String(Math.trunc(y)) : y.toFixed(1);
-    return y < 0 ? `\u524D ${n} \u5E74` : `${n} \u5E74`;
+    const s = formatYear(y);
+    return /^\d+$/.test(s) ? `${s} \u5E74` : s;
   }
   syncTimeBar() {
     var _a, _b, _c, _d, _e, _f, _g;
@@ -1078,14 +1287,25 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   // ---------- 播放头 ----------
   togglePlay() {
+    var _a;
     if (!this.player) return;
-    if (this.routePlay) {
-      this.stopPlay();
-      this.renderRoutes();
-    }
+    if (this.routePlay) this.stopLegacyPlay();
     if (this.year == null) this.setYear(this.timeMin);
+    const scene = this.plugin.index.sceneRange;
+    if (scene && !this.activeRoute && !this.routeInOut) {
+      const y = (_a = this.year) != null ? _a : this.timeMin;
+      if (y <= scene.end + 1e-9) {
+        this.player.inPoint = scene.start;
+        this.player.outPoint = scene.end;
+        if (y < scene.start) this.setYear(scene.start);
+      } else {
+        this.player.inPoint = null;
+        this.player.outPoint = null;
+      }
+    }
     this.player.toggle();
     this.syncTimeBar();
+    this.renderRoutes();
   }
   stepYear(d) {
     var _a;
@@ -1107,20 +1327,80 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     if (y == null) return 1;
     const tr = this.trackFor(p);
     if (!tr) return 1;
-    return sampleTrack(tr, y, this.propsB).opacity;
+    return sampleTrack(tr, y, this.propsC).opacity;
   }
-  /** presence 轨道：start 出现、（有 end 时）end 淡成灰影 */
+  /** presence 轨道：
+   *   - 写了 `关键帧:` → 完全由关键帧接管
+   *   - 否则按 `存在:` 生成出现/消失，`动效:` 只调参数
+   */
   trackFor(p) {
-    var _a;
-    if (!this.timeMap || p.start == null) return null;
+    var _a, _b, _c, _d, _e;
+    if (!this.timeMap) return null;
+    if (p.start == null && !((_a = p.keys) == null ? void 0 : _a.length)) return null;
     let tr = this.trackCache.get(p.id);
-    if (!tr) {
-      const zero = !!((_a = this.player) == null ? void 0 : _a.reduced);
-      tr = presenceTrack(p.id, this.timeMap, p.start, p.end, {
-        appear: zero ? { dur: 0 } : {},
-        vanish: { toScale: 0.82, saturate: 0.1, ghost: zero ? 0.16 : GHOST_ALPHA, dur: zero ? 0 : void 0 }
+    if (tr) return tr;
+    if ((_b = p.keys) == null ? void 0 : _b.length) {
+      tr = compileTrack({
+        id: `${p.id}#kf`,
+        kind: "presence",
+        range: [this.timeMap.min, this.timeMap.max],
+        keys: p.keys.map((k) => ({
+          t: k.t,
+          ease: k.ease || "inOut",
+          props: k.props
+        }))
       });
-      this.trackCache.set(p.id, tr);
+    } else if (p.start != null) {
+      const zero = !!((_c = this.player) == null ? void 0 : _c.reduced);
+      const fx = p.fx;
+      const prim = ((fx == null ? void 0 : fx.prim) || "").toLowerCase();
+      const isPulse = prim === "pulse" || prim === "flash";
+      const stagger = (fx == null ? void 0 : fx.stagger) && !((_d = this.player) == null ? void 0 : _d.degraded) ? hashId(p.id) % fx.stagger : 0;
+      const delay = ((_e = fx == null ? void 0 : fx.delay) != null ? _e : 0) + stagger;
+      const appearDur = isPulse ? void 0 : zero ? 0 : fx == null ? void 0 : fx.dur;
+      tr = presenceTrack(p.id, this.timeMap, p.start, p.end, {
+        appear: {
+          dur: appearDur,
+          delay,
+          ease: (fx == null ? void 0 : fx.ease) || void 0,
+          fromScale: prim === "vanish" ? void 0 : fx == null ? void 0 : fx.scale,
+          aura: prim === "appear" ? fx == null ? void 0 : fx.aura : void 0,
+          lift: fx == null ? void 0 : fx.lift
+        },
+        vanish: {
+          dur: zero ? 0 : void 0,
+          toScale: prim === "vanish" ? fx == null ? void 0 : fx.scale : void 0,
+          saturate: 0.1,
+          ghost: zero ? 0.16 : GHOST_ALPHA,
+          lift: fx == null ? void 0 : fx.lift
+        }
+      });
+    } else {
+      return null;
+    }
+    this.trackCache.set(p.id, tr);
+    return tr;
+  }
+  /** emphasis 轨道：`动效: 原语: pulse / flash` 的光环爆点。
+   *  它不改透明度，只叠光环，所以和 presence 混合而不是覆盖。 */
+  emphasisFor(p) {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+    if (!this.timeMap || p.start == null || ((_a = p.keys) == null ? void 0 : _a.length)) return null;
+    if (((_b = this.player) == null ? void 0 : _b.reduced) || ((_c = this.player) == null ? void 0 : _c.degraded)) return null;
+    const fx = p.fx;
+    const prim = ((fx == null ? void 0 : fx.prim) || "").toLowerCase();
+    if (prim !== "pulse" && prim !== "flash") return null;
+    let tr = this.emphasisCache.get(p.id);
+    if (!tr) {
+      const stagger = (fx == null ? void 0 : fx.stagger) && !((_d = this.player) == null ? void 0 : _d.degraded) ? hashId(p.id) % fx.stagger : 0;
+      const at = p.start + this.timeMap.yearsForMs(((_e = fx == null ? void 0 : fx.delay) != null ? _e : 0) + stagger, p.start);
+      tr = pulseTrack(p.id, this.timeMap, at, {
+        times: prim === "flash" ? 1 : (_f = fx == null ? void 0 : fx.times) != null ? _f : 2,
+        period: prim === "flash" ? (_g = fx == null ? void 0 : fx.dur) != null ? _g : 520 : (_h = fx == null ? void 0 : fx.period) != null ? _h : 600,
+        aura: (_i = fx == null ? void 0 : fx.aura) != null ? _i : prim === "flash" ? 3.2 : 2.6,
+        alpha: prim === "flash" ? 0.9 : 0.6
+      });
+      this.emphasisCache.set(p.id, tr);
     }
     return tr;
   }
@@ -1132,7 +1412,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   /** 根据数据算时间轴范围；一点年代数据都没有就藏起来 */
   updateTimeBounds() {
-    var _a, _b;
+    var _a, _b, _c, _d, _e;
     const places = this.plugin.index.places;
     let min = Infinity;
     let max = -Infinity;
@@ -1143,20 +1423,49 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       min = Math.min(min, p.start);
       max = Math.max(max, (_a = p.end) != null ? _a : p.start);
     }
+    for (const r of this.plugin.index.routes) {
+      if (r.start == null) continue;
+      withTime++;
+      min = Math.min(min, r.start);
+      max = Math.max(max, (_b = r.end) != null ? _b : r.start);
+    }
+    for (const c of this.plugin.index.camera) {
+      withTime++;
+      min = Math.min(min, c.t);
+      max = Math.max(max, c.t);
+    }
     const hide = withTime === 0;
-    (_b = this.timeBar) == null ? void 0 : _b.toggleClass("is-hidden", hide);
+    (_c = this.timeBar) == null ? void 0 : _c.toggleClass("is-hidden", hide);
     if (hide || !this.timeRange) return;
     min = Math.floor((min - 6) / 10) * 10;
     max = Math.ceil((max + 4) / 10) * 10;
     if (!(max > min)) max = min + 10;
     this.timeMin = min;
     this.timeMax = max;
-    this.timeMap = new TimeMap(min, max, { rate: DEFAULT_RATE });
+    const tempo = this.plugin.index.tempo;
+    const scene = this.plugin.index.sceneRange;
+    let tempoRate = (_d = tempo == null ? void 0 : tempo.rate) != null ? _d : DEFAULT_RATE;
+    let tempoSegments = tempo == null ? void 0 : tempo.segments;
+    if (tempo && scene && scene.end > scene.start) {
+      tempoRate = DEFAULT_RATE;
+      tempoSegments = [{ from: scene.start, to: scene.end, rate: tempo.rate }, ...(_e = tempo.segments) != null ? _e : []];
+    }
+    this.timeMap = new TimeMap(min, max, {
+      rate: tempoRate,
+      segments: tempoSegments,
+      holds: tempo == null ? void 0 : tempo.holds
+    });
     this.trackCache.clear();
+    this.emphasisCache.clear();
     if (!this.player) {
       this.player = new Player(this.timeMap, max);
       this.player.onFrame = (s) => {
         this.year = s.year;
+        this.applyCamera(s.year);
+        if (s.playing !== this.lastPlaying) {
+          this.lastPlaying = s.playing;
+          this.renderRoutes();
+        }
         this.syncTimeBar();
         this.invalidate();
       };
@@ -1167,6 +1476,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.timeRange.max = String(max);
     if (this.year == null) this.timeRange.value = String(max);
     else if (this.year < min || this.year > max) this.setYear(Math.min(max, Math.max(min, this.year)));
+    else if (this.cameraFollow) this.applyCamera(this.year);
   }
   async onClose() {
     var _a, _b, _c;
@@ -1226,6 +1536,16 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     mk("plus", "\u653E\u5927", () => this.zoomBy(0.8));
     mk("minus", "\u7F29\u5C0F", () => this.zoomBy(-0.8));
     mk("maximize", "\u7F29\u653E\u5230\u5168\u90E8\u5730\u70B9", () => this.fitAll());
+    this.cameraBtn = mk("video", "\u955C\u5934\u8DDF\u968F\uFF1A\u64AD\u653E/\u62D6\u52A8\u65F6\u6309\u300C\u955C\u5934:\u300D\u53D6\u666F", () => {
+      var _a;
+      this.cameraFollow = !this.cameraFollow;
+      (_a = this.cameraBtn) == null ? void 0 : _a.toggleClass("is-active", this.cameraFollow);
+      if (this.cameraFollow && this.year != null) {
+        this.applyCamera(this.year);
+        this.invalidate();
+      }
+    });
+    this.cameraBtn.toggleClass("is-active", this.cameraFollow);
     this.undoBtn = mk("undo", "\u64A4\u9500\u5750\u6807\u4FEE\u6539 (Ctrl+Z)", () => void this.plugin.undoEdit());
     this.redoBtn = mk("redo", "\u91CD\u505A\u5750\u6807\u4FEE\u6539 (Ctrl+Y)", () => void this.plugin.redoEdit());
     mk("refresh-cw", "\u91CD\u5EFA\u7D22\u5F15", async () => {
@@ -1241,6 +1561,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   // ---------- 数据 ----------
   refresh() {
+    this.trackCache.clear();
+    this.emphasisCache.clear();
     this.assignColors();
     this.renderLayers();
     const places = this.plugin.index.visible(this.hidden);
@@ -1446,13 +1768,26 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       this.invalidate();
     }
   }
-  /** 播放一条路线（沿曲线推进） */
+  /** 播放一条路线：有日期就并入统一播放头，没日期才退回独立行进时钟 */
   playRoute(path) {
     var _a;
     const r = this.plugin.index.routes.find((x) => x.path === path);
     if (!r || r.stops.length < 2) return;
     this.stopPlay();
     (_a = this.player) == null ? void 0 : _a.pause();
+    if (r.start != null && this.player && this.timeMap) {
+      const end = r.end != null && r.end > r.start ? r.end : r.start + Math.max(1, r.stops.length - 1);
+      this.activeRoute = path;
+      this.routeInOut = true;
+      this.player.inPoint = r.start;
+      this.player.outPoint = end;
+      this.setYear(r.start);
+      this.player.play();
+      this.syncTimeBar();
+      this.renderRoutes();
+      this.invalidate();
+      return;
+    }
     const dur = Math.max(1400, (r.stops.length - 1) * 900);
     this.routePlay = { path, progress: 0, raf: 0, last: performance.now(), dur };
     const step = () => {
@@ -1472,16 +1807,41 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.routePlay.raf = requestAnimationFrame(step);
     this.renderRoutes();
   }
+  /** 只停无日期的旧行进时钟，不碰统一播放头 */
+  stopLegacyPlay() {
+    if (!this.routePlay) return;
+    cancelAnimationFrame(this.routePlay.raf);
+    this.routePlay = null;
+    this.invalidate();
+    this.renderRoutes();
+  }
   stopPlay() {
+    const had = !!this.routePlay || !!this.activeRoute || this.routeInOut;
     if (this.routePlay) {
       cancelAnimationFrame(this.routePlay.raf);
       this.routePlay = null;
+    }
+    this.activeRoute = null;
+    if (this.routeInOut && this.player) {
+      this.player.inPoint = null;
+      this.player.outPoint = null;
+      this.routeInOut = false;
+    }
+    if (had) {
       this.invalidate();
       this.renderRoutes();
     }
   }
   isPlaying(path) {
-    return !!this.routePlay && this.routePlay.path === path;
+    var _a;
+    if (this.routePlay) return this.routePlay.path === path;
+    return this.activeRoute === path && !!((_a = this.player) == null ? void 0 : _a.playing);
+  }
+  /** 路线在某一年的进度：0 = 起点，1 = 终点 */
+  routeProgress(r, y) {
+    if (r.start == null || y == null) return 0;
+    const end = r.end != null && r.end > r.start ? r.end : r.start + 1;
+    return clamp((y - r.start) / (end - r.start), 0, 1);
   }
   /** 有「流动」路线时保持一条轻量刷新循环 */
   ensureFlow() {
@@ -1574,12 +1934,16 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   drawRoutes(ctx) {
     const routes = this.plugin.index.routes.filter((r) => !this.hiddenRoutes.has(r.path));
     if (!routes.length) return;
-    this.ensureFlow();
+    if (!this.exportingFrames) this.ensureFlow();
     for (const r of routes) {
       const anchors = r.stops.map((s) => this.project(s));
       const pts = this.curveRoute(anchors, r.curve);
-      const playing = this.routePlay && this.routePlay.path === r.path ? this.routePlay.progress : 0;
-      const isPlaying = !!this.routePlay && this.routePlay.path === r.path;
+      const isActive = this.activeRoute === r.path;
+      const isLegacy = !!this.routePlay && this.routePlay.path === r.path;
+      const playing = isActive ? this.routeProgress(r, this.year) : isLegacy ? this.routePlay.progress : 0;
+      const spanEnd = r.start != null ? r.end != null && r.end > r.start ? r.end : r.start + 1 : null;
+      const inSpan = isActive && this.year != null && spanEnd != null && this.year >= r.start - 1e-9 && this.year <= spanEnd + 1e-9;
+      const showProgress = inSpan || isLegacy;
       const trace = (endIdx = pts.length) => {
         ctx.beginPath();
         ctx.moveTo(pts[0].x, pts[0].y);
@@ -1588,11 +1952,11 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       ctx.save();
       trace();
       this.applyDash(ctx, r.dash);
-      ctx.lineDashOffset = r.flow ? -this.flowPhase * r.flow : 0;
-      ctx.strokeStyle = this.hexA(r.color, isPlaying ? 0.22 : r.flow ? 0.62 : 0.68);
+      ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
+      ctx.strokeStyle = this.hexA(r.color, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
       ctx.lineWidth = r.width;
       ctx.stroke();
-      if (isPlaying && playing < 1) {
+      if (showProgress && playing > 1e-3) {
         const total = pts.length - 1;
         const cut = Math.max(1, Math.floor(total * playing));
         ctx.setLineDash([]);
@@ -1645,7 +2009,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       dot.style.background = r.color;
       row.createSpan({ cls: "fy-route-name", text: r.name });
       const meta = row.createSpan({ cls: "fy-route-meta" });
-      meta.setText(`${r.style} \xB7 ${r.stops.length} \u7AD9${r.missing ? ` \xB7 \u7F3A ${r.missing}` : ""}`);
+      const span = r.start != null ? formatSpan(r.start, r.end) : "\u65E0\u65E5\u671F \xB7 \u884C\u8FDB";
+      meta.setText(`${r.style} \xB7 ${r.stops.length} \u7AD9 \xB7 ${span}${r.missing ? ` \xB7 \u7F3A ${r.missing}` : ""}`);
       const btn = row.createEl("button", { cls: "fy-btn fy-route-play" });
       btn.setText(this.isPlaying(r.path) ? "\u25A0" : "\u25B6");
       btn.title = this.isPlaying(r.path) ? "\u505C\u6B62" : `\u64AD\u653E\u300C${r.name}\u300D`;
@@ -1965,14 +2330,21 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.lastMarkerInfo.mode = "group";
     this.drawGroups(ctx, places, tier);
   }
-  /** 取该地点在当前 playhead 下的动画属性（复用同一个对象，别缓存引用） */
+  /** 取该地点在当前 playhead 下的动画属性：presence（透明度/缩放）与 emphasis（光环）混合 */
   propsFor(p) {
     const out = this.propsA;
     const y = this.year;
     if (y == null || !Number.isFinite(y) || !this.timeMap) return blend(out);
     const tr = this.trackFor(p);
-    if (!tr) return blend(out);
-    return sampleTrack(tr, y, out);
+    const em = this.emphasisFor(p);
+    if (!tr && !em) return blend(out);
+    const pres = this.propsB;
+    if (tr) sampleTrack(tr, y, pres);
+    else Object.assign(pres, NEUTRAL);
+    const emph = this.propsC;
+    if (em) sampleTrack(em, y, emph);
+    else Object.assign(emph, NEUTRAL);
+    return blend(out, pres, emph);
   }
   /** 饱和度：1 原色，0 全灰 */
   satColor(hex, sat) {
@@ -2144,6 +2516,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.lastMarkerInfo.ungrouped = rest.length;
   }
   drawHud(ctx) {
+    if (this.exportingFrames) return;
     const n = this.plugin.index.visible(this.hidden).length;
     const yearPart = this.year == null ? "" : ` \xB7 ${this.yearText(this.year)}`;
     const t = this.lastTileInfo;
@@ -2338,8 +2711,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     if (p.label && p.label !== p.title) chips.createSpan({ cls: "fy-chip", text: `\u6765\u81EA\u300A${p.title}\u300B` });
     if (p.hierarchy) chips.createSpan({ cls: "fy-chip", text: p.hierarchy });
     if (p.start != null) {
-      const end = p.end == null ? "\u4ECA" : String(p.end);
-      chips.createSpan({ cls: "fy-chip", text: `${p.start}\u2013${end}` });
+      chips.createSpan({ cls: "fy-chip", text: formatSpan(p.start, p.end) });
     }
     chips.createSpan({ cls: "fy-chip fy-chip-mono", text: `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` });
     if (p.crs === "gcj02") chips.createSpan({ cls: "fy-chip", text: "GCJ-02" });
@@ -2507,10 +2879,55 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   setZoomLevel(z) {
     this.animateTo({ ...this.center }, z, 380);
   }
+  /** 按 `镜头:` 采样中心与缩放。没有镜头数据 / 关闭跟随时不动。
+   *  只在镜头关键帧覆盖的年份区间内生效：超出后松开镜头，用户可自由查看其它年代。 */
+  applyCamera(y) {
+    if (!this.cameraFollow) return;
+    const keys = this.plugin.index.camera;
+    if (!keys.length) return;
+    const first = keys[0];
+    const last = keys[keys.length - 1];
+    if (y < first.t - 0.5 || y > last.t + 0.5) return;
+    const set = (k) => {
+      this.center = { lng: k.lng, lat: k.lat };
+      this.zoom = clamp(k.zoom, this.minZoom, this.maxZoom);
+    };
+    if (y <= first.t || keys.length === 1) {
+      set(first);
+      return;
+    }
+    if (y >= last.t) {
+      set(last);
+      return;
+    }
+    for (let i = 1; i < keys.length; i++) {
+      if (y <= keys[i].t) {
+        const a = keys[i - 1];
+        const b = keys[i];
+        const span = b.t - a.t;
+        const u = span > 0 ? clamp((y - a.t) / span, 0, 1) : 1;
+        const e = easeOf(b.ease)(u);
+        this.center = { lng: a.lng + (b.lng - a.lng) * e, lat: a.lat + (b.lat - a.lat) * e };
+        this.zoom = clamp(a.zoom + (b.zoom - a.zoom) * e, this.minZoom, this.maxZoom);
+        return;
+      }
+    }
+  }
   /** 设定时间轴年份（null = 全部年代） */
   setYear(y) {
+    var _a, _b;
+    if (y != null && this.routeInOut && this.player) {
+      const lo = (_a = this.player.inPoint) != null ? _a : -Infinity;
+      const hi = (_b = this.player.outPoint) != null ? _b : Infinity;
+      if (y < lo - 1e-9 || y > hi + 1e-9) {
+        this.player.pause();
+        this.stopPlay();
+      }
+    }
+    if (y == null) this.stopPlay();
     this.year = y;
     if (y != null && this.player) this.player.seek(y, true);
+    if (y != null) this.applyCamera(y);
     if (this.timeRange && y != null) this.timeRange.value = String(y);
     this.syncTimeBar();
     this.invalidate();
@@ -2565,15 +2982,14 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   /** 把当前年代的存在清单导出成一篇笔记 */
   async exportNarrative() {
-    var _a;
     if (this.year == null) {
       new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5148\u628A\u65F6\u95F4\u8F74\u62D6\u5230\u67D0\u4E00\u5E74\uFF0C\u518D\u5BFC\u51FA");
       return null;
     }
     const y = this.year;
     const alive = this.plugin.index.visible(this.hidden).filter((p) => this.aliveAt(p, y)).sort((a, b) => {
-      var _a2, _b;
-      return ((_a2 = a.start) != null ? _a2 : 0) - ((_b = b.start) != null ? _b : 0);
+      var _a, _b;
+      return ((_a = a.start) != null ? _a : 0) - ((_b = b.start) != null ? _b : 0);
     });
     const lines = [
       "---",
@@ -2592,7 +3008,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     } else {
       lines.push("| \u5730\u70B9 | \u5C42\u7EA7 | \u5B58\u7EED | \u7B14\u8BB0 |", "|---|---|---|---|");
       for (const p of alive) {
-        const span = `${(_a = p.start) != null ? _a : "?"}\u2013${p.end == null ? "\u4ECA" : p.end}`;
+        const span = formatSpan(p.start, p.end) || "\u2014";
         const link = p.path.replace(/\.md$/, "");
         lines.push(`| ${p.label || p.title} | ${p.hierarchy || "\u2014"} | ${span} | [[${link}\\|${p.title}]] |`);
       }
@@ -2721,6 +3137,178 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     return path;
   }
   // ---------- 导出 ----------
+  /** 把离屏画布编码成 PNG 字节；优先 toBlob，失败再退回 dataURL */
+  async canvasPngBytes(canvas) {
+    var _a;
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (blob) return new Uint8Array(await blob.arrayBuffer());
+    const b64 = (_a = canvas.toDataURL("image/png").split(",")[1]) != null ? _a : "";
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  /**
+   * 三期：固定步长导出 PNG 帧序列。
+   *
+   * 关键约束：
+   *   - 时间按 TimeMap 的「播放秒」等步长采样，再映射回世界年（尊重分段速度/停顿）
+   *   - 镜头、轨道、路线生长全部由世界年决定；流动相位固定为 0
+   *   - 不依赖实时 rAF / Date.now，同一份配置在同一台机器上应得到相同帧
+   *   - 在线底图会缺帧，只警告不阻塞；可复现导出请用简图或图片世界
+   */
+  async exportFrames(opts = {}) {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
+    let map = this.timeMap;
+    if (!map) {
+      await this.plugin.index.rebuild();
+      this.refresh();
+      map = this.timeMap;
+    }
+    if (!map) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u8FD8\u6CA1\u6709\u65F6\u95F4\u8F74\uFF0C\u5148\u7ED9\u7B14\u8BB0\u5199 `\u5B58\u5728:`");
+      throw new Error("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u7528\u7684\u65F6\u95F4\u8F74");
+    }
+    const scene = this.plugin.index.sceneRange;
+    const from = (_c = (_b = (_a = this.player) == null ? void 0 : _a.inPoint) != null ? _b : scene == null ? void 0 : scene.start) != null ? _c : map.min;
+    const to = (_f = (_e = (_d = this.player) == null ? void 0 : _d.outPoint) != null ? _e : scene == null ? void 0 : scene.end) != null ? _f : map.max;
+    if (!(to > from)) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u573A\u666F\u5165\u70B9/\u51FA\u70B9\u65E0\u6548\uFF0C\u65E0\u6CD5\u5BFC\u51FA");
+      throw new Error(`\u65B9\u8206\uFF1A\u65E0\u6548\u533A\u95F4 ${from}..${to}`);
+    }
+    const p0 = map.playAt(from);
+    const p1 = map.playAt(to);
+    const plan = planFrames(Math.max(0, p1 - p0), (_g = opts.fps) != null ? _g : 24, (_h = opts.maxFrames) != null ? _h : 3600);
+    if (plan.capped) {
+      const actual = plan.offsets.length > 1 ? (plan.count - 1) / Math.max(1e-9, plan.offsets[plan.count - 1]) : 0;
+      new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u5E27\u6570\u8D85\u8FC7\u4E0A\u9650\uFF0C\u5DF2\u538B\u7F29\u5230 ${plan.count} \u5E27\uFF08\u7EA6 ${actual.toFixed(1)} fps\uFF09`);
+    }
+    if (this.basemap === "online" && !this.currentWorld) {
+      new import_obsidian3.Notice("\u65B9\u8206\uFF1A\u5728\u7EBF\u5E95\u56FE\u9010\u5E27\u5BFC\u51FA\u53EF\u80FD\u7F3A\u5757\uFF1B\u8981\u53EF\u590D\u73B0\u8BF7\u5148\u5207\u5230\u7B80\u56FE\u6216\u56FE\u7247\u4E16\u754C");
+    }
+    if (!this.currentWorld && this.basemap === "outline" && !this.outline) await this.ensureOutline();
+    if (this.currentWorld && !this.worldImage) await this.loadWorldImage();
+    const W = Math.max(320, Math.round((_i = opts.width) != null ? _i : 1280));
+    const H = Math.max(180, Math.round((_j = opts.height) != null ? _j : 720));
+    if (this.anim) {
+      cancelAnimationFrame(this.anim);
+      this.anim = 0;
+    }
+    this.stopFlow();
+    this.stopLegacyPlay();
+    (_k = this.player) == null ? void 0 : _k.pause();
+    const off = document.createElement("canvas");
+    off.width = W;
+    off.height = H;
+    const octx = off.getContext("2d");
+    if (!octx) throw new Error("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA\u79BB\u5C4F\u753B\u5E03");
+    const save = {
+      ctx: this.ctx,
+      w: this.w,
+      h: this.h,
+      dpr: this.dpr,
+      center: { ...this.center },
+      zoom: this.zoom,
+      year: this.year,
+      selected: this.selected,
+      cameraFollow: this.cameraFollow,
+      renderingPlate: this.renderingPlate,
+      exportingFrames: this.exportingFrames,
+      flowPhase: this.flowPhase,
+      degraded: !!((_l = this.player) == null ? void 0 : _l.degraded),
+      lastFit: this.lastFit
+    };
+    const st = this.plugin.settings;
+    const base = (st.screenshotFolder || "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
+    if (base && !await this.app.vault.adapter.exists(base)) await this.app.vault.adapter.mkdir(base);
+    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const folder = `${base ? base + "/" : ""}\u65B9\u8206\u5E27-${stamp}`;
+    if (!await this.app.vault.adapter.exists(folder)) await this.app.vault.adapter.mkdir(folder);
+    const years = [];
+    const hashes = [];
+    let written = 0;
+    this.ctx = octx;
+    this.w = W;
+    this.h = H;
+    this.dpr = 1;
+    this.selected = null;
+    this.cameraFollow = true;
+    this.exportingFrames = true;
+    this.renderingPlate = true;
+    this.flowPhase = 0;
+    if (this.player) this.player.degraded = false;
+    try {
+      if (!this.plugin.index.camera.length && !this.currentWorld) {
+        const vis = this.plugin.index.visible(this.hidden);
+        if (vis.length) this.fitToPlaces(vis, false);
+      }
+      for (let i = 0; i < plan.count; i++) {
+        const year = map.worldAt(p0 + plan.offsets[i]);
+        years.push(year);
+        this.year = year;
+        this.applyCamera(year);
+        this.draw();
+        const bytes = await this.canvasPngBytes(off);
+        hashes.push(hashBytes(bytes));
+        await this.app.vault.adapter.writeBinary(
+          `${folder}/frame-${String(i + 1).padStart(5, "0")}.png`,
+          bytes.buffer
+        );
+        written++;
+        if (i % 8 === 0) {
+          (_m = this.hudEl) == null ? void 0 : _m.setText(`\u5BFC\u51FA\u5E27 ${i + 1}/${plan.count} \xB7 ${Math.round(100 * (i + 1) / plan.count)}%`);
+          await new Promise((r) => window.setTimeout(r, 0));
+        }
+      }
+      const manifest = {
+        format: "fangyu-frames/1",
+        app: "fangyu",
+        version: this.plugin.manifest.version,
+        fps: plan.fps,
+        stepSeconds: plan.step,
+        capped: plan.capped,
+        frames: plan.count,
+        width: W,
+        height: H,
+        seconds: (_n = plan.offsets[plan.count - 1]) != null ? _n : 0,
+        fromYear: from,
+        toYear: to,
+        scene: this.plugin.index.sceneSource || null,
+        tempoSource: this.plugin.index.tempoSource || null,
+        cameraSource: this.plugin.index.cameraSource || null,
+        tempo: map.spec,
+        camera: this.plugin.index.camera,
+        basemap: this.basemap,
+        world: this.currentWorld,
+        reducedMotion: !!((_o = this.player) == null ? void 0 : _o.reduced),
+        hiddenLayers: Array.from(this.hidden),
+        hiddenRoutes: Array.from(this.hiddenRoutes),
+        frameYears: years.map((y) => Number(y.toFixed(6))),
+        frameHashes: hashes
+      };
+      await this.app.vault.adapter.write(`${folder}/manifest.json`, JSON.stringify(manifest, null, 2));
+    } finally {
+      this.ctx = save.ctx;
+      this.w = save.w;
+      this.h = save.h;
+      this.dpr = save.dpr;
+      this.center = save.center;
+      this.zoom = save.zoom;
+      this.year = save.year;
+      this.selected = save.selected;
+      this.cameraFollow = save.cameraFollow;
+      this.renderingPlate = save.renderingPlate;
+      this.exportingFrames = save.exportingFrames;
+      this.flowPhase = save.flowPhase;
+      this.lastFit = save.lastFit;
+      if (this.player) this.player.degraded = save.degraded;
+      this.syncTimeBar();
+      this.invalidate();
+      this.renderRoutes();
+    }
+    new import_obsidian3.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${written} \u5E27 \u2192 ${folder}`);
+    return folder;
+  }
   async exportSnapshot() {
     var _a;
     if (this.w === 0 || this.h === 0) {
@@ -2911,19 +3499,7 @@ function normalize(a, b) {
   return null;
 }
 function parseInterval(v, openEndBare = false) {
-  if (v == null) return { start: null, end: null };
-  if (typeof v === "number" && isFinite(v)) return { start: v, end: openEndBare ? null : v };
-  const s = String(v).trim();
-  if (/^-?\d{1,4}$/.test(s)) {
-    return { start: Number(s), end: openEndBare ? null : Number(s) };
-  }
-  let m = s.match(/^(-?\d{1,4})\s*(?:\.\.|~|～|至|—|–)\s*(-?\d{1,4})?\s*$/);
-  if (m) return { start: Number(m[1]), end: m[2] ? Number(m[2]) : null };
-  m = s.match(/^(-?\d{1,4})\s*[-]\s*(\d{1,4})$/);
-  if (m) return { start: Number(m[1]), end: Number(m[2]) };
-  m = s.match(/^(-?\d{1,4})\s*(?:\.\.|~|至|—|–)?\s*(?:今|现在|present|now).*$/i);
-  if (m) return { start: Number(m[1]), end: null };
-  return { start: null, end: null };
+  return parseYearRange(v, openEndBare);
 }
 function parsePercentPair(v) {
   if (v == null) return null;
@@ -2996,6 +3572,200 @@ function toStr(v) {
   if (Array.isArray(v)) return v.map(toStr).join("/");
   return String(v).trim();
 }
+var FX_KEYS = ["\u52A8\u6548", "\u52A8\u753B", "fx", "anim", "animation"];
+var KEYFRAME_KEYS = ["\u5173\u952E\u5E27", "keyframes", "frames"];
+var TEMPO_KEYS = ["\u8282\u594F", "tempo", "pacing"];
+var CAMERA_KEYS = ["\u955C\u5934", "camera", "cameras", "\u8FD0\u955C"];
+var SCENE_TYPE_KEYS = ["\u7C7B\u578B", "type", "kind"];
+var FX_FIELD = {
+  \u539F\u8BED: "prim",
+  prim: "prim",
+  primitive: "prim",
+  \u65F6\u957F: "dur",
+  dur: "dur",
+  duration: "dur",
+  \u6BEB\u79D2: "dur",
+  \u5EF6\u8FDF: "delay",
+  delay: "delay",
+  \u7F13\u52A8: "ease",
+  ease: "ease",
+  easing: "ease",
+  \u5149\u73AF: "aura",
+  aura: "aura",
+  \u6B21\u6570: "times",
+  times: "times",
+  \u5468\u671F: "period",
+  period: "period",
+  \u6D6E\u73B0: "lift",
+  lift: "lift",
+  \u7F29\u653E: "scale",
+  scale: "scale",
+  \u9519\u5CF0: "stagger",
+  stagger: "stagger"
+};
+var KF_FIELD = {
+  \u900F\u660E\u5EA6: "opacity",
+  opacity: "opacity",
+  \u900F\u660E: "opacity",
+  \u7F29\u653E: "scale",
+  scale: "scale",
+  \u5149\u73AF: "aura",
+  aura: "aura",
+  \u5149\u73AF\u900F\u660E\u5EA6: "auraAlpha",
+  \u5149\u73AF\u900F\u660E: "auraAlpha",
+  auraalpha: "auraAlpha",
+  \u6D6E\u73B0: "lift",
+  lift: "lift",
+  \u9971\u548C: "saturate",
+  \u9971\u548C\u5EA6: "saturate",
+  saturate: "saturate"
+};
+var normKey = (k) => String(k).trim().toLowerCase().replace(/[\s_-]/g, "");
+function numOr(v) {
+  const n = Number(v);
+  return isFinite(n) ? n : void 0;
+}
+function parseFx(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return void 0;
+  const out = {};
+  for (const [k, val] of Object.entries(v)) {
+    const key = FX_FIELD[normKey(k)];
+    if (!key) continue;
+    if (key === "prim" || key === "ease") {
+      const s = toStr(val);
+      if (s) out[key] = s;
+    } else {
+      const n = numOr(val);
+      if (n !== void 0) out[key] = n;
+    }
+  }
+  return Object.keys(out).length ? out : void 0;
+}
+function parseKeyframes(v) {
+  var _a;
+  if (!Array.isArray(v)) return void 0;
+  const out = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object") continue;
+    let t;
+    let ease2;
+    const props = {};
+    for (const [k, val] of Object.entries(raw)) {
+      const nk = normKey(k);
+      if (nk === "\u5E74" || nk === "year" || nk === "t" || nk === "at" || nk === "\u65F6\u95F4") {
+        t = (_a = parseYearToken(String(val))) != null ? _a : numOr(val);
+        continue;
+      }
+      if (nk === "\u7F13\u52A8" || nk === "ease" || nk === "easing") {
+        ease2 = toStr(val) || void 0;
+        continue;
+      }
+      const pk = KF_FIELD[nk];
+      if (!pk) continue;
+      const n = numOr(val);
+      if (n !== void 0) props[pk] = n;
+    }
+    if (t === void 0) continue;
+    out.push({ t, ease: ease2, props });
+  }
+  return out.length ? out : void 0;
+}
+function parseTempo(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return void 0;
+  const data = { rate: 6, segments: [], holds: [] };
+  let any = false;
+  const asYear = (x) => {
+    var _a;
+    return typeof x === "number" ? x : (_a = parseYearToken(String(x))) != null ? _a : numOr(x);
+  };
+  for (const [k, val] of Object.entries(v)) {
+    const nk = normKey(k);
+    if (nk === "\u57FA\u7840\u901F\u5EA6" || nk === "\u901F\u5EA6" || nk === "rate" || nk === "base") {
+      const n = numOr(val);
+      if (n !== void 0 && n > 0) {
+        data.rate = n;
+        any = true;
+      }
+      continue;
+    }
+    if (nk === "\u5206\u6BB5" || nk === "segments" || nk === "\u6BB5") {
+      if (!Array.isArray(val)) continue;
+      for (const raw of val) {
+        if (!raw || typeof raw !== "object") continue;
+        let from;
+        let to;
+        let rate;
+        for (const [sk, sv] of Object.entries(raw)) {
+          const snk = normKey(sk);
+          if (snk === "\u8D77" || snk === "\u59CB" || snk === "from" || snk === "start") from = asYear(sv);
+          else if (snk === "\u6B62" || snk === "\u7EC8" || snk === "\u81F3" || snk === "to" || snk === "end") to = asYear(sv);
+          else if (snk === "\u901F\u5EA6" || snk === "rate" || snk === "\u500D") rate = numOr(sv);
+        }
+        if (from !== void 0 && to !== void 0 && rate && rate > 0 && to > from) {
+          data.segments.push({ from, to, rate });
+          any = true;
+        }
+      }
+      continue;
+    }
+    if (nk === "\u505C\u987F" || nk === "\u505C\u7559" || nk === "\u505C" || nk === "holds" || nk === "pause") {
+      if (!Array.isArray(val)) continue;
+      for (const raw of val) {
+        if (!raw || typeof raw !== "object") continue;
+        let year;
+        let sec;
+        for (const [sk, sv] of Object.entries(raw)) {
+          const snk = normKey(sk);
+          if (snk === "\u5E74" || snk === "year" || snk === "at") year = asYear(sv);
+          else if (snk === "\u79D2" || snk === "seconds" || snk === "sec" || snk === "\u65F6\u957F") sec = numOr(sv);
+        }
+        if (year !== void 0 && sec !== void 0 && sec > 0) {
+          data.holds.push({ year, seconds: sec });
+          any = true;
+        }
+      }
+    }
+  }
+  return any ? data : void 0;
+}
+function parseCamera(v) {
+  var _a;
+  if (!Array.isArray(v)) return void 0;
+  const out = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object") continue;
+    let t;
+    let lng;
+    let lat;
+    let hierarchy;
+    let zoom;
+    let ease2;
+    for (const [k, val] of Object.entries(raw)) {
+      const nk = normKey(k);
+      if (nk === "\u5E74" || nk === "year" || nk === "t" || nk === "at" || nk === "\u65F6\u95F4") {
+        t = (_a = parseYearToken(String(val))) != null ? _a : numOr(val);
+      } else if (nk === "\u4E2D\u5FC3" || nk === "center" || nk === "\u5750\u6807" || nk === "coord") {
+        const c = parseCoord(val);
+        if (c) {
+          lat = c[0];
+          lng = c[1];
+        }
+      } else if (nk === "\u5C42\u7EA7" || nk === "hierarchy" || nk === "\u533A\u57DF" || nk === "region") {
+        hierarchy = toStr(val) || void 0;
+      } else if (nk === "\u7F29\u653E" || nk === "zoom") {
+        zoom = numOr(val);
+      } else if (nk === "\u7F13\u52A8" || nk === "ease" || nk === "easing") {
+        const e = toStr(val);
+        if (e) ease2 = e;
+      }
+    }
+    if (t === void 0) continue;
+    if (lng === void 0 && !hierarchy) continue;
+    out.push({ t, lng, lat, hierarchy, zoom, ease: ease2 });
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out.length ? out : void 0;
+}
 var ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
 var ROUTE_PRESETS = {
   // —— 行进 ——
@@ -3028,12 +3798,22 @@ var PlaceIndex = class {
     this.app = app;
     this.places = [];
     this.routes = [];
+    /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
+    this.tempo = null;
+    this.tempoSource = "";
+    /** 场景主控笔记自己的 `存在:`：全局播放时当默认入点/出点，让一场戏能自动停 */
+    this.sceneRange = null;
+    this.sceneSource = "";
+    /** 场景主控笔记的 `镜头:`，已解析成世界坐标 */
+    this.camera = [];
+    this.cameraSource = "";
     /** 当前展示的世界（空字符串 = 真实地理） */
     this.activeWorld = "";
     this.stats = { total: 0, layers: [], skipped: 0, lastBuildMs: 0 };
     this.timer = null;
   }
   async rebuild() {
+    var _a, _b, _c, _d, _e, _f, _g;
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out = [];
@@ -3049,6 +3829,9 @@ var PlaceIndex = class {
     let curIcon = "";
     const rawRoutes = [];
     let skipped = 0;
+    const tempoCandidates = [];
+    const cameraCandidates = [];
+    const sceneCandidates = [];
     for (const file of files) {
       const cache4 = this.app.metadataCache.getFileCache(file);
       const fm = cache4 == null ? void 0 : cache4.frontmatter;
@@ -3059,6 +3842,22 @@ var PlaceIndex = class {
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
       const baseIv = parseInterval(pick(fm, EXIST_KEYS), true);
       const baseHierarchy = toStr(pick(fm, HIERARCHY_KEYS));
+      const typeStr = toStr(pick(fm, SCENE_TYPE_KEYS));
+      const isScene = /场景|scene/i.test(typeStr);
+      if (isScene && baseIv.start != null) {
+        sceneCandidates.push({
+          start: baseIv.start,
+          end: (_a = baseIv.end) != null ? _a : baseIv.start,
+          source: file.path,
+          mtime: file.stat.mtime
+        });
+      }
+      const tp = parseTempo(pick(fm, TEMPO_KEYS));
+      if (tp) tempoCandidates.push({ tempo: tp, source: file.path, mtime: file.stat.mtime, scene: isScene });
+      const cam = parseCamera(pick(fm, CAMERA_KEYS));
+      if (cam) cameraCandidates.push({ keys: cam, source: file.path, mtime: file.stat.mtime, scene: isScene });
+      const fx = parseFx(pick(fm, FX_KEYS));
+      const kfs = parseKeyframes(pick(fm, KEYFRAME_KEYS));
       const manual = Number(pick(fm, ["\u6743\u91CD", "weight"]));
       if (isFinite(manual) && manual > 0) {
         curWeight = manual;
@@ -3092,7 +3891,9 @@ var PlaceIndex = class {
           arrow: toStr(pick(fm, ["\u7BAD\u5934", "arrow"])) || void 0,
           flow: flowNum(pick(fm, ["\u6D41\u52A8", "flow"])),
           width: num(pick(fm, ["\u7EBF\u5BBD", "width"])),
-          color: toStr(pick(fm, ["\u8DEF\u7EBF\u989C\u8272", "\u989C\u8272", "color"])) || void 0
+          color: toStr(pick(fm, ["\u8DEF\u7EBF\u989C\u8272", "\u989C\u8272", "color"])) || void 0,
+          start: baseIv.start,
+          end: baseIv.end
         });
       }
       const push = (coord, label, layer, iv, src, hierarchy) => {
@@ -3116,6 +3917,8 @@ var PlaceIndex = class {
           mtime: file.stat.mtime,
           weight: curWeight,
           icon: curIcon || void 0,
+          fx,
+          keys: kfs,
           source: src || { key: "\u5750\u6807", field: "coord", index: -1 }
         });
       };
@@ -3146,6 +3949,8 @@ var PlaceIndex = class {
             py,
             weight: curWeight,
             icon: curIcon || void 0,
+            fx,
+            keys: kfs,
             source: { key: "\u4F4D\u7F6E", field: "coord", index: -1 }
           });
           any = true;
@@ -3175,6 +3980,19 @@ var PlaceIndex = class {
     out.sort((a, b) => b.mtime - a.mtime);
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
+    const best = (arr) => {
+      var _a2;
+      return (_a2 = arr.slice().sort((a, b) => Number(b.scene) - Number(a.scene) || b.mtime - a.mtime || a.source.localeCompare(b.source))[0]) != null ? _a2 : null;
+    };
+    const tempoBest = best(tempoCandidates);
+    this.tempo = (_b = tempoBest == null ? void 0 : tempoBest.tempo) != null ? _b : null;
+    this.tempoSource = (_c = tempoBest == null ? void 0 : tempoBest.source) != null ? _c : "";
+    const cameraBest = best(cameraCandidates);
+    this.camera = resolveCamera((_d = cameraBest == null ? void 0 : cameraBest.keys) != null ? _d : [], out);
+    this.cameraSource = (_e = cameraBest == null ? void 0 : cameraBest.source) != null ? _e : "";
+    const sceneBest = (_f = sceneCandidates.slice().sort((a, b) => b.mtime - a.mtime || a.source.localeCompare(b.source))[0]) != null ? _f : null;
+    this.sceneRange = sceneBest ? { start: sceneBest.start, end: sceneBest.end } : null;
+    this.sceneSource = (_g = sceneBest == null ? void 0 : sceneBest.source) != null ? _g : "";
     const counts = /* @__PURE__ */ new Map();
     for (const p of out) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
     this.stats = {
@@ -3255,7 +4073,7 @@ function resolveRoutes(raws, places) {
   }
   const out = [];
   raws.forEach((r, i) => {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e;
     const stops = [];
     let missing = 0;
     for (const raw of r.stops) {
@@ -3286,6 +4104,7 @@ function resolveRoutes(raws, places) {
       stops.push({
         name: st.name,
         date: st.date,
+        year: st.date ? parseYearToken(st.date, false) : null,
         note: st.note,
         lat: hit.lat,
         lng: hit.lng,
@@ -3297,6 +4116,12 @@ function resolveRoutes(raws, places) {
     if (stops.length >= 2) {
       const style = toStr(r.style) || "\u884C\u519B";
       const preset = ROUTE_PRESETS[style] || ROUTE_PRESETS["\u884C\u519B"];
+      const years = stops.map((s) => s.year).filter((y) => y != null && isFinite(y));
+      const derivedStart = years.length ? Math.min(...years) : null;
+      const derivedEnd = years.length ? Math.max(...years) : null;
+      let start = (_a = r.start) != null ? _a : derivedStart;
+      let end = (_b = r.end) != null ? _b : derivedEnd;
+      if (start != null && (end == null || end <= start)) end = start + Math.max(1, stops.length - 1);
       out.push({
         path: r.path,
         title: r.title,
@@ -3305,14 +4130,51 @@ function resolveRoutes(raws, places) {
         stops,
         missing,
         style,
-        curve: (_a = r.curve) != null ? _a : preset.curve,
+        curve: (_c = r.curve) != null ? _c : preset.curve,
         dash: r.dash || preset.dash,
         arrow: r.arrow || preset.arrow,
-        flow: (_b = r.flow) != null ? _b : preset.flow,
-        width: (_c = r.width) != null ? _c : preset.width
+        flow: (_d = r.flow) != null ? _d : preset.flow,
+        width: (_e = r.width) != null ? _e : preset.width,
+        start,
+        end
       });
     }
   });
+  return out;
+}
+function resolveCamera(raw, places) {
+  const out = [];
+  for (const k of raw) {
+    let lng = k.lng;
+    let lat = k.lat;
+    let zoom = k.zoom;
+    if ((lng == null || lat == null) && k.hierarchy) {
+      const hits = places.filter((p) => {
+        const h = p.hierarchy || "";
+        return h === k.hierarchy || h.startsWith(`${k.hierarchy}/`);
+      });
+      if (!hits.length) continue;
+      let minLng = Infinity;
+      let maxLng = -Infinity;
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      for (const p of hits) {
+        minLng = Math.min(minLng, p.lng);
+        maxLng = Math.max(maxLng, p.lng);
+        minLat = Math.min(minLat, p.lat);
+        maxLat = Math.max(maxLat, p.lat);
+      }
+      lng = (minLng + maxLng) / 2;
+      lat = (minLat + maxLat) / 2;
+      if (zoom == null) {
+        const span = Math.max(maxLng - minLng, (maxLat - minLat) * 1.4, 0.02);
+        zoom = Math.max(3, Math.min(12, Math.log2(320 / span)));
+      }
+    }
+    if (lng == null || lat == null) continue;
+    out.push({ t: k.t, lng, lat, zoom: zoom != null ? zoom : 6, ease: k.ease });
+  }
+  out.sort((a, b) => a.t - b.t);
   return out;
 }
 
@@ -3944,21 +4806,48 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
         }
       }
     });
-    this.addSettingTab(new FangyuSettingTab(this.app, this));
-    this.app.workspace.onLayoutReady(async () => {
-      await this.rebuildIndex();
-      this.registerEvent(
-        this.app.metadataCache.on("changed", () => {
-          this.index.scheduleRebuild(() => this.refreshViews());
-        })
-      );
-      this.registerEvent(
-        this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.refreshViews()))
-      );
-      this.registerEvent(
-        this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
-      );
+    this.addCommand({
+      id: "export-frames",
+      name: "\u5BFC\u51FA\u5E27\u5E8F\u5217\uFF08PNG 1280\xD7720 / 24fps\uFF09",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          return;
+        }
+        try {
+          const p = await view.exportFrames({ fps: 24, width: 1280, height: 720 });
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA\u5E27\u5E8F\u5217 " + p);
+        } catch (e) {
+          console.error("[fangyu] \u5E27\u5E8F\u5217\u5BFC\u51FA\u5931\u8D25", e);
+          try {
+            await this.app.vault.adapter.write(
+              `${this.app.vault.configDir}/plugins/fangyu/frames-error.txt`,
+              String((e == null ? void 0 : e.stack) || e)
+            );
+          } catch (e2) {
+          }
+          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5E27\u5E8F\u5217\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+        }
+      }
     });
+    this.addSettingTab(new FangyuSettingTab(this.app, this));
+    this.registerEvent(
+      this.app.metadataCache.on("changed", () => {
+        this.index.scheduleRebuild(() => this.refreshViews());
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.refreshViews()))
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
+    );
+    if (this.app.workspace.layoutReady) {
+      await this.rebuildIndex();
+    } else {
+      this.app.workspace.onLayoutReady(() => void this.rebuildIndex());
+    }
   }
   /** 底图模式变了：通知打开的视图重画 */
   async applyBasemap() {

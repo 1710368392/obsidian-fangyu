@@ -1,6 +1,9 @@
 import { App, TFile } from "obsidian";
 import { wgs84ToGcj02 } from "../geo/gcj02";
 import { worldXToLng, worldYToLat } from "../geo/mercator";
+import { EaseName } from "../anim/ease";
+import type { AnimProps } from "../anim/track";
+import { parseYearRange, parseYearToken } from "../geo/year";
 
 export interface Place {
   /** 唯一 id：同一篇笔记可能有多个地点 */
@@ -35,6 +38,10 @@ export interface Place {
   weight: number;
   /** 记下坐标来自哪个字段，便于拖拽后精确回写 */
   source: { key: string; field: "coord" | "list"; index: number };
+  /** 动画 L2：单条覆盖（动效:） */
+  fx?: PlaceFx;
+  /** 动画 L3：显式关键帧（关键帧:）。写了就完全接管 */
+  keys?: PlaceKeyframe[];
 }
 
 const COORD_KEYS = ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"];
@@ -98,31 +105,12 @@ function normalize(a: number, b: number): [number, number] | null {
   return null;
 }
 
-/** 解析存在区间：1406 / 1406.. / 2019..2024 / 1406-1420 / -221..1912 */
+/** 解析存在区间：1406 / 1406.. / 2019..2024 / 1406-1420 / -221..1912 / 1937-08..1937-11 */
 export function parseInterval(
   v: any,
   openEndBare = false
 ): { start: number | null; end: number | null } {
-  if (v == null) return { start: null, end: null };
-  if (typeof v === "number" && isFinite(v)) return { start: v, end: openEndBare ? null : v };
-
-  const s = String(v).trim();
-  if (/^-?\d{1,4}$/.test(s)) {
-    // 「存在: 1406」按"自 1406 年起延续至今"理解；事件式的单年请写 1406..1406
-    return { start: Number(s), end: openEndBare ? null : Number(s) };
-  }
-
-  let m = s.match(/^(-?\d{1,4})\s*(?:\.\.|~|～|至|—|–)\s*(-?\d{1,4})?\s*$/);
-  if (m) return { start: Number(m[1]), end: m[2] ? Number(m[2]) : null };
-
-  m = s.match(/^(-?\d{1,4})\s*[-]\s*(\d{1,4})$/);
-  if (m) return { start: Number(m[1]), end: Number(m[2]) };
-
-  // 「今」「至今」尾缀
-  m = s.match(/^(-?\d{1,4})\s*(?:\.\.|~|至|—|–)?\s*(?:今|现在|present|now).*$/i);
-  if (m) return { start: Number(m[1]), end: null };
-
-  return { start: null, end: null };
+  return parseYearRange(v, openEndBare);
 }
 
 /** 解析「62%, 37%」这类图片世界坐标，返回 0..1 归一化值 */
@@ -152,7 +140,10 @@ export function parsePercentPair(v: any): [number, number] | null {
 
 export interface RouteStop {
   name: string;
+  /** 原始日期写法（展示用） */
   date?: string;
+  /** 解析后的世界年（月份会落到月初） */
+  year?: number | null;
   note?: string;
   lat: number;
   lng: number;
@@ -182,6 +173,9 @@ export interface FangyuRoute {
   flow: number;
   /** 线宽 */
   width: number;
+  /** 存在区间（年）：有了它，路线才跟着播放头生长 */
+  start: number | null;
+  end: number | null;
 }
 
 export interface PlaceEntry {
@@ -254,6 +248,278 @@ export interface IndexStats {
   lastBuildMs: number;
 }
 
+// ---------- 动画：L2 单条覆盖 / L3 显式关键帧 / 场景级节奏 ----------
+
+/** L2：写在笔记 frontmatter 的 `动效:` 下，只改这一条 */
+export interface PlaceFx {
+  /** 原语：appear / vanish / pulse / flash */
+  prim?: string;
+  /** 毫秒 */
+  dur?: number;
+  /** 毫秒 */
+  delay?: number;
+  ease?: string;
+  /** 光环峰值倍率（pulse / flash） */
+  aura?: number;
+  /** pulse 次数 */
+  times?: number;
+  /** pulse 单周期毫秒 */
+  period?: number;
+  /** 浮现位移 px */
+  lift?: number;
+  /** 缩放：appear 当起始缩放，vanish 当终止缩放 */
+  scale?: number;
+  /** 同批错峰毫秒 */
+  stagger?: number;
+}
+
+/** L3：写了 `关键帧:` 就完全接管，不再自动生成。
+ *  只覆盖样式属性；位置/行进属于 motion 轨道，不放在这里。 */
+export interface PlaceKeyframe {
+  /** 世界年，可小数（184.6 ≈ 184 年 7 月） */
+  t: number;
+  ease?: string;
+  props: Partial<Omit<AnimProps, "trail">>;
+}
+
+/** 场景级节奏：分段速度 + 停顿。只认一篇「场景主控」笔记，避免顺序不确定。 */
+export interface TempoData {
+  /** 基础速度：年/秒 */
+  rate: number;
+  segments: { from: number; to: number; rate: number }[];
+  holds: { year: number; seconds: number }[];
+}
+
+/** 场景级镜头：某一年看向哪里、缩放多少。 */
+export interface CameraKey {
+  t: number;
+  lng: number;
+  lat: number;
+  zoom: number;
+  ease?: EaseName;
+}
+
+const FX_KEYS = ["动效", "动画", "fx", "anim", "animation"];
+const KEYFRAME_KEYS = ["关键帧", "keyframes", "frames"];
+const TEMPO_KEYS = ["节奏", "tempo", "pacing"];
+const CAMERA_KEYS = ["镜头", "camera", "cameras", "运镜"];
+const SCENE_TYPE_KEYS = ["类型", "type", "kind"];
+
+const FX_FIELD: Record<string, string> = {
+  原语: "prim",
+  prim: "prim",
+  primitive: "prim",
+  时长: "dur",
+  dur: "dur",
+  duration: "dur",
+  毫秒: "dur",
+  延迟: "delay",
+  delay: "delay",
+  缓动: "ease",
+  ease: "ease",
+  easing: "ease",
+  光环: "aura",
+  aura: "aura",
+  次数: "times",
+  times: "times",
+  周期: "period",
+  period: "period",
+  浮现: "lift",
+  lift: "lift",
+  缩放: "scale",
+  scale: "scale",
+  错峰: "stagger",
+  stagger: "stagger",
+};
+
+const KF_FIELD: Record<string, keyof Omit<AnimProps, "trail">> = {
+  透明度: "opacity",
+  opacity: "opacity",
+  透明: "opacity",
+  缩放: "scale",
+  scale: "scale",
+  光环: "aura",
+  aura: "aura",
+  光环透明度: "auraAlpha",
+  光环透明: "auraAlpha",
+  auraalpha: "auraAlpha",
+  浮现: "lift",
+  lift: "lift",
+  饱和: "saturate",
+  饱和度: "saturate",
+  saturate: "saturate",
+};
+
+const normKey = (k: string) => String(k).trim().toLowerCase().replace(/[\s_-]/g, "");
+
+function numOr(v: any): number | undefined {
+  const n = Number(v);
+  return isFinite(n) ? n : undefined;
+}
+
+export function parseFx(v: any): PlaceFx | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const out: PlaceFx = {};
+  for (const [k, val] of Object.entries(v as Record<string, any>)) {
+    const key = FX_FIELD[normKey(k)];
+    if (!key) continue;
+    if (key === "prim" || key === "ease") {
+      const s = toStr(val);
+      if (s) (out as any)[key] = s;
+    } else {
+      const n = numOr(val);
+      if (n !== undefined) (out as any)[key] = n;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function parseKeyframes(v: any): PlaceKeyframe[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: PlaceKeyframe[] = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object") continue;
+    let t: number | undefined;
+    let ease: string | undefined;
+    const props: Partial<Omit<AnimProps, "trail">> = {};
+    for (const [k, val] of Object.entries(raw as Record<string, any>)) {
+      const nk = normKey(k);
+      if (nk === "年" || nk === "year" || nk === "t" || nk === "at" || nk === "时间") {
+        t = parseYearToken(String(val)) ?? numOr(val);
+        continue;
+      }
+      if (nk === "缓动" || nk === "ease" || nk === "easing") {
+        ease = toStr(val) || undefined;
+        continue;
+      }
+      const pk = KF_FIELD[nk];
+      if (!pk) continue;
+      const n = numOr(val);
+      if (n !== undefined) (props as any)[pk] = n;
+    }
+    if (t === undefined) continue;
+    out.push({ t, ease, props });
+  }
+  return out.length ? out : undefined;
+}
+
+export function parseTempo(v: any): TempoData | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const data: TempoData = { rate: 6, segments: [], holds: [] };
+  let any = false;
+  const asYear = (x: any): number | undefined => (typeof x === "number" ? x : parseYearToken(String(x)) ?? numOr(x));
+
+  for (const [k, val] of Object.entries(v as Record<string, any>)) {
+    const nk = normKey(k);
+
+    if (nk === "基础速度" || nk === "速度" || nk === "rate" || nk === "base") {
+      const n = numOr(val);
+      if (n !== undefined && n > 0) {
+        data.rate = n;
+        any = true;
+      }
+      continue;
+    }
+
+    if (nk === "分段" || nk === "segments" || nk === "段") {
+      if (!Array.isArray(val)) continue;
+      for (const raw of val) {
+        if (!raw || typeof raw !== "object") continue;
+        let from: number | undefined;
+        let to: number | undefined;
+        let rate: number | undefined;
+        for (const [sk, sv] of Object.entries(raw as Record<string, any>)) {
+          const snk = normKey(sk);
+          if (snk === "起" || snk === "始" || snk === "from" || snk === "start") from = asYear(sv);
+          else if (snk === "止" || snk === "终" || snk === "至" || snk === "to" || snk === "end") to = asYear(sv);
+          else if (snk === "速度" || snk === "rate" || snk === "倍") rate = numOr(sv);
+        }
+        if (from !== undefined && to !== undefined && rate && rate > 0 && to > from) {
+          data.segments.push({ from, to, rate });
+          any = true;
+        }
+      }
+      continue;
+    }
+
+    if (nk === "停顿" || nk === "停留" || nk === "停" || nk === "holds" || nk === "pause") {
+      if (!Array.isArray(val)) continue;
+      for (const raw of val) {
+        if (!raw || typeof raw !== "object") continue;
+        let year: number | undefined;
+        let sec: number | undefined;
+        for (const [sk, sv] of Object.entries(raw as Record<string, any>)) {
+          const snk = normKey(sk);
+          if (snk === "年" || snk === "year" || snk === "at") year = asYear(sv);
+          else if (snk === "秒" || snk === "seconds" || snk === "sec" || snk === "时长") sec = numOr(sv);
+        }
+        if (year !== undefined && sec !== undefined && sec > 0) {
+          data.holds.push({ year, seconds: sec });
+          any = true;
+        }
+      }
+    }
+  }
+  return any ? data : undefined;
+}
+
+/** 解析镜头：年 / 中心 / 层级 / 缩放 / 缓动。
+ *  层级会在 places 建好后解析成包围盒中心；这里只保留原始意图。 */
+export interface RawCameraKey {
+  t: number;
+  lng?: number;
+  lat?: number;
+  hierarchy?: string;
+  zoom?: number;
+  ease?: EaseName;
+}
+
+export interface RawCamera {
+  keys: RawCameraKey[];
+  source: string;
+  mtime: number;
+}
+
+export function parseCamera(v: any): RawCameraKey[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: RawCameraKey[] = [];
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object") continue;
+    let t: number | undefined;
+    let lng: number | undefined;
+    let lat: number | undefined;
+    let hierarchy: string | undefined;
+    let zoom: number | undefined;
+    let ease: EaseName | undefined;
+
+    for (const [k, val] of Object.entries(raw as Record<string, any>)) {
+      const nk = normKey(k);
+      if (nk === "年" || nk === "year" || nk === "t" || nk === "at" || nk === "时间") {
+        t = parseYearToken(String(val)) ?? numOr(val);
+      } else if (nk === "中心" || nk === "center" || nk === "坐标" || nk === "coord") {
+        const c = parseCoord(val);
+        if (c) {
+          lat = c[0];
+          lng = c[1];
+        }
+      } else if (nk === "层级" || nk === "hierarchy" || nk === "区域" || nk === "region") {
+        hierarchy = toStr(val) || undefined;
+      } else if (nk === "缩放" || nk === "zoom") {
+        zoom = numOr(val);
+      } else if (nk === "缓动" || nk === "ease" || nk === "easing") {
+        const e = toStr(val);
+        if (e) ease = e as EaseName;
+      }
+    }
+
+    if (t === undefined) continue;
+    if (lng === undefined && !hierarchy) continue;
+    out.push({ t, lng, lat, hierarchy, zoom, ease });
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out.length ? out : undefined;
+}
+
 const ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
 
 export interface RoutePreset {
@@ -303,6 +569,15 @@ const STOPS_KEYS = ["途经", "stops", "路线点", "站点"];
 export class PlaceIndex {
   places: Place[] = [];
   routes: FangyuRoute[] = [];
+  /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
+  tempo: TempoData | null = null;
+  tempoSource = "";
+  /** 场景主控笔记自己的 `存在:`：全局播放时当默认入点/出点，让一场戏能自动停 */
+  sceneRange: { start: number; end: number } | null = null;
+  sceneSource = "";
+  /** 场景主控笔记的 `镜头:`，已解析成世界坐标 */
+  camera: CameraKey[] = [];
+  cameraSource = "";
   /** 当前展示的世界（空字符串 = 真实地理） */
   activeWorld = "";
   stats: IndexStats = { total: 0, layers: [], skipped: 0, lastBuildMs: 0 };
@@ -338,8 +613,13 @@ export class PlaceIndex {
       flow?: number;
       width?: number;
       color?: string;
+      start?: number | null;
+      end?: number | null;
     }> = [];
     let skipped = 0;
+    const tempoCandidates: Array<{ tempo: TempoData; source: string; mtime: number; scene: boolean }> = [];
+    const cameraCandidates: Array<{ keys: RawCameraKey[]; source: string; mtime: number; scene: boolean }> = [];
+    const sceneCandidates: Array<{ start: number; end: number; source: string; mtime: number }> = [];
 
     for (const file of files) {
       const cache = this.app.metadataCache.getFileCache(file);
@@ -360,6 +640,26 @@ export class PlaceIndex {
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
       const baseIv = parseInterval(pick(fm, EXIST_KEYS), true);
       const baseHierarchy = toStr(pick(fm, HIERARCHY_KEYS));
+
+      // 节奏 / 镜头：只认「场景主控」笔记（类型: 场景）。
+      // 没有场景笔记时，取最近修改的带该字段的笔记——不再跨文件合并，导出才能复现。
+      const typeStr = toStr(pick(fm, SCENE_TYPE_KEYS));
+      const isScene = /场景|scene/i.test(typeStr);
+      if (isScene && baseIv.start != null) {
+        sceneCandidates.push({
+          start: baseIv.start,
+          end: baseIv.end ?? baseIv.start,
+          source: file.path,
+          mtime: file.stat.mtime,
+        });
+      }
+      const tp = parseTempo(pick(fm, TEMPO_KEYS));
+      if (tp) tempoCandidates.push({ tempo: tp, source: file.path, mtime: file.stat.mtime, scene: isScene });
+      const cam = parseCamera(pick(fm, CAMERA_KEYS));
+      if (cam) cameraCandidates.push({ keys: cam, source: file.path, mtime: file.stat.mtime, scene: isScene });
+
+      const fx = parseFx(pick(fm, FX_KEYS));
+      const kfs = parseKeyframes(pick(fm, KEYFRAME_KEYS));
 
       const manual = Number(pick(fm, ["权重", "weight"]));
       if (isFinite(manual) && manual > 0) {
@@ -397,6 +697,8 @@ export class PlaceIndex {
           flow: flowNum(pick(fm, ["流动", "flow"])),
           width: num(pick(fm, ["线宽", "width"])),
           color: toStr(pick(fm, ["路线颜色", "颜色", "color"])) || undefined,
+          start: baseIv.start,
+          end: baseIv.end,
         });
       }
 
@@ -428,6 +730,8 @@ export class PlaceIndex {
           mtime: file.stat.mtime,
           weight: curWeight,
           icon: curIcon || undefined,
+          fx,
+          keys: kfs,
           source: src || { key: "坐标", field: "coord", index: -1 },
         });
       };
@@ -462,6 +766,8 @@ export class PlaceIndex {
             py,
             weight: curWeight,
             icon: curIcon || undefined,
+            fx,
+            keys: kfs,
             source: { key: "位置", field: "coord", index: -1 },
           });
           any = true;
@@ -497,6 +803,21 @@ export class PlaceIndex {
     out.sort((a, b) => b.mtime - a.mtime);
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
+
+    const best = <T extends { mtime: number; scene: boolean; source: string }>(arr: T[]): T | null =>
+      arr
+        .slice()
+        .sort((a, b) => Number(b.scene) - Number(a.scene) || b.mtime - a.mtime || a.source.localeCompare(b.source))[0] ?? null;
+    const tempoBest = best(tempoCandidates);
+    this.tempo = tempoBest?.tempo ?? null;
+    this.tempoSource = tempoBest?.source ?? "";
+    const cameraBest = best(cameraCandidates);
+    this.camera = resolveCamera(cameraBest?.keys ?? [], out);
+    this.cameraSource = cameraBest?.source ?? "";
+    const sceneBest =
+      sceneCandidates.slice().sort((a, b) => b.mtime - a.mtime || a.source.localeCompare(b.source))[0] ?? null;
+    this.sceneRange = sceneBest ? { start: sceneBest.start, end: sceneBest.end } : null;
+    this.sceneSource = sceneBest?.source ?? "";
 
     const counts = new Map<string, number>();
     for (const p of out) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
@@ -579,7 +900,14 @@ function parseStop(raw: any): { name: string; date?: string; note?: string } | n
 
 /** 把「途经」里的名字解析到已有地点上 */
 function resolveRoutes(
-  raws: Array<{ path: string; title: string; name: string; stops: any[] }>,
+  raws: Array<{
+    path: string;
+    title: string;
+    name: string;
+    stops: any[];
+    start?: number | null;
+    end?: number | null;
+  }>,
   places: Place[]
 ): FangyuRoute[] {
   const byName = new Map<string, Place>();
@@ -626,6 +954,7 @@ function resolveRoutes(
       stops.push({
         name: st.name,
         date: st.date,
+        year: st.date ? parseYearToken(st.date, false) : null,
         note: st.note,
         lat: hit.lat,
         lng: hit.lng,
@@ -637,6 +966,14 @@ function resolveRoutes(
     if (stops.length >= 2) {
       const style = toStr((r as any).style) || "行军";
       const preset = ROUTE_PRESETS[style] || ROUTE_PRESETS["行军"];
+      // 路线时间：笔记自己的「存在」优先；否则用首末站日期。
+      // 只写了一站日期时，按站数补一个跨度，避免路线瞬间走完。
+      const years = stops.map((s) => s.year).filter((y): y is number => y != null && isFinite(y));
+      const derivedStart = years.length ? Math.min(...years) : null;
+      const derivedEnd = years.length ? Math.max(...years) : null;
+      let start = r.start ?? derivedStart;
+      let end = r.end ?? derivedEnd;
+      if (start != null && (end == null || end <= start)) end = start + Math.max(1, stops.length - 1);
       out.push({
         path: r.path,
         title: r.title,
@@ -650,8 +987,49 @@ function resolveRoutes(
         arrow: ((r as any).arrow as RouteArrow) || preset.arrow,
         flow: (r as any).flow ?? preset.flow,
         width: (r as any).width ?? preset.width,
+        start,
+        end,
       });
     }
   });
+  return out;
+}
+
+/** 把镜头的「层级」解析成该层级下所有地点的包围盒中心。 */
+function resolveCamera(raw: RawCameraKey[], places: Place[]): CameraKey[] {
+  const out: CameraKey[] = [];
+  for (const k of raw) {
+    let lng = k.lng;
+    let lat = k.lat;
+    let zoom = k.zoom;
+
+    if ((lng == null || lat == null) && k.hierarchy) {
+      const hits = places.filter((p) => {
+        const h = p.hierarchy || "";
+        return h === k.hierarchy || h.startsWith(`${k.hierarchy}/`);
+      });
+      if (!hits.length) continue;
+      let minLng = Infinity;
+      let maxLng = -Infinity;
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      for (const p of hits) {
+        minLng = Math.min(minLng, p.lng);
+        maxLng = Math.max(maxLng, p.lng);
+        minLat = Math.min(minLat, p.lat);
+        maxLat = Math.max(maxLat, p.lat);
+      }
+      lng = (minLng + maxLng) / 2;
+      lat = (minLat + maxLat) / 2;
+      if (zoom == null) {
+        const span = Math.max(maxLng - minLng, (maxLat - minLat) * 1.4, 0.02);
+        zoom = Math.max(3, Math.min(12, Math.log2(320 / span)));
+      }
+    }
+
+    if (lng == null || lat == null) continue;
+    out.push({ t: k.t, lng, lat, zoom: zoom ?? 6, ease: k.ease });
+  }
+  out.sort((a, b) => a.t - b.t);
   return out;
 }
