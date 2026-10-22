@@ -21,6 +21,16 @@ import { drawMarker } from "./marker";
 import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
 import { ViewFrame, drawGraticule as paintGraticule, drawProvinceLabels as paintLabels, drawScaleBar as paintScaleBar } from "./overlay";
+import {
+  GlobeCam,
+  globeBoxVisible,
+  globeGraticule,
+  globeProject,
+  globeRadius,
+  globeUnproject,
+  rotateCamera,
+  traceGlobeRing,
+} from "./globe";
 import { ICON_VIEWBOX, iconForLayer, iconPath } from "./icons";
 import { CoordRef } from "../edit/history";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
@@ -53,6 +63,8 @@ const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 interface ScreenPoint {
   x: number;
   y: number;
+  /** 球模式下背面点 visible=false（平面模式恒 true）。调用方必须跳过不可见点。 */
+  visible?: boolean;
 }
 
 /** 稳定错峰：同一个 id 每次拿到的偏移一致，导出才可复现 */
@@ -164,6 +176,10 @@ export class FangyuMapView extends ItemView {
   /** 镜头跟随：拖动时间轴/播放时，按 `镜头:` 采样中心与缩放 */
   private cameraFollow = true;
   private cameraBtn?: HTMLButtonElement;
+  /** 球模式：简图模式下整图是一颗地球（正交投影 + 拖拽旋转）。
+   *  与平面模式共享 center/zoom 语义，在线瓦片与图片世界强制回平面。 */
+  private globeMode = false;
+  private globeBtn?: HTMLButtonElement;
   /** 当前正在播放的「有日期路线」；它借用统一播放头，不再单开 rAF */
   private activeRoute: string | null = null;
   /** inPoint/outPoint 是否由路线播放设置，停止时归还 */
@@ -624,6 +640,16 @@ export class FangyuMapView extends ItemView {
       this.syncBaseBtn();
     };
 
+    // 球体开关：点亮 = 简图渲染成一颗地球（拖拽旋转、滚轮缩放）。
+    // 只在简图模式下可用；在线瓦片与图片世界没有球面形态
+    const globeBtn = baseGroup.createEl("button", { cls: "fy-btn fy-icon-btn" });
+    globeBtn.setAttr("aria-label", "球体视图：简图渲染成地球，拖拽旋转");
+    globeBtn.title = "球体视图：拖拽旋转、滚轮缩放；放大到很小时与平面无缝衔接";
+    this.globeBtn = globeBtn;
+    setIcon(globeBtn, "globe");
+    this.syncGlobeBtn();
+    globeBtn.onclick = () => this.toggleGlobe();
+
     // 详细度：点亮的层级才画边界。缩放交给滚轮/双击，不再占按钮
     const levelGroup = bar.createDiv({ cls: "fy-group fy-level-group" });
     this.levelBtns.clear();
@@ -807,6 +833,10 @@ export class FangyuMapView extends ItemView {
   // ---------- 视图变换 ----------
 
   private project(p: { gLng: number; gLat: number }): ScreenPoint {
+    if (this.globeMode) {
+      const g = globeProject(p.gLng, p.gLat, this.globeCam());
+      return { x: g.x, y: g.y, visible: g.visible };
+    }
     const z = Math.round(this.zoom);
     const scale = Math.pow(2, this.zoom - z);
     // 经度走最短差值：跨 180° 的点贴在日界线另一侧，而不是甩到画面外
@@ -815,10 +845,17 @@ export class FangyuMapView extends ItemView {
     return {
       x: dx * scale + this.w / 2,
       y: (latToWorldY(p.gLat, z) - cy) * scale + this.h / 2,
+      visible: true,
     };
   }
 
-  private unproject(sx: number, sy: number): { lng: number; lat: number } {
+  /** 球模式的相机：center/zoom 与平面同语义（R = 256·2^z/2π，中心地面尺度连续） */
+  private globeCam(): GlobeCam {
+    return { lng: this.center.lng, lat: this.center.lat, zoom: this.zoom, w: this.w, h: this.h };
+  }
+
+  private unproject(sx: number, sy: number): { lng: number; lat: number } | null {
+    if (this.globeMode) return globeUnproject(sx, sy, this.globeCam());
     const z = Math.round(this.zoom);
     const scale = Math.pow(2, this.zoom - z);
     const cx = lngToWorldX(this.center.lng, z);
@@ -1177,7 +1214,11 @@ export class FangyuMapView extends ItemView {
     if (!this.exportingFrames) this.ensureFlow();
 
     for (const r of routes) {
-      const anchors = r.stops.map((s) => this.project(s));
+      let anchors = r.stops.map((s) => this.project(s));
+      // 球模式：丢掉背面的停靠点——横跨球面的路线会断成几截，各自成线
+      // （区域路线大多不跨 limb；跨了断线也比穿球画弦直观）
+      if (this.globeMode) anchors = anchors.filter((a) => a.visible !== false);
+      if (anchors.length < 2) continue;
       const pts = this.curveRoute(anchors, r.curve);
       const isActive = this.activeRoute === r.path;
       const isLegacy = !!this.routePlay && this.routePlay.path === r.path;
@@ -1354,6 +1395,7 @@ export class FangyuMapView extends ItemView {
 
     if (this.currentWorld) this.drawWorldImage(ctx);
     else if (this.basemap === "online") this.drawTiles(ctx);
+    else if (this.globeMode) this.drawGlobe(ctx);
     else this.drawOutline(ctx);
 
     this.drawRoutes(ctx);
@@ -1761,6 +1803,191 @@ export class FangyuMapView extends ItemView {
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
 
+  /** 球模式：整颗地球（正交投影）。center/zoom 与平面同语义——
+   *  R = 256·2^z/2π，相机正下方的地面尺度与 Mercator 一致，第三期做
+   *  球↔平面自动过渡时不需要在切换瞬间修正相机。 */
+  private drawGlobe(ctx: CanvasRenderingContext2D) {
+    const cam = this.globeCam();
+    const R = globeRadius(this.zoom);
+
+    // 球外是「纸面」底色，球体一颗淡海洋色——和图版的纸感一致
+    ctx.fillStyle = "#eeece7";
+    ctx.fillRect(0, 0, this.w, this.h);
+
+    const o = this.outline;
+    if (!o) {
+      void this.ensureOutline();
+      ctx.fillStyle = "#8b9098";
+      ctx.font = "13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("轮廓数据加载中…", this.w / 2, this.h / 2);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+
+    // 球体：海洋盘 + 一道淡淡的球缘
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
+    ctx.fillStyle = "#eef2f6";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(141,132,116,0.55)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+
+    const lv = this.plugin.settings.outlineLevels;
+    const focus = this.plugin.settings.focus;
+    const fc = focus.country;
+    const fa = focus.admin1;
+
+    // 聚焦到省：只画它（连国家都不画），与平面模式同一套语义
+    if (fa) {
+      const prov = o.provinces.find((p) => p.name === fa);
+      const foreign = fc && fc !== "中国" ? this.worldAdmin1?.byKey.get(`${fc}/${fa}`) : undefined;
+      const rings = prov?.rings ?? foreign?.rings;
+      if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+      if (rings) {
+        ctx.save();
+        ctx.fillStyle = "#f8f6f0";
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (const ring of rings) traceGlobeRing(ctx, ring, cam);
+        ctx.fill("evenodd");
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+
+    // 聚焦到外国：只画这个国家（球上没有「国界单独一份」的预烘焙，逐环保留）
+    if (fc && fc !== "中国") {
+      const c = this.world?.byName.get(fc);
+      if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+      if (c) {
+        ctx.save();
+        ctx.fillStyle = "#f8f6f0";
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+        ctx.fill("evenodd");
+        ctx.stroke();
+        if (lv.admin1 && this.worldAdmin1) {
+          ctx.strokeStyle = "rgba(120,113,98,0.55)";
+          ctx.lineWidth = 1.1;
+          for (const a of this.worldAdmin1.byKey.values()) {
+            if (a.country !== fc) continue;
+            ctx.beginPath();
+            for (const ring of a.rings) traceGlobeRing(ctx, ring, cam);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+      return;
+    }
+
+    // 世界陆地（洲/国两级）：zoom 大了中国那套更精确，盖在上面
+    if ((lv.continent || lv.country) && this.zoom <= 7) {
+      if (!this.world && !this.worldLoading) void this.ensureWorld();
+      const wd = this.world;
+      if (wd) {
+        ctx.save();
+        ctx.fillStyle = "#f8f6f0";
+        ctx.beginPath();
+        for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
+        ctx.fill("evenodd");
+        if (lv.continent) {
+          ctx.strokeStyle = "#c9c2b4";
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        }
+        if (lv.country) {
+          ctx.strokeStyle = "rgba(150,142,126,0.55)";
+          ctx.lineWidth = 0.8;
+          for (const c of wd.countries) {
+            if (!globeBoxVisible(cam, c.box)) continue;
+            ctx.beginPath();
+            for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // 中国陆地（国界环 evenodd：大陆 + 岛屿 + 南海诸岛）
+    if (lv.country || lv.admin1 || lv.admin2 || lv.admin3) {
+      ctx.save();
+      ctx.fillStyle = "#f8f6f0";
+      ctx.beginPath();
+      for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
+      ctx.fill("evenodd");
+      ctx.restore();
+    }
+
+    if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+
+    // 省界
+    if (lv.admin1) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(150,142,126,0.42)";
+      ctx.lineWidth = 0.7;
+      ctx.lineJoin = "round";
+      for (const p of o.provinces) {
+        ctx.beginPath();
+        for (const ring of p.rings) traceGlobeRing(ctx, ring, cam);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 海岸线：开「国」加粗，只开「省」细描（陆地不悬空）；全关不画
+    if (lv.country || lv.admin1) {
+      ctx.save();
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
+      if (lv.country) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3.4;
+        ctx.stroke();
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.7;
+      } else {
+        ctx.strokeStyle = "#a49b8b";
+        ctx.lineWidth = 1.1;
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
+
+    this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+  }
+
+  /** 球面经纬网：与平面那套（直线）不同，按步长采样成折线，过地平线自然断开 */
+  private drawGlobeGraticule(ctx: CanvasRenderingContext2D, cam: GlobeCam) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(118,114,102,0.12)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    globeGraticule(ctx, cam, 10, 9);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   /** 每 10° 一条，极淡 */
   /** 覆盖物都只要「尺寸 + 投影」，实现放 overlay.ts，网页版图志也能复用 */
   private frame(): ViewFrame {
@@ -1845,13 +2072,15 @@ export class FangyuMapView extends ItemView {
     return desaturate(hex, sat);
   }
 
-  private drawPoint(ctx: CanvasRenderingContext2D, p: Place, s: { x: number; y: number }) {
+  private drawPoint(ctx: CanvasRenderingContext2D, p: Place, s: ScreenPoint) {
+    // 球模式背面点不画（平面模式 visible 恒 true，不受影响）
+    if (s.visible === false) return;
     if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return;
 
     const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
-    const pos = isDragging
-      ? this.project({ gLng: this.dragCoord!.lng, gLat: this.dragCoord!.lat })
-      : s;
+    const dragged = isDragging ? this.project({ gLng: this.dragCoord!.lng, gLat: this.dragCoord!.lat }) : null;
+    if (isDragging && (!dragged || dragged.visible === false)) return; // 拖到球背面：松手再处理
+    const pos = dragged ?? s;
 
     const a: AnimProps = this.propsFor(p);
     const alpha = isDragging ? 1 : a.opacity;
@@ -1899,13 +2128,17 @@ export class FangyuMapView extends ItemView {
     for (const [key, arr] of groups) {
       let sx = 0;
       let sy = 0;
+      let nVis = 0;
       for (const p of arr) {
         const s = this.project(p);
+        if (s.visible === false) continue; // 球模式背面成员不拉气泡中心
         sx += s.x;
         sy += s.y;
+        nVis++;
       }
-      const cx = sx / arr.length;
-      const cy = sy / arr.length;
+      if (nVis === 0) continue; // 全组都在背面：不画
+      const cx = sx / nVis;
+      const cy = sy / nVis;
 
       if (arr.length === 1) {
         this.drawPoint(ctx, arr[0], { x: cx, y: cy });
@@ -2047,10 +2280,19 @@ export class FangyuMapView extends ItemView {
       if (this.dragMode === "place" && this.draggingPlace) {
         // 拖标记：只改临时坐标，松手才写库
         const p = this.unproject(mx, my);
+        if (!p) return; // 球模式拖出球面外：没有地理意义，忽略
         this.dragCoord = { lat: p.lat, lng: p.lng };
         this.hudEl.setText(
           `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} · 松手写回笔记`
         );
+        this.invalidate();
+        return;
+      }
+
+      if (this.globeMode) {
+        // 球模式拖拽 = 旋转相机（内容跟手，和平面拖拽同一手感）
+        const c = rotateCamera(this.center, dx, dy, globeRadius(this.zoom));
+        this.center = { lng: c.lng, lat: c.lat };
         this.invalidate();
         return;
       }
@@ -2094,6 +2336,7 @@ export class FangyuMapView extends ItemView {
       ev.preventDefault();
       const rect = c.getBoundingClientRect();
       const p = this.unproject(ev.clientX - rect.left, ev.clientY - rect.top);
+      if (!p) return; // 球模式点在球面外：不给菜单
       // 图片世界直接用平面坐标；真实地理反算回 WGS-84，避免显示火星坐标
       let lat = p.lat;
       let lng = p.lng;
@@ -2131,10 +2374,13 @@ export class FangyuMapView extends ItemView {
         this.zoom = clamp(this.zoom + dz, this.minZoom, this.maxZoom);
         const after = this.unproject(mx, my);
         // 光标下的地理点不动：经度偏移走最短差值，跨日界线缩放不会跳一圈
-        this.center = {
-          lng: wrapLng(this.center.lng + deltaLng(after.lng, before.lng)),
-          lat: this.center.lat + (before.lat - after.lat),
-        };
+        // （球模式光标在球面外时 before/after 为 null，跳过校正只缩放）
+        if (before && after) {
+          this.center = {
+            lng: wrapLng(this.center.lng + deltaLng(after.lng, before.lng)),
+            lat: this.center.lat + (before.lat - after.lat),
+          };
+        }
         this.invalidate();
       },
       { passive: false }
@@ -2145,6 +2391,7 @@ export class FangyuMapView extends ItemView {
       const mx = ev.clientX - rect.left;
       const my = ev.clientY - rect.top;
       const p = this.unproject(mx, my);
+      if (!p) return; // 球模式双击在球面外：不飞
       this.animateTo(p, clamp(this.zoom + 1.4, this.minZoom, this.maxZoom), 260);
     });
   }
@@ -2156,6 +2403,7 @@ export class FangyuMapView extends ItemView {
     let bestD = 13;
     for (const p of places) {
       const s = this.project(p);
+      if (s.visible === false) continue; // 球模式背面点不参与拾取
       const d = Math.hypot(s.x - mx, s.y - my);
       if (d < bestD) {
         bestD = d;
@@ -2329,6 +2577,11 @@ export class FangyuMapView extends ItemView {
     this.didFit = false;
     this.selected = null;
     this.previewEl.empty();
+    // 图片世界是平面图，没有球面形态：进世界强制回平面，按钮置灰
+    if (id && this.globeMode) {
+      this.globeMode = false;
+      this.syncGlobeBtn();
+    }
     this.refresh();
     if (id) this.fitWorld();
     void this.loadWorldImage();
@@ -2514,12 +2767,41 @@ export class FangyuMapView extends ItemView {
     this.baseBtn?.toggleClass("is-active", this.basemap === "outline");
   }
 
+  /** 球开关：只在简图模式下可用（在线瓦片/图片世界没有球面形态） */
+  private syncGlobeBtn() {
+    const b = this.globeBtn;
+    if (!b) return;
+    const usable = this.basemap === "outline" && !this.currentWorld;
+    b.disabled = !usable;
+    b.toggleClass("is-disabled", !usable);
+    b.toggleClass("is-active", this.globeMode && usable);
+  }
+
+  /** 命令面板 / 工具栏共用：切球体视图。非简图模式一律拒绝（保持平面） */
+  toggleGlobe(): boolean {
+    if (this.basemap !== "outline" || this.currentWorld) return false;
+    this.globeMode = !this.globeMode;
+    this.syncGlobeBtn();
+    this.invalidate();
+    return true;
+  }
+
+  /** 当前是否球模式（命令提示用） */
+  get globe(): boolean {
+    return this.globeMode;
+  }
+
   private setBasemap(mode: "outline" | "online") {
     this.basemap = mode;
     this.syncBaseBtn();
     this.plugin.settings.basemapMode = mode;
     void this.plugin.saveSettings();
     if (mode === "outline") void this.ensureOutline();
+    // 切到在线瓦片：球没有意义，强制回平面
+    if (mode !== "outline" && this.globeMode) {
+      this.globeMode = false;
+      this.syncGlobeBtn();
+    }
     this.invalidate();
   }
 
@@ -3045,6 +3327,7 @@ export class FangyuMapView extends ItemView {
         tempo: map.spec,
         camera: this.plugin.index.camera,
         basemap: this.basemap,
+        globeMode: this.globeMode,
         world: this.currentWorld,
         reducedMotion: !!this.player?.reduced,
         hiddenLayers: Array.from(this.hidden),
@@ -3131,7 +3414,7 @@ export class FangyuMapView extends ItemView {
 
     const diag = {
       at: new Date().toISOString(),
-      view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr },
+      view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr, globeMode: this.globeMode, basemap: this.basemap },
       world: { current: this.currentWorld, active: this.plugin.index.activeWorld, hasImage: !!this.worldImage },
       scene: {
         scope: this.plugin.index.scope?.folder ?? null,
@@ -3182,6 +3465,7 @@ export class FangyuMapView extends ItemView {
       hidden: Array.from(this.hidden),
       year: this.year,
       world: this.currentWorld,
+      globeMode: this.globeMode,
     };
   }
 
@@ -3201,11 +3485,16 @@ export class FangyuMapView extends ItemView {
     if (typeof state.world === "string" && state.world !== this.currentWorld) {
       this.setWorld(state.world);
     }
+    // 球模式持久化：图片世界没有球面形态，恢复时强制回平面
+    if (typeof state.globeMode === "boolean") {
+      this.globeMode = state.globeMode && !this.currentWorld && this.basemap === "outline";
+    }
     if (typeof state.year === "number") {
       this.year = state.year;
       if (this.timeRange) this.timeRange.value = String(state.year);
       this.syncTimeBar();
     }
+    this.syncGlobeBtn();
     this.invalidate();
     // 场景激活：年份统一回「全部」（场景可能变过，旧年份未必落在新区间内，
     // 与 switchScope 一致），再让 refresh 的 first-fit 按场景取景

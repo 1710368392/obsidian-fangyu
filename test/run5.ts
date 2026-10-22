@@ -1,0 +1,150 @@
+// 第五组单测：球模式投影数学（正交投影 / 反投影 / 旋转拖拽 / limb 裁剪）
+import {
+  globeBoxVisible,
+  globeGraticule,
+  globeProject,
+  globeRadius,
+  globeUnproject,
+  rotateCamera,
+  traceGlobeRing,
+} from "../src/map/globe";
+
+let pass = 0;
+let fail = 0;
+
+function near(a: number, b: number, eps = 1e-6): boolean {
+  return Math.abs(a - b) < eps;
+}
+
+function ok(cond: boolean, msg: string) {
+  if (cond) pass++;
+  else {
+    fail++;
+    console.log("  ✗ " + msg);
+  }
+}
+
+const CAM = { lng: 105, lat: 35, zoom: 3, w: 1000, h: 800 };
+
+// —— 半径映射：与 Mercator 中心地面尺度连续，翻倍关系 ——
+ok(near(globeRadius(0), 256 / (2 * Math.PI), 1e-9), "R(0) = 256/2π");
+ok(near(globeRadius(2.2), 187.4, 0.5), "R(2.2) ≈ 187px（地球视角）");
+ok(near(globeRadius(4) / globeRadius(3), 2, 1e-9), "zoom +1 → 半径翻倍");
+ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，沉浸感）");
+
+// —— 正交投影基本方向 ——
+{
+  const c = globeProject(105, 35, CAM);
+  ok(near(c.x, 500) && near(c.y, 400), "相机正下方 → 屏幕中心");
+  ok(c.visible, "相机正下方可见");
+  const n = globeProject(105, 45, CAM);
+  ok(near(n.x, 500) && n.y < 400, "正北 → 中心正上方");
+  ok(n.visible, "北面 10° 可见");
+  const e = globeProject(115, 35, CAM);
+  ok(e.x > 500 && e.y < 400 && e.y > 395, "正东 → 中心右侧（球面上同纬度点略低于中心）");
+  // 赤道相机上方向才是严格纯粹的
+  const EQ = { lng: 0, lat: 0, zoom: 3, w: 1000, h: 800 };
+  const e2 = globeProject(10, 0, EQ);
+  ok(near(e2.x, 500 + globeRadius(3) * Math.sin((10 * Math.PI) / 180), 1e-6) && near(e2.y, 400, 1e-9), "赤道相机正东 → 严格水平向右");
+  const anti = globeProject(-75, -35, CAM); // 对蹠点
+  ok(!anti.visible, "对蹠点不可见");
+  // limb 测试用角距说话：同纬度 89.9° 经度差只有 ~71° 角距，不在 limb 上
+  const limb = globeProject(89.9, 0, EQ);
+  ok(limb.visible && Math.abs(limb.z) < 0.02, "角距 89.9° 贴近 limb 仍可见");
+  const beyond = globeProject(90.5, 0, EQ);
+  ok(!beyond.visible, "角距 90.5° 不可见");
+}
+
+// —— 反投影：圆盘内往返一致，圆盘外 null ——
+{
+  const pts: Array<[number, number]> = [
+    [105, 35],
+    [110, 40],
+    [100, 30],
+    [95, 38],
+    [113, 33],
+  ];
+  for (const [lng, lat] of pts) {
+    const s = globeProject(lng, lat, CAM);
+    const g = globeUnproject(s.x, s.y, CAM);
+    ok(!!g && near(g!.lng, lng, 1e-6) && near(g!.lat, lat, 1e-6), `往返 ${lng},${lat}`);
+  }
+  ok(globeUnproject(0, 0, CAM) === null, "圆盘外（左上角）→ null");
+  const R = globeRadius(CAM.zoom);
+  ok(globeUnproject(500 + R + 5, 400, CAM) === null, "圆盘外（右侧）→ null");
+  ok(globeUnproject(500, 400 - R - 5, CAM) === null, "圆盘外（上侧）→ null");
+}
+
+// —— 旋转拖拽：方向、归一化、纬度限位 ——
+{
+  const r1 = rotateCamera({ lng: 10, lat: 0 }, 100, 0, 300);
+  ok(r1.lng < 10, "向右拖 → 相机经度西移（内容跟手）");
+  const r2 = rotateCamera({ lng: 10, lat: 0 }, 0, 100, 300);
+  ok(r2.lat > 0, "向下拖 → 相机纬度北移（内容跟手）");
+  const r3 = rotateCamera({ lng: 179, lat: 0 }, -500, 0, 300);
+  ok(r3.lng < 0, "179° 继续西拖 → 越过日界线归一化到负经度");
+  const r4 = rotateCamera({ lng: 0, lat: 84 }, 0, 5000, 300);
+  ok(r4.lat === 85, "纬度限位 ±85");
+  const r5 = rotateCamera({ lng: 0, lat: -84 }, 0, -5000, 300);
+  ok(r5.lat === -85, "纬度限位 -85");
+  const r6 = rotateCamera({ lng: 0, lat: 80 }, 300, 0, 300);
+  ok(Number.isFinite(r6.lng) && Math.abs(r6.lng) < 180, "高纬度横拖不爆炸（cos 兜底）");
+}
+
+// —— limb 裁剪：跨国界 limb 的环，所有落笔点都必须落在圆盘内 ——
+{
+  const calls: Array<[string, number, number]> = [];
+  const ctx: any = {
+    beginPath() {},
+    moveTo(x: number, y: number) {
+      calls.push(["M", x, y]);
+    },
+    lineTo(x: number, y: number) {
+      calls.push(["L", x, y]);
+    },
+    closePath() {},
+  };
+  // 环：两个正面对着相机，两个背面对着相机（跨 limb）
+  traceGlobeRing(ctx, [10, 10, 10, -10, -170, -10, -170, 10], CAM);
+  ok(calls.length > 0, "跨 limb 的环有落笔");
+  const R = globeRadius(CAM.zoom);
+  let allInside = true;
+  for (const [, x, y] of calls) {
+    if (Math.hypot(x - 500, y - 400) > R + 0.01) allInside = false;
+  }
+  ok(allInside, "所有落笔点都在球面圆盘内（背面段被切掉）");
+  const hasMove = calls.filter((c) => c[0] === "M").length;
+  ok(hasMove >= 2, `背面段产生多段子路径（实际 ${hasMove} 段）`);
+}
+
+// —— 经纬网：能画出东西且不炸 ——
+{
+  const calls: string[] = [];
+  const ctx: any = {
+    beginPath() {
+      calls.push("begin");
+    },
+    moveTo() {
+      calls.push("M");
+    },
+    lineTo() {
+      calls.push("L");
+    },
+    closePath() {},
+  };
+  globeGraticule(ctx, CAM);
+  ok(calls.length > 50, `经纬网有采样落笔（${calls.length} 次）`);
+}
+
+// —— 包围盒粗筛 ——
+{
+  const china: [number, number, number, number] = [73, 17, 135, 54];
+  ok(globeBoxVisible(CAM, china), "中国盒子在相机 105°E 前可见");
+  const alaska: [number, number, number, number] = [-175, -10, -120, 60];
+  ok(globeBoxVisible(CAM, alaska), "阿拉斯加在背面但张角大，保守判可见");
+  const tiny: [number, number, number, number] = [-30, -30, -29, -29];
+  ok(!globeBoxVisible(CAM, tiny), "对蹠点附近小盒子判不可见");
+}
+
+console.log(`\n球投影数学：${pass} 项通过，${fail} 项失败`);
+if (fail > 0) process.exit(1);

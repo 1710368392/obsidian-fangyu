@@ -12,8 +12,9 @@ export interface ViewFrame {
   w: number;
   h: number;
   zoom: number;
-  /** 经纬度 → 屏幕像素（调用方决定要不要做 GCJ 纠偏） */
-  project(lng: number, lat: number): { x: number; y: number };
+  /** 经纬度 → 屏幕像素（调用方决定要不要做 GCJ 纠偏）。
+   *  visible=false 表示球模式背面，调用方应跳过。 */
+  project(lng: number, lat: number): { x: number; y: number; visible?: boolean };
 }
 
 const SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
@@ -75,6 +76,7 @@ export function drawProvinceLabels(
   const placed: Array<[number, number, number, number]> = [];
   for (const m of opts.markers ?? []) {
     const sp = f.project(m.gLng, m.gLat);
+    if (sp.visible === false) continue; // 球模式背面标记不占位
     const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) * 1.9;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
@@ -88,6 +90,7 @@ export function drawProvinceLabels(
     if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
 
     const s = f.project(p.anchor.lng, p.anchor.lat);
+    if (s.visible === false) continue; // 球模式背面的省不标
     if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
 
     const bw = ctx.measureText(p.short).width + 8;

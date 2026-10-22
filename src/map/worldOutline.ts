@@ -14,10 +14,14 @@ export interface WorldCountry {
   /** [minLng, minLat, maxLng, maxLat] —— 绘制时按视口裁剪 */
   box: [number, number, number, number];
   path: Path2D;
+  /** GCJ-02 度坐标环（球模式用） */
+  rings: number[][];
 }
 
 export interface WorldOutline {
   land: Path2D;
+  /** 陆地环的度坐标（球模式用） */
+  landRings: number[][];
   countries: WorldCountry[];
   /** 名字 → 国家（聚焦系统用） */
   byName: Map<string, WorldCountry>;
@@ -31,23 +35,26 @@ interface RawFile {
 let cache: WorldOutline | null = null;
 let loading: Promise<WorldOutline | null> | null = null;
 
-function buildRings(rings: number[][], path: Path2D) {
+function buildRings(rings: number[][], path: Path2D, out?: number[][]) {
   for (const ring of rings || []) {
     if (!Array.isArray(ring) || ring.length < 6) continue;
+    const conv: number[] = [];
     for (let i = 0; i < ring.length; i += 2) {
       const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      conv.push(lng, lat);
       const x = lngToWorldX(lng, 0);
       const y = latToWorldY(lat, 0);
       if (i === 0) path.moveTo(x, y);
       else path.lineTo(x, y);
     }
     path.closePath();
+    if (out) out.push(conv);
   }
 }
 
 /** 外国一级行政区：key = "国家/名字" */
 export interface WorldAdmin1 {
-  byKey: Map<string, { name: string; country: string; box: [number, number, number, number]; path: Path2D }>;
+  byKey: Map<string, { name: string; country: string; box: [number, number, number, number]; path: Path2D; rings: number[][] }>;
 }
 
 let a1Cache: WorldAdmin1 | null = null;
@@ -62,15 +69,17 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
       const data = JSON.parse(await app.vault.adapter.read(path)) as {
         admin1: Array<{ n: string; c: string; b: number[]; rings: number[][] }>;
       };
-      const byKey = new Map<string, { name: string; country: string; box: [number, number, number, number]; path: Path2D }>();
+      const byKey = new Map<string, { name: string; country: string; box: [number, number, number, number]; path: Path2D; rings: number[][] }>();
       for (const a of data.admin1 || []) {
         const p = new Path2D();
-        buildRings(a.rings, p);
+        const rings: number[][] = [];
+        buildRings(a.rings, p, rings);
         byKey.set(`${a.c}/${a.n}`, {
           name: a.n,
           country: a.c,
           box: (a.b as [number, number, number, number]) ?? [-180, -90, 180, 90],
           path: p,
+          rings,
         });
       }
       a1Cache = { byKey };
@@ -95,21 +104,24 @@ export async function loadWorldOutline(app: App): Promise<WorldOutline | null> {
       const data = JSON.parse(await app.vault.adapter.read(path)) as RawFile;
 
       const land = new Path2D();
-      buildRings(data.land || [], land);
+      const landRings: number[][] = [];
+      buildRings(data.land || [], land, landRings);
 
       const countries: WorldCountry[] = [];
       for (const c of data.countries || []) {
         const p = new Path2D();
-        buildRings(c.rings, p);
+        const rings: number[][] = [];
+        buildRings(c.rings, p, rings);
         countries.push({
           name: c.n,
           box: (c.b as [number, number, number, number]) ?? [-180, -90, 180, 90],
           path: p,
+          rings,
         });
       }
       const byName = new Map<string, WorldCountry>();
       for (const c of countries) byName.set(c.name, c);
-      cache = { land, countries, byName };
+      cache = { land, landRings, countries, byName };
       return cache;
     } catch (e) {
       console.error("[fangyu] 世界边界加载失败", e);

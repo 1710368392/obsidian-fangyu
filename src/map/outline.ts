@@ -7,6 +7,8 @@ export interface OutlineProvince {
   /** 简称，用于标注：北京市 → 北京 */
   short: string;
   path: Path2D;
+  /** GCJ-02 度坐标环（球模式逐顶点投影用；平面模式走预烘焙 Path2D） */
+  rings: number[][];
   /** 标注锚点（GCJ-02） */
   anchor: { lng: number; lat: number };
   /** 面积代理（包围盒，度²），用于标注优先级 */
@@ -22,6 +24,8 @@ export interface Outline {
   all: Path2D;
   /** 国界单独一份，可以画得更粗更深 */
   country: Path2D;
+  /** 国界环的度坐标（球模式用） */
+  countryRings: number[][];
   bounds: { minLng: number; maxLng: number; minLat: number; maxLat: number };
   /** 去掉南海诸岛后的主图范围（lat ≥ 17.5），主图取景用它，南海走 inset */
   boundsMain: { minLng: number; maxLng: number; minLat: number; maxLat: number };
@@ -42,7 +46,7 @@ interface RawFile {
 let cache: Outline | null = null;
 let loading: Promise<Outline | null> | null = null;
 
-function buildRings(rings: number[][], path: Path2D): number {
+function buildRings(rings: number[][], path: Path2D, out?: number[][]): number {
   let weight = 0;
   for (const ring of rings || []) {
     if (!Array.isArray(ring) || ring.length < 6) continue;
@@ -50,8 +54,10 @@ function buildRings(rings: number[][], path: Path2D): number {
     let maxX = -180;
     let minY = 90;
     let maxY = -90;
+    const conv: number[] = [];
     for (let i = 0; i < ring.length; i += 2) {
       const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      conv.push(lng, lat);
       const x = lngToWorldX(lng, 0);
       const y = latToWorldY(lat, 0);
       if (i === 0) path.moveTo(x, y);
@@ -62,6 +68,7 @@ function buildRings(rings: number[][], path: Path2D): number {
       if (ring[i + 1] > maxY) maxY = ring[i + 1];
     }
     path.closePath();
+    if (out) out.push(conv);
     weight = Math.max(weight, (maxX - minX) * (maxY - minY));
   }
   return weight;
@@ -90,7 +97,8 @@ export async function loadOutline(app: App): Promise<Outline | null> {
 
       for (const f of data.features || []) {
         const p = new Path2D();
-        const weight = buildRings(f.g || [], p);
+        const rings: number[][] = [];
+        const weight = buildRings(f.g || [], p, rings);
         if (weight <= 0) continue;
         all.addPath(p);
         // 每个行政区的包围盒：聚焦该省时取景用
@@ -106,6 +114,7 @@ export async function loadOutline(app: App): Promise<Outline | null> {
           name: f.n,
           short: f.s || f.n,
           path: p,
+          rings,
           anchor: { lng: alng, lat: alat },
           weight,
           box: [bMinX, bMinY, bMaxX, bMaxY],
@@ -122,7 +131,8 @@ export async function loadOutline(app: App): Promise<Outline | null> {
       }
 
       const country = new Path2D();
-      buildRings(data.country || [], country);
+      const countryRings: number[][] = [];
+      buildRings(data.country || [], country, countryRings);
 
       // 主图范围：把 17.5°N 以南（南海诸岛与九段线）排除在外。
       // 不排的话主图会被拉到 3°N，中国只占画面一半。
@@ -150,6 +160,7 @@ export async function loadOutline(app: App): Promise<Outline | null> {
         provinces,
         all,
         country,
+        countryRings,
         bounds: { minLng, maxLng, minLat, maxLat },
         boundsMain:
           mMinLat < mMaxLat

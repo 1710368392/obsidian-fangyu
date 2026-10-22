@@ -143,6 +143,18 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "toggle-globe",
+      name: "切换球体视图（简图模式）",
+      callback: () => {
+        void this.mapView().then((v) => {
+          if (!v) return;
+          const ok = v.toggleGlobe();
+          new Notice(ok ? `方舆：球体视图${v.globe ? "开" : "关"}` : "方舆：球体视图只在简图模式可用");
+        });
+      },
+    });
+
+    this.addCommand({
       id: "rebuild-view",
       name: "重建地图视图",
       callback: async () => {
