@@ -22,7 +22,7 @@ __export(main_exports, {
   default: () => FangyuPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 
 // src/map/mapView.ts
 var import_obsidian3 = require("obsidian");
@@ -1122,6 +1122,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.basemap = "outline";
     /** 导出图版时为 true：跳过画布上的出处文字（图版自己画） */
     this.renderingPlate = false;
+    /** 静态图版：只画当年存世的点，不留鬼影 */
+    this.stillExport = false;
     /** 逐帧导出时为 true：路线流动相位固定，保证两次导出帧一致 */
     this.exportingFrames = false;
     this.outline = null;
@@ -1515,8 +1517,9 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.timeRange.min = String(min);
     this.timeRange.max = String(max);
     if (this.year == null) this.timeRange.value = String(max);
-    else if (this.year < min || this.year > max) this.setYear(Math.min(max, Math.max(min, this.year)));
-    else if (this.cameraFollow) this.applyCamera(this.year);
+    else if (this.year < min || this.year > max) {
+      this.setYear(null);
+    } else if (this.cameraFollow) this.applyCamera(this.year);
   }
   async onClose() {
     var _a, _b, _c;
@@ -1752,6 +1755,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const places = this.plugin.index.visible(this.hidden);
     if (this.currentWorld) {
       this.fitWorld();
+      return;
+    }
+    if (this.plugin.index.scope && places.length) {
+      this.fitToPlaces(places, animate);
       return;
     }
     if (this.basemap === "outline") {
@@ -2364,7 +2371,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.lastMarkerInfo.tier = tier;
     if (tier === 0 || ((_a = this.player) == null ? void 0 : _a.playing) || this.year != null) {
       this.lastMarkerInfo.mode = "point";
-      for (const p of places) this.drawPoint(ctx, p, this.project(p));
+      for (const p of places) {
+        if (this.stillExport && this.year != null && !this.aliveAt(p, this.year)) continue;
+        this.drawPoint(ctx, p, this.project(p));
+      }
       return;
     }
     this.lastMarkerInfo.mode = "group";
@@ -2372,6 +2382,7 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
   }
   /** 取该地点在当前 playhead 下的动画属性：presence（透明度/缩放）与 emphasis（光环）混合 */
   propsFor(p) {
+    if (this.stillExport) return NEUTRAL;
     const out = this.propsA;
     const y = this.year;
     if (y == null || !Number.isFinite(y) || !this.timeMap) return blend(out);
@@ -3107,7 +3118,9 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
       );
     }
     this.renderingPlate = true;
+    this.stillExport = true;
     this.draw();
+    this.stillExport = false;
     this.renderingPlate = false;
     this.ctx = saveCtx;
     this.w = saveW;
@@ -3829,6 +3842,7 @@ var LAYER_KEYS = ["\u56FE\u5C42", "\u7C7B\u522B", "layer", "category"];
 var HIERARCHY_KEYS = ["\u5C42\u7EA7", "\u5F52\u5C5E", "hierarchy", "region"];
 var EXIST_KEYS = ["\u5B58\u5728", "\u5B58\u7EED", "existed", "period", "\u5E74\u4EE3"];
 var PLATE_KEYS = ["\u56FE\u7248", "plates", "plateYears"];
+var SCOPE_KEYS = ["\u8303\u56F4", "scope", "folder"];
 var FALLBACK_LAYER = "\u672A\u5206\u7C7B";
 function pick(fm, keys) {
   for (const k of keys) {
@@ -3926,6 +3940,10 @@ var PlaceIndex = class {
     /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
     this.tempo = null;
     this.tempoSource = "";
+    /** 当前生效的范围（来自激活场景笔记的 `范围:`，缺省用它所在目录）；null = 全库 */
+    this.scope = null;
+    /** 库里所有 `类型: 场景` 的笔记，供切换用 */
+    this.sceneNotes = [];
     /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
     this.plateYears = null;
     this.plateSource = "";
@@ -3940,8 +3958,9 @@ var PlaceIndex = class {
     this.stats = { total: 0, layers: [], skipped: 0, lastBuildMs: 0 };
     this.timer = null;
   }
-  async rebuild() {
-    var _a, _b, _c, _d;
+  async rebuild(opts = {}) {
+    var _a, _b, _c, _d, _e;
+    const activeScene = (_a = opts.activeScene) != null ? _a : "";
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out = [];
@@ -3960,6 +3979,8 @@ var PlaceIndex = class {
     const tempoCandidates = [];
     const cameraCandidates = [];
     const sceneCandidates = [];
+    const sceneNotes = [];
+    let activeScope = null;
     const plateCandidates = [];
     for (const file of files) {
       const cache4 = this.app.metadataCache.getFileCache(file);
@@ -3973,10 +3994,22 @@ var PlaceIndex = class {
       const baseHierarchy = toStr(pick(fm, HIERARCHY_KEYS));
       const typeStr = toStr(pick(fm, SCENE_TYPE_KEYS));
       const isScene = /场景|scene/i.test(typeStr);
+      if (isScene) {
+        const ownFolder = file.path.split("/").slice(0, -1).join("/");
+        const rawScope = toStr(pick(fm, SCOPE_KEYS)).replace(/\/$/, "");
+        const folder = rawScope || ownFolder;
+        sceneNotes.push({
+          path: file.path,
+          name: toStr(pick(fm, ["\u540D\u79F0", "name"])) || file.basename,
+          folder,
+          mtime: file.stat.mtime
+        });
+        if (activeScene && file.path === activeScene) activeScope = { folder, source: file.path };
+      }
       if (isScene && baseIv.start != null) {
         sceneCandidates.push({
           start: baseIv.start,
-          end: (_a = baseIv.end) != null ? _a : baseIv.start,
+          end: (_b = baseIv.end) != null ? _b : baseIv.start,
           source: file.path,
           mtime: file.stat.mtime
         });
@@ -3989,7 +4022,7 @@ var PlaceIndex = class {
       if (plateRaw != null) {
         plateCandidates.push({
           raw: plateRaw,
-          range: baseIv.start != null ? { start: baseIv.start, end: (_b = baseIv.end) != null ? _b : baseIv.start } : null,
+          range: baseIv.start != null ? { start: baseIv.start, end: (_c = baseIv.end) != null ? _c : baseIv.start } : null,
           source: file.path,
           mtime: file.stat.mtime,
           scene: isScene
@@ -4116,13 +4149,21 @@ var PlaceIndex = class {
       }
       if (!any) continue;
     }
+    if (activeScope) {
+      const prefix = activeScope.folder + "/";
+      out.splice(0, out.length, ...out.filter((p) => p.path.startsWith(prefix)));
+      rawRoutes.splice(0, rawRoutes.length, ...rawRoutes.filter((r) => r.path.startsWith(prefix)));
+    }
+    this.scope = activeScope;
+    this.sceneNotes = sceneNotes;
     out.sort((a, b) => b.mtime - a.mtime);
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
+    const onlyActive = (arr) => activeScope ? arr.filter((x) => x.source === activeScope.source) : arr;
     const scene = pickScene(
-      tempoCandidates,
-      cameraCandidates,
-      sceneCandidates,
+      onlyActive(tempoCandidates),
+      onlyActive(cameraCandidates),
+      onlyActive(sceneCandidates),
       (raw) => resolveCamera(raw, out)
     );
     this.tempo = scene.tempo;
@@ -4131,8 +4172,8 @@ var PlaceIndex = class {
     this.cameraSource = scene.cameraSource;
     this.sceneRange = scene.sceneRange;
     const plateBest = electPreferred(plateCandidates);
-    this.plateYears = plateBest ? parsePlateYears(plateBest.raw, (_c = plateBest.range) != null ? _c : scene.sceneRange) : null;
-    this.plateSource = (_d = plateBest == null ? void 0 : plateBest.source) != null ? _d : "";
+    this.plateYears = plateBest ? parsePlateYears(plateBest.raw, (_d = plateBest.range) != null ? _d : scene.sceneRange) : null;
+    this.plateSource = (_e = plateBest == null ? void 0 : plateBest.source) != null ? _e : "";
     this.sceneSource = scene.sceneSource;
     const counts = /* @__PURE__ */ new Map();
     for (const p of out) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
@@ -4656,8 +4697,33 @@ var BatchCoordModal = class extends import_obsidian4.Modal {
   }
 };
 
-// src/settings.ts
+// src/ui/sceneSwitchModal.ts
 var import_obsidian5 = require("obsidian");
+var SceneSwitchModal = class extends import_obsidian5.SuggestModal {
+  constructor(app, items, onPick) {
+    super(app);
+    this.items = items;
+    this.onPick = onPick;
+    this.setPlaceholder("\u9009\u62E9\u56FE\u5FD7\u8303\u56F4\uFF08\u8F93\u5165\u53EF\u7B5B\u9009\uFF1B\u7B2C\u4E00\u9879\u6062\u590D\u5168\u5E93\uFF09");
+  }
+  getSuggestions(query) {
+    const q = query.trim().toLowerCase();
+    if (!q) return this.items;
+    return this.items.filter(
+      (i) => i.name.toLowerCase().includes(q) || i.folder.toLowerCase().includes(q)
+    );
+  }
+  renderSuggestion(item, el) {
+    el.createDiv({ text: item.name });
+    el.createEl("small", { text: item.folder ? `\u8303\u56F4\uFF1A${item.folder}` : "\u6240\u6709\u7B14\u8BB0" });
+  }
+  onChooseSuggestion(item) {
+    this.onPick(item);
+  }
+};
+
+// src/settings.ts
+var import_obsidian6 = require("obsidian");
 var DEFAULT_SETTINGS = {
   basemapMode: "outline",
   tileStyle: "8",
@@ -4672,9 +4738,10 @@ var DEFAULT_SETTINGS = {
   outlineScaleBar: true,
   plateLandscape: false,
   plateLegend: true,
-  markerIcons: true
+  markerIcons: true,
+  activeScene: ""
 };
-var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
+var FangyuSettingTab = class extends import_obsidian6.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -4683,7 +4750,7 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
     var _a;
     const { containerEl } = this;
     containerEl.empty();
-    new import_obsidian5.Setting(containerEl).setName("\u5E95\u56FE\u6A21\u5F0F").setDesc("\u7B80\u56FE\u53EA\u753B\u56FD\u754C\u7701\u754C\uFF0C\u6CA1\u6709\u9053\u8DEF\u548C\u6CE8\u8BB0\uFF0C\u5B8C\u5168\u79BB\u7EBF\uFF1B\u5728\u7EBF\u5730\u56FE\u7528\u4E8E\u6838\u5BF9\u5177\u4F53\u4F4D\u7F6E\u3002").addDropdown(
+    new import_obsidian6.Setting(containerEl).setName("\u5E95\u56FE\u6A21\u5F0F").setDesc("\u7B80\u56FE\u53EA\u753B\u56FD\u754C\u7701\u754C\uFF0C\u6CA1\u6709\u9053\u8DEF\u548C\u6CE8\u8BB0\uFF0C\u5B8C\u5168\u79BB\u7EBF\uFF1B\u5728\u7EBF\u5730\u56FE\u7528\u4E8E\u6838\u5BF9\u5177\u4F53\u4F4D\u7F6E\u3002").addDropdown(
       (d) => d.addOption("outline", "\u7B80\u56FE\uFF08\u8F6E\u5ED3 \xB7 \u79BB\u7EBF\uFF09").addOption("online", "\u5728\u7EBF\u5730\u56FE\uFF08\u9AD8\u5FB7\u74E6\u7247\uFF09").setValue(this.plugin.settings.basemapMode).onChange(async (v) => {
         this.plugin.settings.basemapMode = v;
         await this.plugin.saveSettings();
@@ -4697,7 +4764,7 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
       ["outlineScaleBar", "\u6BD4\u4F8B\u5C3A", "\u5DE6\u4E0B\u89D2\uFF0C\u957F\u5EA6\u81EA\u52A8\u53D6\u6574\u3002"]
     ];
     for (const [key, name, desc] of toggles) {
-      new import_obsidian5.Setting(containerEl).setName(name).setDesc(desc).addToggle(
+      new import_obsidian6.Setting(containerEl).setName(name).setDesc(desc).addToggle(
         (t) => t.setValue(Boolean(this.plugin.settings[key])).onChange(async (v) => {
           this.plugin.settings[key] = v;
           await this.plugin.saveSettings();
@@ -4706,7 +4773,7 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
       );
     }
     containerEl.createEl("h3", { text: "\u6807\u8BB0" });
-    new import_obsidian5.Setting(containerEl).setName("\u6309\u56FE\u5C42\u663E\u793A\u56FE\u6807").setDesc("\u9662\u6821\u753B\u6821\u820D\u3001\u53E4\u8FF9\u753B\u67F1\u5ECA\u3001\u9910\u9986\u753B\u9910\u5177\u2026\u2026\u592A\u5C0F\u7684\u5730\u65B9\u4ECD\u7528\u5706\u70B9\u3002\u60F3\u5F3A\u5236\u67D0\u4E2A\u5730\u70B9\u7528\u56FE\u6807\uFF0C\u5728\u7B14\u8BB0\u91CC\u5199\u300C\u56FE\u6807: school\u300D\u3002").addToggle(
+    new import_obsidian6.Setting(containerEl).setName("\u6309\u56FE\u5C42\u663E\u793A\u56FE\u6807").setDesc("\u9662\u6821\u753B\u6821\u820D\u3001\u53E4\u8FF9\u753B\u67F1\u5ECA\u3001\u9910\u9986\u753B\u9910\u5177\u2026\u2026\u592A\u5C0F\u7684\u5730\u65B9\u4ECD\u7528\u5706\u70B9\u3002\u60F3\u5F3A\u5236\u67D0\u4E2A\u5730\u70B9\u7528\u56FE\u6807\uFF0C\u5728\u7B14\u8BB0\u91CC\u5199\u300C\u56FE\u6807: school\u300D\u3002").addToggle(
       (t) => t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
         this.plugin.settings.markerIcons = v;
         await this.plugin.saveSettings();
@@ -4714,37 +4781,37 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
       })
     );
     containerEl.createEl("h3", { text: "\u56FE\u7248\u5BFC\u51FA" });
-    new import_obsidian5.Setting(containerEl).setName("\u7248\u5F0F").setDesc("\u7AD6\u7248\u63A5\u8FD1 A4\uFF0C\u9002\u5408\u8D34\u8FDB\u6587\u6863\uFF1B\u6A2A\u7248\u66F4\u5BBD\uFF0C\u9002\u5408\u505A\u5C01\u9762\u3002").addDropdown(
+    new import_obsidian6.Setting(containerEl).setName("\u7248\u5F0F").setDesc("\u7AD6\u7248\u63A5\u8FD1 A4\uFF0C\u9002\u5408\u8D34\u8FDB\u6587\u6863\uFF1B\u6A2A\u7248\u66F4\u5BBD\uFF0C\u9002\u5408\u505A\u5C01\u9762\u3002").addDropdown(
       (d) => d.addOption("portrait", "\u7AD6\u7248").addOption("landscape", "\u6A2A\u7248").setValue(this.plugin.settings.plateLandscape ? "landscape" : "portrait").onChange(async (v) => {
         this.plugin.settings.plateLandscape = v === "landscape";
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian5.Setting(containerEl).setName("\u663E\u793A\u56FE\u4F8B").setDesc("\u56FE\u7248\u4E0B\u65B9\u5217\u51FA\u56FE\u5C42\u7684\u989C\u8272\u4E0E\u540D\u79F0\u3002").addToggle(
+    new import_obsidian6.Setting(containerEl).setName("\u663E\u793A\u56FE\u4F8B").setDesc("\u56FE\u7248\u4E0B\u65B9\u5217\u51FA\u56FE\u5C42\u7684\u989C\u8272\u4E0E\u540D\u79F0\u3002").addToggle(
       (t) => t.setValue(this.plugin.settings.plateLegend).onChange(async (v) => {
         this.plugin.settings.plateLegend = v;
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian5.Setting(containerEl).setName("\u5E95\u56FE\u6837\u5F0F").setDesc("\u9AD8\u5FB7\u6805\u683C\u74E6\u7247\u65E0\u9700 key\u3002\u4E24\u79CD\u6837\u5F0F\u7684\u6CE8\u8BB0\u5BC6\u5EA6\u4E0D\u540C\uFF0C\u5207\u6362\u540E\u7ACB\u5373\u751F\u6548\u3002").addDropdown(
+    new import_obsidian6.Setting(containerEl).setName("\u5E95\u56FE\u6837\u5F0F").setDesc("\u9AD8\u5FB7\u6805\u683C\u74E6\u7247\u65E0\u9700 key\u3002\u4E24\u79CD\u6837\u5F0F\u7684\u6CE8\u8BB0\u5BC6\u5EA6\u4E0D\u540C\uFF0C\u5207\u6362\u540E\u7ACB\u5373\u751F\u6548\u3002").addDropdown(
       (d) => d.addOption("8", "\u6807\u51C6\uFF08\u542B\u6CE8\u8BB0\uFF09").addOption("7", "\u7B80\u6D01\uFF08\u5C11\u6CE8\u8BB0\uFF09").setValue(this.plugin.settings.tileStyle).onChange(async (v) => {
         this.plugin.settings.tileStyle = v;
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian5.Setting(containerEl).setName("\u65B0\u5EFA\u5730\u70B9\u76EE\u5F55").setDesc("\u5728\u5730\u56FE\u4E0A\u53F3\u952E\u300C\u5728\u6B64\u65B0\u5EFA\u5730\u70B9\u300D\u65F6\uFF0C\u7B14\u8BB0\u5199\u5230\u8FD9\u4E2A\u76EE\u5F55\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
+    new import_obsidian6.Setting(containerEl).setName("\u65B0\u5EFA\u5730\u70B9\u76EE\u5F55").setDesc("\u5728\u5730\u56FE\u4E0A\u53F3\u952E\u300C\u5728\u6B64\u65B0\u5EFA\u5730\u70B9\u300D\u65F6\uFF0C\u7B14\u8BB0\u5199\u5230\u8FD9\u4E2A\u76EE\u5F55\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
       (t) => t.setPlaceholder("\u5730\u56FE\u573A\u666F").setValue(this.plugin.settings.newNoteFolder).onChange(async (v) => {
         this.plugin.settings.newNoteFolder = v.trim() || "\u5730\u56FE\u573A\u666F";
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian5.Setting(containerEl).setName("\u9ED8\u8BA4\u56FE\u5C42").setDesc("\u65B0\u5EFA\u5730\u70B9\u65F6\u9884\u9009\u7684\u56FE\u5C42\uFF0C\u53EF\u586B\u4EFB\u610F\u540D\u5B57\uFF08\u4E0D\u5B58\u5728\u4F1A\u81EA\u52A8\u6210\u4E3A\u65B0\u56FE\u5C42\uFF09\u3002").addText(
+    new import_obsidian6.Setting(containerEl).setName("\u9ED8\u8BA4\u56FE\u5C42").setDesc("\u65B0\u5EFA\u5730\u70B9\u65F6\u9884\u9009\u7684\u56FE\u5C42\uFF0C\u53EF\u586B\u4EFB\u610F\u540D\u5B57\uFF08\u4E0D\u5B58\u5728\u4F1A\u81EA\u52A8\u6210\u4E3A\u65B0\u56FE\u5C42\uFF09\u3002").addText(
       (t) => t.setPlaceholder("\u573A\u666F\u53C2\u8003").setValue(this.plugin.settings.defaultLayer).onChange(async (v) => {
         this.plugin.settings.defaultLayer = v.trim() || "\u672A\u5206\u7C7B";
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian5.Setting(containerEl).setName("\u622A\u56FE\u76EE\u5F55").setDesc("\u5BFC\u51FA\u7684\u5730\u56FE\u622A\u56FE\u4E0E\u8BCA\u65AD JSON \u5B58\u653E\u4F4D\u7F6E\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
+    new import_obsidian6.Setting(containerEl).setName("\u622A\u56FE\u76EE\u5F55").setDesc("\u5BFC\u51FA\u7684\u5730\u56FE\u622A\u56FE\u4E0E\u8BCA\u65AD JSON \u5B58\u653E\u4F4D\u7F6E\uFF08\u76F8\u5BF9\u5E93\u6839\u76EE\u5F55\uFF09\u3002").addText(
       (t) => t.setPlaceholder("\u5DE5\u4F5C\u533A").setValue(this.plugin.settings.screenshotFolder).onChange(async (v) => {
         this.plugin.settings.screenshotFolder = v || "\u5DE5\u4F5C\u533A";
         await this.plugin.saveSettings();
@@ -4801,7 +4868,7 @@ var FangyuSettingTab = class extends import_obsidian5.PluginSettingTab {
 };
 
 // src/main.ts
-var FangyuPlugin = class extends import_obsidian6.Plugin {
+var FangyuPlugin = class extends import_obsidian7.Plugin {
   async onload() {
     await this.loadSettings();
     this.index = new PlaceIndex(this.app);
@@ -4818,7 +4885,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       name: "\u91CD\u5EFA\u5730\u70B9\u7D22\u5F15",
       callback: async () => {
         const st = await this.rebuildIndex();
-        new import_obsidian6.Notice(`\u65B9\u8206\uFF1A${st.total} \u4E2A\u5730\u70B9\uFF0C${st.layers.length} \u4E2A\u56FE\u5C42\uFF0C${st.lastBuildMs}ms`);
+        new import_obsidian7.Notice(`\u65B9\u8206\uFF1A${st.total} \u4E2A\u5730\u70B9\uFF0C${st.layers.length} \u4E2A\u56FE\u5C42\uFF0C${st.lastBuildMs}ms`);
       }
     });
     this.addCommand({
@@ -4830,15 +4897,15 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
           const view = await this.ensureView();
           if (!view) {
             await log("ensureView \u2192 null");
-            new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+            new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
             return;
           }
           const p = await view.exportSnapshot();
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
         } catch (e) {
           await log("EX " + ((e == null ? void 0 : e.stack) || e));
           console.error("[fangyu] \u622A\u56FE\u5BFC\u51FA\u5931\u8D25", e);
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u622A\u56FE\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u622A\u56FE\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
         }
       }
     });
@@ -4855,7 +4922,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       callback: () => {
         void this.mapView().then((v) => {
           const t = v == null ? void 0 : v.flyNext();
-          if (t) new import_obsidian6.Notice("\u65B9\u8206\uFF1A" + t);
+          if (t) new import_obsidian7.Notice("\u65B9\u8206\uFF1A" + t);
         });
       }
     });
@@ -4928,12 +4995,12 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       callback: async () => {
         const view = await this.ensureView();
         if (!view) {
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
           return;
         }
         try {
           const p = await view.exportPlate();
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
         } catch (e) {
           console.error("[fangyu] \u56FE\u7248\u5BFC\u51FA\u5931\u8D25", e);
           try {
@@ -4943,7 +5010,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
             );
           } catch (e2) {
           }
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
         }
       }
     });
@@ -4953,12 +5020,12 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       callback: async () => {
         const view = await this.ensureView();
         if (!view) {
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
           return;
         }
         try {
           const p = await view.exportPlateBatch();
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5DF2\u5BFC\u51FA \u2192 " + p);
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5DF2\u5BFC\u51FA \u2192 " + p);
         } catch (e) {
           console.error("[fangyu] \u6279\u91CF\u56FE\u7248\u5BFC\u51FA\u5931\u8D25", e);
           try {
@@ -4968,8 +5035,23 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
             );
           } catch (e2) {
           }
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6279\u91CF\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0"));
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6279\u91CF\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0"));
         }
+      }
+    });
+    this.addCommand({
+      id: "switch-scene",
+      name: "\u5207\u6362\u56FE\u5FD7\u8303\u56F4\uFF08\u5168\u5E93 / \u67D0\u4E2A\u573A\u666F\uFF09",
+      callback: () => {
+        const items = [{ path: "", name: "\u5168\u5E93\u4E00\u56FE", folder: "" }];
+        for (const s of this.index.sceneNotes) {
+          items.push({ path: s.path, name: s.name, folder: s.folder });
+        }
+        if (items.length === 1) {
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u8FD8\u6CA1\u53D1\u73B0 `\u7C7B\u578B: \u573A\u666F` \u7684\u7B14\u8BB0");
+          return;
+        }
+        new SceneSwitchModal(this.app, items, (c) => void this.switchScope(c.path, c.name)).open();
       }
     });
     this.addCommand({
@@ -4978,12 +5060,12 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       callback: async () => {
         const view = await this.ensureView();
         if (!view) {
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
           return;
         }
         try {
           const p = await view.exportFrames({ fps: 24, width: 1280, height: 720 });
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA\u5E27\u5E8F\u5217 " + p);
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA\u5E27\u5E8F\u5217 " + p);
         } catch (e) {
           console.error("[fangyu] \u5E27\u5E8F\u5217\u5BFC\u51FA\u5931\u8D25", e);
           try {
@@ -4993,7 +5075,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
             );
           } catch (e2) {
           }
-          new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5E27\u5E8F\u5217\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5E27\u5E8F\u5217\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
         }
       }
     });
@@ -5023,9 +5105,24 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
     }
   }
   async rebuildIndex() {
-    const stats = await this.index.rebuild();
+    const stats = await this.index.rebuild({ activeScene: this.settings.activeScene });
     this.refreshViews();
     return stats;
+  }
+  /** 切换图志范围：写设置 → 重建索引 → 打开的视图重新取景 */
+  async switchScope(path, name) {
+    this.settings.activeScene = path;
+    await this.saveSettings();
+    const st = await this.index.rebuild({ activeScene: path });
+    this.refreshViews();
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (!(v instanceof FangyuMapView)) continue;
+      v.setYear(null);
+      if (path && this.index.places.length) v.fitToPlaces(this.index.places, false);
+      else v.fitAll(false);
+    }
+    new import_obsidian7.Notice(path ? `\u65B9\u8206\uFF1A\u8303\u56F4 \u2192 ${name}\uFF08${st.total} \u70B9\uFF09` : `\u65B9\u8206\uFF1A\u8303\u56F4 \u2192 \u5168\u5E93\uFF08${st.total} \u70B9\uFF09`);
   }
   /**
    * 应用一次坐标修改（撤销/重做共用）。
@@ -5033,8 +5130,8 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
    */
   async applyEdit(op, dir) {
     const file = this.app.vault.getAbstractFileByPath(op.path);
-    if (!(file instanceof import_obsidian6.TFile)) {
-      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u539F\u7B14\u8BB0\u5DF2\u4E0D\u5B58\u5728\uFF0C\u65E0\u6CD5" + (dir === "undo" ? "\u64A4\u9500" : "\u91CD\u505A"));
+    if (!(file instanceof import_obsidian7.TFile)) {
+      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u539F\u7B14\u8BB0\u5DF2\u4E0D\u5B58\u5728\uFF0C\u65E0\u6CD5" + (dir === "undo" ? "\u64A4\u9500" : "\u91CD\u505A"));
       return false;
     }
     const current = dir === "undo" ? op.after : op.before;
@@ -5042,7 +5139,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
     const content = await this.app.vault.read(file);
     const next = rewriteCoord(content, { ...op, lat: current.lat, lng: current.lng }, target.lat, target.lng);
     if (!next) {
-      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
       return false;
     }
     await this.app.vault.modify(file, next);
@@ -5056,7 +5153,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       await this.index.scheduleRebuild(() => this.refreshViews());
     }
     const label = op.label || op.title;
-    new import_obsidian6.Notice(
+    new import_obsidian7.Notice(
       `${dir === "undo" ? "\u5DF2\u64A4\u9500" : "\u5DF2\u91CD\u505A"}\u300C${label}\u300D\u2192 ${target.lat.toFixed(5)}, ${target.lng.toFixed(5)}`
     );
     return true;
@@ -5064,7 +5161,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
   async undoEdit() {
     const op = this.history.takeUndo();
     if (!op) {
-      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u64A4\u9500\u7684\u5750\u6807\u4FEE\u6539");
+      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u64A4\u9500\u7684\u5750\u6807\u4FEE\u6539");
       return;
     }
     await this.applyEdit(op, "undo");
@@ -5072,7 +5169,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
   async redoEdit() {
     const op = this.history.takeRedo();
     if (!op) {
-      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u91CD\u505A\u7684\u5750\u6807\u4FEE\u6539");
+      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u91CD\u505A\u7684\u5750\u6807\u4FEE\u6539");
       return;
     }
     await this.applyEdit(op, "redo");
@@ -5088,7 +5185,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
     try {
       gaz = await loadGazetteer(this.app);
     } catch (e) {
-      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5730\u540D\u5E93\u7F3A\u5931\uFF0C\u68C0\u67E5 .obsidian/plugins/fangyu/data/gazetteer.json");
+      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u540D\u5E93\u7F3A\u5931\uFF0C\u68C0\u67E5 .obsidian/plugins/fangyu/data/gazetteer.json");
       return;
     }
     const withCoord = new Set(this.index.places.map((p) => p.path));
@@ -5129,7 +5226,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
       console.error("[fangyu] \u5199\u626B\u63CF\u8BCA\u65AD\u5931\u8D25", e);
     }
     if (rows.length === 0) {
-      new import_obsidian6.Notice(`\u65B9\u8206\uFF1A\u626B\u4E86 ${files.length} \u7BC7\uFF0C\u6CA1\u627E\u5230\u53EF\u8BC6\u522B\u7684\u5199\u6CD5\uFF08${ms}ms\uFF09`);
+      new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u626B\u4E86 ${files.length} \u7BC7\uFF0C\u6CA1\u627E\u5230\u53EF\u8BC6\u522B\u7684\u5199\u6CD5\uFF08${ms}ms\uFF09`);
       return;
     }
     new BatchCoordModal(this.app, rows, async (chosen) => {
@@ -5145,7 +5242,7 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
         }
       }
       await this.rebuildIndex();
-      new import_obsidian6.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5199\u5165 ${n} \u6761\u5750\u6807`);
+      new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5199\u5165 ${n} \u6761\u5750\u6807`);
     }).open();
   }
   /** 取视图；没有就新建一个（导出这类命令不该要求用户先手动打开） */
@@ -5159,11 +5256,11 @@ var FangyuPlugin = class extends import_obsidian6.Plugin {
   async exportNarrative() {
     const v = await this.mapView();
     if (!v) {
-      new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u8BF7\u5148\u6253\u5F00\u5730\u56FE");
+      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u8BF7\u5148\u6253\u5F00\u5730\u56FE");
       return;
     }
     const p = await v.exportNarrative();
-    if (p) new import_obsidian6.Notice("\u65B9\u8206\uFF1A\u5DF2\u751F\u6210 " + p);
+    if (p) new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5DF2\u751F\u6210 " + p);
   }
   refreshViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {

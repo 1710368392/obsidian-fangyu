@@ -36,6 +36,8 @@ export interface FangyuSettings {
   plateLegend: boolean;
   /** 按图层画图标（关闭则一律圆点） */
   markerIcons: boolean;
+  /** 当前激活的场景笔记路径；空字符串 = 全库一图 */
+  activeScene: string;
 }
 
 export const DEFAULT_SETTINGS: FangyuSettings = {
@@ -53,6 +55,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,
+  activeScene: "",
 };
 
 export class FangyuSettingTab extends PluginSettingTab {

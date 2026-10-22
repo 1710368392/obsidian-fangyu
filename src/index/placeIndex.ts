@@ -68,6 +68,7 @@ const LAYER_KEYS = ["图层", "类别", "layer", "category"];
 const HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
 const EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
 const PLATE_KEYS = ["图版", "plates", "plateYears"];
+const SCOPE_KEYS = ["范围", "scope", "folder"];
 const FALLBACK_LAYER = "未分类";
 
 function pick(fm: Record<string, any>, keys: string[]): any {
@@ -253,6 +254,10 @@ export class PlaceIndex {
   /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
   tempo: TempoData | null = null;
   tempoSource = "";
+  /** 当前生效的范围（来自激活场景笔记的 `范围:`，缺省用它所在目录）；null = 全库 */
+  scope: { folder: string; source: string } | null = null;
+  /** 库里所有 `类型: 场景` 的笔记，供切换用 */
+  sceneNotes: Array<{ path: string; name: string; folder: string; mtime: number }> = [];
   /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
   plateYears: number[] | null = null;
   plateSource = "";
@@ -269,7 +274,8 @@ export class PlaceIndex {
 
   constructor(private app: App) {}
 
-  async rebuild(): Promise<IndexStats> {
+  async rebuild(opts: { activeScene?: string } = {}): Promise<IndexStats> {
+    const activeScene = opts.activeScene ?? "";
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out: Place[] = [];
@@ -304,6 +310,8 @@ export class PlaceIndex {
     const tempoCandidates: Array<{ tempo: TempoData; source: string; mtime: number; scene: boolean }> = [];
     const cameraCandidates: Array<{ keys: RawCameraKey[]; source: string; mtime: number; scene: boolean }> = [];
     const sceneCandidates: Array<{ start: number; end: number; source: string; mtime: number }> = [];
+    const sceneNotes: Array<{ path: string; name: string; folder: string; mtime: number }> = [];
+    let activeScope: { folder: string; source: string } | null = null;
     const plateCandidates: Array<{
       raw: any;
       range: { start: number; end: number } | null;
@@ -336,6 +344,18 @@ export class PlaceIndex {
       // 没有场景笔记时，取最近修改的带该字段的笔记——不再跨文件合并，导出才能复现。
       const typeStr = toStr(pick(fm, SCENE_TYPE_KEYS));
       const isScene = /场景|scene/i.test(typeStr);
+      if (isScene) {
+        const ownFolder = file.path.split("/").slice(0, -1).join("/");
+        const rawScope = toStr(pick(fm, SCOPE_KEYS)).replace(/\/$/, "");
+        const folder = rawScope || ownFolder;
+        sceneNotes.push({
+          path: file.path,
+          name: toStr(pick(fm, ["名称", "name"])) || file.basename,
+          folder,
+          mtime: file.stat.mtime,
+        });
+        if (activeScene && file.path === activeScene) activeScope = { folder, source: file.path };
+      }
       if (isScene && baseIv.start != null) {
         sceneCandidates.push({
           start: baseIv.start,
@@ -504,13 +524,27 @@ export class PlaceIndex {
       if (!any) continue;
     }
 
+    // 范围过滤：只留范围内的地点与路线。放在装配前，聚合/时间轴/图层/导出都会跟着变。
+    if (activeScope) {
+      const prefix = activeScope.folder + "/";
+      out.splice(0, out.length, ...out.filter((p) => p.path.startsWith(prefix)));
+      rawRoutes.splice(0, rawRoutes.length, ...rawRoutes.filter((r) => r.path.startsWith(prefix)));
+    }
+    this.scope = activeScope;
+    this.sceneNotes = sceneNotes;
+
     out.sort((a, b) => b.mtime - a.mtime);
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
 
     // 场景配置的选举规则在 scene/elect.ts：带 `类型: 场景` 的优先 → 最近修改 → 路径定序
-    const scene = pickScene(tempoCandidates, cameraCandidates, sceneCandidates, (raw) =>
-      resolveCamera(raw, out)
+    const onlyActive = <T extends { source: string }>(arr: T[]): T[] =>
+      activeScope ? arr.filter((x) => x.source === activeScope!.source) : arr;
+    const scene = pickScene(
+      onlyActive(tempoCandidates),
+      onlyActive(cameraCandidates),
+      onlyActive(sceneCandidates),
+      (raw) => resolveCamera(raw, out)
     );
     this.tempo = scene.tempo;
     this.tempoSource = scene.tempoSource;

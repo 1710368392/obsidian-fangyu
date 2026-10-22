@@ -5,6 +5,7 @@ import { CoordEdit, EditHistory } from "./edit/history";
 import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
 import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai/extract";
 import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
+import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
 import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
 
 export default class FangyuPlugin extends Plugin {
@@ -205,6 +206,22 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "switch-scene",
+      name: "切换图志范围（全库 / 某个场景）",
+      callback: () => {
+        const items: SceneChoice[] = [{ path: "", name: "全库一图", folder: "" }];
+        for (const s of this.index.sceneNotes) {
+          items.push({ path: s.path, name: s.name, folder: s.folder });
+        }
+        if (items.length === 1) {
+          new Notice("方舆：还没发现 `类型: 场景` 的笔记");
+          return;
+        }
+        new SceneSwitchModal(this.app, items, (c) => void this.switchScope(c.path, c.name)).open();
+      },
+    });
+
+    this.addCommand({
       id: "export-frames",
       name: "导出帧序列（PNG 1280×720 / 24fps）",
       callback: async () => {
@@ -263,9 +280,27 @@ export default class FangyuPlugin extends Plugin {
   }
 
   async rebuildIndex() {
-    const stats = await this.index.rebuild();
+    const stats = await this.index.rebuild({ activeScene: this.settings.activeScene });
     this.refreshViews();
     return stats;
+  }
+
+  /** 切换图志范围：写设置 → 重建索引 → 打开的视图重新取景 */
+  async switchScope(path: string, name: string) {
+    this.settings.activeScene = path;
+    await this.saveSettings();
+    const st = await this.index.rebuild({ activeScene: path });
+    this.refreshViews();
+    // 切范围后年份会落在旧区间外，统一回到「全部年代」再重新取景：
+    // 场景取景按范围里的点，全库仍按轮廓
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (!(v instanceof FangyuMapView)) continue;
+      v.setYear(null);
+      if (path && this.index.places.length) v.fitToPlaces(this.index.places, false);
+      else v.fitAll(false);
+    }
+    new Notice(path ? `方舆：范围 → ${name}（${st.total} 点）` : `方舆：范围 → 全库（${st.total} 点）`);
   }
 
   /**

@@ -101,6 +101,8 @@ export class FangyuMapView extends ItemView {
   private routeHead?: HTMLElement;
   /** 导出图版时为 true：跳过画布上的出处文字（图版自己画） */
   private renderingPlate = false;
+  /** 静态图版：只画当年存世的点，不留鬼影 */
+  private stillExport = false;
   /** 逐帧导出时为 true：路线流动相位固定，保证两次导出帧一致 */
   private exportingFrames = false;
   private outline: Outline | null = null;
@@ -534,7 +536,11 @@ export class FangyuMapView extends ItemView {
     this.timeRange.min = String(min);
     this.timeRange.max = String(max);
     if (this.year == null) this.timeRange.value = String(max);
-    else if (this.year < min || this.year > max) this.setYear(Math.min(max, Math.max(min, this.year)));
+    else if (this.year < min || this.year > max) {
+      // 换范围（场景切换）后旧年份可能整个落在新时间域之外，
+      // 夹到端点会停在"一个点都不活"的死年份，不如退回全部年代
+      this.setYear(null);
+    }
     else if (this.cameraFollow) this.applyCamera(this.year);
   }
 
@@ -801,6 +807,11 @@ export class FangyuMapView extends ItemView {
     const places = this.plugin.index.visible(this.hidden);
     if (this.currentWorld) {
       this.fitWorld();
+      return;
+    }
+    // 有范围（场景）时按范围里的点取景：一个图志不该被整张中国稀释
+    if (this.plugin.index.scope && places.length) {
+      this.fitToPlaces(places, animate);
       return;
     }
     // 简图模式：整张中国就是画框，不按点位裁
@@ -1533,7 +1544,12 @@ export class FangyuMapView extends ItemView {
     //   按年代过滤——此时"谁活着谁死了"本身就是信息，一个气泡全吞了
     if (tier === 0 || this.player?.playing || this.year != null) {
       this.lastMarkerInfo.mode = "point";
-      for (const p of places) this.drawPoint(ctx, p, this.project(p));
+      for (const p of places) {
+        // 静态图版按「当年是否存世」判断，不沿用出现/消失动画：
+        // 208 年的事件不该因为「正在淡入」而在 208 年的图版上消失
+        if (this.stillExport && this.year != null && !this.aliveAt(p, this.year)) continue;
+        this.drawPoint(ctx, p, this.project(p));
+      }
       return;
     }
     this.lastMarkerInfo.mode = "group";
@@ -1542,6 +1558,7 @@ export class FangyuMapView extends ItemView {
 
   /** 取该地点在当前 playhead 下的动画属性：presence（透明度/缩放）与 emphasis（光环）混合 */
   private propsFor(p: Place): AnimProps {
+    if (this.stillExport) return NEUTRAL; // 图版是全强度静态渲染
     const out = this.propsA;
     const y = this.year;
     if (y == null || !Number.isFinite(y) || !this.timeMap) return blend(out);
@@ -2408,7 +2425,9 @@ export class FangyuMapView extends ItemView {
     }
 
     this.renderingPlate = true;
+    this.stillExport = true;
     this.draw();
+    this.stillExport = false;
     this.renderingPlate = false;
     this.ctx = saveCtx;
     this.w = saveW;

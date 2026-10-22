@@ -367,5 +367,47 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(parsePlateYears("每0年", r) === null, "图版年份：非法步长返回 null");
 }
 
+// ---------- 17. 场景范围：只收范围内的地点与路线 ----------
+{
+  const files: any[] = [];
+  const caches = new Map<string, any>();
+  const app: any = {
+    vault: { getMarkdownFiles: () => files },
+    metadataCache: {
+      getFileCache: (f: any) => caches.get(f.path) ?? null,
+      getFirstLinkpathDest: () => null,
+    },
+  };
+  const add = (path: string, fm: any, mtime: number) => {
+    const basename = path.replace(/\.md$/, "").split("/").pop()!;
+    files.push({ path, basename, stat: { mtime, size: 2048 } });
+    caches.set(path, { frontmatter: fm, links: [], tags: [] });
+  };
+
+  add("地图场景/三国/00-场景.md", { 类型: "场景", 存在: "184..280", 范围: "地图场景/三国" }, 200);
+  add("地图场景/三国/城A.md", { 类型: "地点", 坐标: "34.75, 114.05", 存在: "184..280" }, 300);
+  add("地图场景/三国/城C.md", { 类型: "地点", 坐标: "30.5, 114.3", 存在: "184..280" }, 300);
+  add(
+    "地图场景/三国/路线.md",
+    { 类型: "路线", 路线: "R", 途经: ["城A | 200-03 | 出发", "城C | 208-07"] },
+    300
+  );
+  add("别的地方/城B.md", { 类型: "地点", 坐标: "30.0, 104.0", 存在: "190..200" }, 300);
+
+  const all = new PlaceIndex(app);
+  await all.rebuild();
+  ok(all.places.length === 3, "全库：三处地点都在");
+  ok(all.scope === null, "全库：没有范围");
+  ok(all.sceneNotes.length === 1, "全库：场景笔记清单里有它");
+
+  const scoped = new PlaceIndex(app);
+  await scoped.rebuild({ activeScene: "地图场景/三国/00-场景.md" });
+  ok(scoped.places.length === 2, "范围内：只收目录里的点");
+  ok(scoped.places[0].path.startsWith("地图场景/三国/"), "范围内：留下的是三国那条");
+  ok(scoped.routes.length === 1, "范围内：路线跟着过滤");
+  ok(scoped.scope?.folder === "地图场景/三国", "范围取自 `范围:` 字段");
+  ok(scoped.sceneRange?.start === 184 && scoped.sceneRange?.end === 280, "范围内：场景区间仍在");
+}
+
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);
 if (fail > 0) process.exit(1);
