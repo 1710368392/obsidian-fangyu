@@ -1479,14 +1479,21 @@ export class FangyuMapView extends ItemView {
       ctx.clip();
     }
 
-    // 陆地
-    ctx.save();
-    ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
-    ctx.lineJoin = "round";
-    ctx.fillStyle = "#f8f6f0";
-    ctx.fill(o.all, "evenodd");
-    ctx.restore();
+    // 详细度全关 = 真正的空白地图：只留底色，点和路线照画
+    const lv0 = this.plugin.settings.outlineLevels;
+    const anyLevel =
+      lv0.continent || lv0.country || lv0.province || lv0.city || lv0.county;
+
+    if (anyLevel) {
+      // 陆地
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.scale(scale, scale);
+      ctx.lineJoin = "round";
+      ctx.fillStyle = "#f8f6f0";
+      ctx.fill(o.all, "evenodd");
+      ctx.restore();
+    }
 
     if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
 
@@ -1503,7 +1510,7 @@ export class FangyuMapView extends ItemView {
       for (const p of o.provinces) ctx.stroke(p.path);
     }
 
-    // 海岸线永远画：省界单独开着时若没有海岸线，陆地会悬在半空
+    // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
     if (lv.country) {
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 3.4 / scale;
@@ -1511,7 +1518,7 @@ export class FangyuMapView extends ItemView {
       ctx.strokeStyle = "#8d8474";
       ctx.lineWidth = 1.7 / scale;
       ctx.stroke(o.country);
-    } else {
+    } else if (lv.province) {
       ctx.strokeStyle = "#a49b8b";
       ctx.lineWidth = 1.1 / scale;
       ctx.stroke(o.country);

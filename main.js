@@ -2772,13 +2772,17 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       ctx.rect(0, 0, this.w, Math.max(0, Math.min(this.h, cutY)));
       ctx.clip();
     }
-    ctx.save();
-    ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
-    ctx.lineJoin = "round";
-    ctx.fillStyle = "#f8f6f0";
-    ctx.fill(o.all, "evenodd");
-    ctx.restore();
+    const lv0 = this.plugin.settings.outlineLevels;
+    const anyLevel = lv0.continent || lv0.country || lv0.province || lv0.city || lv0.county;
+    if (anyLevel) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.scale(scale, scale);
+      ctx.lineJoin = "round";
+      ctx.fillStyle = "#f8f6f0";
+      ctx.fill(o.all, "evenodd");
+      ctx.restore();
+    }
     if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
     const lv = this.plugin.settings.outlineLevels;
     ctx.save();
@@ -2797,7 +2801,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       ctx.strokeStyle = "#8d8474";
       ctx.lineWidth = 1.7 / scale;
       ctx.stroke(o.country);
-    } else {
+    } else if (lv.province) {
       ctx.strokeStyle = "#a49b8b";
       ctx.lineWidth = 1.1 / scale;
       ctx.stroke(o.country);
