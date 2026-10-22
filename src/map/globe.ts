@@ -1,13 +1,13 @@
 /** 球模式（正交投影）：整个简图就是一颗地球。
  *
  *  与平面地图共享 center/zoom 语义：R = 256·2^z / 2π，保证「相机正下方的
- *  地面尺度」与 Mercator 完全一致——第三期做球↔平面自动过渡时两边尺度连续，
+ *  地面尺度」与 Mercator 完全一致——球↔平面自动过渡时两边尺度连续，
  *  切换瞬间不需要修正相机。球模式只属于简图；在线瓦片与图片世界保持平面。
  *
  *   Canvas 2D 画球的三件事：
  *   ① 正交投影 + 背面标记（z = 与相机中心的天顶角余弦）
- *   ② 多边形过地平线时按 z 线性插值切在 limb 上（投影对相机系坐标是线性的，
- *      屏幕坐标同样线性插值），背面段整体跳过
+ *   ② 多边形过地平线时按 z 线性插值切在 limb 上，隐藏段沿球缘弧线闭合
+ *      （弦闭合会在球缘留下可见的平切面，弧线才是球的边界）
  *   ③ 经纬网/路线按固定步长采样成折线，过 limb 自然断开
  */
 
@@ -99,6 +99,30 @@ export function rotateCamera(
 }
 
 /**
+ * 球↔平面自动过渡阈值：zoom < 6.5 用球，≥ 6.5 展成平面。
+ * 依据：R = 40.74·2^z，6.5 时 R ≈ 3685px，视口半对角线（约 900px）对应的
+ * 角半径 ~14°，球面与 Mercator 在画面内的偏差 ≤1%（且集中在四角），
+ * 缩放过程中瞬切无感。6.5 落在「视角：中国 4.6」与「视角：省 7.2」之间：
+ * 国家及以上尺度看球，省及以下看平面。
+ */
+export const GLOBE_SWITCH_ZOOM = 6.5;
+
+/** 球体视图设置：自动（按缩放切换）/ 始终球体 / 始终平面 */
+export type GlobeViewMode = "auto" | "globe" | "flat";
+
+/** 某一刻到底画不画球。在线瓦片与图片世界没有球面形态，一律平面。 */
+export function shouldUseGlobe(
+  zoom: number,
+  mode: GlobeViewMode,
+  opts: { outlineBasemap: boolean; imageWorld: boolean }
+): boolean {
+  if (!opts.outlineBasemap || opts.imageWorld) return false;
+  if (mode === "globe") return true;
+  if (mode === "flat") return false;
+  return zoom < GLOBE_SWITCH_ZOOM;
+}
+
+/**
  * 球面折线笔：跨地平线的边切在 limb 上，背面段跳过。
  * 用法：push 每个顶点，收尾时调用方自己 closePath（环）或直接 stroke（线）。
  */
@@ -146,11 +170,11 @@ export function limbPen(ctx: CanvasRenderingContext2D) {
 }
 
 /**
- * 把一度坐标环画到球面上。ring = [lng, lat, ...] 扁平数组，自动闭合。
- * 先过一遍无三角函数的包围盒粗筛：整环在背面且张角小 → 直接跳过
- * （球模式下世界数据量大，逐环预筛比每顶点投影省一个量级）。
- * 注意：跨国界 limb 的多边形，隐藏段的两个切口之间用弦闭合（隐式 close），
- *  limb 处有一两个像素的近似——球体边缘看不出来，Phase 3 如果吹毛求疵再补弧线。
+ * 把一度坐标环画到球面上。ring = [lng, lat, ...] 扁平数组。
+ * 先过一遍无三角函数的包围盒粗筛（整环在背面且张角小 → 跳过）。
+ * 可见区域的边界 = 多边形的正面边 + 球缘弧线（隐藏段）：陆地躲在球后，
+ * 边界就沿地平圆走，弧线鼓向远离正面质心的一侧。整环一笔连续画出，
+ * fill 与 stroke 都正确（弦闭合会在球缘留下可见的平切面）。
  */
 export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], cam: GlobeCam) {
   const n = ring.length / 2;
@@ -168,11 +192,93 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
     if (lat > maxLat) maxLat = lat;
   }
   if (!globeBoxVisible(cam, [minLng, minLat, maxLng, maxLat])) return;
-  const pen = limbPen(ctx);
+
+  // 投影全部顶点（末尾补一个起点，处理闭合边）
+  const pts: GlobePoint[] = new Array(n + 1);
   for (let i = 0; i <= n; i++) {
-    // i === n 时回到起点，完成闭合边
     const j = i % n;
-    pen.push(globeProject(ring[j * 2], ring[j * 2 + 1], cam));
+    pts[i] = globeProject(ring[j * 2], ring[j * 2 + 1], cam);
+  }
+  // 从第一个正面顶点起走：保证每条背面段都有配对的出口角
+  let start = -1;
+  for (let i = 0; i < n; i++) {
+    if (pts[i].visible) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return; // 整环背面
+
+  // 正面质心：球缘弧线往「远离陆地」的一侧鼓
+  let gx = 0;
+  let gy = 0;
+  let gn = 0;
+  for (let i = 0; i < n; i++) {
+    if (pts[i].visible) {
+      gx += pts[i].x;
+      gy += pts[i].y;
+      gn++;
+    }
+  }
+  gx /= gn;
+  gy /= gn;
+  const ccx = cam.w / 2;
+  const ccy = cam.h / 2;
+  const R = globeRadius(cam.zoom);
+  const TWO_PI = Math.PI * 2;
+
+  /** 出口角 → 入口角的球缘弧线采样点（两个方向取远离正面质心的那个） */
+  const limbArc = (a0: number, a1: number, steps = 4): Array<[number, number]> => {
+    const sample = (sweep: number, at: number): [number, number] => {
+      const ang = a0 + (sweep * at) / steps;
+      return [ccx + R * Math.cos(ang), ccy + R * Math.sin(ang)];
+    };
+    const cw = (((a1 - a0) % TWO_PI) + TWO_PI) % TWO_PI;
+    const ccw = TWO_PI - cw;
+    const mid = (sweep: number) => sample(sweep, steps / 2);
+    const d = (p: [number, number]) => Math.hypot(p[0] - gx, p[1] - gy);
+    const sweep = d(mid(cw)) >= d(mid(ccw)) ? cw : ccw;
+    const out: Array<[number, number]> = [];
+    for (let s = 1; s < steps; s++) out.push(sample(sweep, s));
+    return out;
+  };
+
+  ctx.beginPath();
+  let started = false;
+  let outAngle = 0;
+  for (let k = 0; k < n; k++) {
+    const i = (start + k) % n;
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (a.visible && b.visible) {
+      if (!started) {
+        ctx.moveTo(a.x, a.y);
+        started = true;
+      }
+      ctx.lineTo(b.x, b.y);
+    } else if (a.visible !== b.visible) {
+      // 一边正面一边背面：按 z 插值求地平线切点（屏幕坐标线性插值）
+      const t = a.z / (a.z - b.z);
+      const hx = a.x + (b.x - a.x) * t;
+      const hy = a.y + (b.y - a.y) * t;
+      if (a.visible) {
+        if (!started) {
+          ctx.moveTo(a.x, a.y);
+          started = true;
+        }
+        ctx.lineTo(hx, hy);
+        outAngle = Math.atan2(hy - ccy, hx - ccx);
+      } else {
+        // 背面段结束：先补球缘弧线（出口 → 入口），再连到重新露头的点
+        for (const [px, py] of limbArc(outAngle, Math.atan2(hy - ccy, hx - ccx))) {
+          ctx.lineTo(px, py);
+        }
+        ctx.lineTo(hx, hy);
+        ctx.lineTo(b.x, b.y);
+        started = true;
+      }
+    }
+    // 两端都在背面：不可见，跳过
   }
 }
 

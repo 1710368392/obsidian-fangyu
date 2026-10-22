@@ -1,5 +1,6 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type FangyuPlugin from "./main";
+import { GLOBE_SWITCH_ZOOM, type GlobeViewMode } from "./map/globe";
 
 /** 一个可切换的底图世界：真实地理，或一张自有图片 */
 export interface WorldDef {
@@ -62,6 +63,11 @@ export interface FangyuSettings {
   outlineInset: boolean;
   /** 简图详细度：哪些层级的边界参与绘制 */
   outlineLevels: OutlineLevels;
+  /**
+   * 球体视图：auto = 缩放过阈值自动在球/平面间切换（简图即球体）；
+   * globe = 始终球体；flat = 始终平面（老行为）。
+   */
+  globeView: GlobeViewMode;
   /** 底图聚焦：只画这个国家（及其一级行政区）。空 = 不聚焦 */
   focus: { country: string; admin1: string };
   /** 图版：横版（默认竖版 A4） */
@@ -88,6 +94,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   outlineScaleBar: true,
   outlineInset: true,
   outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
+  globeView: "auto",
   focus: { country: "", admin1: "" },
   plateLandscape: false,
   plateLegend: true,
@@ -142,6 +149,25 @@ export class FangyuSettingTab extends PluginSettingTab {
           })
         );
     }
+
+    // 球体视图：简图本身就是球，缩放过阈值自动展成平面
+    new Setting(containerEl)
+      .setName("球体视图")
+      .setDesc(
+        `自动：缩放低于 ${GLOBE_SWITCH_ZOOM} 画成球（拖拽旋转），以上展成平面——简图即球体。也可强制始终球体或始终平面。`
+      )
+      .addDropdown((d) =>
+        d
+          .addOption("auto", "自动（球 ↔ 平面）")
+          .addOption("globe", "始终球体")
+          .addOption("flat", "始终平面")
+          .setValue(this.plugin.settings.globeView)
+          .onChange(async (v) => {
+            this.plugin.settings.globeView = v as GlobeViewMode;
+            await this.plugin.saveSettings();
+            void this.plugin.applyBasemap();
+          })
+      );
 
     // ---------- 边界数据 ----------
     containerEl.createEl("h3", { text: "边界数据" });

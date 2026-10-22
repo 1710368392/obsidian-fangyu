@@ -73,15 +73,35 @@ function cachePath(app: App): string {
   return `${app.vault.configDir}/plugins/fangyu/data/${CACHE}`;
 }
 
+/** 市级边界：合并 Path2D（平面用）+ 原始环（球面用）。
+ *  环已做 GCJ-02 偏移——缓存文件存 WGS-84，和平面那套预烘焙数据保持同一坐标系。 */
+export interface Admin2Data {
+  path: Path2D;
+  rings: number[][];
+}
+
+/** WGS-84 → GCJ-02（缓存里存的是原始坐标，偏移只在内存里做，不改文件格式） */
+function toGcjRings(rings: number[][]): number[][] {
+  return rings.map((ring) => {
+    const out: number[] = [];
+    for (let i = 0; i < ring.length; i += 2) {
+      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      out.push(lng, lat);
+    }
+    return out;
+  });
+}
+
 /** 读缓存；没有就返回 null */
-export async function readAdmin2Cache(app: App): Promise<Path2D | null> {
+export async function readAdmin2Cache(app: App): Promise<Admin2Data | null> {
   try {
     const p = cachePath(app);
     if (!(await app.vault.adapter.exists(p))) return null;
     const data = JSON.parse(await app.vault.adapter.read(p)) as { rings: number[][] };
+    const rings = data.rings || [];
     const path = new Path2D();
-    addRings(path, data.rings || []);
-    return path;
+    addRings(path, rings);
+    return { path, rings: toGcjRings(rings) };
   } catch {
     return null;
   }
@@ -94,7 +114,7 @@ export async function readAdmin2Cache(app: App): Promise<Path2D | null> {
 export async function fetchChinaAdmin2(
   app: App,
   onProgress?: (done: number, total: number) => void
-): Promise<Path2D | null> {
+): Promise<Admin2Data | null> {
   try {
     const top = await fetchJson(`${DATAV}/100000_full.json`);
     const provinces = (top.features || []).filter((f: GeoFeature) => f.properties?.adcode);
@@ -119,7 +139,7 @@ export async function fetchChinaAdmin2(
 
     const path = new Path2D();
     addRings(path, all);
-    return path;
+    return { path, rings: toGcjRings(all) };
   } catch (e) {
     console.error("[fangyu] 市级边界下载失败", e);
     return null;

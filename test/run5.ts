@@ -1,11 +1,13 @@
 // 第五组单测：球模式投影数学（正交投影 / 反投影 / 旋转拖拽 / limb 裁剪）
 import {
+  GLOBE_SWITCH_ZOOM,
   globeBoxVisible,
   globeGraticule,
   globeProject,
   globeRadius,
   globeUnproject,
   rotateCamera,
+  shouldUseGlobe,
   traceGlobeRing,
 } from "../src/map/globe";
 
@@ -91,7 +93,7 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
   ok(Number.isFinite(r6.lng) && Math.abs(r6.lng) < 180, "高纬度横拖不爆炸（cos 兜底）");
 }
 
-// —— limb 裁剪：跨国界 limb 的环，所有落笔点都必须落在圆盘内 ——
+// —— limb 裁剪：跨 limb 的环，连续边界 + 球缘弧线，所有落笔点都在圆盘内 ——
 {
   const calls: Array<[string, number, number]> = [];
   const ctx: any = {
@@ -112,9 +114,51 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
   for (const [, x, y] of calls) {
     if (Math.hypot(x - 500, y - 400) > R + 0.01) allInside = false;
   }
-  ok(allInside, "所有落笔点都在球面圆盘内（背面段被切掉）");
-  const hasMove = calls.filter((c) => c[0] === "M").length;
-  ok(hasMove >= 2, `背面段产生多段子路径（实际 ${hasMove} 段）`);
+  ok(allInside, "所有落笔点都在球面圆盘内（含球缘弧线采样点）");
+  const nM = calls.filter((c) => c[0] === "M").length;
+  const nL = calls.filter((c) => c[0] === "L").length;
+  ok(nM === 1, `可见区域是一笔连续边界（moveTo ${nM} 次）`);
+  ok(nL >= 6, `隐藏段补了球缘弧线（lineTo ${nL} 次：正面边 + 切点 + 弧 + 入口）`);
+  // 弧线上的点应该贴在圆上（距离 ≈ R），而不是穿到球内
+  const arcPts = calls.slice(2, -2); // 去掉首尾两个正面边点之外的中间段
+  let onCircle = 0;
+  for (const [, x, y] of arcPts) {
+    if (Math.abs(Math.hypot(x - 500, y - 400) - R) < 0.5) onCircle++;
+  }
+  ok(onCircle >= 3, `弧线采样点贴在球缘上（${onCircle} 个）`);
+}
+
+// —— 整环正面：普通多边形，无弧线无跳跃 ——
+{
+  const calls: string[] = [];
+  const ctx: any = {
+    beginPath() {},
+    moveTo() {
+      calls.push("M");
+    },
+    lineTo() {
+      calls.push("L");
+    },
+    closePath() {},
+  };
+  traceGlobeRing(ctx, [100, 30, 110, 30, 110, 40, 100, 40], CAM);
+  ok(calls.length === 5 && calls[0] === "M", `整环正面 = 1 次 moveTo + 4 次 lineTo（实际 ${calls.length} 笔）`);
+}
+
+// —— 自动切换阈值 ——
+{
+  const on = { outlineBasemap: true, imageWorld: false };
+  const off = { outlineBasemap: false, imageWorld: false };
+  const img = { outlineBasemap: true, imageWorld: true };
+  ok(GLOBE_SWITCH_ZOOM === 6.5, "切换阈值 6.5");
+  ok(shouldUseGlobe(6.4, "auto", on), "auto + 6.4 → 球");
+  ok(!shouldUseGlobe(6.5, "auto", on), "auto + 6.5 → 平面（阈值即平面）");
+  ok(shouldUseGlobe(2.2, "auto", on), "auto + 2.2 → 球");
+  ok(!shouldUseGlobe(12, "auto", on), "auto + 12 → 平面");
+  ok(shouldUseGlobe(12, "globe", on), "始终球体 + 12 → 球");
+  ok(!shouldUseGlobe(2, "flat", on), "始终平面 + 2 → 平面");
+  ok(!shouldUseGlobe(2, "auto", off), "在线瓦片 → 一律平面");
+  ok(!shouldUseGlobe(2, "globe", img), "图片世界 → 一律平面（即使设了始终球体）");
 }
 
 // —— 经纬网：能画出东西且不炸 ——

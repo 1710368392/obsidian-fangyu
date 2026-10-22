@@ -8,6 +8,7 @@ import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
 import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
+import type { GlobeViewMode } from "./map/globe";
 import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
 
 export default class FangyuPlugin extends Plugin {
@@ -143,14 +144,15 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "toggle-globe",
-      name: "切换球体视图（简图模式）",
-      callback: () => {
-        void this.mapView().then((v) => {
-          if (!v) return;
-          const ok = v.toggleGlobe();
-          new Notice(ok ? `方舆：球体视图${v.globe ? "开" : "关"}` : "方舆：球体视图只在简图模式可用");
-        });
+      id: "cycle-globe-view",
+      name: "切换球体视图模式（自动 / 始终球体 / 始终平面）",
+      callback: async () => {
+        const order: GlobeViewMode[] = ["auto", "globe", "flat"];
+        const next = order[(order.indexOf(this.settings.globeView) + 1) % order.length];
+        this.settings.globeView = next;
+        await this.saveSettings();
+        const label = next === "auto" ? "自动（球 ↔ 平面）" : next === "globe" ? "始终球体" : "始终平面";
+        new Notice(`方舆：球体视图 → ${label}`);
       },
     });
 
