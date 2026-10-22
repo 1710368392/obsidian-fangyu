@@ -220,6 +220,11 @@ export class FangyuMapView extends ItemView {
     this.basemap = this.plugin.settings.basemapMode || "outline";
     this.resize();
     this.refresh();
+    // 从 ribbon 打开时插件可能刚启动、索引还是空的：主动建一次，
+    // 否则侧栏图层空、地图空白，非得手动切一下底图才会重画
+    if (this.plugin.index.places.length === 0) {
+      void this.plugin.rebuildIndex();
+    }
     if (this.basemap === "outline") void this.ensureOutline();
     if (this.currentWorld) {
       this.fitWorld();
@@ -1249,6 +1254,11 @@ export class FangyuMapView extends ItemView {
     const w = this.mapWrap?.clientWidth ?? 0;
     const h = this.mapWrap?.clientHeight ?? 0;
     if (w > 0 && h > 0 && (w !== this.w || h !== this.h)) this.resize();
+  }
+
+  /** Obsidian 调整视图尺寸时会调这个钩子；RO 在某些布局变化下不报，它是真正的兜底 */
+  onResize() {
+    this.resize();
   }
 
   private resize() {

@@ -1531,6 +1531,9 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.basemap = this.plugin.settings.basemapMode || "outline";
     this.resize();
     this.refresh();
+    if (this.plugin.index.places.length === 0) {
+      void this.plugin.rebuildIndex();
+    }
     if (this.basemap === "outline") void this.ensureOutline();
     if (this.currentWorld) {
       this.fitWorld();
@@ -2426,6 +2429,10 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     const w = (_b = (_a = this.mapWrap) == null ? void 0 : _a.clientWidth) != null ? _b : 0;
     const h = (_d = (_c = this.mapWrap) == null ? void 0 : _c.clientHeight) != null ? _d : 0;
     if (w > 0 && h > 0 && (w !== this.w || h !== this.h)) this.resize();
+  }
+  /** Obsidian 调整视图尺寸时会调这个钩子；RO 在某些布局变化下不报，它是真正的兜底 */
+  onResize() {
+    this.resize();
   }
   resize() {
     const w = this.mapWrap.clientWidth;
