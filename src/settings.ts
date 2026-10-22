@@ -21,7 +21,7 @@ export interface OutlineLevels {
 }
 
 export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
-  ["continent", "洲", "大洲与海洋轮廓（需要世界数据）"],
+  ["continent", "洲", "陆地与大洲轮廓（世界海岸线）"],
   ["country", "国", "国界与海岸线"],
   ["province", "省", "省级边界与省名"],
   ["city", "市", "地级市边界（需要市级数据）"],
@@ -30,7 +30,7 @@ export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
 
 /** 某些层级的数据是否已内置（目前只有国/省） */
 export const LEVEL_AVAILABLE: Record<keyof OutlineLevels, boolean> = {
-  continent: false,
+  continent: true,
   country: true,
   province: true,
   city: false,

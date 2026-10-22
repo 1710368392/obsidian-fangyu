@@ -8,6 +8,7 @@ import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
+import { WorldOutline, loadWorldOutline } from "./worldOutline";
 import { drawMarker } from "./marker";
 import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
@@ -89,6 +90,9 @@ export class FangyuMapView extends ItemView {
   private sizeWatch = 0;
   private baseBtn?: HTMLButtonElement;
   private levelBtns = new Map<keyof OutlineLevels, HTMLButtonElement>();
+  /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
+  private world: WorldOutline | null = null;
+  private worldLoading = false;
   /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
   private resizePending = false;
 
@@ -1469,6 +1473,7 @@ export class FangyuMapView extends ItemView {
       this.plugin.settings.outlineInset !== false &&
       !this.currentWorld &&
       spanLng > 45 &&
+      spanLng < 120 && // 世界视角（跨度几百上千度）不裁，否则整条南半球被切掉
       bottomLat < 20;
     const cutY = oy + latToWorldY(17.5, 0) * scale;
 
@@ -1483,6 +1488,44 @@ export class FangyuMapView extends ItemView {
     const lv0 = this.plugin.settings.outlineLevels;
     const anyLevel =
       lv0.continent || lv0.country || lv0.province || lv0.city || lv0.county;
+
+    // 世界底：洲（陆地轮廓）与国（国界）。中国另有更精确的一套，画在它上面
+    if (!this.currentWorld && (lv0.continent || lv0.country) && this.zoom <= 7) {
+      if (!this.world && !this.worldLoading) void this.ensureWorld();
+      const wd = this.world;
+      if (wd) {
+        // 视口范围，用来裁剪 176 个国家
+        const halfLng = this.w / 2 / pxPerDeg;
+        const minLng = this.center.lng - halfLng;
+        const maxLng = this.center.lng + halfLng;
+        const zs = Math.pow(2, this.zoom);
+        const maxLat = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs, 0);
+        const minLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs, 0);
+
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = "#f8f6f0";
+        ctx.fill(wd.land, "evenodd");
+
+        if (lv0.continent) {
+          ctx.strokeStyle = "#c9c2b4";
+          ctx.lineWidth = 0.9 / scale;
+          ctx.stroke(wd.land);
+        }
+        if (lv0.country) {
+          ctx.strokeStyle = "rgba(150,142,126,0.55)";
+          ctx.lineWidth = 0.8 / scale;
+          for (const c of wd.countries) {
+            const [a, b, x2, y2] = c.box;
+            if (x2 < minLng || a > maxLng || y2 < minLat || b > maxLat) continue;
+            ctx.stroke(c.path);
+          }
+        }
+        ctx.restore();
+      }
+    }
 
     if (anyLevel) {
       // 陆地
@@ -2123,6 +2166,14 @@ export class FangyuMapView extends ItemView {
     this.invalidate();
   }
 
+  private async ensureWorld() {
+    if (this.world || this.worldLoading) return;
+    this.worldLoading = true;
+    this.world = await loadWorldOutline(this.app);
+    this.worldLoading = false;
+    this.invalidate();
+  }
+
   private async ensureOutline() {
     if (this.outline) return;
     this.outline = await loadOutline(this.app);
@@ -2194,7 +2245,11 @@ export class FangyuMapView extends ItemView {
 
   /** 命令面板用的层级跳转 */
   setZoomLevel(z: number) {
-    this.animateTo({ ...this.center }, z, 380);
+    // 世界窄于画布时右侧会空一大块，最小缩放按画布宽度算；
+    // 视图刚打开时 w 还是 0，先量一次
+    if (this.w === 0 || this.h === 0) this.resize();
+    const worldFit = this.w > 0 ? Math.log2(this.w / 256) : 0;
+    this.animateTo({ ...this.center }, Math.max(z, worldFit), 380);
   }
 
   /** 按 `镜头:` 采样中心与缩放。没有镜头数据 / 关闭跟随时不动。

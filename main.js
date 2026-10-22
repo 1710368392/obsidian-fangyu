@@ -270,14 +270,14 @@ var NewPlaceModal = class extends import_obsidian2.Modal {
 // src/settings.ts
 var import_obsidian3 = require("obsidian");
 var LEVEL_LABELS = [
-  ["continent", "\u6D32", "\u5927\u6D32\u4E0E\u6D77\u6D0B\u8F6E\u5ED3\uFF08\u9700\u8981\u4E16\u754C\u6570\u636E\uFF09"],
+  ["continent", "\u6D32", "\u9646\u5730\u4E0E\u5927\u6D32\u8F6E\u5ED3\uFF08\u4E16\u754C\u6D77\u5CB8\u7EBF\uFF09"],
   ["country", "\u56FD", "\u56FD\u754C\u4E0E\u6D77\u5CB8\u7EBF"],
   ["province", "\u7701", "\u7701\u7EA7\u8FB9\u754C\u4E0E\u7701\u540D"],
   ["city", "\u5E02", "\u5730\u7EA7\u5E02\u8FB9\u754C\uFF08\u9700\u8981\u5E02\u7EA7\u6570\u636E\uFF09"],
   ["county", "\u53BF", "\u53BF\u7EA7\u8FB9\u754C\uFF08\u9700\u8981\u53BF\u7EA7\u6570\u636E\uFF0C\u6309\u9700\u4E0B\u8F7D\uFF09"]
 ];
 var LEVEL_AVAILABLE = {
-  continent: false,
+  continent: true,
   country: true,
   province: true,
   city: false,
@@ -595,6 +595,54 @@ function drawSouthSeaInset(ctx, outline, w, h, style = INSET_LIGHT, align = "lef
   ctx.restore();
 }
 
+// src/map/worldOutline.ts
+var cache2 = null;
+var loading2 = null;
+function buildRings2(rings, path) {
+  for (const ring of rings || []) {
+    if (!Array.isArray(ring) || ring.length < 6) continue;
+    for (let i = 0; i < ring.length; i += 2) {
+      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      const x = lngToWorldX(lng, 0);
+      const y = latToWorldY(lat, 0);
+      if (i === 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+    }
+    path.closePath();
+  }
+}
+async function loadWorldOutline(app) {
+  if (cache2) return cache2;
+  if (loading2) return loading2;
+  loading2 = (async () => {
+    var _a;
+    try {
+      const path = `${app.vault.configDir}/plugins/fangyu/data/world-outline.json`;
+      const data = JSON.parse(await app.vault.adapter.read(path));
+      const land = new Path2D();
+      buildRings2(data.land || [], land);
+      const countries = [];
+      for (const c of data.countries || []) {
+        const p = new Path2D();
+        buildRings2(c.rings, p);
+        countries.push({
+          name: c.n,
+          box: (_a = c.b) != null ? _a : [-180, -90, 180, 90],
+          path: p
+        });
+      }
+      cache2 = { land, countries };
+      return cache2;
+    } catch (e) {
+      console.error("[fangyu] \u4E16\u754C\u8FB9\u754C\u52A0\u8F7D\u5931\u8D25", e);
+      return null;
+    } finally {
+      loading2 = null;
+    }
+  })();
+  return loading2;
+}
+
 // src/map/icons.ts
 var ICON_VIEWBOX = 256;
 var ICON_PATHS = {
@@ -607,18 +655,18 @@ var ICON_PATHS = {
   "mountains": "M254.88,195.92l-54.56-92.08A15.87,15.87,0,0,0,186.55,96h0a15.85,15.85,0,0,0-13.76,7.84l-15.64,26.39a4,4,0,0,0,0,4.07l26.8,45.47a8.13,8.13,0,0,1-1.89,10.55,8,8,0,0,1-11.8-2.26L101.79,71.88a16,16,0,0,0-27.58,0L1.11,195.94a8,8,0,0,0,1,9.52A8.23,8.23,0,0,0,8.23,208H247.77a8.29,8.29,0,0,0,6.09-2.55A8,8,0,0,0,254.88,195.92ZM64.43,120,88,80l23.57,40ZM140,52a24,24,0,1,1,24,24A24,24,0,0,1,140,52Z",
   "flag": "M232,56V176a8,8,0,0,1-2.76,6c-15.28,13.23-29.89,18-43.82,18-18.91,0-36.57-8.74-53-16.85C105.87,170,82.79,158.61,56,179.77V224a8,8,0,0,1-16,0V56a8,8,0,0,1,2.77-6h0c36-31.18,68.31-15.21,96.79-1.12C167,62.46,190.79,74.2,218.76,50A8,8,0,0,1,232,56Z"
 };
-var cache2 = /* @__PURE__ */ new Map();
+var cache3 = /* @__PURE__ */ new Map();
 function iconPath(name) {
   const d = ICON_PATHS[name];
   if (!d) return null;
-  let p = cache2.get(name);
+  let p = cache3.get(name);
   if (!p) {
     try {
       p = new Path2D(d);
     } catch (e) {
       return null;
     }
-    cache2.set(name, p);
+    cache3.set(name, p);
   }
   return p;
 }
@@ -1583,6 +1631,9 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     /** 尺寸巡检：RO 在某些布局变化（收起侧栏）下不报事件，用它兜底 */
     this.sizeWatch = 0;
     this.levelBtns = /* @__PURE__ */ new Map();
+    /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
+    this.world = null;
+    this.worldLoading = false;
     /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
     this.resizePending = false;
     this.dragging = false;
@@ -2764,7 +2815,8 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
     const spanLng = this.w / pxPerDeg;
     const bottomLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / Math.pow(2, this.zoom), 0);
-    const showInset = this.plugin.settings.outlineInset !== false && !this.currentWorld && spanLng > 45 && bottomLat < 20;
+    const showInset = this.plugin.settings.outlineInset !== false && !this.currentWorld && spanLng > 45 && spanLng < 120 && // 世界视角（跨度几百上千度）不裁，否则整条南半球被切掉
+    bottomLat < 20;
     const cutY = oy + latToWorldY(17.5, 0) * scale;
     if (showInset) {
       ctx.save();
@@ -2774,6 +2826,39 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     }
     const lv0 = this.plugin.settings.outlineLevels;
     const anyLevel = lv0.continent || lv0.country || lv0.province || lv0.city || lv0.county;
+    if (!this.currentWorld && (lv0.continent || lv0.country) && this.zoom <= 7) {
+      if (!this.world && !this.worldLoading) void this.ensureWorld();
+      const wd = this.world;
+      if (wd) {
+        const halfLng = this.w / 2 / pxPerDeg;
+        const minLng = this.center.lng - halfLng;
+        const maxLng = this.center.lng + halfLng;
+        const zs = Math.pow(2, this.zoom);
+        const maxLat = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs, 0);
+        const minLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs, 0);
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = "#f8f6f0";
+        ctx.fill(wd.land, "evenodd");
+        if (lv0.continent) {
+          ctx.strokeStyle = "#c9c2b4";
+          ctx.lineWidth = 0.9 / scale;
+          ctx.stroke(wd.land);
+        }
+        if (lv0.country) {
+          ctx.strokeStyle = "rgba(150,142,126,0.55)";
+          ctx.lineWidth = 0.8 / scale;
+          for (const c of wd.countries) {
+            const [a, b, x2, y2] = c.box;
+            if (x2 < minLng || a > maxLng || y2 < minLat || b > maxLat) continue;
+            ctx.stroke(c.path);
+          }
+        }
+        ctx.restore();
+      }
+    }
     if (anyLevel) {
       ctx.save();
       ctx.translate(ox, oy);
@@ -3302,6 +3387,13 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     this.syncBaseBtn();
     this.invalidate();
   }
+  async ensureWorld() {
+    if (this.world || this.worldLoading) return;
+    this.worldLoading = true;
+    this.world = await loadWorldOutline(this.app);
+    this.worldLoading = false;
+    this.invalidate();
+  }
   async ensureOutline() {
     if (this.outline) return;
     this.outline = await loadOutline(this.app);
@@ -3367,7 +3459,9 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
   }
   /** 命令面板用的层级跳转 */
   setZoomLevel(z) {
-    this.animateTo({ ...this.center }, z, 380);
+    if (this.w === 0 || this.h === 0) this.resize();
+    const worldFit = this.w > 0 ? Math.log2(this.w / 256) : 0;
+    this.animateTo({ ...this.center }, Math.max(z, worldFit), 380);
   }
   /** 按 `镜头:` 采样中心与缩放。没有镜头数据 / 关闭跟随时不动。
    *  只在镜头关键帧覆盖的年份区间内生效：超出后松开镜头，用户可自由查看其它年代。 */
@@ -4427,10 +4521,10 @@ var PlaceIndex = class {
     for (const file of files) {
       const pack = packRootOf(file.path);
       if (pack && pack !== activePack) continue;
-      const cache4 = this.app.metadataCache.getFileCache(file);
-      const fm = cache4 == null ? void 0 : cache4.frontmatter;
+      const cache5 = this.app.metadataCache.getFileCache(file);
+      const fm = cache5 == null ? void 0 : cache5.frontmatter;
       if (!fm) continue;
-      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache4 == null ? void 0 : cache4.tags) ? cache4.tags.map((t) => t.tag.replace(/^#/, "")) : [];
+      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache5 == null ? void 0 : cache5.tags) ? cache5.tags.map((t) => t.tag.replace(/^#/, "")) : [];
       const crsRaw = String(pick(fm, ["\u5750\u6807\u7CFB", "crs", "coord_system"]) || "wgs84").toLowerCase();
       const isGcj = /gcj|火星|高德|腾讯|amap|tencent/.test(crsRaw);
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
@@ -4868,7 +4962,7 @@ var SUFFIXES = [
   "\u65D7",
   "\u76DF"
 ];
-var cache3 = null;
+var cache4 = null;
 var cacheApp = null;
 function buildGazetteerMap(obj) {
   const map = /* @__PURE__ */ new Map();
@@ -4886,12 +4980,12 @@ function buildGazetteerMap(obj) {
   return map;
 }
 async function loadGazetteer(app) {
-  if (cache3 && cacheApp === app) return cache3;
+  if (cache4 && cacheApp === app) return cache4;
   const path = `${app.vault.configDir}/plugins/fangyu/data/gazetteer.json`;
   const raw = await app.vault.adapter.read(path);
   const obj = JSON.parse(raw);
   const map = buildGazetteerMap(obj);
-  cache3 = map;
+  cache4 = map;
   cacheApp = app;
   return map;
 }
