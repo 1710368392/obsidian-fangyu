@@ -2434,6 +2434,8 @@ var FangyuMapView = class extends import_obsidian3.ItemView {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
+    this.canvas.style.width = this.w + "px";
+    this.canvas.style.height = this.h + "px";
     this.invalidate();
   }
   draw() {

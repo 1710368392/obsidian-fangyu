@@ -1259,8 +1259,10 @@ export class FangyuMapView extends ItemView {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
-    // 显示尺寸不写内联 px：一旦写死，窗口变大画布也不跟，右侧就是一块空白。
-    // 交给 CSS 的 100% 跟随容器，这里只负责备份缓冲区大小。
+    // 显示尺寸必须和 draw() 用的 w/h 严格一致：
+    // 交给 CSS 100% 会让画布被拉伸（窗口比例一变，地图就被压扁）
+    this.canvas.style.width = this.w + "px";
+    this.canvas.style.height = this.h + "px";
     this.invalidate();
   }
 
