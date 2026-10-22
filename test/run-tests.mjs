@@ -12,5 +12,7 @@ run("node node_modules/esbuild/bin/esbuild test/run2.ts --bundle --platform=node
 run("node test/out2.mjs");
 run("node node_modules/esbuild/bin/esbuild test/run3.ts --bundle --platform=node --format=esm --alias:obsidian=./test/stub.ts --outfile=test/out3.mjs --log-level=error");
 run("node test/out3.mjs");
+run("node node_modules/esbuild/bin/esbuild test/run4.ts --bundle --platform=node --format=esm --outfile=test/out4.mjs --log-level=error");
+run("node test/out4.mjs");
 
 console.log("\n全部测试通过");

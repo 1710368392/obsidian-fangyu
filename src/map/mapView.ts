@@ -2,6 +2,7 @@ import { ItemView, MarkdownRenderer, Menu, Notice, setIcon, TFile, WorkspaceLeaf
 import { FangyuRoute, Place } from "../index/placeIndex";
 import type { CameraKey } from "../scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
+import { deltaLng, lngBoxVisible, visibleWorldCopies, wrapLng } from "../geo/wrap";
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
@@ -808,10 +809,11 @@ export class FangyuMapView extends ItemView {
   private project(p: { gLng: number; gLat: number }): ScreenPoint {
     const z = Math.round(this.zoom);
     const scale = Math.pow(2, this.zoom - z);
-    const cx = lngToWorldX(this.center.lng, z);
+    // 经度走最短差值：跨 180° 的点贴在日界线另一侧，而不是甩到画面外
+    const dx = (deltaLng(this.center.lng, p.gLng) / 360) * TILE * Math.pow(2, z);
     const cy = latToWorldY(this.center.lat, z);
     return {
-      x: (lngToWorldX(p.gLng, z) - cx) * scale + this.w / 2,
+      x: dx * scale + this.w / 2,
       y: (latToWorldY(p.gLat, z) - cy) * scale + this.h / 2,
     };
   }
@@ -822,7 +824,7 @@ export class FangyuMapView extends ItemView {
     const cx = lngToWorldX(this.center.lng, z);
     const cy = latToWorldY(this.center.lat, z);
     return {
-      lng: worldXToLng(cx + (sx - this.w / 2) / scale, z),
+      lng: wrapLng(worldXToLng(cx + (sx - this.w / 2) / scale, z)),
       lat: worldYToLat(cy + (sy - this.h / 2) / scale, z),
     };
   }
@@ -843,13 +845,15 @@ export class FangyuMapView extends ItemView {
     if (!this.isViewActive() || ms <= 0) {
       if (this.anim) cancelAnimationFrame(this.anim);
       this.anim = 0;
-      this.center = { lng: center.lng, lat: center.lat };
+      this.center = { lng: wrapLng(center.lng), lat: center.lat };
       this.zoom = zoom;
       this.invalidate();
       this.draw();
       return;
     }
     const from = { ...this.center, zoom: this.zoom };
+    // 经度按最短方向插值：从 179 飞到 -179 应该向东跨日界线，而不是向西绕一整圈
+    const dLng = deltaLng(from.lng, center.lng);
     const to = { lng: center.lng, lat: center.lat, zoom };
     const t0 = performance.now();
     if (this.anim) cancelAnimationFrame(this.anim);
@@ -859,7 +863,7 @@ export class FangyuMapView extends ItemView {
       if (!this.anim) return;
       cancelAnimationFrame(this.anim);
       this.anim = 0;
-      this.center = { lng: to.lng, lat: to.lat };
+      this.center = { lng: wrapLng(to.lng), lat: to.lat };
       this.zoom = to.zoom;
       this.invalidate();
       this.draw();
@@ -869,7 +873,7 @@ export class FangyuMapView extends ItemView {
       const t = clamp((performance.now() - t0) / ms, 0, 1);
       const e = easeInOut(t);
       this.center = {
-        lng: from.lng + (to.lng - from.lng) * e,
+        lng: wrapLng(from.lng + dLng * e),
         lat: from.lat + (to.lat - from.lat) * e,
       };
       this.zoom = from.zoom + (to.zoom - from.zoom) * e;
@@ -968,7 +972,7 @@ export class FangyuMapView extends ItemView {
 
     if (animate) this.animateTo(center, z, 420);
     else {
-      this.center = center;
+      this.center = { lng: wrapLng(center.lng), lat: center.lat };
       this.zoom = z;
       this.invalidate();
     }
@@ -1502,6 +1506,12 @@ export class FangyuMapView extends ItemView {
     const scale = Math.pow(2, this.zoom);
     const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
     const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
+    // 水平无缝：视口跨世界边界时，几何按 360° 周期补拷贝。
+    // 正常缩放下视口落在一个拷贝内，只画一份，零额外开销
+    const copies = visibleWorldCopies(
+      lngToWorldX(this.center.lng, 0) - this.w / 2 / scale,
+      lngToWorldX(this.center.lng, 0) + this.w / 2 / scale
+    );
 
     // —— 聚焦：底图只画选中的地域（数据笔记不受影响，那是「图志范围」的事）——
     const focus = this.plugin.settings.focus;
@@ -1516,39 +1526,41 @@ export class FangyuMapView extends ItemView {
       const path = prov?.path ?? foreign?.path;
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (path) {
-        ctx.save();
-        ctx.translate(ox, oy);
-        ctx.scale(scale, scale);
-        ctx.lineJoin = "round";
-        ctx.fillStyle = "#f8f6f0";
-        ctx.fill(path, "evenodd");
-        ctx.strokeStyle = "#8d8474";
-        ctx.lineWidth = 1.6 / scale;
-        ctx.stroke(path);
-        // 省内还想看市/县界：裁剪在省的范围里，省外的不会漏出来
-        if (lv.admin3 && this.admin3) {
-          const pr = this.admin3.find((x) => x.name === fa);
-          if (pr) {
-            ctx.save();
-            ctx.clip(path, "evenodd");
-            ctx.strokeStyle = "rgba(150,142,126,0.22)";
-            ctx.lineWidth = 0.5 / scale;
-            ctx.stroke(pr.path);
-            ctx.restore();
+        for (const k of copies) {
+          ctx.save();
+          ctx.translate(ox + k * TILE * scale, oy);
+          ctx.scale(scale, scale);
+          ctx.lineJoin = "round";
+          ctx.fillStyle = "#f8f6f0";
+          ctx.fill(path, "evenodd");
+          ctx.strokeStyle = "#8d8474";
+          ctx.lineWidth = 1.6 / scale;
+          ctx.stroke(path);
+          // 省内还想看市/县界：裁剪在省的范围里，省外的不会漏出来
+          if (lv.admin3 && this.admin3) {
+            const pr = this.admin3.find((x) => x.name === fa);
+            if (pr) {
+              ctx.save();
+              ctx.clip(path, "evenodd");
+              ctx.strokeStyle = "rgba(150,142,126,0.22)";
+              ctx.lineWidth = 0.5 / scale;
+              ctx.stroke(pr.path);
+              ctx.restore();
+            }
           }
-        }
-        if (lv.admin2) {
-          if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
-          if (this.admin2) {
-            ctx.save();
-            ctx.clip(path, "evenodd");
-            ctx.strokeStyle = "rgba(150,142,126,0.3)";
-            ctx.lineWidth = 0.8 / scale;
-            ctx.stroke(this.admin2);
-            ctx.restore();
+          if (lv.admin2) {
+            if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+            if (this.admin2) {
+              ctx.save();
+              ctx.clip(path, "evenodd");
+              ctx.strokeStyle = "rgba(150,142,126,0.3)";
+              ctx.lineWidth = 0.8 / scale;
+              ctx.stroke(this.admin2);
+              ctx.restore();
+            }
           }
+          ctx.restore();
         }
-        ctx.restore();
       }
       if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
@@ -1560,26 +1572,28 @@ export class FangyuMapView extends ItemView {
       const c = this.world?.byName.get(fc);
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (c) {
-        ctx.save();
-        ctx.translate(ox, oy);
-        ctx.scale(scale, scale);
-        ctx.lineJoin = "round";
-        ctx.fillStyle = "#f8f6f0";
-        ctx.fill(c.path, "evenodd");
-        ctx.strokeStyle = "#8d8474";
-        ctx.lineWidth = 1.6 / scale;
-        ctx.stroke(c.path);
-        if (lv.admin1 && this.worldAdmin1) {
+        for (const k of copies) {
           ctx.save();
-          ctx.clip(c.path, "evenodd");
-          ctx.strokeStyle = "rgba(120,113,98,0.55)";
-          ctx.lineWidth = 1.1 / scale;
-          for (const a of this.worldAdmin1.byKey.values()) {
-            if (a.country === fc) ctx.stroke(a.path);
+          ctx.translate(ox + k * TILE * scale, oy);
+          ctx.scale(scale, scale);
+          ctx.lineJoin = "round";
+          ctx.fillStyle = "#f8f6f0";
+          ctx.fill(c.path, "evenodd");
+          ctx.strokeStyle = "#8d8474";
+          ctx.lineWidth = 1.6 / scale;
+          ctx.stroke(c.path);
+          if (lv.admin1 && this.worldAdmin1) {
+            ctx.save();
+            ctx.clip(c.path, "evenodd");
+            ctx.strokeStyle = "rgba(120,113,98,0.55)";
+            ctx.lineWidth = 1.1 / scale;
+            for (const a of this.worldAdmin1.byKey.values()) {
+              if (a.country === fc) ctx.stroke(a.path);
+            }
+            ctx.restore();
           }
           ctx.restore();
         }
-        ctx.restore();
       }
       if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
@@ -1600,7 +1614,14 @@ export class FangyuMapView extends ItemView {
       spanLng > 45 &&
       spanLng < 120 && // 世界视角（跨度几百上千度）不裁，否则整条南半球被切掉
       bottomLat < 20 &&
-      !fa; // 聚焦到省时不裁不出小图
+      !fa && // 聚焦到省时不裁不出小图
+      // 中国得真在画面里：跨 180° 后用最短差值判断，中心拖到太平洋时不出小图
+      lngBoxVisible(this.center.lng, spanLng / 2, [
+        o.boundsMain.minLng,
+        o.boundsMain.minLat,
+        o.boundsMain.maxLng,
+        o.boundsMain.maxLat,
+      ]);
     const cutY = oy + latToWorldY(17.5, 0) * scale;
 
     if (showInset) {
@@ -1620,108 +1641,112 @@ export class FangyuMapView extends ItemView {
       if (!this.world && !this.worldLoading) void this.ensureWorld();
       const wd = this.world;
       if (wd) {
-        // 视口范围，用来裁剪 176 个国家
+        // 视口范围，用来裁剪 176 个国家（经度用最短差值，跨日界线的国家不误裁）
         const halfLng = this.w / 2 / pxPerDeg;
-        const minLng = this.center.lng - halfLng;
-        const maxLng = this.center.lng + halfLng;
         const zs = Math.pow(2, this.zoom);
         const maxLat = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs, 0);
         const minLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs, 0);
 
-        ctx.save();
-        ctx.translate(ox, oy);
-        ctx.scale(scale, scale);
-        ctx.lineJoin = "round";
-        ctx.fillStyle = "#f8f6f0";
-        ctx.fill(wd.land, "evenodd");
+        for (const k of copies) {
+          ctx.save();
+          ctx.translate(ox + k * TILE * scale, oy);
+          ctx.scale(scale, scale);
+          ctx.lineJoin = "round";
+          ctx.fillStyle = "#f8f6f0";
+          ctx.fill(wd.land, "evenodd");
 
-        if (lv0.continent) {
-          ctx.strokeStyle = "#c9c2b4";
-          ctx.lineWidth = 0.9 / scale;
-          ctx.stroke(wd.land);
-        }
-        if (lv0.country) {
-          ctx.strokeStyle = "rgba(150,142,126,0.55)";
-          ctx.lineWidth = 0.8 / scale;
-          for (const c of wd.countries) {
-            const [a, b, x2, y2] = c.box;
-            if (x2 < minLng || a > maxLng || y2 < minLat || b > maxLat) continue;
-            ctx.stroke(c.path);
+          if (lv0.continent) {
+            ctx.strokeStyle = "#c9c2b4";
+            ctx.lineWidth = 0.9 / scale;
+            ctx.stroke(wd.land);
           }
+          if (lv0.country) {
+            ctx.strokeStyle = "rgba(150,142,126,0.55)";
+            ctx.lineWidth = 0.8 / scale;
+            for (const c of wd.countries) {
+              const [, b, , y2] = c.box;
+              if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
+              if (y2 < minLat || b > maxLat) continue;
+              ctx.stroke(c.path);
+            }
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
     }
 
     if (anyLevel) {
       // 陆地
-      ctx.save();
-      ctx.translate(ox, oy);
-      ctx.scale(scale, scale);
-      ctx.lineJoin = "round";
-      ctx.fillStyle = "#f8f6f0";
-      ctx.fill(o.all, "evenodd");
-      ctx.restore();
+      for (const k of copies) {
+        ctx.save();
+        ctx.translate(ox + k * TILE * scale, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = "#f8f6f0";
+        ctx.fill(o.all, "evenodd");
+        ctx.restore();
+      }
     }
 
     if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
 
     // 边界：按「详细度」开关决定画哪几层
-    ctx.save();
-    ctx.translate(ox, oy);
-    ctx.scale(scale, scale);
-    ctx.lineJoin = "round";
+    for (const k of copies) {
+      ctx.save();
+      ctx.translate(ox + k * TILE * scale, oy);
+      ctx.scale(scale, scale);
+      ctx.lineJoin = "round";
 
-    if (lv.admin1) {
-      ctx.strokeStyle = "rgba(150,142,126,0.42)";
-      ctx.lineWidth = 0.7 / scale;
-      for (const p of o.provinces) ctx.stroke(p.path);
-    }
+      if (lv.admin1) {
+        ctx.strokeStyle = "rgba(150,142,126,0.42)";
+        ctx.lineWidth = 0.7 / scale;
+        for (const p of o.provinces) ctx.stroke(p.path);
+      }
 
-    // 县级：按省分块 + 视口裁剪，只画看得见的省
-    if (lv.admin3 && this.zoom >= 7) {
-      if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
-      if (this.admin3) {
-        const halfLng3 = this.w / 2 / pxPerDeg;
-        const minLng3 = this.center.lng - halfLng3;
-        const maxLng3 = this.center.lng + halfLng3;
-        const zs3 = Math.pow(2, this.zoom);
-        const maxLat3 = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs3, 0);
-        const minLat3 = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs3, 0);
-        ctx.strokeStyle = "rgba(150,142,126,0.22)";
-        ctx.lineWidth = 0.5 / scale;
-        for (const pr of this.admin3) {
-          const [a, b, x2, y2] = pr.box;
-          if (x2 < minLng3 || a > maxLng3 || y2 < minLat3 || b > maxLat3) continue;
-          ctx.stroke(pr.path);
+      // 县级：按省分块 + 视口裁剪，只画看得见的省
+      if (lv.admin3 && this.zoom >= 7) {
+        if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
+        if (this.admin3) {
+          const halfLng3 = this.w / 2 / pxPerDeg;
+          const zs3 = Math.pow(2, this.zoom);
+          const maxLat3 = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs3, 0);
+          const minLat3 = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs3, 0);
+          ctx.strokeStyle = "rgba(150,142,126,0.22)";
+          ctx.lineWidth = 0.5 / scale;
+          for (const pr of this.admin3) {
+            const [, b, , y2] = pr.box;
+            if (!lngBoxVisible(this.center.lng, halfLng3, pr.box)) continue;
+            if (y2 < minLat3 || b > maxLat3) continue;
+            ctx.stroke(pr.path);
+          }
         }
       }
-    }
 
-    // 市级：数据按需下载；缩放小于 5.5 时画了也是糊成一团，直接跳过
-    if (lv.admin2 && this.zoom >= 5.5) {
-      if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
-      if (this.admin2) {
-        ctx.strokeStyle = "rgba(150,142,126,0.28)";
-        ctx.lineWidth = 0.6 / scale;
-        ctx.stroke(this.admin2);
+      // 市级：数据按需下载；缩放小于 5.5 时画了也是糊成一团，直接跳过
+      if (lv.admin2 && this.zoom >= 5.5) {
+        if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+        if (this.admin2) {
+          ctx.strokeStyle = "rgba(150,142,126,0.28)";
+          ctx.lineWidth = 0.6 / scale;
+          ctx.stroke(this.admin2);
+        }
       }
-    }
 
-    // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
-    if (lv.country) {
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 3.4 / scale;
-      ctx.stroke(o.country);
-      ctx.strokeStyle = "#8d8474";
-      ctx.lineWidth = 1.7 / scale;
-      ctx.stroke(o.country);
-    } else if (lv.admin1) {
-      ctx.strokeStyle = "#a49b8b";
-      ctx.lineWidth = 1.1 / scale;
-      ctx.stroke(o.country);
+      // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
+      if (lv.country) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3.4 / scale;
+        ctx.stroke(o.country);
+        ctx.strokeStyle = "#8d8474";
+        ctx.lineWidth = 1.7 / scale;
+        ctx.stroke(o.country);
+      } else if (lv.admin1) {
+        ctx.strokeStyle = "#a49b8b";
+        ctx.lineWidth = 1.1 / scale;
+        ctx.stroke(o.country);
+      }
+      ctx.restore();
     }
-    ctx.restore();
 
     if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
 
@@ -2034,7 +2059,8 @@ export class FangyuMapView extends ItemView {
       const scale = Math.pow(2, this.zoom - z);
       const wx = lngToWorldX(this.center.lng, z) - dx / scale;
       const wy = latToWorldY(this.center.lat, z) - dy / scale;
-      this.center = { lng: worldXToLng(wx, z), lat: worldYToLat(wy, z) };
+      // 归一化经度：向东拖过 180° 中心落到 -179°，地图继续而不是撞到边界
+      this.center = { lng: wrapLng(worldXToLng(wx, z)), lat: worldYToLat(wy, z) };
       this.invalidate();
     });
 
@@ -2104,8 +2130,9 @@ export class FangyuMapView extends ItemView {
         this.interactions++;
         this.zoom = clamp(this.zoom + dz, this.minZoom, this.maxZoom);
         const after = this.unproject(mx, my);
+        // 光标下的地理点不动：经度偏移走最短差值，跨日界线缩放不会跳一圈
         this.center = {
-          lng: this.center.lng + (before.lng - after.lng),
+          lng: wrapLng(this.center.lng + deltaLng(after.lng, before.lng)),
           lat: this.center.lat + (before.lat - after.lat),
         };
         this.invalidate();
@@ -2534,11 +2561,11 @@ export class FangyuMapView extends ItemView {
 
   /** 命令面板用的层级跳转 */
   setZoomLevel(z: number) {
-    // 世界窄于画布时右侧会空一大块，最小缩放按画布宽度算；
     // 视图刚打开时 w 还是 0，先量一次
     if (this.w === 0 || this.h === 0) this.resize();
-    const worldFit = this.w > 0 ? Math.log2(this.w / 256) : 0;
-    this.animateTo({ ...this.center }, Math.max(z, worldFit), 380);
+    // 不再按画布宽度兜底（worldFit）：世界窄于画布时按 360° 周期重复绘制，
+    // 缩到「视角：地球」也是无缝的，不会两侧留灰边
+    this.animateTo({ ...this.center }, clamp(z, this.minZoom, this.maxZoom), 380);
   }
 
   /** 按 `镜头:` 采样中心与缩放。没有镜头数据 / 关闭跟随时不动。
