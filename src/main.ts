@@ -540,6 +540,18 @@ export default class FangyuPlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    // 旧版本的层级键名（province/city/county）迁移到中性名（admin1/2/3）
+    const lv: any = this.settings.outlineLevels || {};
+    if ("province" in lv || "city" in lv || "county" in lv) {
+      this.settings.outlineLevels = {
+        continent: !!lv.continent,
+        country: lv.country !== false,
+        admin1: lv.province !== false,
+        admin2: !!lv.city,
+        admin3: !!lv.county,
+      };
+      await this.saveData(this.settings);
+    }
   }
 
   async saveSettings() {

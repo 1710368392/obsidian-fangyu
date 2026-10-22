@@ -11,30 +11,32 @@ export interface WorldDef {
   kind?: "geo" | "image";
 }
 
-/** 简图详细度：点亮的层级才画。洲/市/县的数据还没内置，按钮先灰着 */
+/** 简图详细度：点亮的层级才画。
+ *  键用中性名（admin1/2/3），界面按中国习惯显示 省/市/县——
+ *  将来接外国一级行政区（美国的州、法国的大区）时不用再改结构。 */
 export interface OutlineLevels {
   continent: boolean;
   country: boolean;
-  province: boolean;
-  city: boolean;
-  county: boolean;
+  admin1: boolean;
+  admin2: boolean;
+  admin3: boolean;
 }
 
 export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
-  ["continent", "洲", "陆地与大洲轮廓（世界海岸线）"],
+  ["continent", "洲", "陆地与大洲海岸线（世界）"],
   ["country", "国", "国界与海岸线"],
-  ["province", "省", "省级边界与省名"],
-  ["city", "市", "地级市边界（需要市级数据）"],
-  ["county", "县", "县级边界（需要县级数据，按需下载）"],
+  ["admin1", "省", "一级行政区：中国=省，外国=州/大区"],
+  ["admin2", "市", "二级行政区：中国=地级市（首次使用需联网下载约 4MB）"],
+  ["admin3", "县", "三级行政区：中国=县（数据更大，暂未接入）"],
 ];
 
-/** 某些层级的数据是否已内置（目前只有国/省） */
+/** 哪些层级有数据可用（admin2 靠首次使用时下载） */
 export const LEVEL_AVAILABLE: Record<keyof OutlineLevels, boolean> = {
   continent: true,
   country: true,
-  province: true,
-  city: false,
-  county: false,
+  admin1: true,
+  admin2: true,
+  admin3: false,
 };
 
 export interface FangyuSettings {
@@ -83,7 +85,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   outlineGraticule: true,
   outlineScaleBar: true,
   outlineInset: true,
-  outlineLevels: { continent: false, country: true, province: true, city: false, county: false },
+  outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,

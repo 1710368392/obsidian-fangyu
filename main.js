@@ -22,10 +22,10 @@ __export(main_exports, {
   default: () => FangyuPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 
 // src/map/mapView.ts
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/geo/mercator.ts
 var TILE = 256;
@@ -270,18 +270,18 @@ var NewPlaceModal = class extends import_obsidian2.Modal {
 // src/settings.ts
 var import_obsidian3 = require("obsidian");
 var LEVEL_LABELS = [
-  ["continent", "\u6D32", "\u9646\u5730\u4E0E\u5927\u6D32\u8F6E\u5ED3\uFF08\u4E16\u754C\u6D77\u5CB8\u7EBF\uFF09"],
+  ["continent", "\u6D32", "\u9646\u5730\u4E0E\u5927\u6D32\u6D77\u5CB8\u7EBF\uFF08\u4E16\u754C\uFF09"],
   ["country", "\u56FD", "\u56FD\u754C\u4E0E\u6D77\u5CB8\u7EBF"],
-  ["province", "\u7701", "\u7701\u7EA7\u8FB9\u754C\u4E0E\u7701\u540D"],
-  ["city", "\u5E02", "\u5730\u7EA7\u5E02\u8FB9\u754C\uFF08\u9700\u8981\u5E02\u7EA7\u6570\u636E\uFF09"],
-  ["county", "\u53BF", "\u53BF\u7EA7\u8FB9\u754C\uFF08\u9700\u8981\u53BF\u7EA7\u6570\u636E\uFF0C\u6309\u9700\u4E0B\u8F7D\uFF09"]
+  ["admin1", "\u7701", "\u4E00\u7EA7\u884C\u653F\u533A\uFF1A\u4E2D\u56FD=\u7701\uFF0C\u5916\u56FD=\u5DDE/\u5927\u533A"],
+  ["admin2", "\u5E02", "\u4E8C\u7EA7\u884C\u653F\u533A\uFF1A\u4E2D\u56FD=\u5730\u7EA7\u5E02\uFF08\u9996\u6B21\u4F7F\u7528\u9700\u8054\u7F51\u4E0B\u8F7D\u7EA6 4MB\uFF09"],
+  ["admin3", "\u53BF", "\u4E09\u7EA7\u884C\u653F\u533A\uFF1A\u4E2D\u56FD=\u53BF\uFF08\u6570\u636E\u66F4\u5927\uFF0C\u6682\u672A\u63A5\u5165\uFF09"]
 ];
 var LEVEL_AVAILABLE = {
   continent: true,
   country: true,
-  province: true,
-  city: false,
-  county: false
+  admin1: true,
+  admin2: true,
+  admin3: false
 };
 var DEFAULT_SETTINGS = {
   basemapMode: "outline",
@@ -296,7 +296,7 @@ var DEFAULT_SETTINGS = {
   outlineGraticule: true,
   outlineScaleBar: true,
   outlineInset: true,
-  outlineLevels: { continent: false, country: true, province: true, city: false, county: false },
+  outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,
@@ -641,6 +641,89 @@ async function loadWorldOutline(app) {
     }
   })();
   return loading2;
+}
+
+// src/map/remoteOutline.ts
+var import_obsidian4 = require("obsidian");
+var DATAV = "https://geo.datav.aliyun.com/areas_v3/bound";
+var CACHE = "world-cache/admin2-cn.json";
+function flatRings(geom) {
+  const out = [];
+  const push = (ring) => {
+    if (!Array.isArray(ring) || ring.length < 4) return;
+    const flat = [];
+    for (const pt of ring) {
+      flat.push(Math.round(pt[0] * 100) / 100, Math.round(pt[1] * 100) / 100);
+    }
+    if (flat.length >= 8) out.push(flat);
+  };
+  if (!geom) return out;
+  if (geom.type === "Polygon") geom.coordinates.forEach(push);
+  else if (geom.type === "MultiPolygon") geom.coordinates.forEach((poly) => poly.forEach(push));
+  return out;
+}
+function addRings(path, rings) {
+  for (const ring of rings) {
+    if (ring.length < 8) continue;
+    for (let i = 0; i < ring.length; i += 2) {
+      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      const x = lngToWorldX(lng, 0);
+      const y = latToWorldY(lat, 0);
+      if (i === 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+    }
+    path.closePath();
+  }
+}
+async function fetchJson(url) {
+  var _a;
+  const res = await (0, import_obsidian4.requestUrl)({ url });
+  return (_a = res.json) != null ? _a : JSON.parse(res.text);
+}
+function cachePath(app) {
+  return `${app.vault.configDir}/plugins/fangyu/data/${CACHE}`;
+}
+async function readAdmin2Cache(app) {
+  try {
+    const p = cachePath(app);
+    if (!await app.vault.adapter.exists(p)) return null;
+    const data = JSON.parse(await app.vault.adapter.read(p));
+    const path = new Path2D();
+    addRings(path, data.rings || []);
+    return path;
+  } catch (e) {
+    return null;
+  }
+}
+async function fetchChinaAdmin2(app, onProgress) {
+  try {
+    const top = await fetchJson(`${DATAV}/100000_full.json`);
+    const provinces = (top.features || []).filter((f) => {
+      var _a;
+      return (_a = f.properties) == null ? void 0 : _a.adcode;
+    });
+    const all = [];
+    let done = 0;
+    for (const p of provinces) {
+      const code = p.properties.adcode;
+      try {
+        const d = await fetchJson(`${DATAV}/${code}_full.json`);
+        for (const f of d.features || []) all.push(...flatRings(f.geometry));
+      } catch (e) {
+      }
+      onProgress == null ? void 0 : onProgress(++done, provinces.length);
+    }
+    if (!all.length) return null;
+    const dir = `${app.vault.configDir}/plugins/fangyu/data/world-cache`;
+    if (!await app.vault.adapter.exists(dir)) await app.vault.adapter.mkdir(dir);
+    await app.vault.adapter.write(cachePath(app), JSON.stringify({ rings: all }));
+    const path = new Path2D();
+    addRings(path, all);
+    return path;
+  } catch (e) {
+    console.error("[fangyu] \u5E02\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25", e);
+    return null;
+  }
 }
 
 // src/map/icons.ts
@@ -1613,7 +1696,7 @@ function hashId(s) {
   }
   return h >>> 0;
 }
-var FangyuMapView = class extends import_obsidian4.ItemView {
+var FangyuMapView = class extends import_obsidian5.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.center = { lng: 105, lat: 35 };
@@ -1634,6 +1717,9 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
     this.world = null;
     this.worldLoading = false;
+    /** 市级边界（按需下载，首次约 4MB） */
+    this.admin2 = null;
+    this.admin2Loading = false;
     /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
     this.resizePending = false;
     this.dragging = false;
@@ -1725,7 +1811,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
     const ctx = this.canvas.getContext("2d");
     if (!ctx) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA Canvas \u4E0A\u4E0B\u6587");
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA Canvas \u4E0A\u4E0B\u6587");
       return;
     }
     this.ctx = ctx;
@@ -2104,7 +2190,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     spacer.style.flex = "1";
     const mk = (icon, title, fn) => {
       const b = bar.createEl("button", { cls: "fy-btn fy-icon-btn" });
-      (0, import_obsidian4.setIcon)(b, icon);
+      (0, import_obsidian5.setIcon)(b, icon);
       b.title = title;
       b.onclick = fn;
       return b;
@@ -2128,11 +2214,11 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       await this.plugin.rebuildIndex();
       this.didFit = false;
       this.refresh();
-      new import_obsidian4.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
+      new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
     });
     mk("camera", "\u5BFC\u51FA\u622A\u56FE", async () => {
       const p = await this.exportSnapshot();
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
     });
   }
   // ---------- 数据 ----------
@@ -2825,7 +2911,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       ctx.clip();
     }
     const lv0 = this.plugin.settings.outlineLevels;
-    const anyLevel = lv0.continent || lv0.country || lv0.province || lv0.city || lv0.county;
+    const anyLevel = lv0.continent || lv0.country || lv0.admin1 || lv0.admin2 || lv0.admin3;
     if (!this.currentWorld && (lv0.continent || lv0.country) && this.zoom <= 7) {
       if (!this.world && !this.worldLoading) void this.ensureWorld();
       const wd = this.world;
@@ -2874,10 +2960,18 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
     ctx.lineJoin = "round";
-    if (lv.province) {
+    if (lv.admin1) {
       ctx.strokeStyle = "rgba(150,142,126,0.42)";
       ctx.lineWidth = 0.7 / scale;
       for (const p of o.provinces) ctx.stroke(p.path);
+    }
+    if (lv.admin2 && this.zoom >= 5.5) {
+      if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+      if (this.admin2) {
+        ctx.strokeStyle = "rgba(150,142,126,0.28)";
+        ctx.lineWidth = 0.6 / scale;
+        ctx.stroke(this.admin2);
+      }
     }
     if (lv.country) {
       ctx.strokeStyle = "#ffffff";
@@ -2886,13 +2980,13 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       ctx.strokeStyle = "#8d8474";
       ctx.lineWidth = 1.7 / scale;
       ctx.stroke(o.country);
-    } else if (lv.province) {
+    } else if (lv.admin1) {
       ctx.strokeStyle = "#a49b8b";
       ctx.lineWidth = 1.1 / scale;
       ctx.stroke(o.country);
     }
     ctx.restore();
-    if (lv.province && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
     if (showInset) ctx.restore();
     if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx, showInset);
     if (showInset && lv.country) drawSouthSeaInset(ctx, o, this.w, this.h);
@@ -3174,14 +3268,14 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       let lat = p.lat;
       let lng = p.lng;
       if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
-      const menu = new import_obsidian4.Menu();
+      const menu = new import_obsidian5.Menu();
       menu.addItem(
         (i) => i.setTitle("\u5728\u6B64\u65B0\u5EFA\u5730\u70B9").setIcon("map-pin").onClick(() => this.openNewPlaceModal(lat, lng))
       );
       menu.addItem(
         (i) => i.setTitle("\u590D\u5236\u5750\u6807").setIcon("clipboard").onClick(() => {
           void navigator.clipboard.writeText(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-          new import_obsidian4.Notice("\u5DF2\u590D\u5236\u5750\u6807");
+          new import_obsidian5.Notice("\u5DF2\u590D\u5236\u5750\u6807");
         })
       );
       menu.showAtPosition({ x: ev.clientX, y: ev.clientY });
@@ -3285,15 +3379,15 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     }
     const body = el.createDiv({ cls: "fy-preview-body markdown-rendered" });
     const file = this.app.vault.getAbstractFileByPath(p.path);
-    if (file instanceof import_obsidian4.TFile) {
+    if (file instanceof import_obsidian5.TFile) {
       const raw = await this.app.vault.cachedRead(file);
       const text = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
-      await import_obsidian4.MarkdownRenderer.render(this.app, text, body, p.path, this);
+      await import_obsidian5.MarkdownRenderer.render(this.app, text, body, p.path, this);
     }
     const actions = el.createDiv({ cls: "fy-preview-actions" });
     const open = actions.createEl("button", { cls: "fy-btn", text: "\u6253\u5F00\u7B14\u8BB0" });
     open.onclick = () => {
-      if (file instanceof import_obsidian4.TFile) void this.app.workspace.getLeaf(true).openFile(file);
+      if (file instanceof import_obsidian5.TFile) void this.app.workspace.getLeaf(true).openFile(file);
     };
     const focus = actions.createEl("button", { cls: "fy-btn", text: "\u5C45\u4E2D" });
     focus.onclick = () => this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.zoom, 11), 320);
@@ -3351,7 +3445,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       this.select(created);
       this.animateTo({ lng: created.gLng, lat: created.gLat }, Math.max(this.zoom, 12), 320);
     }
-    new import_obsidian4.Notice("\u5DF2\u521B\u5EFA\uFF1A" + path);
+    new import_obsidian5.Notice("\u5DF2\u521B\u5EFA\uFF1A" + path);
   }
   /** 命令面板用：在真实地理与自定义世界之间轮换 */
   cycleWorld() {
@@ -3361,7 +3455,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     const sel = this.contentEl.querySelector(".fy-world-select");
     if (sel) sel.value = next;
     this.setWorld(next);
-    new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE \u2192 " + (next || "\u771F\u5B9E\u5730\u7406"));
+    new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE \u2192 " + (next || "\u771F\u5B9E\u5730\u7406"));
   }
   /** 切换底图世界：空字符串 = 真实地理 */
   setWorld(id) {
@@ -3387,6 +3481,28 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     this.syncBaseBtn();
     this.invalidate();
   }
+  /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */
+  async ensureAdmin2() {
+    if (this.admin2 || this.admin2Loading) return;
+    this.admin2Loading = true;
+    const cached = await readAdmin2Cache(this.app);
+    if (cached) {
+      this.admin2 = cached;
+      this.admin2Loading = false;
+      this.invalidate();
+      return;
+    }
+    const n = new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u9996\u6B21\u4F7F\u7528\u5E02\u7EA7\u8FB9\u754C\uFF0C\u6B63\u5728\u4E0B\u8F7D\uFF08\u7EA6 4MB\uFF09\u2026", 0);
+    const path = await fetchChinaAdmin2(this.app, (d, t) => n.setMessage(`\u65B9\u8206\uFF1A\u4E0B\u8F7D\u5E02\u7EA7\u8FB9\u754C ${d}/${t}`));
+    n.hide();
+    this.admin2Loading = false;
+    if (path) {
+      this.admin2 = path;
+      this.invalidate();
+    } else {
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5E02\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25\uFF0C\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5");
+    }
+  }
   async ensureWorld() {
     if (this.world || this.worldLoading) return;
     this.worldLoading = true;
@@ -3398,7 +3514,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     if (this.outline) return;
     this.outline = await loadOutline(this.app);
     if (!this.outline) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u8F6E\u5ED3\u6570\u636E\u7F3A\u5931\uFF08data/china-outline.json\uFF09");
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u8F6E\u5ED3\u6570\u636E\u7F3A\u5931\uFF08data/china-outline.json\uFF09");
       this.invalidate();
       return;
     }
@@ -3452,7 +3568,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       const buf = await this.app.vault.adapter.readBinary(imagePath);
       this.worldImage = await createImageBitmap(new Blob([buf]));
     } catch (e) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + imagePath);
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5E95\u56FE\u52A0\u8F7D\u5931\u8D25 \u2192 " + imagePath);
       this.worldImage = null;
     }
     this.invalidate();
@@ -3496,20 +3612,20 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
   }
   async commitPlaceCoord(p, gLat, gLng) {
     const file = this.app.vault.getAbstractFileByPath(p.path);
-    if (!(file instanceof import_obsidian4.TFile)) return;
+    if (!(file instanceof import_obsidian5.TFile)) return;
     if (p.world) {
       const before2 = await this.app.vault.read(file);
       const px = lngToWorldX(gLng, 0) / TILE;
       const py = latToWorldY(gLat, 0) / TILE;
       const after2 = rewriteCoord(before2, p, 0, 0, { x: px, y: py });
       if (!after2) {
-        new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u300C\u4F4D\u7F6E\u300D\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+        new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u300C\u4F4D\u7F6E\u300D\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
         return;
       }
       await this.app.vault.modify(file, after2);
       this.plugin.index.updateLocalWorld(p, px, py);
       this.select(p);
-      new import_obsidian4.Notice(
+      new import_obsidian5.Notice(
         `\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${(px * 100).toFixed(1)}%, ${(py * 100).toFixed(1)}% \xB7 Ctrl+Z \u53EF\u64A4\u9500`
       );
       return;
@@ -3522,7 +3638,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     const before = await this.app.vault.read(file);
     const after = rewriteCoord(before, p, lat, lng);
     if (!after) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
       return;
     }
     await this.app.vault.modify(file, after);
@@ -3540,12 +3656,12 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       at: Date.now()
     });
     this.select(p);
-    new import_obsidian4.Notice(`\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${lat.toFixed(5)}, ${lng.toFixed(5)} \xB7 Ctrl+Z \u53EF\u64A4\u9500`);
+    new import_obsidian5.Notice(`\u5DF2\u66F4\u65B0\u300C${p.label || p.title}\u300D\uFF1A${lat.toFixed(5)}, ${lng.toFixed(5)} \xB7 Ctrl+Z \u53EF\u64A4\u9500`);
   }
   /** 把当前年代的存在清单导出成一篇笔记 */
   async exportNarrative() {
     if (this.year == null) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5148\u628A\u65F6\u95F4\u8F74\u62D6\u5230\u67D0\u4E00\u5E74\uFF0C\u518D\u5BFC\u51FA");
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5148\u628A\u65F6\u95F4\u8F74\u62D6\u5230\u67D0\u4E00\u5E74\uFF0C\u518D\u5BFC\u51FA");
       return null;
     }
     const y = this.year;
@@ -3712,7 +3828,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     var _a, _b;
     const years = (_a = opts.years) != null ? _a : this.plugin.index.plateYears;
     if (!years || !years.length) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5E74\u4EFD \u2014\u2014 \u5728\u573A\u666F\u7B14\u8BB0\u91CC\u5199 `\u56FE\u7248: [184, 208, 234, 280]` \u6216 `\u56FE\u7248: \u6BCF20\u5E74`");
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5E74\u4EFD \u2014\u2014 \u5728\u573A\u666F\u7B14\u8BB0\u91CC\u5199 `\u56FE\u7248: [184, 208, 234, 280]` \u6216 `\u56FE\u7248: \u6BCF20\u5E74`");
       throw new Error("\u65B9\u8206\uFF1A\u56FE\u7248\u5E74\u4EFD\u4E3A\u7A7A");
     }
     const src = this.plugin.index.sceneSource || this.plugin.index.plateSource;
@@ -3733,7 +3849,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       this.syncTimeBar();
       this.invalidate();
     }
-    new import_obsidian4.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${done} \u5F20\u56FE\u7248 \u2192 ${dir}`);
+    new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${done} \u5F20\u56FE\u7248 \u2192 ${dir}`);
     return dir;
   }
   // ---------- 导出 ----------
@@ -3755,14 +3871,14 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       map = this.timeMap;
     }
     if (!map) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u8FD8\u6CA1\u6709\u65F6\u95F4\u8F74\uFF0C\u5148\u7ED9\u7B14\u8BB0\u5199 `\u5B58\u5728:`");
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u8FD8\u6CA1\u6709\u65F6\u95F4\u8F74\uFF0C\u5148\u7ED9\u7B14\u8BB0\u5199 `\u5B58\u5728:`");
       throw new Error("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u7528\u7684\u65F6\u95F4\u8F74");
     }
     const scene = this.plugin.index.sceneRange;
     const from = (_c = (_b = (_a = this.player) == null ? void 0 : _a.inPoint) != null ? _b : scene == null ? void 0 : scene.start) != null ? _c : map.min;
     const to = (_f = (_e = (_d = this.player) == null ? void 0 : _d.outPoint) != null ? _e : scene == null ? void 0 : scene.end) != null ? _f : map.max;
     if (!(to > from)) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u573A\u666F\u5165\u70B9/\u51FA\u70B9\u65E0\u6548\uFF0C\u65E0\u6CD5\u5BFC\u51FA");
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u573A\u666F\u5165\u70B9/\u51FA\u70B9\u65E0\u6548\uFF0C\u65E0\u6CD5\u5BFC\u51FA");
       throw new Error(`\u65B9\u8206\uFF1A\u65E0\u6548\u533A\u95F4 ${from}..${to}`);
     }
     const p0 = map.playAt(from);
@@ -3770,10 +3886,10 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
     const plan = planFrames(Math.max(0, p1 - p0), (_g = opts.fps) != null ? _g : 24, (_h = opts.maxFrames) != null ? _h : 3600);
     if (plan.capped) {
       const actual = plan.offsets.length > 1 ? (plan.count - 1) / Math.max(1e-9, plan.offsets[plan.count - 1]) : 0;
-      new import_obsidian4.Notice(`\u65B9\u8206\uFF1A\u5E27\u6570\u8D85\u8FC7\u4E0A\u9650\uFF0C\u5DF2\u538B\u7F29\u5230 ${plan.count} \u5E27\uFF08\u7EA6 ${actual.toFixed(1)} fps\uFF09`);
+      new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u5E27\u6570\u8D85\u8FC7\u4E0A\u9650\uFF0C\u5DF2\u538B\u7F29\u5230 ${plan.count} \u5E27\uFF08\u7EA6 ${actual.toFixed(1)} fps\uFF09`);
     }
     if (this.basemap === "online" && !this.currentWorld) {
-      new import_obsidian4.Notice("\u65B9\u8206\uFF1A\u5728\u7EBF\u5E95\u56FE\u9010\u5E27\u5BFC\u51FA\u53EF\u80FD\u7F3A\u5757\uFF1B\u8981\u53EF\u590D\u73B0\u8BF7\u5148\u5207\u5230\u7B80\u56FE\u6216\u56FE\u7247\u4E16\u754C");
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5728\u7EBF\u5E95\u56FE\u9010\u5E27\u5BFC\u51FA\u53EF\u80FD\u7F3A\u5757\uFF1B\u8981\u53EF\u590D\u73B0\u8BF7\u5148\u5207\u5230\u7B80\u56FE\u6216\u56FE\u7247\u4E16\u754C");
     }
     if (!this.currentWorld && this.basemap === "outline" && !this.outline) await this.ensureOutline();
     if (this.currentWorld && !this.worldImage) await this.loadWorldImage();
@@ -3897,7 +4013,7 @@ var FangyuMapView = class extends import_obsidian4.ItemView {
       this.invalidate();
       this.renderRoutes();
     }
-    new import_obsidian4.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${written} \u5E27 \u2192 ${folder}`);
+    new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${written} \u5E27 \u2192 ${folder}`);
     return folder;
   }
   async exportSnapshot() {
@@ -5154,8 +5270,8 @@ async function extractForFile(file, raw, gaz) {
 }
 
 // src/ui/batchCoordModal.ts
-var import_obsidian5 = require("obsidian");
-var BatchCoordModal = class extends import_obsidian5.Modal {
+var import_obsidian6 = require("obsidian");
+var BatchCoordModal = class extends import_obsidian6.Modal {
   constructor(app, rows, onApply) {
     super(app);
     this.rows = rows;
@@ -5241,8 +5357,8 @@ var BatchCoordModal = class extends import_obsidian5.Modal {
 };
 
 // src/ui/sceneSwitchModal.ts
-var import_obsidian6 = require("obsidian");
-var SceneSwitchModal = class extends import_obsidian6.SuggestModal {
+var import_obsidian7 = require("obsidian");
+var SceneSwitchModal = class extends import_obsidian7.SuggestModal {
   constructor(app, items, onPick) {
     super(app);
     this.items = items;
@@ -5423,7 +5539,7 @@ async function rewriteLinks(app, text, sourcePath, relFrom, packDir, inScope, li
 }
 
 // src/main.ts
-var FangyuPlugin = class extends import_obsidian7.Plugin {
+var FangyuPlugin = class extends import_obsidian8.Plugin {
   async onload() {
     await this.loadSettings();
     this.index = new PlaceIndex(this.app);
@@ -5440,7 +5556,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       name: "\u91CD\u5EFA\u5730\u70B9\u7D22\u5F15",
       callback: async () => {
         const st = await this.rebuildIndex();
-        new import_obsidian7.Notice(`\u65B9\u8206\uFF1A${st.total} \u4E2A\u5730\u70B9\uFF0C${st.layers.length} \u4E2A\u56FE\u5C42\uFF0C${st.lastBuildMs}ms`);
+        new import_obsidian8.Notice(`\u65B9\u8206\uFF1A${st.total} \u4E2A\u5730\u70B9\uFF0C${st.layers.length} \u4E2A\u56FE\u5C42\uFF0C${st.lastBuildMs}ms`);
       }
     });
     this.addCommand({
@@ -5452,15 +5568,15 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
           const view = await this.ensureView();
           if (!view) {
             await log("ensureView \u2192 null");
-            new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+            new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
             return;
           }
           const p = await view.exportSnapshot();
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
         } catch (e) {
           await log("EX " + ((e == null ? void 0 : e.stack) || e));
           console.error("[fangyu] \u622A\u56FE\u5BFC\u51FA\u5931\u8D25", e);
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u622A\u56FE\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u622A\u56FE\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
         }
       }
     });
@@ -5477,7 +5593,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       callback: () => {
         void this.mapView().then((v) => {
           const t = v == null ? void 0 : v.flyNext();
-          if (t) new import_obsidian7.Notice("\u65B9\u8206\uFF1A" + t);
+          if (t) new import_obsidian8.Notice("\u65B9\u8206\uFF1A" + t);
         });
       }
     });
@@ -5550,12 +5666,12 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       callback: async () => {
         const view = await this.ensureView();
         if (!view) {
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
           return;
         }
         try {
           const p = await view.exportPlate();
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
         } catch (e) {
           console.error("[fangyu] \u56FE\u7248\u5BFC\u51FA\u5931\u8D25", e);
           try {
@@ -5565,7 +5681,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
             );
           } catch (e2) {
           }
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
         }
       }
     });
@@ -5575,12 +5691,12 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       callback: async () => {
         const view = await this.ensureView();
         if (!view) {
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
           return;
         }
         try {
           const p = await view.exportPlateBatch();
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5DF2\u5BFC\u51FA \u2192 " + p);
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u56FE\u7248\u5DF2\u5BFC\u51FA \u2192 " + p);
         } catch (e) {
           console.error("[fangyu] \u6279\u91CF\u56FE\u7248\u5BFC\u51FA\u5931\u8D25", e);
           try {
@@ -5590,7 +5706,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
             );
           } catch (e2) {
           }
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6279\u91CF\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0"));
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6279\u91CF\u56FE\u7248\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0"));
         }
       }
     });
@@ -5600,7 +5716,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       callback: async () => {
         const scope = this.index.scope;
         if (!this.settings.activeScene || !scope) {
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5148\u5207\u5230\u4E00\u4E2A\u573A\u666F\u518D\u6253\u5305\uFF08\u547D\u4EE4\u300C\u5207\u6362\u56FE\u5FD7\u8303\u56F4\u300D\uFF09");
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5148\u5207\u5230\u4E00\u4E2A\u573A\u666F\u518D\u6253\u5305\uFF08\u547D\u4EE4\u300C\u5207\u6362\u56FE\u5FD7\u8303\u56F4\u300D\uFF09");
           return;
         }
         try {
@@ -5614,10 +5730,10 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
             destRoot: `${base ? base + "/" : ""}\u65B9\u8206\u5305`,
             world: this.index.sceneWorld
           });
-          new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u5DF2\u6253\u5305 ${r.files} \u7BC7 \u2192 ${r.dir}`);
+          new import_obsidian8.Notice(`\u65B9\u8206\uFF1A\u5DF2\u6253\u5305 ${r.files} \u7BC7 \u2192 ${r.dir}`);
         } catch (e) {
           console.error("[fangyu] \u6253\u5305\u5931\u8D25", e);
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6253\u5305\u5931\u8D25"));
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A" + ((e == null ? void 0 : e.message) || "\u6253\u5305\u5931\u8D25"));
         }
       }
     });
@@ -5630,7 +5746,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
           items.push({ path: s.path, name: s.name, folder: s.folder });
         }
         if (items.length === 1) {
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u8FD8\u6CA1\u53D1\u73B0 `\u7C7B\u578B: \u573A\u666F` \u7684\u7B14\u8BB0");
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u8FD8\u6CA1\u53D1\u73B0 `\u7C7B\u578B: \u573A\u666F` \u7684\u7B14\u8BB0");
           return;
         }
         new SceneSwitchModal(this.app, items, (c) => void this.switchScope(c.path, c.name)).open();
@@ -5642,12 +5758,12 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       callback: async () => {
         const view = await this.ensureView();
         if (!view) {
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5730\u56FE\u89C6\u56FE\u521B\u5EFA\u5931\u8D25");
           return;
         }
         try {
           const p = await view.exportFrames({ fps: 24, width: 1280, height: 720 });
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA\u5E27\u5E8F\u5217 " + p);
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA\u5E27\u5E8F\u5217 " + p);
         } catch (e) {
           console.error("[fangyu] \u5E27\u5E8F\u5217\u5BFC\u51FA\u5931\u8D25", e);
           try {
@@ -5657,7 +5773,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
             );
           } catch (e2) {
           }
-          new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5E27\u5E8F\u5217\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
+          new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5E27\u5E8F\u5217\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BE6\u89C1\u63A7\u5236\u53F0");
         }
       }
     });
@@ -5703,7 +5819,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
         const root = path.slice(0, cut + ".fangyu".length);
         const mf = JSON.parse(await this.app.vault.adapter.read(`${root}/manifest.json`));
         if (Number(mf == null ? void 0 : mf.schema) > PACK_SCHEMA) {
-          new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u8FD9\u4E2A\u5305\u662F v${mf.schema} \u683C\u5F0F\uFF0C\u5F53\u524D\u63D2\u4EF6\u53EA\u652F\u6301\u5230 v${PACK_SCHEMA}\uFF0C\u53EF\u80FD\u6709\u5B57\u6BB5\u8BFB\u4E0D\u51FA\u6765`);
+          new import_obsidian8.Notice(`\u65B9\u8206\uFF1A\u8FD9\u4E2A\u5305\u662F v${mf.schema} \u683C\u5F0F\uFF0C\u5F53\u524D\u63D2\u4EF6\u53EA\u652F\u6301\u5230 v${PACK_SCHEMA}\uFF0C\u53EF\u80FD\u6709\u5B57\u6BB5\u8BFB\u4E0D\u51FA\u6765`);
         }
       } catch (e) {
       }
@@ -5715,7 +5831,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       if (path && this.index.places.length) v.fitToPlaces(this.index.places, false);
       else v.fitAll(false);
     }
-    new import_obsidian7.Notice(path ? `\u65B9\u8206\uFF1A\u8303\u56F4 \u2192 ${name}\uFF08${st.total} \u70B9\uFF09` : `\u65B9\u8206\uFF1A\u8303\u56F4 \u2192 \u5168\u5E93\uFF08${st.total} \u70B9\uFF09`);
+    new import_obsidian8.Notice(path ? `\u65B9\u8206\uFF1A\u8303\u56F4 \u2192 ${name}\uFF08${st.total} \u70B9\uFF09` : `\u65B9\u8206\uFF1A\u8303\u56F4 \u2192 \u5168\u5E93\uFF08${st.total} \u70B9\uFF09`);
   }
   /**
    * 应用一次坐标修改（撤销/重做共用）。
@@ -5723,8 +5839,8 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
    */
   async applyEdit(op, dir) {
     const file = this.app.vault.getAbstractFileByPath(op.path);
-    if (!(file instanceof import_obsidian7.TFile)) {
-      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u539F\u7B14\u8BB0\u5DF2\u4E0D\u5B58\u5728\uFF0C\u65E0\u6CD5" + (dir === "undo" ? "\u64A4\u9500" : "\u91CD\u505A"));
+    if (!(file instanceof import_obsidian8.TFile)) {
+      new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u539F\u7B14\u8BB0\u5DF2\u4E0D\u5B58\u5728\uFF0C\u65E0\u6CD5" + (dir === "undo" ? "\u64A4\u9500" : "\u91CD\u505A"));
       return false;
     }
     const current = dir === "undo" ? op.after : op.before;
@@ -5732,7 +5848,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
     const content = await this.app.vault.read(file);
     const next = rewriteCoord(content, { ...op, lat: current.lat, lng: current.lng }, target.lat, target.lng);
     if (!next) {
-      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
+      new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u6CA1\u627E\u5230\u5750\u6807\u5B57\u6BB5\uFF0C\u672A\u5199\u5165");
       return false;
     }
     await this.app.vault.modify(file, next);
@@ -5746,7 +5862,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       await this.index.scheduleRebuild(() => this.refreshViews());
     }
     const label = op.label || op.title;
-    new import_obsidian7.Notice(
+    new import_obsidian8.Notice(
       `${dir === "undo" ? "\u5DF2\u64A4\u9500" : "\u5DF2\u91CD\u505A"}\u300C${label}\u300D\u2192 ${target.lat.toFixed(5)}, ${target.lng.toFixed(5)}`
     );
     return true;
@@ -5754,7 +5870,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
   async undoEdit() {
     const op = this.history.takeUndo();
     if (!op) {
-      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u64A4\u9500\u7684\u5750\u6807\u4FEE\u6539");
+      new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u64A4\u9500\u7684\u5750\u6807\u4FEE\u6539");
       return;
     }
     await this.applyEdit(op, "undo");
@@ -5762,7 +5878,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
   async redoEdit() {
     const op = this.history.takeRedo();
     if (!op) {
-      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u91CD\u505A\u7684\u5750\u6807\u4FEE\u6539");
+      new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u6CA1\u6709\u53EF\u91CD\u505A\u7684\u5750\u6807\u4FEE\u6539");
       return;
     }
     await this.applyEdit(op, "redo");
@@ -5778,7 +5894,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
     try {
       gaz = await loadGazetteer(this.app);
     } catch (e) {
-      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5730\u540D\u5E93\u7F3A\u5931\uFF0C\u68C0\u67E5 .obsidian/plugins/fangyu/data/gazetteer.json");
+      new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5730\u540D\u5E93\u7F3A\u5931\uFF0C\u68C0\u67E5 .obsidian/plugins/fangyu/data/gazetteer.json");
       return;
     }
     const withCoord = new Set(this.index.places.map((p) => p.path));
@@ -5819,7 +5935,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
       console.error("[fangyu] \u5199\u626B\u63CF\u8BCA\u65AD\u5931\u8D25", e);
     }
     if (rows.length === 0) {
-      new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u626B\u4E86 ${files.length} \u7BC7\uFF0C\u6CA1\u627E\u5230\u53EF\u8BC6\u522B\u7684\u5199\u6CD5\uFF08${ms}ms\uFF09`);
+      new import_obsidian8.Notice(`\u65B9\u8206\uFF1A\u626B\u4E86 ${files.length} \u7BC7\uFF0C\u6CA1\u627E\u5230\u53EF\u8BC6\u522B\u7684\u5199\u6CD5\uFF08${ms}ms\uFF09`);
       return;
     }
     new BatchCoordModal(this.app, rows, async (chosen) => {
@@ -5835,7 +5951,7 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
         }
       }
       await this.rebuildIndex();
-      new import_obsidian7.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5199\u5165 ${n} \u6761\u5750\u6807`);
+      new import_obsidian8.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5199\u5165 ${n} \u6761\u5750\u6807`);
     }).open();
   }
   /** 取视图；没有就新建一个（导出这类命令不该要求用户先手动打开） */
@@ -5849,11 +5965,11 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
   async exportNarrative() {
     const v = await this.mapView();
     if (!v) {
-      new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u8BF7\u5148\u6253\u5F00\u5730\u56FE");
+      new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u8BF7\u5148\u6253\u5F00\u5730\u56FE");
       return;
     }
     const p = await v.exportNarrative();
-    if (p) new import_obsidian7.Notice("\u65B9\u8206\uFF1A\u5DF2\u751F\u6210 " + p);
+    if (p) new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u5DF2\u751F\u6210 " + p);
   }
   refreshViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
@@ -5888,6 +6004,17 @@ var FangyuPlugin = class extends import_obsidian7.Plugin {
   }
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const lv = this.settings.outlineLevels || {};
+    if ("province" in lv || "city" in lv || "county" in lv) {
+      this.settings.outlineLevels = {
+        continent: !!lv.continent,
+        country: lv.country !== false,
+        admin1: lv.province !== false,
+        admin2: !!lv.city,
+        admin3: !!lv.county
+      };
+      await this.saveData(this.settings);
+    }
   }
   async saveSettings() {
     await this.saveData(this.settings);

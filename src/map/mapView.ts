@@ -9,6 +9,7 @@ import { LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
 import { WorldOutline, loadWorldOutline } from "./worldOutline";
+import { fetchChinaAdmin2, readAdmin2Cache } from "./remoteOutline";
 import { drawMarker } from "./marker";
 import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
@@ -93,6 +94,9 @@ export class FangyuMapView extends ItemView {
   /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
   private world: WorldOutline | null = null;
   private worldLoading = false;
+  /** 市级边界（按需下载，首次约 4MB） */
+  private admin2: Path2D | null = null;
+  private admin2Loading = false;
   /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
   private resizePending = false;
 
@@ -1487,7 +1491,7 @@ export class FangyuMapView extends ItemView {
     // 详细度全关 = 真正的空白地图：只留底色，点和路线照画
     const lv0 = this.plugin.settings.outlineLevels;
     const anyLevel =
-      lv0.continent || lv0.country || lv0.province || lv0.city || lv0.county;
+      lv0.continent || lv0.country || lv0.admin1 || lv0.admin2 || lv0.admin3;
 
     // 世界底：洲（陆地轮廓）与国（国界）。中国另有更精确的一套，画在它上面
     if (!this.currentWorld && (lv0.continent || lv0.country) && this.zoom <= 7) {
@@ -1547,10 +1551,20 @@ export class FangyuMapView extends ItemView {
     ctx.scale(scale, scale);
     ctx.lineJoin = "round";
 
-    if (lv.province) {
+    if (lv.admin1) {
       ctx.strokeStyle = "rgba(150,142,126,0.42)";
       ctx.lineWidth = 0.7 / scale;
       for (const p of o.provinces) ctx.stroke(p.path);
+    }
+
+    // 市级：数据按需下载；缩放小于 5.5 时画了也是糊成一团，直接跳过
+    if (lv.admin2 && this.zoom >= 5.5) {
+      if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+      if (this.admin2) {
+        ctx.strokeStyle = "rgba(150,142,126,0.28)";
+        ctx.lineWidth = 0.6 / scale;
+        ctx.stroke(this.admin2);
+      }
     }
 
     // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
@@ -1561,14 +1575,14 @@ export class FangyuMapView extends ItemView {
       ctx.strokeStyle = "#8d8474";
       ctx.lineWidth = 1.7 / scale;
       ctx.stroke(o.country);
-    } else if (lv.province) {
+    } else if (lv.admin1) {
       ctx.strokeStyle = "#a49b8b";
       ctx.lineWidth = 1.1 / scale;
       ctx.stroke(o.country);
     }
     ctx.restore();
 
-    if (lv.province && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
 
     if (showInset) ctx.restore();
 
@@ -2164,6 +2178,29 @@ export class FangyuMapView extends ItemView {
     if (next === "outline") void this.ensureOutline();
     this.syncBaseBtn();
     this.invalidate();
+  }
+
+  /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */
+  private async ensureAdmin2() {
+    if (this.admin2 || this.admin2Loading) return;
+    this.admin2Loading = true;
+    const cached = await readAdmin2Cache(this.app);
+    if (cached) {
+      this.admin2 = cached;
+      this.admin2Loading = false;
+      this.invalidate();
+      return;
+    }
+    const n = new Notice("方舆：首次使用市级边界，正在下载（约 4MB）…", 0);
+    const path = await fetchChinaAdmin2(this.app, (d, t) => n.setMessage(`方舆：下载市级边界 ${d}/${t}`));
+    n.hide();
+    this.admin2Loading = false;
+    if (path) {
+      this.admin2 = path;
+      this.invalidate();
+    } else {
+      new Notice("方舆：市级边界下载失败，检查网络后重试");
+    }
   }
 
   private async ensureWorld() {
