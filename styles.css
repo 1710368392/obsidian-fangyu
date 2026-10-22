@@ -39,6 +39,12 @@
   height: auto;
 }
 
+.fy-btn:disabled,
+.fy-btn.is-disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
 .fy-btn:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
