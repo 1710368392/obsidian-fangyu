@@ -992,7 +992,7 @@ function reorderAutoLayers(layers, statsNames) {
 
 // src/map/palette.ts
 var PAPER = "#eeece7";
-var SEA = "#e8eff5";
+var SEA = "#d6e3ee";
 var LAND = "#f8f6f0";
 var COAST_WORLD = "#c9c2b4";
 var COAST_CN = "#8d8474";
@@ -5454,10 +5454,17 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     if (this.globeActive) {
       const R = globeRadius(this.zoom);
       ctx.save();
+      ctx.shadowColor = "rgba(70,62,50,0.18)";
+      ctx.shadowBlur = 18 * this.unit;
+      ctx.shadowOffsetY = 6 * this.unit;
       ctx.beginPath();
       ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
       ctx.fillStyle = SEA;
       ctx.fill();
+      ctx.restore();
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
       ctx.strokeStyle = RIM;
       ctx.lineWidth = 1.2 * this.unit;
       ctx.stroke();
@@ -5998,6 +6005,14 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       }
       ctx.stroke();
       ctx.restore();
+    }
+    {
+      const R = globeRadius(this.zoom);
+      const g = ctx.createRadialGradient(this.w / 2, this.h / 2, R * 0.84, this.w / 2, this.h / 2, R);
+      g.addColorStop(0, "rgba(96,110,126,0)");
+      g.addColorStop(1, "rgba(96,110,126,0.16)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, this.w, this.h);
     }
     if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };

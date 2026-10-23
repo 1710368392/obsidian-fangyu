@@ -3227,11 +3227,21 @@ private gridBreath(): number {
       // （贝塞尔鼓包、陈旧画布、模式切换帧）都漏不出去；球外只留纸面底色，
       // 比例尺与出处角标裁完再画。球体盘和球缘不裁——压在裁切边上会细一半
       const R = globeRadius(this.zoom);
+      // 球盘底色 + 落影（R1.2）：影子画在 clip 之前、落在外缘纸面上，把球从
+      // 纸面「抬起来」。不能带进 clip 里那层——否则陆地也带影子
       ctx.save();
+      ctx.shadowColor = "rgba(70,62,50,0.18)";
+      ctx.shadowBlur = 18 * this.unit;
+      ctx.shadowOffsetY = 6 * this.unit;
       ctx.beginPath();
       ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
       ctx.fillStyle = SEA;
       ctx.fill();
+      ctx.restore();
+      // 球缘那圈灰线单独描（不带影子）
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
       ctx.strokeStyle = RIM;
       ctx.lineWidth = 1.2 * this.unit;
       ctx.stroke();
@@ -3870,6 +3880,18 @@ private gridBreath(): number {
       }
       ctx.stroke();
       ctx.restore();
+    }
+
+    // 球缘内侧渐暗（R1.3）：径向渐变把球面边缘压暗一档——它同时是「大气」，
+    // 也是球缘糊成格子布的第一道解药（R3 还会按国家淡出）。画在 clip 内，
+    // fillRect 铺满画布但被球盘裁住，所以只压在球面边缘那一圈
+    {
+      const R = globeRadius(this.zoom);
+      const g = ctx.createRadialGradient(this.w / 2, this.h / 2, R * 0.84, this.w / 2, this.h / 2, R);
+      g.addColorStop(0, "rgba(96,110,126,0)");
+      g.addColorStop(1, "rgba(96,110,126,0.16)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, this.w, this.h);
     }
 
     if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
