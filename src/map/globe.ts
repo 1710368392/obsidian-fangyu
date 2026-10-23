@@ -368,7 +368,8 @@ export function globeGraticule(
   cam: GlobeCam,
   alpha: number,
   emphasis = 0.4,
-  breath = 1
+  breath = 1,
+  unit = 1
 ) {
   if (alpha <= 0.004) return;
   const R = globeRadius(cam.zoom);
@@ -386,7 +387,7 @@ export function globeGraticule(
   for (const lat of [-60, -30, 30, 60]) {
     strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, lat], seg * 2);
   }
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1 * unit;
   ctx.strokeStyle = `rgba(112,108,96,${(0.11 * alpha).toFixed(4)})`;
   ctx.stroke();
 

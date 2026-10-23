@@ -5,6 +5,8 @@
  */
 
 import { clamp } from "../geo/mercator";
+import { labelText } from "./palette";
+import { lineUnit } from "./units";
 import type { OutlineProvince } from "./outline";
 
 /** 一层薄薄的投影视图：只给这些覆盖物用到的东西 */
@@ -28,7 +30,7 @@ const MICRO_SKIP = new Set(["香港", "澳门"]);
 export function drawGraticule(ctx: CanvasRenderingContext2D, f: ViewFrame, step = 10) {
   ctx.save();
   ctx.strokeStyle = "rgba(118,114,102,0.12)";
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1 * lineUnit(f.w);
   ctx.beginPath();
 
   for (let lng = -180; lng <= 180; lng += step) {
@@ -129,7 +131,7 @@ export function drawProvinceLabels(
 
     const size = tier === 0 && MUNICIPALITY.has(p.short) ? 13 : 12;
     ctx.font = `${size}px ${SERIF}`;
-    ctx.fillStyle = `rgba(122,114,98,${(0.8 * alpha).toFixed(3)})`;
+    ctx.fillStyle = labelText((0.8 * alpha).toFixed(3));
     const bw = ctx.measureText(p.short).width + 8;
     const bh = size + 5;
     const box: [number, number, number, number] = [s.x - bw / 2, s.y - bh / 2, bw, bh];

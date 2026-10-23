@@ -8,6 +8,18 @@ import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { ensureTypeLayers, reorderAutoLayers, resolveLayerOf } from "./layers";
+import {
+  BORDER_ADMIN1,
+  BORDER_ADMIN2,
+  COAST_CN,
+  COAST_WORLD,
+  LAND,
+  PAPER,
+  RIM,
+  SEA,
+  admin1Border,
+} from "./palette";
+import { lineUnit } from "./units";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
 import { WorldAdmin1, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
@@ -187,6 +199,11 @@ export class FangyuMapView extends ItemView {
   private w = 0;
   private h = 0;
   private dpr = 1;
+  /** 线宽单位（R0.3）：地图内容的线宽都乘它，900px 窗口与 2071px 图版粗细等比。
+   *  图版导出时 this.w 已被换成图版宽度，这里自动跟着走。 */
+  private get unit(): number {
+    return lineUnit(this.w);
+  }
   private raf = 0;
   private needsDraw = true;
   private ro?: ResizeObserver;
@@ -3202,7 +3219,7 @@ private gridBreath(): number {
     const ctx = this.ctx;
     if (!ctx || this.w === 0) return;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = "#eeece7";
+    ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, this.w, this.h);
 
     if (this.globeActive) {
@@ -3213,10 +3230,10 @@ private gridBreath(): number {
       ctx.save();
       ctx.beginPath();
       ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
-      ctx.fillStyle = "#e8eff5";
+      ctx.fillStyle = SEA;
       ctx.fill();
-      ctx.strokeStyle = "rgba(141,132,116,0.55)";
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = RIM;
+      ctx.lineWidth = 1.2 * this.unit;
       ctx.stroke();
       ctx.restore();
 
@@ -3370,7 +3387,7 @@ private gridBreath(): number {
 
   /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
   private drawOutline(ctx: CanvasRenderingContext2D) {
-    ctx.fillStyle = "#e8eff5";
+    ctx.fillStyle = SEA;
     ctx.fillRect(0, 0, this.w, this.h);
 
     const o = this.outline;
@@ -3413,10 +3430,10 @@ private gridBreath(): number {
           ctx.translate(ox + k * TILE * scale, oy);
           ctx.scale(scale, scale);
           ctx.lineJoin = "round";
-          ctx.fillStyle = "#f8f6f0";
+          ctx.fillStyle = LAND;
           ctx.fill(path, "evenodd");
-          ctx.strokeStyle = "#8d8474";
-          ctx.lineWidth = 1.6 / scale;
+          ctx.strokeStyle = COAST_CN;
+          ctx.lineWidth = 1.6 * this.unit / scale;
           ctx.stroke(path);
           // 省内还想看市/县界：裁剪在省的范围里，省外的不会漏出来
           if (lv.admin3 && this.admin3) {
@@ -3424,8 +3441,8 @@ private gridBreath(): number {
             if (pr) {
               ctx.save();
               ctx.clip(path, "evenodd");
-              ctx.strokeStyle = "rgba(150,142,126,0.22)";
-              ctx.lineWidth = 0.5 / scale;
+              ctx.strokeStyle = admin1Border(0.22);
+              ctx.lineWidth = 0.5 * this.unit / scale;
               ctx.stroke(pr.path);
               ctx.restore();
             }
@@ -3435,8 +3452,8 @@ private gridBreath(): number {
             if (this.admin2) {
               ctx.save();
               ctx.clip(path, "evenodd");
-              ctx.strokeStyle = "rgba(150,142,126,0.3)";
-              ctx.lineWidth = 0.8 / scale;
+              ctx.strokeStyle = admin1Border(0.3);
+              ctx.lineWidth = 0.8 * this.unit / scale;
               ctx.stroke(this.admin2.path);
               ctx.restore();
             }
@@ -3459,10 +3476,10 @@ private gridBreath(): number {
           ctx.translate(ox + k * TILE * scale, oy);
           ctx.scale(scale, scale);
           ctx.lineJoin = "round";
-          ctx.fillStyle = "#f8f6f0";
+          ctx.fillStyle = LAND;
           ctx.fill(c.path, "evenodd");
-          ctx.strokeStyle = "#8d8474";
-          ctx.lineWidth = 1.6 / scale;
+          ctx.strokeStyle = COAST_CN;
+          ctx.lineWidth = 1.6 * this.unit / scale;
           ctx.stroke(c.path);
           if (lv.admin1 && this.worldAdmin1) {
             const fc1 = this.worldAdmin1.byCountry.get(fc);
@@ -3470,7 +3487,7 @@ private gridBreath(): number {
               ctx.save();
               ctx.clip(c.path, "evenodd");
               ctx.strokeStyle = "rgba(120,113,98,0.55)";
-              ctx.lineWidth = 1.1 / scale;
+              ctx.lineWidth = 1.1 * this.unit / scale;
               ctx.stroke(fc1.path);
               ctx.restore();
             }
@@ -3535,17 +3552,17 @@ private gridBreath(): number {
           ctx.translate(ox + k * TILE * scale, oy);
           ctx.scale(scale, scale);
           ctx.lineJoin = "round";
-          ctx.fillStyle = "#f8f6f0";
+          ctx.fillStyle = LAND;
           ctx.fill(wd.land, "evenodd");
 
           if (lv0.continent) {
-            ctx.strokeStyle = "#c9c2b4";
-            ctx.lineWidth = 0.9 / scale;
+            ctx.strokeStyle = COAST_WORLD;
+            ctx.lineWidth = 0.9 * this.unit / scale;
             ctx.stroke(wd.land);
           }
           if (lv0.country) {
-            ctx.strokeStyle = "rgba(150,142,126,0.55)";
-            ctx.lineWidth = 0.8 / scale;
+            ctx.strokeStyle = BORDER_ADMIN1;
+            ctx.lineWidth = 0.8 * this.unit / scale;
             for (const c of wd.countries) {
               const [, b, , y2] = c.box;
               if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
@@ -3565,7 +3582,7 @@ private gridBreath(): number {
         ctx.translate(ox + k * TILE * scale, oy);
         ctx.scale(scale, scale);
         ctx.lineJoin = "round";
-        ctx.fillStyle = "#f8f6f0";
+        ctx.fillStyle = LAND;
         ctx.fill(o.all, "evenodd");
         ctx.restore();
       }
@@ -3581,8 +3598,8 @@ private gridBreath(): number {
       ctx.lineJoin = "round";
 
       if (lv.admin1) {
-        ctx.strokeStyle = "rgba(150,142,126,0.55)";
-        ctx.lineWidth = 0.9 / scale;
+        ctx.strokeStyle = BORDER_ADMIN1;
+        ctx.lineWidth = 0.9 * this.unit / scale;
         for (const p of o.provinces) ctx.stroke(p.path);
       }
 
@@ -3599,8 +3616,8 @@ private gridBreath(): number {
             pxPerDeg,
           });
           if (list.length) {
-            ctx.strokeStyle = "rgba(150,142,126,0.55)";
-            ctx.lineWidth = 0.9 / scale;
+            ctx.strokeStyle = BORDER_ADMIN1;
+            ctx.lineWidth = 0.9 * this.unit / scale;
             for (const c of list) ctx.stroke(c.path);
           }
         }
@@ -3614,8 +3631,8 @@ private gridBreath(): number {
           const zs3 = Math.pow(2, this.zoom);
           const maxLat3 = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs3, 0);
           const minLat3 = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs3, 0);
-          ctx.strokeStyle = "rgba(150,142,126,0.22)";
-          ctx.lineWidth = 0.5 / scale;
+          ctx.strokeStyle = admin1Border(0.22);
+          ctx.lineWidth = 0.5 * this.unit / scale;
           for (const pr of this.admin3) {
             const [, b, , y2] = pr.box;
             if (!lngBoxVisible(this.center.lng, halfLng3, pr.box)) continue;
@@ -3629,8 +3646,8 @@ private gridBreath(): number {
       if (lv.admin2 && this.zoom >= 5.5) {
         if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
         if (this.admin2) {
-          ctx.strokeStyle = "rgba(150,142,126,0.28)";
-          ctx.lineWidth = 0.6 / scale;
+          ctx.strokeStyle = BORDER_ADMIN2;
+          ctx.lineWidth = 0.6 * this.unit / scale;
           ctx.stroke(this.admin2.path);
         }
       }
@@ -3638,14 +3655,14 @@ private gridBreath(): number {
       // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
       if (lv.country) {
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 3.4 / scale;
+        ctx.lineWidth = 3.4 * this.unit / scale;
         ctx.stroke(o.country);
-        ctx.strokeStyle = "#8d8474";
-        ctx.lineWidth = 1.7 / scale;
+        ctx.strokeStyle = COAST_CN;
+        ctx.lineWidth = 1.7 * this.unit / scale;
         ctx.stroke(o.country);
       } else if (lv.admin1) {
         ctx.strokeStyle = "#a49b8b";
-        ctx.lineWidth = 1.1 / scale;
+        ctx.lineWidth = 1.1 * this.unit / scale;
         ctx.stroke(o.country);
       }
       ctx.restore();
@@ -3694,9 +3711,9 @@ private gridBreath(): number {
       const rings = prov?.rings ?? foreignArea?.area.rings;
       if (rings) {
         ctx.save();
-        ctx.fillStyle = "#f8f6f0";
-        ctx.strokeStyle = "#8d8474";
-        ctx.lineWidth = 1.6;
+        ctx.fillStyle = LAND;
+        ctx.strokeStyle = COAST_CN;
+        ctx.lineWidth = 1.6 * this.unit;
         ctx.lineJoin = "round";
         ctx.beginPath();
         for (const ring of rings) traceGlobeRing(ctx, ring, cam);
@@ -3713,9 +3730,9 @@ private gridBreath(): number {
       const c = this.world?.byName.get(fc);
       if (c) {
         ctx.save();
-        ctx.fillStyle = "#f8f6f0";
-        ctx.strokeStyle = "#8d8474";
-        ctx.lineWidth = 1.6;
+        ctx.fillStyle = LAND;
+        ctx.strokeStyle = COAST_CN;
+        ctx.lineWidth = 1.6 * this.unit;
         ctx.lineJoin = "round";
         ctx.beginPath();
         for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
@@ -3725,7 +3742,7 @@ private gridBreath(): number {
           const fc1 = this.worldAdmin1.byCountry.get(fc);
           if (fc1) {
             ctx.strokeStyle = "rgba(120,113,98,0.55)";
-            ctx.lineWidth = 1.1;
+            ctx.lineWidth = 1.1 * this.unit;
             ctx.beginPath();
             for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
@@ -3743,18 +3760,18 @@ private gridBreath(): number {
       const wd = this.world;
       if (wd) {
         ctx.save();
-        ctx.fillStyle = "#f8f6f0";
+        ctx.fillStyle = LAND;
         ctx.beginPath();
         for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
         ctx.fill("evenodd");
         if (lv.continent) {
-          ctx.strokeStyle = "#c9c2b4";
-          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = COAST_WORLD;
+          ctx.lineWidth = 0.9 * this.unit;
           ctx.stroke();
         }
         if (lv.country) {
-          ctx.strokeStyle = "rgba(150,142,126,0.55)";
-          ctx.lineWidth = 0.8;
+          ctx.strokeStyle = BORDER_ADMIN1;
+          ctx.lineWidth = 0.8 * this.unit;
           for (const c of wd.countries) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
             ctx.beginPath();
@@ -3769,7 +3786,7 @@ private gridBreath(): number {
     // 中国陆地（国界环 evenodd：大陆 + 岛屿 + 南海诸岛）
     if (lv.country || lv.admin1 || lv.admin2 || lv.admin3) {
       ctx.save();
-      ctx.fillStyle = "#f8f6f0";
+      ctx.fillStyle = LAND;
       ctx.beginPath();
       for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
       ctx.fill("evenodd");
@@ -3777,13 +3794,13 @@ private gridBreath(): number {
     }
 
     // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰
-    if (this.gridFade > 0.004) globeGraticule(ctx, cam, this.gridFade, 0.4, this.gridBreath());
+    if (this.gridFade > 0.004) globeGraticule(ctx, cam, this.gridFade, 0.4, this.gridBreath(), this.unit);
 
     // 省界
     if (lv.admin1) {
       ctx.save();
-      ctx.strokeStyle = "rgba(150,142,126,0.55)";
-      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = BORDER_ADMIN1;
+      ctx.lineWidth = 0.9 * this.unit;
       ctx.lineJoin = "round";
       for (const p of o.provinces) {
         ctx.beginPath();
@@ -3806,8 +3823,8 @@ private gridBreath(): number {
         });
         if (list.length) {
           ctx.save();
-          ctx.strokeStyle = "rgba(150,142,126,0.55)";
-          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = BORDER_ADMIN1;
+          ctx.lineWidth = 0.9 * this.unit;
           ctx.lineJoin = "round";
           for (const c of list) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
@@ -3825,8 +3842,8 @@ private gridBreath(): number {
       if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
       if (this.admin2) {
         ctx.save();
-        ctx.strokeStyle = "rgba(150,142,126,0.28)";
-        ctx.lineWidth = 0.6;
+        ctx.strokeStyle = BORDER_ADMIN2;
+        ctx.lineWidth = 0.6 * this.unit;
         ctx.lineJoin = "round";
         ctx.beginPath();
         for (const ring of this.admin2.rings) traceGlobeRing(ctx, ring, cam);
@@ -3843,13 +3860,13 @@ private gridBreath(): number {
       for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
       if (lv.country) {
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 3.4;
+        ctx.lineWidth = 3.4 * this.unit;
         ctx.stroke();
-        ctx.strokeStyle = "#8d8474";
-        ctx.lineWidth = 1.7;
+        ctx.strokeStyle = COAST_CN;
+        ctx.lineWidth = 1.7 * this.unit;
       } else {
         ctx.strokeStyle = "#a49b8b";
-        ctx.lineWidth = 1.1;
+        ctx.lineWidth = 1.1 * this.unit;
       }
       ctx.stroke();
       ctx.restore();
@@ -4060,7 +4077,7 @@ private gridBreath(): number {
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
       ctx.fill();
-      ctx.lineWidth = n > 0 ? 1.2 : 1;
+      ctx.lineWidth = (n > 0 ? 1.2 : 1) * this.unit;
       ctx.strokeStyle = n > 0 ? this.hexA(color, 0.9) : "rgba(150,148,142,0.5)";
       ctx.stroke();
 

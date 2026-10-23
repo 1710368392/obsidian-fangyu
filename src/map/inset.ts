@@ -7,6 +7,7 @@
  */
 
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
+import { COAST_CN, LAND } from "./palette";
 import type { Outline } from "./outline";
 
 /** 小图覆盖的经纬范围（含九段线全部） */
@@ -21,8 +22,8 @@ export interface InsetStyle {
 
 export const INSET_LIGHT: InsetStyle = {
   sea: "#eef2f6",
-  land: "#f8f6f0",
-  line: "#8d8474",
+  land: LAND,
+  line: COAST_CN,
   label: "#8a8172",
 };
 
