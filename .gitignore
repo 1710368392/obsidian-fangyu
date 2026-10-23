@@ -3,3 +3,7 @@ test/out*.cjs
 test/out*.mjs
 .DS_Store
 *.log
+.tmp-ne/
+verify/
+mockups/
+/*.png
