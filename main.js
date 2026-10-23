@@ -1007,7 +1007,7 @@ var BORDER_ADMIN2 = admin1Border(0.28);
 
 // src/map/units.ts
 function lineUnit(w) {
-  return clamp(w / 1200, 0.55, 2.2);
+  return clamp(w / 1600, 0.55, 2.2);
 }
 
 // src/map/outline.ts
