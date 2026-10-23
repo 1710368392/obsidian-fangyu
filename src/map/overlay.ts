@@ -19,6 +19,11 @@ export interface ViewFrame {
 
 const SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
 
+/** 直辖市与港澳台：地理上不能没有名字，注记排最前，字号也大一号 */
+const MUNICIPALITY = new Set(["北京", "天津", "上海", "重庆", "香港", "澳门", "台湾"]);
+/** 面积太小，标出来只是噪声（南海诸岛另有 skipLabel） */
+const MICRO_SKIP = new Set(["香港", "澳门"]);
+
 /** 每 10° 一条，极淡 */
 export function drawGraticule(ctx: CanvasRenderingContext2D, f: ViewFrame, step = 10) {
   ctx.save();
@@ -53,9 +58,31 @@ export interface LabelOptions {
   dim?: number;
   /** 已经占位的标记，省名不再压上去 */
   markers?: LabelMarker[];
+  /** 分层混合度：0 = 完全分层（小盘省随缩放淡入），1 = 不分层（全量显示）。
+   *  工具栏开关的渐强渐弱就靠它从 1 走到 0 再走回来。 */
+  tierMix?: number;
 }
 
-/** 省名：按面积从大到小放，放不下就跳过 */
+/** 小盘省的淡入区间：到这个缩放已全显 */
+const LABEL_FADE_IN = 5.2;
+const LABEL_FADE_FULL = 5.9;
+
+/** 分层：0 = 常显层（直辖市 + 港澳台 + 面积前列），1 = 随缩放淡入层 */
+function labelTier(p: OutlineProvince): 0 | 1 {
+  if (MUNICIPALITY.has(p.short)) return 0;
+  if (p.weight >= 120) return 0;
+  return 1;
+}
+
+/** 缩放决定的淡入系数（smoothstep，起收都不生硬） */
+function zoomFadeIn(zoom: number): number {
+  const t = clamp((zoom - LABEL_FADE_IN) / (LABEL_FADE_FULL - LABEL_FADE_IN), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** 省名：常显层优先占位，小盘省随缩放淡入；放不下就跳过。
+ *  分层的意义是全国图自动清爽（只留几个大盘省），放大后自然填满，
+ *  不靠手工维护一张「哪个省该显示」的表。 */
 export function drawProvinceLabels(
   ctx: CanvasRenderingContext2D,
   f: ViewFrame,
@@ -65,12 +92,13 @@ export function drawProvinceLabels(
   if (!provinces.length) return;
   const pxPerDeg = (256 * Math.pow(2, f.zoom)) / 360;
   const dim = opts.dim ?? 1;
+  const mix = clamp(opts.tierMix ?? 1, 0, 1);
+  if (dim <= 0.004) return;
+  const fadeIn = zoomFadeIn(f.zoom);
 
   ctx.save();
-  ctx.font = `12px ${SERIF}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = `rgba(122,114,98,${0.8 * dim})`;
 
   // 先把标记占的位置标成禁区
   const placed: Array<[number, number, number, number]> = [];
@@ -82,10 +110,16 @@ export function drawProvinceLabels(
   }
 
   const sorted = provinces
-    .filter((p) => !p.skipLabel && p.short !== "香港" && p.short !== "澳门")
-    .sort((a, b) => b.weight - a.weight);
+    .filter((p) => !p.skipLabel && !MICRO_SKIP.has(p.short))
+    .map((p) => ({ p, tier: labelTier(p) }))
+    .sort((a, b) => a.tier - b.tier || b.p.weight - a.p.weight);
 
-  for (const p of sorted) {
+  for (const { p, tier } of sorted) {
+    // 分层时小盘省的透明度 = 缩放淡入系数；不分层时一律 1（老行为）
+    const base = tier === 0 ? 1 : mix + (1 - mix) * fadeIn;
+    const alpha = base * dim;
+    // 太淡就先让位给常显层，等淡入到看得清再冒出来
+    if (alpha < 0.16) continue;
     // 屏幕上太小就不标，避免字挤成一团
     if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
 
@@ -93,8 +127,11 @@ export function drawProvinceLabels(
     if (s.visible === false) continue; // 球模式背面的省不标
     if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
 
+    const size = tier === 0 && MUNICIPALITY.has(p.short) ? 13 : 12;
+    ctx.font = `${size}px ${SERIF}`;
+    ctx.fillStyle = `rgba(122,114,98,${(0.8 * alpha).toFixed(3)})`;
     const bw = ctx.measureText(p.short).width + 8;
-    const bh = 17;
+    const bh = size + 5;
     const box: [number, number, number, number] = [s.x - bw / 2, s.y - bh / 2, bw, bh];
     const clash = placed.some(
       (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])

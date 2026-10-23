@@ -46,6 +46,16 @@ export class EditHistory {
     return this.redoStack[this.redoStack.length - 1] || null;
   }
 
+  /** 只读快照：已做的修改（旧 → 新）。历史面板列表用 */
+  undoEntries(): CoordEdit[] {
+    return [...this.undoStack];
+  }
+
+  /** 只读快照：待重做的修改（将来的执行顺序）。历史面板列表用 */
+  redoEntries(): CoordEdit[] {
+    return [...this.redoStack];
+  }
+
   takeUndo(): CoordEdit | null {
     const op = this.undoStack.pop();
     if (!op) return null;

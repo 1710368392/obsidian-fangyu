@@ -8,11 +8,17 @@
 import { App } from "obsidian";
 import { wgs84ToGcj02 } from "../geo/gcj02";
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
+import { lngSpanOfRings } from "../geo/wrap";
 
 export interface WorldCountry {
   name: string;
-  /** [minLng, minLat, maxLng, maxLat] —— 绘制时按视口裁剪 */
+  /** [minLng, minLat, maxLng, maxLat] —— 绘制时按视口裁剪。
+   *  跨 ±180° 的国家这个盒子是 [-180, 180]，判「跨度」别用它，用 centerLng/halfSpanLng */
   box: [number, number, number, number];
+  /** 圆周中心经度（跨 ±180° 的国家也正确） */
+  centerLng: number;
+  /** 经度半宽（度）：中心到最远顶点的角距 */
+  halfSpanLng: number;
   path: Path2D;
   /** GCJ-02 度坐标环（球模式用） */
   rings: number[][];
@@ -52,9 +58,49 @@ function buildRings(rings: number[][], path: Path2D, out?: number[][]) {
   }
 }
 
-/** 外国一级行政区：key = "国家/名字" */
+/** 外国一级行政区：一个国家一条合并路径
+ *
+ *  为什么不逐个要素存：全球 4000+ 个一级区，逐个 stroke 会把渲染拖垮。
+ *  按国家合并后是 200 次 stroke，且视口裁剪也只需按国家判断一次。
+ */
+export interface WorldAdmin1Country {
+  /** 国家英文名（与 world-outline.json 的 `n` 对齐） */
+  name: string;
+  /** 全部一级区的边界合并路径（平面模式用） */
+  path: Path2D;
+  /** 合并后的度坐标环（球模式用） */
+  rings: number[][];
+  /** [minLng, minLat, maxLng, maxLat] —— 视口裁剪用。
+   *  跨 ±180° 的国家（俄罗斯/美国/新西兰/斐济）这个盒子是 [-180, 180]，
+   *  取最短差值会算成 0° 跨度 —— 判宽与取景一律改用 centerLng/halfSpanLng */
+  box: [number, number, number, number];
+  /** 圆周中心经度（跨 ±180° 的国家也正确） */
+  centerLng: number;
+  /** 经度半宽（度）：中心到最远顶点的角距 */
+  halfSpanLng: number;
+  /** 该国的一级区清单（聚焦下拉用） */
+  areas: WorldAdmin1Area[];
+}
+
+export interface WorldAdmin1Area {
+  /** 唯一键（adm1_code，如 US-WA） */
+  key: string;
+  /** 英文名 */
+  name: string;
+  /** 中文名 */
+  zh: string;
+  /** 类型原文（State / Province / Governorate…） */
+  type: string;
+  box: [number, number, number, number];
+  rings: number[][];
+}
+
 export interface WorldAdmin1 {
-  byKey: Map<string, { name: string; country: string; box: [number, number, number, number]; path: Path2D; rings: number[][] }>;
+  byCountry: Map<string, WorldAdmin1Country>;
+  /** 全部国家（按名排序） */
+  countries: WorldAdmin1Country[];
+  /** 单个一级区的 Path2D 缓存（聚焦到某个区时才建） */
+  areaPaths: Map<string, Path2D>;
 }
 
 let a1Cache: WorldAdmin1 | null = null;
@@ -67,22 +113,54 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
     try {
       const path = `${app.vault.configDir}/plugins/fangyu/data/world-admin1.json`;
       const data = JSON.parse(await app.vault.adapter.read(path)) as {
-        admin1: Array<{ n: string; c: string; b: number[]; rings: number[][] }>;
+        countries: Array<{
+          n: string;
+          a: Array<{ n: string; z: string; t: string; b: number[]; rings: number[][] }>;
+        }>;
       };
-      const byKey = new Map<string, { name: string; country: string; box: [number, number, number, number]; path: Path2D; rings: number[][] }>();
-      for (const a of data.admin1 || []) {
-        const p = new Path2D();
+
+      const byCountry = new Map<string, WorldAdmin1Country>();
+      for (const c of data.countries || []) {
+        const path2d = new Path2D();
         const rings: number[][] = [];
-        buildRings(a.rings, p, rings);
-        byKey.set(`${a.c}/${a.n}`, {
-          name: a.n,
-          country: a.c,
-          box: (a.b as [number, number, number, number]) ?? [-180, -90, 180, 90],
-          path: p,
+        const areas: WorldAdmin1Area[] = [];
+        let minX = 999, maxX = -999, minY = 999, maxY = -999;
+
+        for (const a of c.a || []) {
+          const areaRings: number[][] = [];
+          buildRings(a.rings || [], path2d, areaRings);
+          if (!areaRings.length) continue;
+          for (const r of areaRings) rings.push(r);
+          const box = (a.b as [number, number, number, number]) ?? [-180, -90, 180, 90];
+          minX = Math.min(minX, box[0]);
+          maxY = Math.max(maxY, box[3]);
+          maxX = Math.max(maxX, box[2]);
+          minY = Math.min(minY, box[1]);
+          areas.push({
+            key: `${c.n}/${a.n}`,
+            name: a.n,
+            zh: a.z || a.n,
+            type: a.t || "",
+            box,
+            rings: areaRings,
+          });
+        }
+        if (!areas.length) continue;
+        // 跨 ±180° 的国家不能用 [minX, maxX] 算跨度（会得 [-180,180] → 最短差 0°）
+        const { centerLng, halfSpanLng } = lngSpanOfRings(rings);
+        byCountry.set(c.n, {
+          name: c.n,
+          path: path2d,
           rings,
+          box: [minX, minY, maxX, maxY],
+          centerLng,
+          halfSpanLng,
+          areas,
         });
       }
-      a1Cache = { byKey };
+
+      const countries = [...byCountry.values()].sort((a, b) => a.name.localeCompare(b.name, "en"));
+      a1Cache = { byCountry, countries, areaPaths: new Map() };
       return a1Cache;
     } catch (e) {
       console.error("[fangyu] 世界一级行政区加载失败", e);
@@ -92,6 +170,33 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
     }
   })();
   return a1Loading;
+}
+
+/** 取某个外国一级区（聚焦到它时用）：Path2D 按需构建并缓存 */
+export function admin1AreaPath(
+  admin1: WorldAdmin1,
+  country: string,
+  areaName: string
+): { area: WorldAdmin1Area; path: Path2D } | null {
+  const c = admin1.byCountry.get(country);
+  if (!c) return null;
+  const area = c.areas.find((a) => a.name === areaName);
+  if (!area) return null;
+  let p = admin1.areaPaths.get(area.key);
+  if (!p) {
+    p = new Path2D();
+    for (const ring of area.rings) {
+      for (let i = 0; i < ring.length; i += 2) {
+        const x = lngToWorldX(ring[i], 0);
+        const y = latToWorldY(ring[i + 1], 0);
+        if (i === 0) p.moveTo(x, y);
+        else p.lineTo(x, y);
+      }
+      p.closePath();
+    }
+    admin1.areaPaths.set(area.key, p);
+  }
+  return { area, path: p };
 }
 
 export async function loadWorldOutline(app: App): Promise<WorldOutline | null> {
@@ -112,9 +217,12 @@ export async function loadWorldOutline(app: App): Promise<WorldOutline | null> {
         const p = new Path2D();
         const rings: number[][] = [];
         buildRings(c.rings, p, rings);
+        const { centerLng, halfSpanLng } = lngSpanOfRings(rings);
         countries.push({
           name: c.n,
           box: (c.b as [number, number, number, number]) ?? [-180, -90, 180, 90],
+          centerLng,
+          halfSpanLng,
           path: p,
           rings,
         });

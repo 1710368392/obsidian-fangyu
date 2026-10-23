@@ -157,6 +157,29 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "toggle-graticule",
+      name: "切换球面经纬网（赤道 / 本初子午线 / 南北极）",
+      callback: async () => {
+        this.settings.globeGraticule = !this.settings.globeGraticule;
+        await this.saveSettings();
+        const v = await this.mapView();
+        v?.applyGraticuleSetting();
+        new Notice(`方舆：球面经纬网 → ${this.settings.globeGraticule ? "开" : "关"}`);
+      },
+    });
+
+    this.addCommand({
+      id: "toggle-province-labels",
+      name: "切换省名分层显示（大盘省常显 / 小盘省随缩放淡入）",
+      callback: async () => {
+        this.settings.provinceLabelTiers = !this.settings.provinceLabelTiers;
+        await this.saveSettings();
+        this.refreshViews();
+        new Notice(`方舆：省名分层显示 → ${this.settings.provinceLabelTiers ? "开" : "关"}`);
+      },
+    });
+
+    this.addCommand({
       id: "rebuild-view",
       name: "重建地图视图",
       callback: async () => {
@@ -249,10 +272,10 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
-    // 聚焦的重置入口：聚焦状态存在设置里，用命令可以一键回全图
+    // 聚焦的重置入口：聚焦状态存在设置里，用命令可以一键回全世界
     this.addCommand({
       id: "focus-reset",
-      name: "聚焦：重置为全图",
+      name: "聚焦：重置为全世界",
       callback: async () => {
         this.settings.focus = { country: "", admin1: "" };
         await this.saveSettings();
@@ -265,7 +288,7 @@ export default class FangyuPlugin extends Plugin {
             v.invalidate();
           }
         }
-        new Notice("方舆：聚焦已重置为全图");
+        new Notice("方舆：聚焦已重置为全世界");
       },
     });
 

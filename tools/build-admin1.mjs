@@ -1,31 +1,132 @@
-// 构建外国一级行政区数据（聚焦系统第二级下拉用）
-//   输入：Natural Earth 50m admin-1 states/provinces GeoJSON
-//   输出：data/world-admin1.json —— { n: 名字, c: 所属国家, b: 包围盒, rings: [...] }
-//   用法：node tools/build-admin1.mjs <admin1.geojson> <out.json>
+// 构建全球一级行政区数据（覆盖所有国家，聚焦系统的第二级下拉用）
+//   输入：Natural Earth 10m admin-1 states/provinces（shapefile 或 GeoJSON）
+//   输出：data/world-admin1.json
+//     { format, source, countries: [{ n, z, a: [{ n, z, t, b, rings }] }] }
+//
+//   设计取舍：
+//   1) 精度按「能看清一级区轮廓」定：RDP 简化 + 坐标取两位小数 + 每环点数上限。
+//      全量 4596 个要素压到 ~1MB 量级，插件加载无压力。
+//   2) 按国家分组存储：绘制时一个国家一条 Path2D，253 次 stroke 而非 4596 次。
+//   3) 中文字段来自 NE 自带的 name_zh（4589/4596 有值），type 保留原始类型。
+//   4) 键用 adm1_code（唯一），不用「国家/名字」——同名区（多国都有 Georgia）
+//      在名字方案下会撞车。
+//
+//   用法：
+//     node tools/build-admin1.mjs <ne_10m_admin_1_states_provinces.shp|.geojson> <out.json>
 
 import fs from "node:fs";
+import path from "node:path";
 
 const [, , inPath, outPath] = process.argv;
 if (!inPath || !outPath) {
-  console.error("用法: node tools/build-admin1.mjs admin1.geojson out.json");
+  console.error("用法: node tools/build-admin1.mjs <admin1.shp|admin1.geojson> <out.json>");
   process.exit(1);
 }
 
-const round = (n) => Math.round(n * 1000) / 1000;
+/** 精度参数：eps=简化容差(度)，dec=坐标小数位，maxPts=每环最大点数
+ *
+ *  这三个数是一起定的，别单独调其中一两个：
+ *  - eps 0.02° ≈ 2km 误差；放大到「聚焦单个州」时海岸线仍能看出折线，
+ *    再往下（0.01/0.005）体积涨得很快（4.4MB / 6.4MB）而肉眼差别不大。
+ *  - dec 必须是 3：两位小数只有 ~1.1km 精度，比 eps 还粗，白白浪费。
+ *  - maxPts 120 是「长海岸线不被抽成折线」的底线。
+ *  体积：0.05/2/60 → 1.45MB；0.02/3/120 → 2.94MB；0.01/3/200 → 4.44MB。
+ *  顺带好处：精度提高后小国的碎块不再被 MIN_BOX_AREA 滤掉，
+ *  覆盖从 212 国 / 4099 个区涨到 221 国 / 4362 个区。 */
+const EPS = 0.02;
+const DEC = 3;
+const MAX_PTS = 120;
+/** 包围盒面积下限（度²）——太小的环（小岛、飞地）在图上看不见 */
+const MIN_BOX_AREA = 0.0006;
 
-function ringsOf(geom) {
+const round = (n, d) => {
+  const m = 10 ** d;
+  return Math.round(n * m) / m;
+};
+
+/** 迭代式 Ramer-Douglas-Peucker：把折线简化到容差 eps(度) 内 */
+function rdp(points, eps) {
+  if (points.length < 3) return points;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+  const eps2 = eps * eps;
+  const stack = [[0, points.length - 1]];
+  while (stack.length) {
+    const [i, j] = stack.pop();
+    if (j <= i + 1) continue;
+    const [ax, ay] = points[i];
+    const [bx, by] = points[j];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let best = -1;
+    let bestD = 0;
+    for (let k = i + 1; k < j; k++) {
+      const [px, py] = points[k];
+      let d2;
+      if (len2 === 0) {
+        d2 = (px - ax) ** 2 + (py - ay) ** 2;
+      } else {
+        let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        const qx = ax + t * dx;
+        const qy = ay + t * dy;
+        d2 = (px - qx) ** 2 + (py - qy) ** 2;
+      }
+      if (d2 > bestD) {
+        bestD = d2;
+        best = k;
+      }
+    }
+    if (bestD > eps2) {
+      keep[best] = 1;
+      stack.push([i, best], [best, j]);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < points.length; i++) if (keep[i]) out.push(points[i]);
+  return out;
+}
+
+/** 均匀抽稀到 maxPts 上限（保首尾） */
+function thin(points, maxPts) {
+  if (points.length <= maxPts) return points;
+  const step = (points.length - 1) / (maxPts - 1);
+  const out = [];
+  for (let i = 0; i < maxPts; i++) out.push(points[Math.round(i * step)]);
+  out[out.length - 1] = points[points.length - 1];
+  return out;
+}
+
+/** 环 → 扁平坐标数组；太小/退化的一律丢掉 */
+function ringsOf(rings) {
+  const out = [];
+  for (const ring of rings) {
+    if (!Array.isArray(ring) || ring.length < 4) continue;
+    const flat = [];
+    let minX = 999, maxX = -999, minY = 999, maxY = -999;
+    for (const [lng, lat] of ring) {
+      const x = round(lng, DEC);
+      const y = round(lat, DEC);
+      flat.push(x, y);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if ((maxX - minX) * (maxY - minY) < MIN_BOX_AREA) continue;
+    out.push(flat);
+  }
+  return out;
+}
+
+/** GeoJSON geometry → 环数组 */
+function geojsonRings(geom) {
   const out = [];
   const push = (ring) => {
-    if (!Array.isArray(ring) || ring.length < 4) return;
-    const flat = [];
-    for (const [lng, lat] of ring) flat.push(round(lng), round(lat));
-    let minX = 999, maxX = -999, minY = 999, maxY = -999;
-    for (let i = 0; i < flat.length; i += 2) {
-      minX = Math.min(minX, flat[i]); maxX = Math.max(maxX, flat[i]);
-      minY = Math.min(minY, flat[i + 1]); maxY = Math.max(maxY, flat[i + 1]);
-    }
-    if ((maxX - minX) * (maxY - minY) < 0.02) return;
-    out.push(flat);
+    if (Array.isArray(ring) && ring.length >= 4) out.push(ring.map((p) => [p[0], p[1]]));
   };
   if (!geom) return out;
   if (geom.type === "Polygon") geom.coordinates.forEach(push);
@@ -33,33 +134,231 @@ function ringsOf(geom) {
   return out;
 }
 
-const src = JSON.parse(fs.readFileSync(inPath, "utf8"));
-const list = [];
-const skip = new Set(["China"]); // 中国用 DataV 的省界，更准
+/** 读 shapefile：极简 .shp 解析（只处理 Polygon / MultiPolygon / PolygonZ）
+ *
+ *  端序注意：shapefile 记录头是大端，几何内部（numParts/numPoints/坐标）是小端。
+ *  这里用 Buffer 的 read*LE / readDoubleLE 读，不用 DataView——
+ *  部分 Node 运行时（如 WorkBuddy 自带的 shim）把 getDouble 改名成 getFloat64，
+ *  Buffer 的 API 反而更稳。
+ */
+function readShapefile(file) {
+  const buf = fs.readFileSync(file);
+  // 文件码 9994 在偏移 0（大端）
+  if (buf.readInt32BE(0) !== 9994) throw new Error("不是 shapefile");
+  // shapeType 在偏移 32（小端）
+  const shapeType = buf.readInt32LE(32);
+  if (shapeType !== 5 && shapeType !== 15 && shapeType !== 25) {
+    throw new Error(`暂不支持的 shapeType=${shapeType}（仅 Polygon/MultiPolygon/PolygonZ）`);
+  }
 
-for (const f of src.features || []) {
-  const p = f.properties || {};
-  const name = p.name || p.NAME || "";
-  const country = p.admin || p.ADMIN || "";
-  if (!name || !country || skip.has(country)) continue;
-  const rings = ringsOf(f.geometry);
+  // dbf 读属性
+  const dbfPath = file.replace(/\.shp$/i, ".dbf");
+  const records = readDbf(dbfPath);
+
+  const features = [];
+  let off = 100;
+  while (off + 8 <= buf.length) {
+    const contentLen = buf.readInt32BE(off + 4) * 2;
+    const recStart = off + 8;
+    if (recStart + contentLen > buf.length) break;
+    const rings = parseRings(buf, recStart, shapeType);
+    if (rings.length) features.push({ rings });
+    off = recStart + contentLen;
+  }
+  return { features, records };
+}
+
+/** 解析一条记录的几何 → 环数组 */
+function parseRings(buf, off, shapeType) {
+  const numParts = buf.readInt32LE(off + 36);
+  const numPoints = buf.readInt32LE(off + 40);
+  if (numParts <= 0 || numPoints <= 0) return [];
+  const partsOff = off + 44;
+  const pointsOff = partsOff + numParts * 4;
+  const parts = [];
+  for (let i = 0; i < numParts; i++) parts.push(buf.readInt32LE(partsOff + i * 4));
+  parts.push(numPoints);
+  // PolygonZ / PolygonM 的点记录是 X,Y,Z,M 四倍长；只取前两个双精度即可
+  const stride = shapeType === 5 ? 16 : 32;
+  const rings = [];
+  for (let pi = 0; pi < parts.length - 1; pi++) {
+    const a = parts[pi];
+    const b = parts[pi + 1];
+    const ring = [];
+    for (let i = a; i < b; i++) {
+      const o = pointsOff + i * stride;
+      ring.push([buf.readDoubleLE(o), buf.readDoubleLE(o + 8)]);
+    }
+    if (ring.length >= 4) rings.push(ring);
+  }
+  return rings;
+}
+
+/** 读 DBF 属性表（浅字段：name / name_zh / type_en / adm1_code / admin）
+ *
+ *  坑一：索引映射。`slot` 存的是 want 里的位置，字段下标要分开记，
+ *        混用会把 name 读成 adm1_code 这类错位。
+ *  坑二：编码。DBF 的 .cpg 声明 UTF-8，name_zh 是中文，
+ *        用 latin1 读会变成乱码——按 UTF-8 解。
+ */
+function readDbf(file) {
+  const buf = fs.readFileSync(file);
+  const numRecords = buf.readInt32LE(4);
+  const headerLength = buf.readInt16LE(8);
+  const recordLength = buf.readInt16LE(10);
+  const fields = [];
+  let p = 32;
+  while (buf[p] !== 0x0d && p < headerLength) {
+    const name = buf.toString("latin1", p, p + 11).replace(/\0.*$/, "");
+    const type = String.fromCharCode(buf[p + 11]);
+    const length = buf[p + 16];
+    fields.push({ name, type, length });
+    p += 32;
+  }
+  const want = ["name", "name_zh", "type_en", "adm1_code", "admin"];
+  // slot[字段下标] = want 里的位置（-1 = 不要）
+  const slot = new Int32Array(fields.length).fill(-1);
+  for (let fi = 0; fi < fields.length; fi++) {
+    const wi = want.indexOf(fields[fi].name);
+    if (wi >= 0) slot[fi] = wi;
+  }
+  const out = [];
+  for (let i = 0; i < numRecords; i++) {
+    const base = headerLength + i * recordLength;
+    const rec = {};
+    let off = base + 1; // 跳过删除标记
+    for (let fi = 0; fi < fields.length; fi++) {
+      const f = fields[fi];
+      // 偏移按「字节」推进，所以这里读原始字节切片，不能用会按字符算长度的解码
+      const bytes = buf.subarray(off, off + f.length);
+      off += f.length;
+      const wi = slot[fi];
+      if (wi < 0) continue;
+      // DBF 按 .cpg 声明存 UTF-8：name 里的重音符号（Entre Ríos）和 name_zh 都是多字节，
+      // 必须按 UTF-8 解；用 latin1 会变成 Entre RÃ­os 这种乱码。
+      const raw = bytes.toString("utf8").replace(/\0.*$/, "").trim();
+      rec[want[wi]] = raw;
+    }
+    out.push(rec);
+  }
+  return out;
+}
+
+/** 解析 Polygon（type 5） */
+void 0;
+
+// —— 主流程 ——
+const ext = path.extname(inPath).toLowerCase();
+let features = [];
+let records = [];
+
+if (ext === ".geojson" || ext === ".json") {
+  const src = JSON.parse(fs.readFileSync(inPath, "utf8"));
+  for (const f of src.features || []) {
+    const p = f.properties || {};
+    features.push({ rings: geojsonRings(f.geometry) });
+    records.push({
+      name: p.name || "",
+      name_zh: p.name_zh || "",
+      type_en: p.type_en || "",
+      adm1_code: p.adm1_code || "",
+      admin: p.admin || "",
+    });
+  }
+} else if (ext === ".shp") {
+  const shp = readShapefile(inPath);
+  features = shp.features;
+  records = shp.records;
+} else {
+  console.error(`不支持的输入格式：${ext}`);
+  process.exit(1);
+}
+
+/** 国名别名：NE 10m admin-1 的 ADMIN 字段 → world-outline.json（NE 110m 国界）的写法。
+ *
+ *  这不是润色，是功能前提——聚焦系统和「视口里挑国家画省界」全靠国名对得上
+ *  才生效。名字错一个字符，那个国家就既选不中、底图也永远画不出内部界。
+ *
+ *  下面每一条都是拿两份数据实测 diff 出来的，不是猜的：
+ *  对比 176 个国界国家 × 253 个 admin 国家后，只有这几个对不上。 */
+const ADMIN_ALIAS = {
+  "Czech Republic": "Czechia",
+  Macedonia: "North Macedonia",
+  Swaziland: "eSwatini",
+  "Guinea Bissau": "Guinea-Bissau",
+  "S. Sudan": "South Sudan",
+  // 巴勒斯坦在 10m 里不是一个国家，而是加沙地带与约旦河西岸两块；
+  // 110m 的国界图层把它们合成一个「Palestine」。合并回去。
+  "West Bank": "Palestine",
+  "Gaza Strip": "Palestine",
+};
+
+const byCountry = new Map();
+for (let i = 0; i < features.length; i++) {
+  const rec = records[i] || {};
+  let country = (rec.admin || "").trim();
+  if (!country) continue;
+  country = ADMIN_ALIAS[country] ?? country;
+  // 中国用 DataV 省界（更准），这里剔掉避免两套线叠在一起
+  if (country === "China") continue;
+  // NE 用「XXX+00?」「XXX+99?」这类占位码标记未命名飞地（ATA+99? 之类），
+  // 真正的判据是「有没有名字」而不是码长什么样：
+  // 加沙（GAZ+00?）与约旦河西岸（WEB+00?）同样带占位码，却是有名字的真实行政区，
+  // 按码过滤会把巴勒斯坦整块丢掉。只认「name 为空」这一个信号。
+  if (!(rec.name || "").trim()) continue;
+  const rawRings = features[i].rings || [];
+  if (!rawRings.length) continue;
+
+  const simplified = rawRings.map((ring) => {
+    const s = rdp(ring, EPS);
+    return thin(s, MAX_PTS);
+  });
+  const rings = ringsOf(simplified);
   if (!rings.length) continue;
+
+  // 包围盒
   let minX = 999, maxX = -999, minY = 999, maxY = -999;
   for (const r of rings) {
     for (let i = 0; i < r.length; i += 2) {
-      minX = Math.min(minX, r[i]); maxX = Math.max(maxX, r[i]);
-      minY = Math.min(minY, r[i + 1]); maxY = Math.max(maxY, r[i + 1]);
+      if (r[i] < minX) minX = r[i];
+      if (r[i] > maxX) maxX = r[i];
+      if (r[i + 1] < minY) minY = r[i + 1];
+      if (r[i + 1] > maxY) maxY = r[i + 1];
     }
   }
-  list.push({ n: name, c: country, b: [round(minX), round(minY), round(maxX), round(maxY)], rings });
+
+  const key = rec.adm1_code || `${country}/${rec.name}`;
+  let arr = byCountry.get(country);
+  if (!arr) {
+    arr = [];
+    byCountry.set(country, arr);
+  }
+  arr.push({
+    n: rec.name || key,
+    z: rec.name_zh || rec.name || key,
+    t: rec.type_en || "",
+    b: [minX, minY, maxX, maxY],
+    rings,
+  });
 }
 
+// 输出：按国家分组
+const countries = [];
+for (const [name, arr] of byCountry) {
+  arr.sort((a, b) => a.n.localeCompare(b.n, "zh"));
+  countries.push({ n: name, a: arr });
+}
+countries.sort((a, b) => a.n.localeCompare(b.n, "en"));
+
 const out = {
-  format: "fangyu-admin1/1",
-  source: "Natural Earth 1:50m admin-1（public domain）",
-  admin1: list,
+  format: "fangyu-admin1/2",
+  source: "Natural Earth 1:10m admin-1 states/provinces（public domain）",
+  countries,
 };
 fs.writeFileSync(outPath, JSON.stringify(out));
 
-const countries = new Set(list.map((x) => x.c)).size;
-console.log(`一级行政区 ${list.length}（${countries} 国）→ ${outPath} ${(fs.statSync(outPath).size / 1024).toFixed(0)}KB`);
+let feats = 0;
+for (const c of countries) feats += c.a.length;
+console.log(
+  `一级行政区 ${feats}（${countries.length} 国）→ ${outPath} ${(fs.statSync(outPath).size / 1024 / 1024).toFixed(2)}MB`,
+);

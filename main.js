@@ -66,6 +66,34 @@ function visibleWorldCopies(v0, v1) {
   for (let k = Math.floor(v0 / TILE); k <= Math.floor(v1 / TILE); k++) out.push(k);
   return out;
 }
+function lngSpanOfRings(rings) {
+  const lngs = [];
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i += 8) {
+      lngs.push((ring[i] % 360 + 360) % 360);
+    }
+  }
+  if (!lngs.length) return { centerLng: 0, halfSpanLng: 0 };
+  lngs.sort((a, b) => a - b);
+  let gap = lngs[0] + 360 - lngs[lngs.length - 1];
+  let gapMid = (lngs[lngs.length - 1] + lngs[0] + 360) / 2;
+  for (let i = 0; i + 1 < lngs.length; i++) {
+    const g = lngs[i + 1] - lngs[i];
+    if (g > gap) {
+      gap = g;
+      gapMid = (lngs[i] + lngs[i + 1]) / 2;
+    }
+  }
+  const centerLng = wrapLng(gapMid + 180);
+  let halfSpanLng = 0;
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i += 2) {
+      const d = Math.abs(deltaLng(centerLng, ring[i]));
+      if (d > halfSpanLng) halfSpanLng = d;
+    }
+  }
+  return { centerLng, halfSpanLng };
+}
 function lngBoxVisible(centerLng, halfLng, box) {
   if (halfLng * 2 >= 360) return true;
   const d0 = deltaLng(centerLng, box[0]);
@@ -391,6 +419,33 @@ function limbPen(ctx) {
     }
   };
 }
+function ringContainsPoint(ring, lng, lat) {
+  const n = ring.length / 2;
+  if (n < 3) return false;
+  const firstX = deltaLng(lng, ring[0]);
+  const firstY = ring[1];
+  let prevX = firstX;
+  let prevY = firstY;
+  let inside = false;
+  for (let i = 1; i <= n; i++) {
+    let curX;
+    let curY;
+    if (i < n) {
+      curX = prevX + deltaLng(ring[(i - 1) * 2], ring[i * 2]);
+      curY = ring[i * 2 + 1];
+    } else {
+      curX = firstX;
+      curY = firstY;
+    }
+    if (prevY > lat !== curY > lat) {
+      const t = (lat - prevY) / (curY - prevY);
+      if (prevX + t * (curX - prevX) > 0) inside = !inside;
+    }
+    prevX = curX;
+    prevY = curY;
+  }
+  return inside;
+}
 function traceGlobeRing(ctx, ring, cam) {
   const n = ring.length / 2;
   if (n < 2) return;
@@ -420,37 +475,33 @@ function traceGlobeRing(ctx, ring, cam) {
     }
   }
   if (start < 0) return;
-  let gx = 0;
-  let gy = 0;
-  let gn = 0;
-  for (let i = 0; i < n; i++) {
-    if (pts[i].visible) {
-      gx += pts[i].x;
-      gy += pts[i].y;
-      gn++;
-    }
-  }
-  gx /= gn;
-  gy /= gn;
   const ccx = cam.w / 2;
   const ccy = cam.h / 2;
   const R = globeRadius(cam.zoom);
   const TWO_PI = Math.PI * 2;
-  const limbArc = (a0, a1, steps = 4) => {
-    const sample = (sweep2, at) => {
-      const ang = a0 + sweep2 * at / steps;
-      return [ccx + R * Math.cos(ang), ccy + R * Math.sin(ang)];
-    };
-    const cw = ((a1 - a0) % TWO_PI + TWO_PI) % TWO_PI;
+  const limbArc = (a0, a1) => {
+    let cw = ((a1 - a0) % TWO_PI + TWO_PI) % TWO_PI;
+    if (cw > TWO_PI - 1e-9) cw = 0;
+    if (cw < 1e-9) return [];
     const ccw = TWO_PI - cw;
-    const mid = (sweep2) => sample(sweep2, steps / 2);
-    const d = (p) => Math.hypot(p[0] - gx, p[1] - gy);
-    const sweep = d(mid(cw)) >= d(mid(ccw)) ? cw : ccw;
+    const shortCw = cw <= Math.PI;
+    const insideAt = (ang) => {
+      const sx = ccx + R * 0.999 * Math.cos(ang);
+      const sy = ccy + R * 0.999 * Math.sin(ang);
+      const p = globeUnproject(sx, sy, cam);
+      return p ? ringContainsPoint(ring, p.lng, p.lat) : false;
+    };
+    const inShort = insideAt(shortCw ? a0 + cw / 2 : a0 - ccw / 2);
+    const inLong = insideAt(shortCw ? a0 - ccw / 2 : a0 + cw / 2);
+    const sweep = inShort ? shortCw ? cw : -ccw : inLong ? shortCw ? -ccw : cw : shortCw ? cw : -ccw;
+    const steps = Math.max(2, Math.min(24, Math.ceil(Math.abs(sweep) / Math.PI * 12)));
     const out = [];
-    for (let s = 1; s < steps; s++) out.push(sample(sweep, s));
+    for (let s = 1; s < steps; s++) {
+      const ang = a0 + sweep * s / steps;
+      out.push([ccx + R * Math.cos(ang), ccy + R * Math.sin(ang)]);
+    }
     return out;
   };
-  ctx.beginPath();
   let started = false;
   let outAngle = 0;
   for (let k = 0; k < n; k++) {
@@ -492,18 +543,61 @@ function strokeGlobeLine(ctx, cam, at, samples = 24) {
     pen.push(globeProject(lng, lat, cam));
   }
 }
-function globeGraticule(ctx, cam, step = 30) {
+function globeGraticule(ctx, cam, alpha, emphasis = 0.4, breath = 1) {
+  if (alpha <= 4e-3) return;
   const R = globeRadius(cam.zoom);
-  const seg = Math.max(6, Math.min(72, Math.round(Math.sqrt(R) * 1.2)));
-  for (let lng = -180; lng < 180; lng += step) {
+  const seg = Math.max(8, Math.min(96, Math.round(Math.sqrt(R) * 1.5)));
+  const TWO_PI = Math.PI * 2;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let lng = -150; lng < 180; lng += 30) {
     strokeGlobeLine(ctx, cam, (t) => [lng, -90 + t * 180], seg);
   }
-  for (const lat of [-80, -60, -30, 0, 30, 60, 80]) {
+  for (const lat of [-60, -30, 30, 60]) {
     strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, lat], seg * 2);
   }
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(112,108,96,${(0.11 * alpha).toFixed(4)})`;
+  ctx.stroke();
+  ctx.beginPath();
+  strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, 0], seg * 2);
+  strokeGlobeLine(ctx, cam, (t) => [0, -90 + t * 180], seg);
+  strokeGlobeLine(ctx, cam, (t) => [180, -90 + t * 180], seg);
+  ctx.lineWidth = Math.max(1.1, R * 22e-4);
+  ctx.strokeStyle = `rgba(88,82,70,${(emphasis * alpha * breath).toFixed(4)})`;
+  ctx.stroke();
+  const pr = Math.max(4, Math.min(11, R * 0.016));
+  for (const lat of [90, -90]) {
+    const p = globeProject(0, lat, cam);
+    if (!p.visible) continue;
+    if (p.x < -pr * 3 || p.x > cam.w + pr * 3 || p.y < -pr * 3 || p.y > cam.h + pr * 3) continue;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, pr, 0, TWO_PI);
+    ctx.moveTo(p.x - pr * 2.1, p.y);
+    ctx.lineTo(p.x + pr * 2.1, p.y);
+    ctx.moveTo(p.x, p.y - pr * 2.1);
+    ctx.lineTo(p.x, p.y + pr * 2.1);
+    ctx.lineWidth = Math.max(1, R * 18e-4);
+    ctx.strokeStyle = `rgba(88,82,70,${(emphasis * alpha * breath * 1.1).toFixed(4)})`;
+    ctx.stroke();
+    ctx.font = `10px system-ui, -apple-system, "PingFang SC", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = `rgba(88,82,70,${(emphasis * alpha * breath * 1.3).toFixed(4)})`;
+    const vx = cam.w / 2 - p.x;
+    const vy = cam.h / 2 - p.y;
+    const vlen = Math.hypot(vx, vy);
+    const nearCenter = vlen < R * 0.25;
+    const lx = nearCenter ? p.x : p.x + vx / vlen * pr * 2.9;
+    const ly = nearCenter ? p.y + (lat > 0 ? pr * 2.9 : -pr * 2.9) : p.y + vy / vlen * pr * 2.9;
+    ctx.fillText(lat > 0 ? "\u5317\u6781" : "\u5357\u6781", lx, ly);
+  }
+  ctx.restore();
 }
-function globeBoxVisible(cam, box) {
-  const p = globeProject((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, cam);
+function globeBoxVisible(cam, box, centerLng) {
+  const clng = centerLng != null ? centerLng : (box[0] + box[2]) / 2;
+  const p = globeProject(clng, (box[1] + box[3]) / 2, cam);
   if (p.z > 0) return true;
   const theta = Math.acos(Math.max(-1, Math.min(1, p.z))) / D2R;
   const r = Math.max(box[2] - box[0], box[3] - box[1]) / 2;
@@ -590,14 +684,35 @@ var DEFAULT_SETTINGS = {
   worlds: [],
   outlineLabels: true,
   outlineGraticule: true,
+  globeGraticule: false,
+  provinceLabelTiers: true,
   outlineScaleBar: true,
   outlineInset: true,
   outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
   globeView: "auto",
   focus: { country: "", admin1: "" },
+  toolDock: {
+    mode: "collapsed",
+    // 默认分组与排序按用户 2026-10-24 的实际排列（上→下即栏内顺序）：
+    // 图层+路线 / 历史 / 底图+预览 / 取景+经纬网+省名+聚焦 / 详细度
+    slots: [
+      { tools: ["layers", "routes"] },
+      { tools: ["history"] },
+      { tools: ["basemap", "preview"] },
+      { tools: ["view", "grid", "labels", "focus"] },
+      { tools: ["levels"] }
+    ],
+    panelW: 300,
+    railW: 46,
+    heights: {}
+  },
+  layers: [],
+  layerGroups: [],
+  layerComps: [],
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,
+  closeFlywinOnCanvasClick: false,
   activeScene: ""
 };
 var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
@@ -619,7 +734,17 @@ var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
     containerEl.createEl("h3", { text: "\u7B80\u56FE\u56FE\u9762" });
     const toggles = [
       ["outlineLabels", "\u7701\u540D\u6807\u6CE8", "\u7A7A\u95F4\u591F\u65F6\u663E\u793A\u7701\u540D\u7B80\u79F0\uFF0C\u6324\u4E0D\u4E0B\u5C31\u8DF3\u8FC7\u3002"],
-      ["outlineGraticule", "\u7ECF\u7EAC\u7F51", "\u6BCF 10\xB0 \u4E00\u6761\uFF0C\u5F88\u6DE1\u3002"],
+      ["outlineGraticule", "\u7ECF\u7EAC\u7F51\uFF08\u5E73\u9762\uFF09", "\u6BCF 10\xB0 \u4E00\u6761\uFF0C\u6781\u6DE1\u3002\u7403\u4F53\u6A21\u5F0F\u53E6\u7528\u5DE5\u5177\u680F\u7684\u300C\u7ECF\u7EAC\u300D\u6309\u94AE\u3002"],
+      [
+        "globeGraticule",
+        "\u7ECF\u7EAC\u7F51\uFF08\u7403\u4F53\uFF09",
+        "\u5E38\u89C4\u7F51\u683C + \u8D64\u9053\u3001\u672C\u521D\u5B50\u5348\u7EBF\u3001180\xB0 \u7ECF\u7EBF\u4E0E\u5357\u5317\u6781\uFF1B\u5F00\u5173\u6709\u6E10\u5F3A\u6E10\u5F31\uFF0C\u5F3A\u8C03\u7EBF\u7F13\u6162\u547C\u5438\u3002\u4E0E\u5DE5\u5177\u680F\u300C\u7ECF\u7EAC\u300D\u6309\u94AE\u540C\u6E90\u3002"
+      ],
+      [
+        "provinceLabelTiers",
+        "\u7701\u540D\u5206\u5C42\u663E\u793A",
+        "\u5927\u76D8\u7701\uFF08\u76F4\u8F96\u5E02 + \u9762\u79EF\u524D\u5217\uFF09\u5728\u4EFB\u4F55\u7F29\u653E\u90FD\u6807\uFF0C\u5C0F\u76D8\u7701\u968F\u7F29\u653E 5.2\u21925.9 \u6E10\u6B21\u6DE1\u5165\uFF1A\u5168\u56FD\u56FE\u81EA\u52A8\u6E05\u723D\uFF0C\u653E\u5927\u540E\u81EA\u7136\u586B\u6EE1\u3002\u4E0E\u5DE5\u5177\u680F\u300C\u7701\u540D\u300D\u6309\u94AE\u540C\u6E90\u3002"
+      ],
       ["outlineScaleBar", "\u6BD4\u4F8B\u5C3A", "\u5DE6\u4E0B\u89D2\uFF0C\u957F\u5EA6\u81EA\u52A8\u53D6\u6574\u3002"],
       ["outlineInset", "\u5357\u6D77\u8BF8\u5C9B\u5C0F\u56FE", "\u5168\u56FD\u5C3A\u5EA6\u4E0B\u5728\u53F3\u4E0B\u89D2\u8865\u4E00\u5757\u5357\u6D77\uFF0C\u4E3B\u56FE\u624D\u6846\u5F97\u6EE1\u3002"]
     ];
@@ -648,7 +773,9 @@ var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
     });
     const kb = (n) => n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${(n / 1024).toFixed(0)}KB`;
     new import_obsidian3.Setting(containerEl).setName("\u6D32 / \u56FD / \u7701").setDesc("\u5DF2\u5185\u7F6E\uFF1A\u4E16\u754C\u9646\u5730\u4E0E 176 \u56FD\uFF08Natural Earth 1:110m\uFF09+ \u4E2D\u56FD\u7701\u7EA7\uFF08DataV\uFF09\uFF0C\u5171\u7EA6 700KB");
-    new import_obsidian3.Setting(containerEl).setName("\u5916\u56FD\u4E00\u7EA7\u884C\u653F\u533A").setDesc("\u5DF2\u5185\u7F6E\uFF1ANatural Earth 50m admin-1\uFF0C881KB\uFF08\u76EE\u524D\u8986\u76D6\u4FC4/\u7F8E/\u5370/\u5370\u5C3C/\u5DF4\u897F/\u52A0/\u5357\u975E/\u6FB3\uFF09");
+    new import_obsidian3.Setting(containerEl).setName("\u5916\u56FD\u4E00\u7EA7\u884C\u653F\u533A").setDesc(
+      "\u5DF2\u5185\u7F6E\uFF1ANatural Earth 1:10m admin-1\uFF0C3.0MB\uFF08244 \u56FD / 4388 \u4E2A\u4E00\u7EA7\u533A\uFF0C\u542B\u4E2D\u6587\u540D\uFF09\u3002\u4E16\u754C\u89C6\u56FE\u4E0B\uFF0C\u4E00\u56FD\u5728\u753B\u9762\u4E0A\u591F\u5927\u5C31\u81EA\u52A8\u753B\u51FA\u5B83\u7684\u5185\u90E8\u754C\uFF1B\u805A\u7126\u67D0\u56FD\u53EF\u5728\u4E0B\u62C9\u91CC\u9009\u5230\u5177\u4F53\u4E00\u7EA7\u533A\u3002"
+    );
     const citySetting = new import_obsidian3.Setting(containerEl).setName("\u5E02\uFF08\u4E2D\u56FD\u5730\u7EA7\u5E02\uFF09");
     const refreshCityDesc = async () => {
       const info2 = await this.plugin.admin2CacheInfo();
@@ -689,6 +816,17 @@ var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
       (b) => b.setButtonText("\u6E05\u9664\u7F13\u5B58").onClick(async () => {
         await this.plugin.clearAdmin3Cache();
         void refreshCountyDesc();
+      })
+    );
+    containerEl.createEl("h3", { text: "\u5DE5\u5177\u575E" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "\u53F3\u4FA7\u5DE5\u5177\u575E\u7684\u5E03\u5C40\uFF08\u56FE\u6807\u680F/\u9762\u677F\u5806\u53E0\u3001\u69FD\u4F4D\u987A\u5E8F\u3001\u6D6E\u7A97\u4F4D\u7F6E\uFF09\u4F1A\u968F\u64CD\u4F5C\u81EA\u52A8\u8BB0\u5FC6\uFF0C\u65E0\u9700\u5728\u6B64\u914D\u7F6E\u3002"
+    });
+    new import_obsidian3.Setting(containerEl).setName("\u70B9\u753B\u5E03\u7A7A\u767D\u5904\u5173\u95ED\u6D6E\u7A97").setDesc("\u9ED8\u8BA4\u5173\uFF1A\u6D6E\u7A97\u662F\u5DE5\u4F5C\u53F0\uFF0C\u5F00\u7740\u65B9\u4FBF\u5BF9\u7167\u753B\u5E03\uFF08Photoshop \u7684\u6D6E\u52A8\u9762\u677F\u5931\u7126\u4F1A\u8BA9\u4F4D\uFF0C\u8FD9\u91CC\u628A\u5B83\u53D8\u6210\u53EF\u9009\uFF09\u3002").addToggle(
+      (t) => t.setValue(this.plugin.settings.closeFlywinOnCanvasClick).onChange(async (v) => {
+        this.plugin.settings.closeFlywinOnCanvasClick = v;
+        await this.plugin.saveSettings();
       })
     );
     containerEl.createEl("h3", { text: "\u6807\u8BB0" });
@@ -998,20 +1136,45 @@ async function loadWorldAdmin1(app) {
     try {
       const path = `${app.vault.configDir}/plugins/fangyu/data/world-admin1.json`;
       const data = JSON.parse(await app.vault.adapter.read(path));
-      const byKey = /* @__PURE__ */ new Map();
-      for (const a of data.admin1 || []) {
-        const p = new Path2D();
+      const byCountry = /* @__PURE__ */ new Map();
+      for (const c of data.countries || []) {
+        const path2d = new Path2D();
         const rings = [];
-        buildRings2(a.rings, p, rings);
-        byKey.set(`${a.c}/${a.n}`, {
-          name: a.n,
-          country: a.c,
-          box: (_a = a.b) != null ? _a : [-180, -90, 180, 90],
-          path: p,
-          rings
+        const areas = [];
+        let minX = 999, maxX = -999, minY = 999, maxY = -999;
+        for (const a of c.a || []) {
+          const areaRings = [];
+          buildRings2(a.rings || [], path2d, areaRings);
+          if (!areaRings.length) continue;
+          for (const r of areaRings) rings.push(r);
+          const box = (_a = a.b) != null ? _a : [-180, -90, 180, 90];
+          minX = Math.min(minX, box[0]);
+          maxY = Math.max(maxY, box[3]);
+          maxX = Math.max(maxX, box[2]);
+          minY = Math.min(minY, box[1]);
+          areas.push({
+            key: `${c.n}/${a.n}`,
+            name: a.n,
+            zh: a.z || a.n,
+            type: a.t || "",
+            box,
+            rings: areaRings
+          });
+        }
+        if (!areas.length) continue;
+        const { centerLng, halfSpanLng } = lngSpanOfRings(rings);
+        byCountry.set(c.n, {
+          name: c.n,
+          path: path2d,
+          rings,
+          box: [minX, minY, maxX, maxY],
+          centerLng,
+          halfSpanLng,
+          areas
         });
       }
-      a1Cache = { byKey };
+      const countries = [...byCountry.values()].sort((a, b) => a.name.localeCompare(b.name, "en"));
+      a1Cache = { byCountry, countries, areaPaths: /* @__PURE__ */ new Map() };
       return a1Cache;
     } catch (e) {
       console.error("[fangyu] \u4E16\u754C\u4E00\u7EA7\u884C\u653F\u533A\u52A0\u8F7D\u5931\u8D25", e);
@@ -1021,6 +1184,27 @@ async function loadWorldAdmin1(app) {
     }
   })();
   return a1Loading;
+}
+function admin1AreaPath(admin1, country, areaName) {
+  const c = admin1.byCountry.get(country);
+  if (!c) return null;
+  const area = c.areas.find((a) => a.name === areaName);
+  if (!area) return null;
+  let p = admin1.areaPaths.get(area.key);
+  if (!p) {
+    p = new Path2D();
+    for (const ring of area.rings) {
+      for (let i = 0; i < ring.length; i += 2) {
+        const x = lngToWorldX(ring[i], 0);
+        const y = latToWorldY(ring[i + 1], 0);
+        if (i === 0) p.moveTo(x, y);
+        else p.lineTo(x, y);
+      }
+      p.closePath();
+    }
+    admin1.areaPaths.set(area.key, p);
+  }
+  return { area, path: p };
 }
 async function loadWorldOutline(app) {
   if (cache2) return cache2;
@@ -1038,9 +1222,12 @@ async function loadWorldOutline(app) {
         const p = new Path2D();
         const rings = [];
         buildRings2(c.rings, p, rings);
+        const { centerLng, halfSpanLng } = lngSpanOfRings(rings);
         countries.push({
           name: c.n,
           box: (_a = c.b) != null ? _a : [-180, -90, 180, 90],
+          centerLng,
+          halfSpanLng,
           path: p,
           rings
         });
@@ -1057,6 +1244,215 @@ async function loadWorldOutline(app) {
     }
   })();
   return loading2;
+}
+
+// src/map/admin1.ts
+var MIN_COUNTRY_PX = 60;
+function visibleAdmin1Countries(admin1, mode, view) {
+  var _a;
+  if (!admin1) return [];
+  const out = [];
+  for (const c of admin1.countries) {
+    const [, by0, , by1] = c.box;
+    if (!lngBoxVisible(view.centerLng, view.halfLng, c.box)) continue;
+    const spanLng = c.halfSpanLng * 2;
+    let wpx;
+    if (mode === "flat") {
+      wpx = spanLng * ((_a = view.pxPerDeg) != null ? _a : 0);
+    } else {
+      const R = globeRadius(view.zoom);
+      const midLat = (by0 + by1) / 2;
+      wpx = spanLng * Math.PI / 180 * R * Math.cos(midLat * Math.PI / 180);
+    }
+    if (wpx >= MIN_COUNTRY_PX) out.push(c);
+  }
+  return out;
+}
+
+// src/map/countryNames.ts
+var COUNTRY_ZH = {
+  Afghanistan: "\u963F\u5BCC\u6C57",
+  Albania: "\u963F\u5C14\u5DF4\u5C3C\u4E9A",
+  Algeria: "\u963F\u5C14\u53CA\u5229\u4E9A",
+  Angola: "\u5B89\u54E5\u62C9",
+  Antarctica: "\u5357\u6781\u6D32",
+  Argentina: "\u963F\u6839\u5EF7",
+  Armenia: "\u4E9A\u7F8E\u5C3C\u4E9A",
+  Australia: "\u6FB3\u5927\u5229\u4E9A",
+  Austria: "\u5965\u5730\u5229",
+  Azerbaijan: "\u963F\u585E\u62DC\u7586",
+  Bahamas: "\u5DF4\u54C8\u9A6C",
+  "The Bahamas": "\u5DF4\u54C8\u9A6C",
+  Bangladesh: "\u5B5F\u52A0\u62C9\u56FD",
+  Belarus: "\u767D\u4FC4\u7F57\u65AF",
+  Belgium: "\u6BD4\u5229\u65F6",
+  Belize: "\u4F2F\u5229\u5179",
+  Benin: "\u8D1D\u5B81",
+  Bhutan: "\u4E0D\u4E39",
+  Bolivia: "\u73BB\u5229\u7EF4\u4E9A",
+  "Bosnia and Herzegovina": "\u6CE2\u9ED1",
+  Botswana: "\u535A\u8328\u74E6\u7EB3",
+  Brazil: "\u5DF4\u897F",
+  Brunei: "\u6587\u83B1",
+  Bulgaria: "\u4FDD\u52A0\u5229\u4E9A",
+  "Burkina Faso": "\u5E03\u57FA\u7EB3\u6CD5\u7D22",
+  Burundi: "\u5E03\u9686\u8FEA",
+  Cambodia: "\u67EC\u57D4\u5BE8",
+  Cameroon: "\u5580\u9EA6\u9686",
+  Canada: "\u52A0\u62FF\u5927",
+  "Central African Republic": "\u4E2D\u975E\u5171\u548C\u56FD",
+  Chad: "\u4E4D\u5F97",
+  Chile: "\u667A\u5229",
+  China: "\u4E2D\u56FD",
+  Colombia: "\u54E5\u4F26\u6BD4\u4E9A",
+  "Democratic Republic of the Congo": "\u521A\u679C\uFF08\u91D1\uFF09",
+  "Republic of the Congo": "\u521A\u679C\uFF08\u5E03\uFF09",
+  "Costa Rica": "\u54E5\u65AF\u8FBE\u9ECE\u52A0",
+  "Ivory Coast": "\u79D1\u7279\u8FEA\u74E6",
+  Croatia: "\u514B\u7F57\u5730\u4E9A",
+  Cuba: "\u53E4\u5DF4",
+  Cyprus: "\u585E\u6D66\u8DEF\u65AF",
+  Czechia: "\u6377\u514B",
+  Denmark: "\u4E39\u9EA6",
+  Djibouti: "\u5409\u5E03\u63D0",
+  "Dominican Republic": "\u591A\u7C73\u5C3C\u52A0",
+  Ecuador: "\u5384\u74DC\u591A\u5C14",
+  Egypt: "\u57C3\u53CA",
+  "El Salvador": "\u8428\u5C14\u74E6\u591A",
+  "Equatorial Guinea": "\u8D64\u9053\u51E0\u5185\u4E9A",
+  Eritrea: "\u5384\u7ACB\u7279\u91CC\u4E9A",
+  Estonia: "\u7231\u6C99\u5C3C\u4E9A",
+  eSwatini: "\u65AF\u5A01\u58EB\u5170",
+  Ethiopia: "\u57C3\u585E\u4FC4\u6BD4\u4E9A",
+  "Falkland Islands": "\u9A6C\u5C14\u7EF4\u7EB3\u65AF\u7FA4\u5C9B\uFF08\u798F\u514B\u5170\u7FA4\u5C9B\uFF09",
+  Fiji: "\u6590\u6D4E",
+  Finland: "\u82AC\u5170",
+  France: "\u6CD5\u56FD",
+  "French Southern and Antarctic Lands": "\u6CD5\u5C5E\u5357\u65B9\u548C\u5357\u6781\u9886\u5730",
+  Gabon: "\u52A0\u84EC",
+  Gambia: "\u5188\u6BD4\u4E9A",
+  Georgia: "\u683C\u9C81\u5409\u4E9A",
+  Germany: "\u5FB7\u56FD",
+  Ghana: "\u52A0\u7EB3",
+  Greece: "\u5E0C\u814A",
+  Greenland: "\u683C\u9675\u5170",
+  Guatemala: "\u5371\u5730\u9A6C\u62C9",
+  Guinea: "\u51E0\u5185\u4E9A",
+  "Guinea-Bissau": "\u51E0\u5185\u4E9A\u6BD4\u7ECD",
+  Guyana: "\u572D\u4E9A\u90A3",
+  Haiti: "\u6D77\u5730",
+  Honduras: "\u6D2A\u90FD\u62C9\u65AF",
+  Hungary: "\u5308\u7259\u5229",
+  Iceland: "\u51B0\u5C9B",
+  India: "\u5370\u5EA6",
+  Indonesia: "\u5370\u5EA6\u5C3C\u897F\u4E9A",
+  Iran: "\u4F0A\u6717",
+  Iraq: "\u4F0A\u62C9\u514B",
+  Ireland: "\u7231\u5C14\u5170",
+  Israel: "\u4EE5\u8272\u5217",
+  Italy: "\u610F\u5927\u5229",
+  Jamaica: "\u7259\u4E70\u52A0",
+  Japan: "\u65E5\u672C",
+  Jordan: "\u7EA6\u65E6",
+  Kazakhstan: "\u54C8\u8428\u514B\u65AF\u5766",
+  Kenya: "\u80AF\u5C3C\u4E9A",
+  Kosovo: "\u79D1\u7D22\u6C83",
+  Kuwait: "\u79D1\u5A01\u7279",
+  Kyrgyzstan: "\u5409\u5C14\u5409\u65AF\u65AF\u5766",
+  Laos: "\u8001\u631D",
+  Latvia: "\u62C9\u8131\u7EF4\u4E9A",
+  Lebanon: "\u9ECE\u5DF4\u5AE9",
+  Lesotho: "\u83B1\u7D22\u6258",
+  Liberia: "\u5229\u6BD4\u91CC\u4E9A",
+  Libya: "\u5229\u6BD4\u4E9A",
+  Lithuania: "\u7ACB\u9676\u5B9B",
+  Luxembourg: "\u5362\u68EE\u5821",
+  Madagascar: "\u9A6C\u8FBE\u52A0\u65AF\u52A0",
+  Malawi: "\u9A6C\u62C9\u7EF4",
+  Malaysia: "\u9A6C\u6765\u897F\u4E9A",
+  Mali: "\u9A6C\u91CC",
+  Mauritania: "\u6BDB\u91CC\u5854\u5C3C\u4E9A",
+  Mexico: "\u58A8\u897F\u54E5",
+  Moldova: "\u6469\u5C14\u591A\u74E6",
+  Mongolia: "\u8499\u53E4",
+  Montenegro: "\u9ED1\u5C71",
+  Morocco: "\u6469\u6D1B\u54E5",
+  Mozambique: "\u83AB\u6851\u6BD4\u514B",
+  Myanmar: "\u7F05\u7538",
+  Namibia: "\u7EB3\u7C73\u6BD4\u4E9A",
+  Nepal: "\u5C3C\u6CCA\u5C14",
+  "Netherlands": "\u8377\u5170",
+  "New Caledonia": "\u65B0\u5580\u91CC\u591A\u5C3C\u4E9A",
+  "New Zealand": "\u65B0\u897F\u5170",
+  Nicaragua: "\u5C3C\u52A0\u62C9\u74DC",
+  Niger: "\u5C3C\u65E5\u5C14",
+  Nigeria: "\u5C3C\u65E5\u5229\u4E9A",
+  "North Korea": "\u671D\u9C9C",
+  "North Macedonia": "\u5317\u9A6C\u5176\u987F",
+  "Northern Cyprus": "\u5317\u585E\u6D66\u8DEF\u65AF",
+  Norway: "\u632A\u5A01",
+  Oman: "\u963F\u66FC",
+  Pakistan: "\u5DF4\u57FA\u65AF\u5766",
+  Palestine: "\u5DF4\u52D2\u65AF\u5766",
+  Panama: "\u5DF4\u62FF\u9A6C",
+  "Papua New Guinea": "\u5DF4\u5E03\u4E9A\u65B0\u51E0\u5185\u4E9A",
+  Paraguay: "\u5DF4\u62C9\u572D",
+  Peru: "\u79D8\u9C81",
+  Philippines: "\u83F2\u5F8B\u5BBE",
+  Poland: "\u6CE2\u5170",
+  Portugal: "\u8461\u8404\u7259",
+  "Puerto Rico": "\u6CE2\u591A\u9ECE\u5404",
+  Qatar: "\u5361\u5854\u5C14",
+  Romania: "\u7F57\u9A6C\u5C3C\u4E9A",
+  Russia: "\u4FC4\u7F57\u65AF",
+  Rwanda: "\u5362\u65FA\u8FBE",
+  "Saudi Arabia": "\u6C99\u7279\u963F\u62C9\u4F2F",
+  Senegal: "\u585E\u5185\u52A0\u5C14",
+  Serbia: "\u585E\u5C14\u7EF4\u4E9A",
+  "Republic of Serbia": "\u585E\u5C14\u7EF4\u4E9A",
+  "Sierra Leone": "\u585E\u62C9\u5229\u6602",
+  "Solomon Islands": "\u6240\u7F57\u95E8\u7FA4\u5C9B",
+  Somalia: "\u7D22\u9A6C\u91CC",
+  Somaliland: "\u7D22\u9A6C\u91CC\u5170",
+  "South Africa": "\u5357\u975E",
+  "South Korea": "\u97E9\u56FD",
+  "South Sudan": "\u5357\u82CF\u4E39",
+  Spain: "\u897F\u73ED\u7259",
+  "Sri Lanka": "\u65AF\u91CC\u5170\u5361",
+  Sudan: "\u82CF\u4E39",
+  Suriname: "\u82CF\u91CC\u5357",
+  Sweden: "\u745E\u5178",
+  Switzerland: "\u745E\u58EB",
+  Syria: "\u53D9\u5229\u4E9A",
+  Taiwan: "\u4E2D\u56FD\u53F0\u6E7E",
+  Tajikistan: "\u5854\u5409\u514B\u65AF\u5766",
+  Tanzania: "\u5766\u6851\u5C3C\u4E9A",
+  "United Republic of Tanzania": "\u5766\u6851\u5C3C\u4E9A",
+  Thailand: "\u6CF0\u56FD",
+  "East Timor": "\u4E1C\u5E1D\u6C76",
+  Togo: "\u591A\u54E5",
+  "Trinidad and Tobago": "\u7279\u7ACB\u5C3C\u8FBE\u548C\u591A\u5DF4\u54E5",
+  Tunisia: "\u7A81\u5C3C\u65AF",
+  Turkey: "\u571F\u8033\u5176",
+  Turkmenistan: "\u571F\u5E93\u66FC\u65AF\u5766",
+  Uganda: "\u4E4C\u5E72\u8FBE",
+  Ukraine: "\u4E4C\u514B\u5170",
+  "United Arab Emirates": "\u963F\u8054\u914B",
+  "United Kingdom": "\u82F1\u56FD",
+  "United States of America": "\u7F8E\u56FD",
+  Uruguay: "\u4E4C\u62C9\u572D",
+  Uzbekistan: "\u4E4C\u5179\u522B\u514B\u65AF\u5766",
+  Vanuatu: "\u74E6\u52AA\u963F\u56FE",
+  Venezuela: "\u59D4\u5185\u745E\u62C9",
+  Vietnam: "\u8D8A\u5357",
+  "Western Sahara": "\u897F\u6492\u54C8\u62C9",
+  Yemen: "\u4E5F\u95E8",
+  Zambia: "\u8D5E\u6BD4\u4E9A",
+  Zimbabwe: "\u6D25\u5DF4\u5E03\u97E6"
+};
+function countryZh(name) {
+  var _a;
+  return (_a = COUNTRY_ZH[name]) != null ? _a : name;
 }
 
 // src/map/remoteOutline.ts
@@ -1484,6 +1880,8 @@ function sampleCamera(keys, year, limits) {
 
 // src/map/overlay.ts
 var SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+var MUNICIPALITY = /* @__PURE__ */ new Set(["\u5317\u4EAC", "\u5929\u6D25", "\u4E0A\u6D77", "\u91CD\u5E86", "\u9999\u6E2F", "\u6FB3\u95E8", "\u53F0\u6E7E"]);
+var MICRO_SKIP = /* @__PURE__ */ new Set(["\u9999\u6E2F", "\u6FB3\u95E8"]);
 function drawGraticule(ctx, f, step = 10) {
   ctx.save();
   ctx.strokeStyle = "rgba(118,114,102,0.12)";
@@ -1504,31 +1902,49 @@ function drawGraticule(ctx, f, step = 10) {
   ctx.stroke();
   ctx.restore();
 }
+var LABEL_FADE_IN = 5.2;
+var LABEL_FADE_FULL = 5.9;
+function labelTier(p) {
+  if (MUNICIPALITY.has(p.short)) return 0;
+  if (p.weight >= 120) return 0;
+  return 1;
+}
+function zoomFadeIn(zoom) {
+  const t = clamp((zoom - LABEL_FADE_IN) / (LABEL_FADE_FULL - LABEL_FADE_IN), 0, 1);
+  return t * t * (3 - 2 * t);
+}
 function drawProvinceLabels(ctx, f, provinces, opts = {}) {
-  var _a, _b, _c;
+  var _a, _b, _c, _d;
   if (!provinces.length) return;
   const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
   const dim = (_a = opts.dim) != null ? _a : 1;
+  const mix = clamp((_b = opts.tierMix) != null ? _b : 1, 0, 1);
+  if (dim <= 4e-3) return;
+  const fadeIn = zoomFadeIn(f.zoom);
   ctx.save();
-  ctx.font = `12px ${SERIF}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = `rgba(122,114,98,${0.8 * dim})`;
   const placed = [];
-  for (const m of (_b = opts.markers) != null ? _b : []) {
+  for (const m of (_c = opts.markers) != null ? _c : []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
-    const rr = clamp(4.4 + 2.2 * ((_c = m.weight) != null ? _c : 1), 4.4, 12) * 1.9;
+    const rr = clamp(4.4 + 2.2 * ((_d = m.weight) != null ? _d : 1), 4.4, 12) * 1.9;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
-  const sorted = provinces.filter((p) => !p.skipLabel && p.short !== "\u9999\u6E2F" && p.short !== "\u6FB3\u95E8").sort((a, b) => b.weight - a.weight);
-  for (const p of sorted) {
+  const sorted = provinces.filter((p) => !p.skipLabel && !MICRO_SKIP.has(p.short)).map((p) => ({ p, tier: labelTier(p) })).sort((a, b) => a.tier - b.tier || b.p.weight - a.p.weight);
+  for (const { p, tier } of sorted) {
+    const base = tier === 0 ? 1 : mix + (1 - mix) * fadeIn;
+    const alpha = base * dim;
+    if (alpha < 0.16) continue;
     if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
     const s = f.project(p.anchor.lng, p.anchor.lat);
     if (s.visible === false) continue;
     if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
+    const size = tier === 0 && MUNICIPALITY.has(p.short) ? 13 : 12;
+    ctx.font = `${size}px ${SERIF}`;
+    ctx.fillStyle = `rgba(122,114,98,${(0.8 * alpha).toFixed(3)})`;
     const bw = ctx.measureText(p.short).width + 8;
-    const bh = 17;
+    const bh = size + 5;
     const box = [s.x - bw / 2, s.y - bh / 2, bw, bh];
     const clash = placed.some(
       (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
@@ -2238,15 +2654,45 @@ function hashId(s) {
   }
   return h >>> 0;
 }
-var FangyuMapView = class extends import_obsidian5.ItemView {
+var NO_HIDDEN = /* @__PURE__ */ new Set();
+var uid = (prefix) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function layerMatches(f, p) {
+  if (f.type && p.layer !== f.type) return false;
+  if (f.tag && !(p.tags || []).includes(f.tag)) return false;
+  if (f.dir && !p.path.startsWith(f.dir)) return false;
+  return true;
+}
+var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
+    this.lastStatusKey = "";
+    /** 工具坞拖拽状态机：slot=收起模式槽图标；exhead=展开模式面板标题条；flywin=拖动浮窗 */
+    this.toolDrag = null;
+    this.slotCaret = null;
+    /** 并入预告的「光环」：罩住目标整组的一圈描边+辉光（对标 PS，2026-10-24 用户要求） */
+    this.mergeHaloEl = null;
+    this.exCaret = null;
+    this.mergeSlotEl = null;
+    /** 栏内图标连点两次的记录（双击 = 进展开模式定位该工具的面板，见 onToolDragUp） */
+    this.lastRailClick = null;
+    /** 本次 renderCollapsedDock 要给哪个槽的浮窗放淡入动画（只有开合 transition 才放，
+     *  切标签/排序等全量重渲染不放——否则每次交互所有浮窗都闪一遍）。渲染后即清。 */
+    this.flywinAnimSlot = null;
+    /** 当前显示浮窗的激活工具 id（吸附浮窗同屏一个；脱离浮窗各自持久） */
+    this.lastFlyId = null;
+    /** 只看此层：当前 solo 的图层 id（P1 面板用） */
+    this.soloLayer = null;
     this.center = { lng: 105, lat: 35 };
     this.zoom = 4.4;
     this.minZoom = 2;
     this.maxZoom = 17;
-    this.hidden = /* @__PURE__ */ new Set();
     this.layerColors = /* @__PURE__ */ new Map();
+    /** 点 → 所属图层 id（resolveLayers 算好，B1 上层优先） */
+    this.placeLayer = /* @__PURE__ */ new Map();
+    /** 图层 id → 图层对象（settings.layers 快查） */
+    this.layerById = /* @__PURE__ */ new Map();
+    /** 索引/层结构指纹：变了才重算归属 */
+    this.layersStamp = "";
     this.selected = null;
     this.w = 0;
     this.h = 0;
@@ -2255,12 +2701,23 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.needsDraw = true;
     /** 尺寸巡检：RO 在某些布局变化（收起侧栏）下不报事件，用它兜底 */
     this.sizeWatch = 0;
-    this.levelBtns = /* @__PURE__ */ new Map();
+    /** 省名分层混合度 0..1：0 = 完全分层（小盘省随缩放淡入），1 = 不分层（全量）。
+     *  与 gridFade 共用同一个缓动循环，开关时渐强渐弱地走过去。 */
+    this.labelMix = 0;
+    /** 经纬网当前不透明度 0..1：向目标渐强渐弱，不落状态（重开视图直接到目标值） */
+    this.gridFade = 0;
+    /** 强调线的呼吸相位（度） */
+    this.gridPhase = 0;
+    this.gridRaf = 0;
     /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
     this.world = null;
     this.worldLoading = false;
+    /** 世界轮廓的在飞 promise：让 await 能等到真正落地（见 ensureWorld） */
+    this.worldPromise = null;
     /** 外国一级行政区（聚焦系统的第二级下拉用） */
     this.worldAdmin1 = null;
+    /** 一级行政区数据正在加载（防止每帧重复触发加载） */
+    this.worldAdmin1Loading = false;
     /** 市级边界（按需下载，首次约 4MB） */
     this.admin2 = null;
     this.admin2Loading = false;
@@ -2310,6 +2767,9 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     /** inPoint/outPoint 是否由路线播放设置，停止时归还 */
     this.routeInOut = false;
     this.didFit = false;
+    /** 聚焦取景是否已落到最终位置（数据齐了、镜头定了）——
+     *  异步数据到位后要补一次取景，但只补一次，别把用户的镜头拽回去。 */
+    this.fitSettled = false;
     this.fitRetries = 0;
     this.anim = 0;
     this.animGuard = 0;
@@ -2338,30 +2798,39 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     return "map";
   }
   async onOpen() {
+    var _a, _b;
     const root = this.contentEl;
     root.empty();
     root.addClass("fangyu-view");
-    this.buildToolbar(root);
+    this.buildStatusBar(root);
     const body = root.createDiv({ cls: "fy-body" });
     this.mapWrap = body.createDiv({ cls: "fy-map-wrap" });
     this.canvas = this.mapWrap.createEl("canvas", { cls: "fy-canvas" });
     this.hudEl = this.mapWrap.createDiv({ cls: "fy-hud" });
     this.emptyEl = this.mapWrap.createDiv({ cls: "fy-empty" });
     this.buildTimeBar();
-    this.sidebarEl = body.createDiv({ cls: "fy-sidebar" });
-    const layerHead = this.sidebarEl.createDiv({ cls: "fy-section-head" });
-    layerHead.createSpan({ text: "\u56FE\u5C42" });
-    this.layersEl = this.sidebarEl.createDiv({ cls: "fy-layers" });
-    this.routeHead = this.sidebarEl.createDiv({ cls: "fy-section-head is-hidden" });
-    this.routeHead.createSpan({ text: "\u8DEF\u7EBF" });
-    this.routesEl = this.sidebarEl.createDiv({ cls: "fy-routes" });
-    this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
+    this.dividerEl = body.createDiv({ cls: "fy-dock-divider" });
+    this.dividerEl.style.display = "none";
+    this.dockPanelEl = body.createDiv({ cls: "fy-dockpanel" });
+    this.dockPanelEl.style.display = "none";
+    this.dockHeadEl = this.dockPanelEl.createDiv({ cls: "fy-dockhead" });
+    this.panelBodyEl = this.dockPanelEl.createDiv({ cls: "fy-dockbody" });
+    this.railEl = body.createDiv({ cls: "fy-toolrail" });
+    this.dockOverlayEl = body.createDiv({ cls: "fy-dock-overlay" });
+    this.buildToolDock();
+    this.wireDivider();
+    this.wireToolDrag();
+    const viewHeader = (_b = this.headerEl) != null ? _b : (_a = this.containerEl) == null ? void 0 : _a.querySelector(":scope > .view-header");
+    viewHeader == null ? void 0 : viewHeader.addClass("fy-hide-viewheader");
     const ctx = this.canvas.getContext("2d");
     if (!ctx) {
       new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u65E0\u6CD5\u521B\u5EFA Canvas \u4E0A\u4E0B\u6587");
       return;
     }
     this.ctx = ctx;
+    if (this.plugin.settings.globeGraticule) this.gridFade = 1;
+    this.labelMix = this.plugin.settings.provinceLabelTiers ? 0 : 1;
+    this.ensureGrid();
     this.tiles = new TileLayer(
       this.app,
       AMAP_PROVIDER(this.plugin.settings.tileStyle),
@@ -2421,6 +2890,79 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       this.stepYear(1);
       return false;
     });
+    this.scope.register([], "Escape", () => {
+      if (this.toolDrag) {
+        this.cancelToolDrag();
+        return false;
+      }
+      this.closeTopmostFlywin();
+      return false;
+    });
+  }
+  /** Esc 取消拖拽：调用来源挂的 undo 还原 settings，再清拖动视觉、重渲染归位。
+   *  标记拖动不归这里管（「中途反悔直接拖回去」是既有设计，见 04-使用说明）。 */
+  cancelToolDrag() {
+    var _a;
+    const d = this.toolDrag;
+    if (!d) return;
+    this.toolDrag = null;
+    (_a = d.undo) == null ? void 0 : _a.call(d);
+    d.el.classList.remove("dragging");
+    d.el.style.pointerEvents = "";
+    if (d.kind === "rail") {
+      d.el.style.transform = "";
+      d.el.style.zIndex = "";
+    }
+    this.clearDragUi();
+    this.renderDock();
+  }
+  /** Esc 关浮窗：先关栏内当前显示的吸附浮窗（lastFlyId），再关最后面的浮动单元 */
+  closeTopmostFlywin() {
+    var _a;
+    const s = this.plugin.settings.toolDock;
+    let target = null;
+    if (this.lastFlyId != null) {
+      target = (_a = s.slots.find((sl) => !sl.floating && sl.open && sl.tools.includes(this.lastFlyId))) != null ? _a : null;
+    }
+    if (!target) {
+      for (let i = s.slots.length - 1; i >= 0; i--) {
+        if (s.slots[i].open) {
+          target = s.slots[i];
+          break;
+        }
+      }
+    }
+    if (!target) return;
+    target.open = false;
+    if (this.lastFlyId != null && target.tools.includes(this.lastFlyId)) this.lastFlyId = null;
+    this.saveToolDock();
+    this.renderDock();
+  }
+  /** 点画布空白处（设置开启时）：所有浮窗让位 */
+  closeAllFlywins() {
+    const s = this.plugin.settings.toolDock;
+    let changed = false;
+    for (const sl of s.slots) {
+      if (sl.open) {
+        sl.open = false;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.lastFlyId = null;
+    this.saveToolDock();
+    this.renderDock();
+  }
+  /** 记下「本次渲染给哪个槽的浮窗放淡入」——在 open 由 false 转 true 的处置位，
+   *  紧邻 renderDock 之前调用；renderCollapsedDock 消费后即清 */
+  markFlywinAnim(slot) {
+    this.flywinAnimSlot = this.plugin.settings.toolDock.slots.indexOf(slot);
+  }
+  /** 展开模式里把某个槽的面板滚到可见（双击栏内图标进展开态后定位用） */
+  scrollPanelIntoView(idx) {
+    var _a;
+    const panel = (_a = this.panelBodyEl) == null ? void 0 : _a.querySelector(`.fy-expanel[data-slot="${idx}"]`);
+    panel == null ? void 0 : panel.scrollIntoView({ block: "nearest" });
   }
   buildTimeBar() {
     const bar = this.mapWrap.createDiv({ cls: "fy-timebar" });
@@ -2477,7 +3019,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   syncTimeBar() {
     var _a, _b, _c, _d, _e, _f, _g;
     if (!this.timeLabel || !this.timeAlive) return;
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     const y = this.year;
     this.timeLabel.setText(y == null ? "\u5168\u90E8\u5E74\u4EE3" : this.yearText(y));
     if (this.timeRange && y != null) this.timeRange.value = String(y);
@@ -2691,38 +3233,564 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     (_a = this.ro) == null ? void 0 : _a.disconnect();
     if (this.sizeWatch) window.clearInterval(this.sizeWatch);
     if (this.raf) cancelAnimationFrame(this.raf);
+    this.stopGrid();
     (_b = this.player) == null ? void 0 : _b.dispose();
     this.stopPlay();
     (_c = this.tiles) == null ? void 0 : _c.clear();
   }
-  // ---------- UI ----------
-  buildToolbar(root) {
-    const bar = root.createDiv({ cls: "fy-toolbar" });
-    const worlds = this.plugin.settings.worlds || [];
-    if (worlds.length > 0) {
-      const sel = bar.createEl("select", { cls: "dropdown fy-world-select" });
-      sel.createEl("option", { value: "", text: "\u771F\u5B9E\u5730\u7406" });
-      for (const w of worlds) sel.createEl("option", { value: w.id, text: w.name });
-      sel.value = this.currentWorld;
-      sel.onchange = () => this.setWorld(sel.value);
-    }
-    const baseGroup = bar.createDiv({ cls: "fy-group fy-base-group" });
-    const baseBtn = baseGroup.createEl("button", { cls: "fy-btn", text: "\u7B80\u56FE" });
-    baseBtn.dataset.mode = "outline";
-    baseBtn.setAttr("aria-label", "\u7B80\u56FE\uFF1A\u79BB\u7EBF\u8F6E\u5ED3\u7ED8\u5236\uFF1B\u5173\u95ED\u5219\u7528\u5728\u7EBF\u5730\u56FE");
-    this.baseBtn = baseBtn;
-    this.syncBaseBtn();
-    baseBtn.onclick = () => {
-      this.setBasemap(this.basemap === "outline" ? "online" : "outline");
-      this.syncBaseBtn();
+  /** 顶部状态栏：纯状态显示（视图 / 年份 / 开关 / 聚焦 / 选中元素）+ 右端低频动作 */
+  buildStatusBar(root) {
+    const bar = root.createDiv({ cls: "fy-statusbar" });
+    bar.createDiv({ cls: "fy-status-chips" });
+    this.statusEl = bar;
+    const kebab = bar.createEl("button", { cls: "fy-btn fy-icon-btn fy-status-more" });
+    (0, import_obsidian5.setIcon)(kebab, "more-vertical");
+    kebab.title = "\u66F4\u591A";
+    kebab.onclick = (ev) => {
+      new import_obsidian5.Menu().addItem(
+        (mi) => mi.setTitle("\u91CD\u5EFA\u7D22\u5F15").setIcon("refresh-cw").onClick(async () => {
+          await this.plugin.rebuildIndex();
+          this.didFit = false;
+          this.refresh();
+          new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
+        })
+      ).addItem(
+        (mi) => mi.setTitle("\u805A\u7126\uFF1A\u91CD\u7F6E\u4E3A\u5168\u4E16\u754C").setIcon("globe").onClick(async () => {
+          this.plugin.settings.focus = { country: "", admin1: "" };
+          await this.plugin.saveSettings();
+          this.refreshToolBody("focus");
+          this.fitToFocus();
+          this.invalidate();
+        })
+      ).addItem(
+        (mi) => mi.setTitle("\u5411\u53F3\u5206\u5C4F").setIcon("split-square-horizontal").onClick(() => {
+          this.app.commands.executeCommandById(
+            "workspace:split-vertical"
+          );
+        })
+      ).showAtMouseEvent(ev);
     };
-    const levelGroup = bar.createDiv({ cls: "fy-group fy-level-group" });
-    this.levelBtns.clear();
+    this.updateStatus(true);
+  }
+  /** 状态章只在这一处重建：内容没变就不动 DOM（draw 每帧都会调，靠 key 缓存挡掉） */
+  updateStatus(force = false) {
+    var _a;
+    if (!this.statusEl) return;
+    const chips = this.statusEl.querySelector(".fy-status-chips");
+    if (!chips) return;
+    const s = this.plugin.settings;
+    const lvName = {
+      continent: "\u6D32",
+      country: "\u56FD",
+      admin1: "\u7701",
+      admin2: "\u5E02",
+      admin3: "\u53BF"
+    };
+    const lvOn = ["continent", "country", "admin1", "admin2", "admin3"].filter((k) => s.outlineLevels[k]).map((k) => lvName[k]).join("");
+    const focusTxt = s.focus.country ? `\u805A\u7126\uFF1A${countryZh(s.focus.country)}${s.focus.admin1 && s.focus.admin1 !== "\u5168\u90E8" ? "\xB7" + s.focus.admin1 : ""}` : "";
+    const scopeTxt = this.plugin.index.scope ? `\u573A\u666F\uFF1A${(_a = this.plugin.index.scope.folder.split("/").filter(Boolean).pop()) != null ? _a : ""}` : "";
+    const sel = this.selected;
+    const selTxt = sel ? `\u9009\u4E2D\uFF1A${sel.label || sel.title} [${sel.layer}] \xB7 ${sel.lat.toFixed(2)}, ${sel.lng.toFixed(2)}` : "\u672A\u9009\u4E2D\u5143\u7D20";
+    const globe = this.currentWorld ? "\u56FE\u4E16\u754C" : this.globeActive ? "\u7403\u4F53" : "\u5E73\u9762";
+    const count = this.visiblePlaces().length;
+    const key = [
+      s.basemapMode,
+      globe,
+      scopeTxt,
+      this.year,
+      count,
+      s.globeGraticule,
+      s.provinceLabelTiers,
+      lvOn,
+      focusTxt,
+      selTxt
+    ].join("|");
+    if (!force && key === this.lastStatusKey) return;
+    this.lastStatusKey = key;
+    chips.empty();
+    const chip = (txt, cls) => chips.createSpan({ cls: "fy-chip" + (cls ? " " + cls : ""), text: txt });
+    chip(`\u89C6\u56FE\uFF1A${s.basemapMode === "outline" ? "\u7B80\u56FE" : "\u5728\u7EBF"} \xB7 ${globe}`);
+    if (scopeTxt) chip(scopeTxt);
+    chip(this.year == null ? "\u5168\u90E8\u5E74\u4EE3" : formatYear(this.year));
+    chip(`${count} \u4E2A\u5730\u70B9`);
+    if (s.globeGraticule) chip("\u7ECF\u7EAC\u7F51 \u5F00");
+    if (s.provinceLabelTiers) chip("\u7701\u540D \u5F00");
+    if (lvOn) chip("\u8FB9\u754C\uFF1A" + lvOn);
+    if (focusTxt) chip(focusTxt);
+    chip(selTxt, sel ? "fy-chip-sel" : "fy-chip-dim");
+    const chipEls = Array.from(chips.querySelectorAll(".fy-chip"));
+    if (chipEls.length > 2 && chips.clientWidth > 0 && chips.scrollWidth > chips.clientWidth + 1) {
+      const hidden = [];
+      for (let i = chipEls.length - 2; i >= 1; i--) {
+        if (chips.scrollWidth <= chips.clientWidth + 1) break;
+        hidden.unshift(chipEls[i].textContent || "");
+        chipEls[i].remove();
+      }
+      if (hidden.length) {
+        const more = chips.createSpan({ cls: "fy-chip fy-chip-more", text: "\u22EF" });
+        more.title = `\u72B6\u6001\u680F\u653E\u4E0D\u4E0B\uFF0C\u5DF2\u6298\u53E0 ${hidden.length} \u9879`;
+        chips.insertBefore(more, chipEls[chipEls.length - 1]);
+        more.onclick = (ev) => {
+          const menu = new import_obsidian5.Menu();
+          for (const t of hidden) menu.addItem((mi) => mi.setTitle(t).setDisabled(true));
+          menu.showAtMouseEvent(ev);
+        };
+      }
+    }
+  }
+  /** 右侧工具坞：填图标仓库 + 恢复悬浮工具条（坞体元素在 onOpen 里创建） */
+  buildToolDock() {
+    try {
+      this.buildToolDockInner();
+    } catch (e) {
+      new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u575E\u6784\u5EFA\u5931\u8D25 " + (e instanceof Error ? e.message : String(e)));
+      console.error("[fangyu] buildToolDock failed", e);
+    }
+  }
+  buildToolDockInner() {
+    var _a;
+    const s = this.plugin.settings.toolDock;
+    const known = Object.keys(_FangyuMapView.TOOLS);
+    s.slots = (s.slots || []).filter(
+      (sl) => sl && Array.isArray(sl.tools) && sl.tools.length && sl.tools.every((t) => known.includes(t))
+    );
+    const seen = /* @__PURE__ */ new Set();
+    for (const sl of s.slots) sl.tools = sl.tools.filter((t) => seen.has(t) ? false : (seen.add(t), true));
+    for (const id of known) if (!seen.has(id)) s.slots.push({ tools: [id] });
+    const docked = s.slots.filter((sl) => !sl.floating);
+    const floats = s.slots.filter((sl) => sl.floating);
+    s.slots = [...docked, ...floats];
+    if (s.mode !== "expanded") s.mode = "collapsed";
+    if (s.mode === "collapsed") {
+      let opened = false;
+      for (const sl of s.slots) {
+        if (sl.floating) continue;
+        if (sl.open) {
+          if (opened) sl.open = false;
+          else opened = true;
+        }
+      }
+    }
+    s.panelW = Math.min(2e3, Math.max(180, s.panelW || 300));
+    s.railW = Math.min(220, Math.max(46, (_a = s.railW) != null ? _a : 46));
+    if (!s.heights) s.heights = {};
+    this.lastFlyId = null;
+    for (const sl of s.slots) {
+      if (sl.open === void 0) sl.open = !_FangyuMapView.TOOLS[this.slotActive(sl)].defFold;
+    }
+    this.renderDock();
+    void this.ensureWorld().then(() => {
+      this.refreshToolBody("focus");
+      const fc0 = this.plugin.settings.focus.country;
+      if (fc0 && fc0 !== "\u4E2D\u56FD") void this.ensureWorldAdmin1();
+    });
+  }
+  slotActive(slot) {
+    return slot.active && slot.tools.includes(slot.active) ? slot.active : slot.tools[0];
+  }
+  /** 按模式渲染整个工具坞：收起 = 图标栏 + 浮窗；展开 = 停靠槽的面板列。
+   *  **浮动单元跨形态保留**：进展开态只收走停靠槽的浮窗（它们变成面板），
+   *  浮动单元（图标+浮窗）原样留在画布上——PS 的浮动面板也是拖出去就自己浮着，
+   *  不因为坞展开而被收回（2026-10-23 用户实拍反馈） */
+  renderDock() {
+    var _a, _b, _c;
+    const s = this.plugin.settings.toolDock;
+    const expanded = s.mode === "expanded";
+    const bodyW = (_b = (_a = this.mapWrap.parentElement) == null ? void 0 : _a.clientWidth) != null ? _b : this.w;
+    const panelMax = Math.max(180, bodyW - 16);
+    const panelW = Math.min(panelMax, Math.max(180, s.panelW || 300));
+    this.dockPanelEl.style.flex = `0 0 ${panelW}px`;
+    const railW = Math.min(220, Math.max(46, (_c = s.railW) != null ? _c : 46));
+    this.railEl.style.width = `${railW}px`;
+    this.railEl.style.flex = `0 0 ${railW}px`;
+    this.railEl.classList.toggle("is-wide", railW >= 92);
+    this.railEl.style.display = expanded ? "none" : "flex";
+    this.dockPanelEl.style.display = expanded ? "flex" : "none";
+    this.dividerEl.style.display = "";
+    if (expanded) {
+      this.dockOverlayEl.querySelectorAll(".fy-flywin:not(.floating)").forEach((n) => n.remove());
+      this.renderExpandedPanels();
+    } else {
+      this.dockOverlayEl.querySelectorAll(".fy-flywin, .fy-floaticon").forEach((n) => n.remove());
+      this.renderCollapsedDock();
+    }
+  }
+  /** 收起模式：图标栏（栏内槽位）+ 浮动单元（拖出栏外的槽位：图标+浮窗一体）+ 浮窗。
+   *  浮窗**永远紧贴它的按钮左缘**：栏内 = 贴图标栏；浮动 = 贴浮动图标。 */
+  /** 组间分隔：一条向下垂的圆弧（中间实、向两端渐隐）。
+   *  用 SVG 画弧 + CSS mask 做两端淡出——直线换成弧线是用户 2026-10-24 的要求 */
+  makeRailSep() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "fy-rail-sep");
+    svg.setAttribute("width", "100%");
+    svg.setAttribute("height", "5");
+    svg.setAttribute("viewBox", "0 0 46 5");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", "M 1.2 1.1 Q 23 4.4 45 1.2");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "color-mix(in srgb, var(--text-muted) 70%, transparent)");
+    path.setAttribute("stroke-width", "1.3");
+    path.setAttribute("stroke-linecap", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+  renderCollapsedDock() {
+    const s = this.plugin.settings.toolDock;
+    const rail = this.railEl;
+    rail.empty();
+    this.dockOverlayEl.querySelectorAll(".fy-flywin, .fy-floaticon").forEach((n) => n.remove());
+    const expand = rail.createEl("button", { cls: "fy-rt fy-railmode" });
+    (0, import_obsidian5.setIcon)(expand, "chevrons-left");
+    expand.title = "\u5C55\u5F00\u4E3A\u9762\u677F\u6A21\u5F0F\uFF08\u6587\u5B57\u6309\u94AE + \u9762\u677F\u5806\u53E0\uFF09";
+    expand.onclick = () => {
+      s.mode = "expanded";
+      this.lastFlyId = null;
+      void this.plugin.saveSettings();
+      this.renderDock();
+    };
+    const mwr = this.mapWrap.getBoundingClientRect();
+    s.slots.forEach((slot, i) => {
+      var _a, _b;
+      const active = this.slotActive(slot);
+      let ix = 0;
+      let iy = 0;
+      let wx = 0;
+      let wy = 0;
+      if (!slot.floating) {
+        if (rail.querySelector(".fy-rt:not(.fy-railmode)")) rail.appendChild(this.makeRailSep());
+        for (const tid of slot.tools) {
+          const t = document.createElement("div");
+          t.className = "fy-rt" + (slot.open && tid === active ? " is-cur" : "");
+          t.dataset.slot = String(i);
+          t.dataset.tool = tid;
+          (0, import_obsidian5.setIcon)(t, _FangyuMapView.TOOLS[tid].icon);
+          t.createSpan({ cls: "fy-rt-name", text: _FangyuMapView.TOOLS[tid].name });
+          t.title = _FangyuMapView.TOOLS[tid].name + (slot.tools.length > 1 ? `\uFF08\u540C\u7EC4\uFF1A${slot.tools.map((x) => _FangyuMapView.TOOLS[x].name).join(" / ")}\uFF09` : "") + " \xB7 \u70B9\u51FB\u5F39\u51FA\u6D6E\u7A97\uFF1B\u62D6\u5230\u522B\u7684\u56FE\u6807\u4E0A\u5E76\u5165\u90A3\u4E00\u7EC4\uFF0C\u62D6\u5230\u7A7A\u4F4D\u72EC\u7ACB\u6210\u7EC4\uFF0C\u62D6\u51FA\u680F = \u8131\u79BB\u6210\u6D6E\u52A8\u5355\u5143";
+          rail.appendChild(t);
+        }
+        const anchor = rail.querySelector(`.fy-rt[data-slot="${i}"][data-tool="${active}"]`);
+        const ir = (anchor != null ? anchor : rail.lastElementChild).getBoundingClientRect();
+        ix = ir.left - mwr.left;
+        iy = ir.top - mwr.top;
+        wx = this.railEl.getBoundingClientRect().left - mwr.left - 264;
+        wy = iy - 4;
+      } else {
+        ix = Math.max(4, (_a = slot.fx) != null ? _a : 80);
+        iy = Math.max(4, (_b = slot.fy) != null ? _b : 90);
+        slot.fx = ix;
+        slot.fy = iy;
+        wx = ix - 264;
+        wy = iy - 4;
+      }
+      if (slot.floating) {
+        const fi = document.createElement("div");
+        fi.className = "fy-rt fy-floaticon";
+        fi.dataset.slot = String(i);
+        (0, import_obsidian5.setIcon)(fi, _FangyuMapView.TOOLS[active].icon);
+        fi.title = "\u70B9\u5B83\u5F00/\u5173\u6D6E\u7A97\uFF1B\u62D6\u52A8\u79FB\u52A8\uFF1B\u62D6\u56DE\u5DE5\u5177\u680F\u63D2\u56DE";
+        fi.style.left = ix + "px";
+        fi.style.top = iy + "px";
+        this.dockOverlayEl.appendChild(fi);
+      }
+      if (!slot.open) return;
+      const win = document.createElement("div");
+      win.className = "fy-flywin" + (slot.floating ? " floating" : "");
+      if (this.flywinAnimSlot === i) win.classList.add("fy-flyin");
+      win.dataset.slot = String(i);
+      win.style.left = Math.max(4, wx) + "px";
+      win.style.top = Math.max(4, Math.min(wy, Math.max(4, this.h - 200))) + "px";
+      const tabs = win.createDiv({ cls: "fy-flytabs" + (slot.tools.length === 1 ? " is-single" : "") });
+      for (const tid of slot.tools) {
+        const tab = tabs.createEl("button", {
+          cls: "fy-flytab" + (tid === active ? " on" : ""),
+          text: _FangyuMapView.TOOLS[tid].name
+        });
+        tab.dataset.tool = tid;
+        tab.title = slot.tools.length > 1 ? "\u70B9\u51FB\u5207\u6362\uFF1B\u6309\u4F4F\u62D6\u51FA\u53BB = \u5265\u79BB\u6210\u72EC\u7ACB\u5355\u5143" : "\u6309\u4F4F\u62D6\u51FA\u53BB = \u62C6\u6210\u6D6E\u52A8\u5355\u5143\uFF08\u62D6\u56DE\u53F3\u680F\u5F52\u961F\uFF09";
+        tab.onclick = () => {
+          if (!tab.isConnected) return;
+          slot.active = tid;
+          this.lastFlyId = tid;
+          this.saveToolDock();
+          this.renderDock();
+        };
+        this.wireFlyTab(win, slot, tab, tid);
+      }
+      const close = tabs.createSpan({ cls: "fy-flyclose", text: "\u2715" });
+      close.title = "\u5173\u95ED\u6D6E\u7A97\uFF08\u4E24\u79CD\u5F62\u6001\u5171\u4EAB\u5F00/\u5173\u72B6\u6001\uFF09";
+      close.onclick = () => {
+        slot.open = false;
+        if (this.lastFlyId != null && slot.tools.includes(this.lastFlyId)) this.lastFlyId = null;
+        this.saveToolDock();
+        this.renderDock();
+      };
+      const bodyEl = win.createDiv({ cls: "fy-flybody" });
+      bodyEl.dataset.tool = active;
+      this.renderToolBody(active, bodyEl);
+      this.dockOverlayEl.appendChild(win);
+    });
+    this.flywinAnimSlot = null;
+  }
+  /** 展开模式：**只渲染停靠槽**的面板堆叠。贪心分配高度——顶部优先完整展示，放不下的保底成标题条。
+   *  浮动单元不进列（它们以图标+浮窗形态留在画布上，可随时拖回列里停靠） */
+  renderExpandedPanels() {
+    const s = this.plugin.settings.toolDock;
+    this.dockHeadEl.empty();
+    this.dockHeadEl.createSpan({ cls: "fy-docktitle", text: "\u9762\u677F" });
+    const collapseBtn = this.dockHeadEl.createSpan({ cls: "fy-dockclose", text: "\xBB" });
+    collapseBtn.title = "\u6536\u8D77\u4E3A\u56FE\u6807\u6A21\u5F0F";
+    collapseBtn.onclick = () => {
+      s.mode = "collapsed";
+      this.lastFlyId = null;
+      void this.plugin.saveSettings();
+      this.renderDock();
+    };
+    const body = this.panelBodyEl;
+    body.empty();
+    const HEAD = 30;
+    const avail = Math.max(160, body.clientHeight || 560);
+    let remaining = avail;
+    s.slots.forEach((slot, i) => {
+      var _a;
+      if (slot.floating) return;
+      const active = this.slotActive(slot);
+      const folded = !slot.open;
+      const hDef = (_a = s.heights[active]) != null ? _a : _FangyuMapView.TOOLS[active].defH;
+      const fits = !folded && remaining >= HEAD + hDef;
+      const panel = body.createDiv({ cls: "fy-expanel" + (folded || !fits ? " is-fold" : "") });
+      panel.dataset.slot = String(i);
+      const head = panel.createDiv({ cls: "fy-exhead" });
+      if (slot.tools.length > 1) {
+        for (const tid of slot.tools) {
+          const tab = head.createEl("button", {
+            cls: "fy-extab" + (tid === active ? " on" : ""),
+            text: _FangyuMapView.TOOLS[tid].name
+          });
+          tab.onclick = () => {
+            slot.active = tid;
+            this.saveToolDock();
+            this.renderDock();
+          };
+        }
+      } else {
+        head.createSpan({ cls: "fy-exhead-title", text: _FangyuMapView.TOOLS[active].name });
+      }
+      if (!folded && fits) {
+        const bodyEl = panel.createDiv({ cls: "fy-toolbody" });
+        bodyEl.dataset.tool = active;
+        bodyEl.style.height = hDef + "px";
+        this.renderToolBody(active, bodyEl);
+        this.wirePanelResize(panel.createDiv({ cls: "fy-exresize" }), bodyEl, active, hDef);
+        remaining -= HEAD + hDef;
+      } else {
+        remaining -= HEAD;
+      }
+    });
+  }
+  /** 面板底边拖拽调高（记忆到 heights，松手重渲染 → 空间按优先级重新分配） */
+  wirePanelResize(handle, bodyEl, toolId, baseH) {
+    handle.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const startY = ev.clientY;
+      const move = (e) => {
+        const h = Math.max(80, Math.min(900, baseH + (e.clientY - startY)));
+        this.plugin.settings.toolDock.heights[toolId] = h;
+        bodyEl.style.height = h + "px";
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        this.saveToolDock();
+        this.renderDock();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+  /** 浮窗顶部标签：点击切换；按住拖出 = 剥离成独立浮动单元（图标+浮窗一体，跟手），
+   *  拖回栏内插回，落到别的浮动单元上 = 组合并（由 float 拖拽分支处理） */
+  wireFlyTab(win, slot, tab, tid) {
+    tab.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const sx = ev.clientX;
+      const sy = ev.clientY;
+      let detached = false;
+      const move = (e) => {
+        if (detached) return;
+        if (Math.hypot(e.clientX - sx, e.clientY - sy) < 8) return;
+        detached = true;
+        const st = this.plugin.settings.toolDock;
+        const idx = st.slots.indexOf(slot);
+        if (idx < 0) return;
+        const fromTools = slot.tools.slice();
+        const fromActive = slot.active;
+        slot.tools = slot.tools.filter((x) => x !== tid);
+        if (slot.active === tid) slot.active = slot.tools[0];
+        const mwr = this.mapWrap.getBoundingClientRect();
+        const ns = {
+          tools: [tid],
+          open: true,
+          active: tid,
+          floating: true,
+          fx: e.clientX - mwr.left - 17,
+          fy: e.clientY - mwr.top - 17
+        };
+        st.slots.push(ns);
+        if (slot.tools.length === 0) st.slots.splice(idx, 1);
+        this.saveToolDock();
+        this.markFlywinAnim(ns);
+        this.renderDock();
+        const fi = this.dockOverlayEl.querySelector(`.fy-floaticon[data-slot="${st.slots.indexOf(ns)}"]`);
+        if (fi) {
+          this.toolDrag = {
+            kind: "float",
+            el: fi,
+            idx: st.slots.indexOf(ns),
+            slot: ns,
+            sx: e.clientX,
+            sy: e.clientY,
+            moved: true,
+            gx: 17,
+            gy: 17,
+            undo: () => {
+              const i = st.slots.indexOf(ns);
+              if (i >= 0) st.slots.splice(i, 1);
+              slot.tools = fromTools;
+              slot.active = fromActive;
+              if (!st.slots.includes(slot)) st.slots.splice(Math.min(idx, st.slots.length), 0, slot);
+            }
+          };
+        }
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+  /** 分隔条拖动 = 分屏式拉开/收窄面板 */
+  wireDivider() {
+    const s = this.plugin.settings.toolDock;
+    this.dividerEl.title = "\u62D6\u52A8\u8C03\u6574\u5BBD\u5EA6\uFF08\u5C55\u5F00=\u9762\u677F\u5BBD\u5EA6\uFF0C\u6536\u8D77=\u56FE\u6807\u680F\u5BBD\u5EA6\uFF09\uFF1B\u53CC\u51FB\u6062\u590D\u9ED8\u8BA4";
+    this.dividerEl.addEventListener("dblclick", () => {
+      if (s.mode === "expanded") s.panelW = 300;
+      else s.railW = 46;
+      void this.plugin.saveSettings();
+      this.renderDock();
+    });
+    this.dividerEl.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      this.dividerEl.classList.add("on");
+      const expanded = s.mode === "expanded";
+      const move = (e) => {
+        const bodyR = this.mapWrap.parentElement.getBoundingClientRect();
+        if (expanded) {
+          const max = Math.max(180, bodyR.width - 16);
+          const w = Math.min(max, Math.max(180, bodyR.right - e.clientX));
+          s.panelW = w;
+          this.dockPanelEl.style.flex = `0 0 ${w}px`;
+        } else {
+          const w = Math.min(220, Math.max(46, bodyR.right - e.clientX));
+          s.railW = w;
+          this.railEl.style.width = `${w}px`;
+          this.railEl.style.flex = `0 0 ${w}px`;
+          this.railEl.classList.toggle("is-wide", w >= 92);
+        }
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        this.dividerEl.classList.remove("on");
+        void this.plugin.saveSettings();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+  /** 面板内容：每个工具一份，重渲染即可刷新状态 */
+  renderToolBody(id, container) {
+    container.empty();
+    container.dataset.tool = id;
+    if (id === "layers") {
+      this.layersEl = container.createDiv({ cls: "fy-layers" });
+      this.renderLayers();
+    } else if (id === "preview") {
+      this.previewEl = container.createDiv({ cls: "fy-preview" });
+      if (this.selected) void this.renderPreview(this.selected);
+      else this.renderPreviewEmpty();
+    } else if (id === "routes") {
+      this.routesEl = container.createDiv({ cls: "fy-routes" });
+      this.renderRoutes();
+    } else if (id === "history") {
+      const row = container.createDiv({ cls: "fy-history-btns" });
+      const undo = row.createEl("button", { cls: "fy-btn", text: "\u21B6 \u64A4\u9500" });
+      undo.disabled = !this.plugin.history.canUndo;
+      undo.onclick = () => void this.plugin.undoEdit();
+      const redo = row.createEl("button", { cls: "fy-btn", text: "\u91CD\u505A \u21B7" });
+      redo.disabled = !this.plugin.history.canRedo;
+      redo.onclick = () => void this.plugin.redoEdit();
+      this.historyEl = container.createDiv({ cls: "fy-history" });
+      this.renderHistory();
+    } else if (id === "basemap") {
+      this.buildBasemapBody(container);
+    } else if (id === "grid") {
+      this.buildSwitchBody(container, "grid", "\u7403\u9762\u7ECF\u7EAC\u7F51", "\u5E38\u89C4\u7F51\u683C + \u8D64\u9053 / \u672C\u521D\u5B50\u5348\u7EBF / 180\xB0 \u7ECF\u7EBF / \u5357\u5317\u6781\uFF08\u7403\u4F53\u6A21\u5F0F\uFF09");
+    } else if (id === "labels") {
+      this.buildSwitchBody(container, "labels", "\u7701\u540D\u5206\u5C42\u663E\u793A", "\u5927\u76D8\u7701\u5E38\u663E\uFF0C\u5C0F\u76D8\u7701\u968F\u7F29\u653E\u6DE1\u5165");
+    } else if (id === "levels") {
+      this.buildLevelsBody(container);
+    } else if (id === "focus") {
+      this.buildFocusBody(container);
+    } else if (id === "view") {
+      this.buildViewBody(container);
+    }
+  }
+  /** 该工具的所有打开宿主（浮窗 / 展开面板）就地重渲染 */
+  refreshToolBody(id) {
+    var _a;
+    this.mapWrap.querySelectorAll(`.fy-flybody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el));
+    (_a = this.dockPanelEl) == null ? void 0 : _a.querySelectorAll(`.fy-toolbody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el));
+    this.updateStatus();
+  }
+  buildSwitchBody(container, id, name, desc) {
+    const s = this.plugin.settings;
+    const on = id === "grid" ? s.globeGraticule : s.provinceLabelTiers;
+    const row = container.createDiv({ cls: "fy-optrow" });
+    row.createSpan({ text: name });
+    const sw = row.createDiv({ cls: "fy-switch" + (on ? " on" : "") });
+    sw.onclick = () => {
+      if (id === "grid") {
+        s.globeGraticule = !s.globeGraticule;
+        void this.plugin.saveSettings();
+        this.syncGridBtn();
+        this.ensureGrid();
+        if (this.gridFade <= 4e-3) this.invalidate();
+      } else {
+        s.provinceLabelTiers = !s.provinceLabelTiers;
+        void this.plugin.saveSettings();
+        this.syncLabelBtn();
+        this.ensureGrid();
+        if (this.labelMix <= 4e-3) this.invalidate();
+      }
+    };
+    container.createDiv({ cls: "fy-muted", text: desc });
+  }
+  buildLevelsBody(container) {
+    container.createDiv({ cls: "fy-muted", text: "\u70B9\u4EAE\u7684\u5C42\u7EA7\u624D\u753B\u8FB9\u754C\uFF1A" });
+    const wrap = container.createDiv({ cls: "fy-lvwrap" });
     for (const [key, label, title] of LEVEL_LABELS) {
-      const b = levelGroup.createEl("button", { cls: "fy-btn", text: label });
+      const b = wrap.createEl("button", { cls: "fy-lvbtn", text: label });
+      b.dataset.lv = key;
+      b.toggleClass("on", this.plugin.settings.outlineLevels[key]);
       b.title = LEVEL_AVAILABLE[key] ? title : `${title} \u2014\u2014 \u5C1A\u672A\u5185\u7F6E\u6570\u636E`;
-      b.dataset.level = key;
-      if (!LEVEL_AVAILABLE[key]) b.addClass("is-disabled"), b.disabled = true;
+      if (!LEVEL_AVAILABLE[key]) b.disabled = true;
       b.onclick = () => {
         const lv = this.plugin.settings.outlineLevels;
         lv[key] = !lv[key];
@@ -2730,69 +3798,728 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         this.syncLevelBtns();
         this.invalidate();
       };
-      this.levelBtns.set(key, b);
     }
-    this.syncLevelBtns();
-    const focusGroup = bar.createDiv({ cls: "fy-group fy-focus-group" });
-    this.focusCountrySel = focusGroup.createEl("select", { cls: "dropdown" });
-    this.focusAdmin1Sel = focusGroup.createEl("select", { cls: "dropdown" });
-    this.focusCountrySel.onchange = async () => {
-      this.plugin.settings.focus = { country: this.focusCountrySel.value, admin1: "" };
+  }
+  buildBasemapBody(container) {
+    const s = this.plugin.settings;
+    const worlds = s.worlds || [];
+    if (worlds.length > 0) {
+      const rowW = container.createDiv({ cls: "fy-optrow" });
+      rowW.createSpan({ text: "\u4E16\u754C" });
+      const selW = rowW.createEl("select", { cls: "dropdown" });
+      selW.createEl("option", { value: "", text: "\u771F\u5B9E\u5730\u7406" });
+      for (const w of worlds) selW.createEl("option", { value: w.id, text: w.name });
+      selW.value = this.currentWorld;
+      selW.onchange = () => this.setWorld(selW.value);
+    }
+    const rowB = container.createDiv({ cls: "fy-optrow" });
+    rowB.createSpan({ text: "\u5E95\u56FE" });
+    const seg = rowB.createDiv({ cls: "fy-seg" });
+    const mkSeg = (mode, label, title) => {
+      const b = seg.createEl("button", { cls: "fy-btn", text: label });
+      b.toggleClass("on", this.basemap === mode);
+      b.title = title;
+      b.onclick = () => {
+        this.setBasemap(mode);
+        this.syncBaseBtn();
+      };
+    };
+    mkSeg("outline", "\u7B80\u56FE", "\u79BB\u7EBF\u8F6E\u5ED3\u7ED8\u5236\uFF08\u7403\u4F53\uFF09");
+    mkSeg("online", "\u5728\u7EBF", "\u9AD8\u5FB7\u74E6\u7247\uFF08\u9700\u7F51\u7EDC\uFF0C\u65E0\u7403\u9762\uFF09");
+    const rowG = container.createDiv({ cls: "fy-optrow" });
+    rowG.createSpan({ text: "\u7403\u4F53\u89C6\u56FE" });
+    const gv = rowG.createEl("select", { cls: "dropdown" });
+    for (const [v, label] of [["auto", "\u81EA\u52A8"], ["globe", "\u59CB\u7EC8\u7403\u4F53"], ["flat", "\u59CB\u7EC8\u5E73\u9762"]]) {
+      gv.createEl("option", { value: v, text: label });
+    }
+    gv.value = s.globeView;
+    gv.onchange = () => {
+      s.globeView = gv.value;
+      void this.plugin.saveSettings();
+      this.invalidate();
+      this.updateStatus();
+    };
+    container.createDiv({ cls: "fy-muted", text: "\u81EA\u52A8\uFF1A\u7F29\u653E\u4F4E\u4E8E 6.5 \u753B\u6210\u7403\u4F53\uFF0C\u4EE5\u4E0A\u5C55\u6210\u5E73\u9762\uFF08\u7B80\u56FE\u624D\u6709\u7403\u9762\uFF09" });
+  }
+  buildFocusBody(container) {
+    var _a, _b;
+    const s = this.plugin.settings;
+    const row1 = container.createDiv({ cls: "fy-optrow" });
+    row1.createSpan({ text: "\u56FD\u5BB6" });
+    const sel = row1.createEl("select", { cls: "dropdown" });
+    sel.createEl("option", { value: "", text: "\u5168\u4E16\u754C\uFF08\u4E0D\u805A\u7126\uFF09" });
+    sel.createEl("option", { value: "\u4E2D\u56FD", text: "\u4E2D\u56FD" });
+    const names = (((_a = this.world) == null ? void 0 : _a.countries) || []).map((c) => ({ value: c.name, label: countryZh(c.name) })).sort((a, b) => a.label.localeCompare(b.label, "zh"));
+    for (const { value, label } of names) sel.createEl("option", { value, text: label });
+    sel.value = s.focus.country || "";
+    sel.onchange = async () => {
+      s.focus = { country: sel.value, admin1: "" };
       await this.plugin.saveSettings();
-      if (this.focusCountrySel.value && this.focusCountrySel.value !== "\u4E2D\u56FD") await this.ensureWorldAdmin1();
-      this.syncFocusAdmin1Options();
+      if (sel.value && sel.value !== "\u4E2D\u56FD") await this.ensureWorldAdmin1();
+      this.renderToolBody("focus", container);
       this.fitToFocus();
       this.invalidate();
+      this.updateStatus();
     };
-    this.focusAdmin1Sel.onchange = async () => {
-      this.plugin.settings.focus.admin1 = this.focusAdmin1Sel.value;
-      await this.plugin.saveSettings();
-      this.fitToFocus();
-      this.invalidate();
-    };
-    void this.ensureWorld().then(() => {
-      this.syncFocusCountryOptions();
-      this.syncFocusAdmin1Options();
-    });
-    this.focusCountrySel.value = this.plugin.settings.focus.country;
-    const spacer = bar.createDiv({ cls: "fy-spacer" });
-    spacer.style.flex = "1";
-    const mk = (icon, title, fn) => {
-      const b = bar.createEl("button", { cls: "fy-btn fy-icon-btn" });
-      (0, import_obsidian5.setIcon)(b, icon);
+    if (s.focus.country) {
+      const row2 = container.createDiv({ cls: "fy-optrow" });
+      row2.createSpan({ text: "\u4E00\u7EA7\u884C\u653F\u533A" });
+      const sel2 = row2.createEl("select", { cls: "dropdown" });
+      sel2.createEl("option", { value: "", text: "\u5168\u90E8" });
+      if (s.focus.country === "\u4E2D\u56FD") {
+        for (const p of ((_b = this.outline) == null ? void 0 : _b.provinces) || []) sel2.createEl("option", { value: p.name, text: p.name });
+      } else if (this.worldAdmin1) {
+        const c = this.worldAdmin1.byCountry.get(s.focus.country);
+        for (const a of (c == null ? void 0 : c.areas) || []) {
+          const label = a.zh ? a.type ? `${a.zh}\uFF08${a.type}\uFF09` : a.zh : a.name;
+          sel2.createEl("option", { value: a.name, text: label });
+        }
+      }
+      sel2.value = s.focus.admin1 || "";
+      sel2.onchange = async () => {
+        s.focus.admin1 = sel2.value;
+        await this.plugin.saveSettings();
+        this.fitToFocus();
+        this.invalidate();
+        this.updateStatus();
+      };
+      if (s.focus.country !== "\u4E2D\u56FD" && !this.worldAdmin1) {
+        void this.ensureWorldAdmin1().then(() => this.refreshToolBody("focus"));
+      }
+    }
+    container.createDiv({ cls: "fy-muted", text: "\u805A\u7126\u540E\u5E95\u56FE\u53EA\u753B\u9009\u4E2D\u5730\u57DF\uFF08\u6570\u636E\u7B14\u8BB0\u4E0D\u53D7\u5F71\u54CD\uFF09" });
+  }
+  buildViewBody(container) {
+    const wrap = container.createDiv({ cls: "fy-lvwrap" });
+    const mk = (label, title, fn) => {
+      const b = wrap.createEl("button", { cls: "fy-btn", text: label });
       b.title = title;
       b.onclick = fn;
       return b;
     };
-    mk("plus", "\u653E\u5927", () => this.zoomBy(0.8));
-    mk("minus", "\u7F29\u5C0F", () => this.zoomBy(-0.8));
-    mk("maximize", "\u7F29\u653E\u5230\u5168\u90E8\u5730\u70B9", () => this.fitAll());
-    this.cameraBtn = mk("video", "\u955C\u5934\u8DDF\u968F\uFF1A\u64AD\u653E/\u62D6\u52A8\u65F6\u6309\u300C\u955C\u5934:\u300D\u53D6\u666F", () => {
-      var _a;
-      this.cameraFollow = !this.cameraFollow;
-      (_a = this.cameraBtn) == null ? void 0 : _a.toggleClass("is-active", this.cameraFollow);
-      if (this.cameraFollow && this.year != null) {
-        this.applyCamera(this.year);
-        this.invalidate();
+    mk("\uFF0B \u653E\u5927", "\u653E\u5927\u4E00\u7EA7", () => this.zoomBy(0.8));
+    mk("\uFF0D \u7F29\u5C0F", "\u7F29\u5C0F\u4E00\u7EA7", () => this.zoomBy(-0.8));
+    mk("\u26F6 \u5168\u90E8\u5730\u70B9", "\u7F29\u653E\u5230\u5168\u90E8\u5730\u70B9", () => this.fitAll());
+    const cam = mk(
+      this.cameraFollow ? "\u{1F3A5} \u955C\u5934\u8DDF\u968F\uFF1A\u5F00" : "\u{1F3A5} \u955C\u5934\u8DDF\u968F\uFF1A\u5173",
+      "\u64AD\u653E/\u62D6\u52A8\u65F6\u95F4\u8F74\u65F6\u6309\u300C\u955C\u5934:\u300D\u53D6\u666F",
+      () => {
+        this.cameraFollow = !this.cameraFollow;
+        cam.setText(this.cameraFollow ? "\u{1F3A5} \u955C\u5934\u8DDF\u968F\uFF1A\u5F00" : "\u{1F3A5} \u955C\u5934\u8DDF\u968F\uFF1A\u5173");
+        cam.toggleClass("on", this.cameraFollow);
+        if (this.cameraFollow && this.year != null) {
+          this.applyCamera(this.year);
+          this.invalidate();
+        }
       }
-    });
-    this.cameraBtn.toggleClass("is-active", this.cameraFollow);
-    this.undoBtn = mk("undo", "\u64A4\u9500\u5750\u6807\u4FEE\u6539 (Ctrl+Z)", () => void this.plugin.undoEdit());
-    this.redoBtn = mk("redo", "\u91CD\u505A\u5750\u6807\u4FEE\u6539 (Ctrl+Y)", () => void this.plugin.redoEdit());
-    mk("refresh-cw", "\u91CD\u5EFA\u7D22\u5F15", async () => {
-      await this.plugin.rebuildIndex();
-      this.didFit = false;
-      this.refresh();
-      new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u7D22\u5F15 ${this.plugin.index.stats.total} \u4E2A\u5730\u70B9`);
-    });
-    mk("camera", "\u5BFC\u51FA\u622A\u56FE", async () => {
+    );
+    cam.toggleClass("on", this.cameraFollow);
+    mk("\u{1F4F7} \u5BFC\u51FA\u622A\u56FE", "\u5BFC\u51FA\u5F53\u524D\u5730\u56FE\u622A\u56FE", async () => {
       const p = await this.exportSnapshot();
       new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA " + p);
     });
   }
+  // ---------- 工具坞拖拽状态机 ----------
+  // 落点规则：放到空位 = 排序（不粘合）；落到别的工具/标题上 = 粘合成组
+  clearDragUi() {
+    if (this.slotCaret) {
+      this.slotCaret.remove();
+      this.slotCaret = null;
+    }
+    if (this.exCaret) {
+      this.exCaret.remove();
+      this.exCaret = null;
+    }
+    if (this.mergeHaloEl) {
+      this.mergeHaloEl.remove();
+      this.mergeHaloEl = null;
+    }
+    this.contentEl.querySelectorAll(".merge-hot").forEach((el) => el.classList.remove("merge-hot"));
+    this.mergeSlotEl = null;
+  }
+  saveToolDock() {
+    void this.plugin.saveSettings();
+  }
+  /** 按下图标的**那一刹那**就把所有栏内浮窗收掉：拖动时旁边不留竞品面板。
+   *  只改 open 并直接摘掉浮窗 DOM，不整栏重渲染——重渲染会把正被按的图标节点换掉。
+   *  单击的「开/关」语义由 callers 用 wasOpen 还原（见 onToolDragUp）。
+   *  （用户 2026-10-24 的方案） */
+  closeAllDockedFlywins() {
+    const s = this.plugin.settings.toolDock;
+    let closed = false;
+    s.slots.forEach((sl, i) => {
+      if (sl.floating || !sl.open) return;
+      sl.open = false;
+      closed = true;
+      this.dockOverlayEl.querySelectorAll(`.fy-flywin[data-slot="${i}"]`).forEach((n) => n.remove());
+    });
+    if (closed) this.saveToolDock();
+  }
+  wireToolDrag() {
+    this.railEl.addEventListener("pointerdown", (ev) => {
+      var _a;
+      const rt = ev.target.closest(".fy-rt:not(.fy-railmode)");
+      if (!rt) return;
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const idx0 = Number(rt.dataset.slot);
+      const wasOpen = !!((_a = this.plugin.settings.toolDock.slots[idx0]) == null ? void 0 : _a.open);
+      this.closeAllDockedFlywins();
+      this.toolDrag = {
+        kind: "rail",
+        el: rt,
+        idx: idx0,
+        tool: rt.dataset.tool,
+        wasOpen,
+        sx: ev.clientX,
+        sy: ev.clientY,
+        moved: false
+      };
+    });
+    this.dockOverlayEl.addEventListener("pointerdown", (ev) => {
+      const fi = ev.target.closest(".fy-floaticon");
+      if (!fi) return;
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      this.closeAllDockedFlywins();
+      const r = fi.getBoundingClientRect();
+      const idx = Number(fi.dataset.slot);
+      const slot0 = this.plugin.settings.toolDock.slots[idx];
+      const ox = slot0 == null ? void 0 : slot0.fx;
+      const oy = slot0 == null ? void 0 : slot0.fy;
+      this.toolDrag = {
+        kind: "float",
+        el: fi,
+        idx,
+        slot: slot0,
+        sx: ev.clientX,
+        sy: ev.clientY,
+        moved: false,
+        gx: ev.clientX - r.left,
+        gy: ev.clientY - r.top,
+        undo: slot0 ? () => {
+          if (ox != null) slot0.fx = ox;
+          if (oy != null) slot0.fy = oy;
+        } : void 0
+      };
+    });
+    this.panelBodyEl.addEventListener("pointerdown", (ev) => {
+      const head = ev.target.closest(".fy-exhead");
+      if (!head || ev.target.closest("button")) return;
+      const panel = head.closest(".fy-expanel");
+      if (!panel) return;
+      ev.preventDefault();
+      this.toolDrag = { kind: "exhead", el: panel, idx: Number(panel.dataset.slot), sx: ev.clientX, sy: ev.clientY, moved: false };
+    });
+    window.addEventListener("pointermove", (ev) => this.onToolDragMove(ev));
+    window.addEventListener("pointerup", (ev) => this.onToolDragUp(ev));
+  }
+  /** 栏内工具拖出：这个工具转成只含它的浮动单元（同组的其他工具留在栏内），继续跟手 */
+  detachToolToFloat(d, ev) {
+    const s = this.plugin.settings.toolDock;
+    const slot = s.slots[d.idx];
+    const tool = d.tool;
+    if (!slot || !tool || !slot.tools.includes(tool)) return null;
+    this.takeTool(d.idx, tool);
+    const mwr = this.mapWrap.getBoundingClientRect();
+    const ns = {
+      tools: [tool],
+      open: true,
+      active: tool,
+      floating: true,
+      fx: ev.clientX - mwr.left - 17,
+      fy: ev.clientY - mwr.top - 17
+    };
+    s.slots.push(ns);
+    this.saveToolDock();
+    this.renderDock();
+    const fi = this.dockOverlayEl.querySelector(`.fy-floaticon[data-slot="${s.slots.indexOf(ns)}"]`);
+    return fi;
+  }
+  /** 从槽里摘掉一个工具；槽空了就删槽。返回被删槽的索引（没删返回 -1） */
+  takeTool(slotIdx, tool) {
+    const s = this.plugin.settings.toolDock;
+    const slot = s.slots[slotIdx];
+    if (!slot || !slot.tools.includes(tool)) return -1;
+    slot.tools = slot.tools.filter((x) => x !== tool);
+    if (slot.active === tool) slot.active = slot.tools[0];
+    if (slot.tools.length === 0) {
+      const i = s.slots.indexOf(slot);
+      if (i >= 0) {
+        s.slots.splice(i, 1);
+        return i;
+      }
+    }
+    return -1;
+  }
+  /** 光标上方最近的图标属于哪个停靠槽（新槽插到它后面） */
+  slotAboveCursor(clientY) {
+    const icons = Array.from(this.railEl.querySelectorAll(".fy-rt:not(.fy-railmode)"));
+    let found = null;
+    for (const el of icons) {
+      const r = el.getBoundingClientRect();
+      if (clientY > r.top + r.height / 2) {
+        const sl = this.plugin.settings.toolDock.slots[Number(el.dataset.slot)];
+        if (sl) found = sl;
+      }
+    }
+    return found;
+  }
+  onToolDragMove(ev) {
+    var _a, _b;
+    const d = this.toolDrag;
+    if (!d) return;
+    if (!d.moved) {
+      if (Math.hypot(ev.clientX - d.sx, ev.clientY - d.sy) < 5) return;
+      d.moved = true;
+      d.el.classList.add("dragging");
+      d.el.style.pointerEvents = "none";
+    }
+    const s = this.plugin.settings.toolDock;
+    if (d.kind === "float") {
+      const slot = s.slots[d.idx];
+      if (!slot) return;
+      const mwr = this.mapWrap.getBoundingClientRect();
+      slot.fx = Math.max(4, ev.clientX - mwr.left - ((_a = d.gx) != null ? _a : 0));
+      slot.fy = Math.max(4, ev.clientY - mwr.top - ((_b = d.gy) != null ? _b : 0));
+      d.el.style.left = slot.fx + "px";
+      d.el.style.top = slot.fy + "px";
+      const win = this.dockOverlayEl.querySelector(`.fy-flywin[data-slot="${d.idx}"]`);
+      if (win) {
+        win.style.left = Math.max(4, slot.fx - 264) + "px";
+        win.style.top = Math.max(4, slot.fy - 4) + "px";
+      }
+      this.clearDragUi();
+      const rr = this.railEl.getBoundingClientRect();
+      const railVisible = this.railEl.style.display !== "none";
+      if (railVisible && ev.clientX > rr.left - 10 && ev.clientY > rr.top - 8 && ev.clientY < rr.bottom + 8) {
+        const anchor = this.slotAboveCursor(ev.clientY);
+        const icons = Array.from(this.railEl.querySelectorAll(".fy-rt:not(.fy-railmode)"));
+        let flat = icons.length;
+        if (anchor) {
+          const lastOfAnchor = icons.map((el, i) => ({ el, i })).filter(({ el }) => this.plugin.settings.toolDock.slots[Number(el.dataset.slot)] === anchor).pop();
+          if (lastOfAnchor) flat = lastOfAnchor.i + 1;
+        } else flat = 0;
+        this.showRailCaret(flat);
+        return;
+      }
+      if (!railVisible) {
+        const pr = this.dockPanelEl.getBoundingClientRect();
+        if (ev.clientX > pr.left - 10 && ev.clientX < pr.right + 10 && ev.clientY > pr.top - 8 && ev.clientY < pr.bottom + 8) {
+          this.showExCaret(ev.clientY);
+          return;
+        }
+      }
+      const others = Array.from(this.dockOverlayEl.querySelectorAll(".fy-floaticon")).filter(
+        (f) => Number(f.dataset.slot) !== d.idx
+      );
+      const overF = others.find((f) => {
+        const r = f.getBoundingClientRect();
+        return ev.clientX > r.left - 4 && ev.clientX < r.right + 4 && ev.clientY > r.top - 4 && ev.clientY < r.bottom + 4;
+      });
+      if (overF) {
+        this.mergeSlotEl = overF;
+        overF.classList.add("merge-hot");
+        d.mergeIdx = Number(overF.dataset.slot);
+      } else {
+        d.mergeIdx = void 0;
+      }
+      return;
+    }
+    if (d.kind === "rail") {
+      const rr = this.railEl.getBoundingClientRect();
+      const inRail = ev.clientY >= rr.top - 8 && ev.clientY <= rr.bottom + 8 && ev.clientX > rr.left - 40;
+      this.clearDragUi();
+      if (inRail) {
+        const plan = this.planRailDrop(ev.clientY);
+        d.dropPlan = plan;
+        this.showRailPlan(plan);
+      }
+      return;
+    }
+    if (d.kind === "exhead") {
+      this.clearDragUi();
+      const heads = Array.from(this.panelBodyEl.querySelectorAll(".fy-exhead")).filter(
+        (h) => Number(h.closest(".fy-expanel").dataset.slot) !== d.idx
+      );
+      const over = heads.find((h) => {
+        const r = h.getBoundingClientRect();
+        return ev.clientY > r.top - 4 && ev.clientY < r.bottom + 4;
+      });
+      if (over) {
+        const panel = over.closest(".fy-expanel");
+        this.mergeSlotEl = panel;
+        panel.classList.add("merge-hot");
+        d.mergeIdx = Number(panel.dataset.slot);
+      } else {
+        d.mergeIdx = void 0;
+        if (ev.clientX > this.mapWrap.getBoundingClientRect().right - 70) {
+          this.showExCaret(ev.clientY);
+        }
+      }
+      return;
+    }
+  }
+  onToolDragUp(ev) {
+    var _a, _b, _c, _d;
+    const d = this.toolDrag;
+    if (!d) return;
+    this.toolDrag = null;
+    const mergeIdx = d.mergeIdx;
+    this.clearDragUi();
+    const s = this.plugin.settings.toolDock;
+    if (!d.moved) {
+      if (d.kind === "rail") {
+        const slot = s.slots[d.idx];
+        if (slot) {
+          const now = Date.now();
+          const isDbl = !!this.lastRailClick && this.lastRailClick.idx === d.idx && this.lastRailClick.tool === d.tool && now - this.lastRailClick.t < 350;
+          if (isDbl) {
+            this.lastRailClick = null;
+            slot.open = true;
+            s.mode = "expanded";
+            this.ensureExpandedFit(slot);
+            this.lastFlyId = this.slotActive(slot);
+            this.saveToolDock();
+            this.renderDock();
+            this.scrollPanelIntoView(d.idx);
+            return;
+          }
+          this.lastRailClick = { idx: d.idx, tool: d.tool, t: now };
+          if (d.wasOpen) {
+            if (this.lastFlyId != null && slot.tools.includes(this.lastFlyId)) this.lastFlyId = null;
+          } else {
+            if (d.tool) slot.active = d.tool;
+            slot.open = true;
+            this.markFlywinAnim(slot);
+            this.lastFlyId = (_a = d.tool) != null ? _a : this.slotActive(slot);
+          }
+          this.saveToolDock();
+          this.renderDock();
+        }
+      } else if (d.kind === "float") {
+        const slot = s.slots[d.idx];
+        if (slot) {
+          slot.open = !slot.open;
+          if (slot.open) this.markFlywinAnim(slot);
+          this.saveToolDock();
+          this.renderDock();
+        }
+      } else if (d.kind === "exhead") {
+        const slot = s.slots[d.idx];
+        if (slot) {
+          slot.open = !slot.open;
+          if (slot.open) {
+            this.ensureExpandedFit(slot);
+            this.markFlywinAnim(slot);
+            this.lastFlyId = this.slotActive(slot);
+          }
+          this.saveToolDock();
+          this.renderDock();
+        }
+      }
+      return;
+    }
+    d.el.classList.remove("dragging");
+    d.el.style.pointerEvents = "";
+    if (d.kind === "rail") {
+      d.el.style.transform = "";
+      d.el.style.zIndex = "";
+      const rr = this.railEl.getBoundingClientRect();
+      const inRail = ev.clientY >= rr.top - 8 && ev.clientY <= rr.bottom + 8 && ev.clientX > rr.left - 40;
+      const src = s.slots[d.idx];
+      const tool = d.tool;
+      if (!src || !tool || !src.tools.includes(tool)) return;
+      if (!inRail) {
+        this.takeTool(d.idx, tool);
+        const mwr = this.mapWrap.getBoundingClientRect();
+        const ns2 = {
+          tools: [tool],
+          open: true,
+          active: tool,
+          floating: true,
+          fx: ev.clientX - mwr.left - 17,
+          fy: ev.clientY - mwr.top - 17
+        };
+        s.slots.push(ns2);
+        this.saveToolDock();
+        this.renderDock();
+        return;
+      }
+      const plan = this.planRailDrop(ev.clientY, d);
+      if (!plan || plan.kind === "none") return;
+      if (plan.kind === "merge") {
+        const target = s.slots[plan.slotIdx];
+        if (!target || target === src) return;
+        const at2 = Math.max(0, Math.min((_b = plan.index) != null ? _b : target.tools.length, target.tools.length));
+        this.takeTool(d.idx, tool);
+        target.tools.splice(at2, 0, tool);
+        target.active = tool;
+        this.markFlywinAnim(target);
+        this.lastFlyId = tool;
+        this.saveToolDock();
+        this.renderDock();
+        new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5E76\u5165\u4E00\u7EC4\uFF08\u5171 ${target.tools.length} \u4E2A\u5DE5\u5177\uFF0C\u7B2C ${at2 + 1} \u4F4D\uFF09`);
+        return;
+      }
+      if (plan.kind === "reorder") {
+        const slot = s.slots[plan.slotIdx];
+        if (!slot || slot !== src) return;
+        const from = slot.tools.indexOf(tool);
+        if (from < 0) return;
+        let to = Math.max(0, Math.min((_c = plan.index) != null ? _c : from, slot.tools.length));
+        slot.tools.splice(from, 1);
+        if (to > from) to--;
+        slot.tools.splice(Math.max(0, Math.min(to, slot.tools.length)), 0, tool);
+        this.saveToolDock();
+        this.renderDock();
+        return;
+      }
+      const wasSingle = src.tools.length === 1;
+      const srcIdx = s.slots.indexOf(src);
+      let at = Math.max(0, (_d = plan.boundary) != null ? _d : 0);
+      if (wasSingle && srcIdx >= 0 && srcIdx < at) at--;
+      this.takeTool(d.idx, tool);
+      const ns = { tools: [tool], open: false, active: tool };
+      s.slots.splice(Math.max(0, Math.min(at, s.slots.length)), 0, ns);
+      this.lastFlyId = tool;
+      this.saveToolDock();
+      this.renderDock();
+      return;
+    }
+    if (d.kind === "float") {
+      const slot = s.slots[d.idx];
+      if (!slot) return;
+      const rr = this.railEl.getBoundingClientRect();
+      const railVisible = this.railEl.style.display !== "none";
+      const overRail = railVisible && ev.clientY >= rr.top - 8 && ev.clientY <= rr.bottom + 8 && ev.clientX > rr.left - 40;
+      if (overRail) {
+        const anchor = this.slotAboveCursor(ev.clientY);
+        const idx = anchor ? s.slots.indexOf(anchor) + 1 : 0;
+        slot.floating = false;
+        slot.fx = void 0;
+        slot.fy = void 0;
+        const i = s.slots.indexOf(slot);
+        if (i >= 0) s.slots.splice(i, 1);
+        s.slots.splice(Math.min(idx, s.slots.length), 0, slot);
+        this.saveToolDock();
+        this.renderDock();
+        return;
+      }
+      if (!railVisible) {
+        const pr = this.dockPanelEl.getBoundingClientRect();
+        if (ev.clientX > pr.left - 10 && ev.clientX < pr.right + 10 && ev.clientY > pr.top - 8 && ev.clientY < pr.bottom + 8) {
+          const idx = this.exInsertIndex(ev.clientY);
+          slot.floating = false;
+          slot.fx = void 0;
+          slot.fy = void 0;
+          const i = s.slots.indexOf(slot);
+          if (i >= 0) s.slots.splice(i, 1);
+          s.slots.splice(Math.min(idx, s.slots.length), 0, slot);
+          this.saveToolDock();
+          this.renderDock();
+          new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5DF2\u505C\u9760\u8FDB\u9762\u677F\u5217");
+          return;
+        }
+      }
+      if (mergeIdx !== void 0) {
+        const target = s.slots[mergeIdx];
+        if (target && target !== slot) {
+          target.tools = [...target.tools, ...slot.tools];
+          if (slot.open) {
+            target.open = true;
+            this.markFlywinAnim(target);
+            this.lastFlyId = this.slotActive(target);
+          }
+          const i = s.slots.indexOf(slot);
+          if (i >= 0) s.slots.splice(i, 1);
+          this.saveToolDock();
+          this.renderDock();
+          new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u5DF2\u7C98\u5408\u6210\u7EC4\uFF08${target.tools.length} \u4E2A\u5DE5\u5177\uFF09`);
+        }
+        return;
+      }
+      this.saveToolDock();
+      return;
+    }
+    if (d.kind === "exhead") {
+      const src = s.slots[d.idx];
+      if (!src) return;
+      if (mergeIdx !== void 0 && mergeIdx !== d.idx) {
+        const target = s.slots[mergeIdx];
+        if (target && target !== src) {
+          target.tools = [...target.tools, ...src.tools];
+          const j = s.slots.indexOf(src);
+          if (j >= 0) s.slots.splice(j, 1);
+          this.saveToolDock();
+          this.renderDock();
+          new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u5DF2\u7C98\u5408\u6210\u7EC4\uFF08${target.tools.length} \u4E2A\u5DE5\u5177\uFF0C\u6807\u9898\u6761\u53EF\u5207\u6362\uFF09`);
+        }
+        return;
+      }
+      const idx = this.exInsertIndex(ev.clientY);
+      const i = s.slots.indexOf(src);
+      if (i >= 0) {
+        s.slots.splice(i, 1);
+        s.slots.splice(Math.min(idx > i ? idx - 1 : idx, s.slots.length), 0, src);
+      }
+      this.saveToolDock();
+      this.renderDock();
+      return;
+    }
+  }
+  /** 展开形态：打开 slot 后保证放得下——放不下就自下而上关闭其他已打开面板（保底标题条） */
+  ensureExpandedFit(slot) {
+    const st = this.plugin.settings.toolDock;
+    const body = this.panelBodyEl;
+    const HEAD = 30;
+    const avail = Math.max(160, body && body.clientHeight || 560);
+    const need = (sl) => {
+      var _a;
+      return HEAD + ((_a = st.heights[this.slotActive(sl)]) != null ? _a : _FangyuMapView.TOOLS[this.slotActive(sl)].defH);
+    };
+    let guard = 60;
+    while (guard-- > 0) {
+      let total = 0;
+      for (const sl of st.slots) if (!sl.floating && sl.open) total += need(sl);
+      if (total <= avail) break;
+      const openIdx = st.slots.map((sl, i) => !sl.floating && sl.open && sl !== slot ? i : -1).filter((i) => i >= 0);
+      if (openIdx.length === 0) break;
+      st.slots[openIdx[openIdx.length - 1]].open = false;
+    }
+  }
+  /** 收起态落位计划：光标处应该发生什么 + 插入线画在哪。
+   *  用户 2026-10-24 定的规则：并入的顺序跟落点走（图标上半区=插在前面、下半区=插在后面）；
+   *  同组内部拖动 = 组内排序；跨组之间的空位 = 独立成组 */
+  planRailDrop(clientY, d = this.toolDrag) {
+    if (!d || d.kind !== "rail" || d.tool == null) return { kind: "none" };
+    const s = this.plugin.settings.toolDock;
+    const icons = Array.from(this.railEl.querySelectorAll(".fy-rt:not(.fy-railmode)"));
+    if (!icons.length) return { kind: "none" };
+    for (let i = 0; i < icons.length; i++) {
+      const el = icons[i];
+      const r = el.getBoundingClientRect();
+      if (clientY >= r.top - 2 && clientY <= r.bottom + 2) {
+        const si = Number(el.dataset.slot);
+        const slot = s.slots[si];
+        if (!slot) break;
+        const local = Math.max(0, slot.tools.indexOf(el.dataset.tool));
+        const upper = clientY < r.top + r.height / 2;
+        const idx = upper ? local : local + 1;
+        const flat2 = i + (upper ? 0 : 1);
+        if (si === d.idx) return { kind: "reorder", slotIdx: si, index: idx, flat: flat2 };
+        return { kind: "merge", slotIdx: si, index: idx, flat: flat2 };
+      }
+    }
+    let flat = icons.length;
+    for (let i = 0; i < icons.length; i++) {
+      const r = icons[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) {
+        flat = i;
+        break;
+      }
+    }
+    const above = flat > 0 ? icons[flat - 1] : null;
+    const below = flat < icons.length ? icons[flat] : null;
+    if (above && below && above.dataset.slot === below.dataset.slot) {
+      const si = Number(below.dataset.slot);
+      const slot = s.slots[si];
+      if (slot) {
+        const localIdx = Math.max(0, slot.tools.indexOf(below.dataset.tool));
+        if (si === d.idx) return { kind: "reorder", slotIdx: si, index: localIdx, flat };
+        return { kind: "merge", slotIdx: si, index: localIdx, flat };
+      }
+    }
+    return { kind: "new", boundary: above ? Number(above.dataset.slot) + 1 : 0, flat };
+  }
+  /** 按落位计划画反馈：并入 = 整组高亮；插入线 = 覆盖式细线（不挤开任何图标） */
+  showRailPlan(plan) {
+    if (plan.kind === "none" || plan.flat == null) return;
+    if (plan.kind === "merge" && plan.slotIdx != null) this.showMergeHalo(plan.slotIdx);
+    this.showRailCaret(plan.flat);
+  }
+  /** 并入光环：罩住目标组的**整段图标**（一个圆角框+辉光），不像素级给每个图标描边——
+   *  对标 PS 拖面板落到组上时「整组亮起一圈」的预告 */
+  showMergeHalo(slotIdx) {
+    const icons = Array.from(this.railEl.querySelectorAll(`.fy-rt[data-slot="${slotIdx}"]`));
+    if (!icons.length) return;
+    const railR = this.railEl.getBoundingClientRect();
+    const top = icons[0].getBoundingClientRect().top - railR.top;
+    const bottom = icons[icons.length - 1].getBoundingClientRect().bottom - railR.top;
+    if (!this.mergeHaloEl || this.mergeHaloEl.parentNode !== this.railEl) {
+      this.mergeHaloEl = document.createElement("div");
+      this.mergeHaloEl.className = "fy-merge-halo";
+      this.railEl.appendChild(this.mergeHaloEl);
+    }
+    this.mergeHaloEl.style.top = `${Math.max(0, top - 3)}px`;
+    this.mergeHaloEl.style.height = `${bottom - top + 6}px`;
+  }
+  /** 插入线：绝对定位覆盖在图标之间，不参与 flex 流（不挤开图标） */
+  showRailCaret(flatIdx) {
+    var _a, _b;
+    const icons = Array.from(this.railEl.querySelectorAll(".fy-rt:not(.fy-railmode)"));
+    const railR = this.railEl.getBoundingClientRect();
+    const r0 = flatIdx > 0 ? (_a = icons[flatIdx - 1]) == null ? void 0 : _a.getBoundingClientRect() : null;
+    const r1 = flatIdx < icons.length ? (_b = icons[flatIdx]) == null ? void 0 : _b.getBoundingClientRect() : null;
+    let y = null;
+    if (r0 && r1) y = (r0.bottom + r1.top) / 2 - railR.top;
+    else if (r0) y = r0.bottom + 5 - railR.top;
+    else if (r1) y = r1.top - 5 - railR.top;
+    if (y == null) return;
+    if (!this.slotCaret || this.slotCaret.parentNode !== this.railEl) {
+      this.slotCaret = document.createElement("div");
+      this.slotCaret.className = "fy-rt-caret";
+      this.railEl.appendChild(this.slotCaret);
+    }
+    this.slotCaret.style.top = `${Math.max(0, y - 1.5)}px`;
+  }
+  exInsertIndex(clientY) {
+    const panels = Array.from(this.panelBodyEl.querySelectorAll(".fy-expanel"));
+    for (let i = 0; i < panels.length; i++) {
+      const r = panels[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) return i;
+    }
+    return panels.length;
+  }
+  /** 展开态插入线：绝对定位覆盖在面板之间，不挤开面板（对标 PS 拖组时的蓝线） */
+  showExCaret(clientY) {
+    var _a, _b;
+    const panels = Array.from(this.panelBodyEl.querySelectorAll(".fy-expanel"));
+    const bodyR = this.panelBodyEl.getBoundingClientRect();
+    let idx = panels.length;
+    for (let i = 0; i < panels.length; i++) {
+      const r = panels[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) {
+        idx = i;
+        break;
+      }
+    }
+    const r0 = idx > 0 ? (_a = panels[idx - 1]) == null ? void 0 : _a.getBoundingClientRect() : null;
+    const r1 = idx < panels.length ? (_b = panels[idx]) == null ? void 0 : _b.getBoundingClientRect() : null;
+    let y = null;
+    if (r0 && r1) y = (r0.bottom + r1.top) / 2 - bodyR.top;
+    else if (r0) y = r0.bottom + 4 - bodyR.top;
+    else if (r1) y = r1.top - 4 - bodyR.top;
+    if (y == null) return;
+    if (!this.exCaret || this.exCaret.parentNode !== this.panelBodyEl) {
+      this.exCaret = document.createElement("div");
+      this.exCaret.className = "fy-excaret";
+      this.panelBodyEl.appendChild(this.exCaret);
+    }
+    this.exCaret.style.top = `${Math.max(0, y - 1.5)}px`;
+  }
   // ---------- 数据 ----------
   refresh() {
     var _a, _b;
+    const stamp = `${this.plugin.index.stats.layers.map((l) => `${l.name}:${l.count}`).join("|")}#${this.plugin.settings.layers.length}`;
+    if (stamp !== this.layersStamp) {
+      this.layersStamp = stamp;
+      this.syncLayers();
+      this.renderLayers();
+    }
+    this.syncGridBtn();
+    this.syncLabelBtn();
+    this.ensureGrid();
     const sw = this.plugin.index.sceneWorld;
     const wantWorld = this.plugin.index.scope ? (_a = sw == null ? void 0 : sw.id) != null ? _a : "" : this.currentWorld;
     this.currentWorld = wantWorld;
@@ -2808,7 +4535,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.emphasisCache.clear();
     this.assignColors();
     this.renderLayers();
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     this.emptyEl.toggleClass("is-visible", places.length === 0);
     if (places.length === 0) {
       this.emptyEl.empty();
@@ -2822,23 +4549,13 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     }
     if (!this.didFit && places.length > 0) {
       this.didFit = true;
-      this.fitAll(false);
+      this.fitDefaultView();
     }
     this.renderRoutes();
     this.updateTimeBounds();
     this.syncTimeBar();
-    this.updateEditButtons();
+    this.renderHistory();
     this.invalidate();
-  }
-  updateEditButtons() {
-    if (this.undoBtn) {
-      this.undoBtn.disabled = !this.plugin.history.canUndo;
-      this.undoBtn.toggleClass("is-disabled", !this.plugin.history.canUndo);
-    }
-    if (this.redoBtn) {
-      this.redoBtn.disabled = !this.plugin.history.canRedo;
-      this.redoBtn.toggleClass("is-disabled", !this.plugin.history.canRedo);
-    }
   }
   assignColors() {
     this.layerColors.clear();
@@ -2853,27 +4570,195 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     }
     return c;
   }
+  // ---------- 面板内容 ----------
+  /** 图层面板：按**图层栈**渲染（上=栈顶），状态全部落在 settings.layers 里（可复现） */
   renderLayers() {
+    if (!this.layersEl) return;
     this.layersEl.empty();
-    const layers = this.plugin.index.stats.layers;
+    this.refreshLayerIndex();
+    const s = this.plugin.settings;
+    const layers = [...s.layers].sort((a, b) => b.order - a.order);
     if (layers.length === 0) {
-      this.layersEl.createDiv({ cls: "fy-muted", text: "\u6682\u65E0\u56FE\u5C42" });
+      this.layersEl.createDiv({ cls: "fy-muted", text: "\u6682\u65E0\u56FE\u5C42\uFF08\u7C7B\u578B\u7B14\u8BB0\u5EFA\u597D\u540E\u4F1A\u81EA\u52A8\u51FA\u73B0\uFF09" });
       return;
     }
+    const counts = /* @__PURE__ */ new Map();
+    for (const id of this.placeLayer.values()) counts.set(id, (counts.get(id) || 0) + 1);
     for (const l of layers) {
       const row = this.layersEl.createDiv({ cls: "fy-layer-row" });
-      const cb = row.createEl("input", { type: "checkbox" });
-      cb.checked = !this.hidden.has(l.name);
-      cb.onchange = () => {
-        if (cb.checked) this.hidden.delete(l.name);
-        else this.hidden.add(l.name);
+      row.toggleClass("is-off", l.hidden);
+      const main = row.createDiv({ cls: "fy-layer-main" });
+      const eye = main.createEl("button", { cls: "fy-eye fy-icon-btn" });
+      (0, import_obsidian5.setIcon)(eye, l.hidden ? "eye-off" : "eye");
+      eye.title = l.hidden ? "\u663E\u793A\u6B64\u56FE\u5C42" : "\u9690\u85CF\u6B64\u56FE\u5C42";
+      eye.onclick = () => {
+        this.soloLayer = null;
+        l.hidden = !l.hidden;
+        void this.plugin.saveSettings();
+        this.renderLayers();
         this.invalidate();
       };
-      const dot = row.createDiv({ cls: "fy-dot" });
-      dot.style.background = this.colorOf(l.name);
-      row.createSpan({ cls: "fy-layer-name", text: l.name });
-      row.createSpan({ cls: "fy-layer-count", text: String(l.count) });
+      const dot = main.createDiv({ cls: "fy-dot" });
+      dot.style.background = l.style.color || this.colorOf(l.filter.type || l.name);
+      const name = main.createSpan({ cls: "fy-layer-name", text: l.name });
+      name.title = "\u70B9\u51FB\u5C55\u5F00\u6837\u5F0F\uFF08\u4E0D\u900F\u660E\u5EA6\uFF09";
+      main.createSpan({ cls: "fy-layer-count", text: String(counts.get(l.id) || 0) });
+      const solo = main.createEl("button", { cls: "fy-solo fy-icon-btn" });
+      (0, import_obsidian5.setIcon)(solo, "crosshair");
+      solo.toggleClass("is-active", this.soloLayer === l.id);
+      solo.title = this.soloLayer === l.id ? "\u9000\u51FA\u53EA\u770B\u6B64\u5C42" : "\u53EA\u770B\u6B64\u5C42";
+      solo.onclick = () => {
+        if (this.soloLayer === l.id) {
+          this.soloLayer = null;
+          for (const x of s.layers) x.hidden = false;
+        } else {
+          this.soloLayer = l.id;
+          for (const x of s.layers) x.hidden = x.id !== l.id;
+        }
+        void this.plugin.saveSettings();
+        this.renderLayers();
+        this.invalidate();
+      };
+      const extra = row.createDiv({ cls: "fy-layer-extra is-hidden" });
+      name.onclick = () => extra.toggleClass("is-hidden", !extra.hasClass("is-hidden"));
+      const op = l.alpha;
+      const slider = extra.createEl("input", { type: "range", cls: "fy-layer-slider" });
+      slider.min = "0";
+      slider.max = "100";
+      slider.value = String(Math.round(op * 100));
+      const val = extra.createSpan({ cls: "fy-layer-op", text: `${Math.round(op * 100)}%` });
+      slider.oninput = () => {
+        l.alpha = Number(slider.value) / 100;
+        val.setText(`${slider.value}%`);
+        void this.plugin.saveSettings();
+        this.invalidate();
+      };
+      slider.title = "\u53CC\u51FB\u6062\u590D 100%";
+      slider.ondblclick = () => {
+        slider.value = "100";
+        if (slider.oninput) slider.oninput(new Event("input"));
+      };
     }
+  }
+  // ---------- 图层栈（方案 B）：迁移 / 归属解析 / 查询 ----------
+  /** 确保每个笔记类型都有图层认领（新类型自动补到栈顶）；再解析点→层 */
+  syncLayers() {
+    const s = this.plugin.settings;
+    let changed = false;
+    const types = this.plugin.index.stats.layers;
+    for (let i = 0; i < types.length; i++) {
+      const t = types[i];
+      if (!s.layers.some((l) => l.filter.type === t.name && !l.filter.tag && !l.filter.dir)) {
+        const maxOrder = s.layers.reduce((m, l) => Math.max(m, l.order), 0);
+        s.layers.push({
+          id: uid("L"),
+          name: t.name,
+          order: s.layers.length === 0 ? types.length - i : maxOrder + 1,
+          filter: { type: t.name },
+          style: {},
+          alpha: 1,
+          hidden: false,
+          locked: false
+        });
+        changed = true;
+      }
+    }
+    this.refreshLayerIndex();
+    this.resolveLayers();
+    if (changed) void this.plugin.saveSettings();
+  }
+  refreshLayerIndex() {
+    this.layerById.clear();
+    for (const l of this.plugin.settings.layers) this.layerById.set(l.id, l);
+  }
+  /** 点 → 图层：按 order 从高到低取第一个命中的层（B1 上层优先，一个点只画一次） */
+  resolveLayers() {
+    this.placeLayer.clear();
+    const layers = [...this.plugin.settings.layers].sort((a, b) => b.order - a.order);
+    for (const p of this.plugin.index.places) {
+      for (const l of layers) {
+        if (layerMatches(l.filter, p)) {
+          this.placeLayer.set(p.id, l.id);
+          break;
+        }
+      }
+    }
+  }
+  /** 隐藏的图层名（序列化/截图 JSON 用；兼容老格式的「类型名」） */
+  hiddenLayerNames() {
+    return this.plugin.settings.layers.filter((l) => l.hidden).map((l) => l.name);
+  }
+  layerOf(p) {
+    var _a;
+    const id = this.placeLayer.get(p.id);
+    return id ? (_a = this.layerById.get(id)) != null ? _a : null : null;
+  }
+  colorOfPlace(p) {
+    var _a;
+    return ((_a = this.layerOf(p)) == null ? void 0 : _a.style.color) || this.colorOf(p.layer);
+  }
+  alphaOfPlace(p) {
+    var _a, _b;
+    return (_b = (_a = this.layerOf(p)) == null ? void 0 : _a.alpha) != null ? _b : 1;
+  }
+  /** 当前可见的点：世界过滤之后再按图层隐藏过滤 */
+  visiblePlaces() {
+    return this.plugin.index.visible(NO_HIDDEN).filter((p) => {
+      var _a;
+      return !((_a = this.layerOf(p)) == null ? void 0 : _a.hidden);
+    });
+  }
+  /** 调试用：图层匹配报告（控制台 `__fangyuLayerReport()`） */
+  layerReport() {
+    const rows = [...this.plugin.settings.layers].sort((a, b) => b.order - a.order).map((l) => ({
+      \u5C42: l.name,
+      order: l.order,
+      \u8FC7\u6EE4: JSON.stringify(l.filter),
+      \u70B9\u6570: [...this.placeLayer.values()].filter((id) => id === l.id).length,
+      \u53EF\u89C1: !l.hidden,
+      \u900F\u660E\u5EA6: l.alpha
+    }));
+    console.table(rows);
+    return rows;
+  }
+  renderHistory() {
+    const el = this.historyEl;
+    if (!el) return;
+    el.empty();
+    const done = this.plugin.history.undoEntries();
+    const future = this.plugin.history.redoEntries();
+    if (!done.length && !future.length) {
+      el.createDiv({ cls: "fy-muted", text: "\u8FD8\u6CA1\u6709\u5750\u6807\u4FEE\u6539\u3002\u62D6\u52A8\u6807\u8BB0\u6539\u5750\u6807\u540E\uFF0C\u8FD9\u91CC\u53EF\u4EE5\u9010\u6B65\u56DE\u9000\u3002" });
+      return;
+    }
+    done.forEach((op, i) => {
+      const row = el.createDiv({ cls: "fy-history-row" });
+      row.createSpan({ cls: "fy-history-idx", text: String(i + 1) });
+      row.createSpan({ cls: "fy-history-name", text: op.label || op.title });
+      row.createSpan({
+        cls: "fy-history-meta",
+        text: `${op.after.lat.toFixed(3)}, ${op.after.lng.toFixed(3)}`
+      });
+      row.title = `\u70B9\u51FB\u56DE\u9000\u5230\u7B2C ${i + 1} \u6B65\u4E4B\u540E\u7684\u72B6\u6001`;
+      row.onclick = () => void this.jumpHistoryBack(i);
+    });
+    el.createDiv({ cls: "fy-history-now", text: "\u25CF \u5F53\u524D\u72B6\u6001" });
+    future.forEach((op, k) => {
+      const row = el.createDiv({ cls: "fy-history-row is-redo" });
+      row.createSpan({ cls: "fy-history-idx", text: "\u21B7" });
+      row.createSpan({ cls: "fy-history-name", text: op.label || op.title });
+      row.title = `\u70B9\u51FB\u8FDE\u505A ${k + 1} \u6B65\u91CD\u505A\u5230\u8FD9\u91CC`;
+      row.onclick = () => void this.jumpHistoryForward(k);
+    });
+  }
+  /** 回退到第 i 步（0 基）之后：把之后的步骤逐个撤销 */
+  async jumpHistoryBack(i) {
+    const n = this.plugin.history.undoEntries().length - 1 - i;
+    for (let k = 0; k < n; k++) await this.plugin.undoEdit();
+  }
+  /** 连做 (k+1) 次重做，落到 future 的第 k 步 */
+  async jumpHistoryForward(k) {
+    for (let n = 0; n <= k; n++) await this.plugin.redoEdit();
   }
   // ---------- 视图变换 ----------
   project(p) {
@@ -2932,6 +4817,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       this.anim = 0;
       this.center = { lng: wrapLng(center.lng), lat: center.lat };
       this.zoom = zoom;
+      this.syncGridBtn();
       this.invalidate();
       this.draw();
       return;
@@ -2948,6 +4834,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       this.anim = 0;
       this.center = { lng: wrapLng(to.lng), lat: to.lat };
       this.zoom = to.zoom;
+      this.syncGridBtn();
       this.invalidate();
       this.draw();
     };
@@ -2964,6 +4851,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         this.anim = requestAnimationFrame(step);
       } else {
         this.anim = 0;
+        this.syncGridBtn();
         if (this.animGuard) {
           window.clearTimeout(this.animGuard);
           this.animGuard = 0;
@@ -2975,7 +4863,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   fitAll(animate = true) {
     var _a;
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     if (this.currentWorld) {
       this.fitWorld();
       return;
@@ -3140,6 +5028,61 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       this.flowRaf = 0;
     }
   }
+  /**
+   * 经纬网与省名两个开关共用的渐强渐弱循环 + 经纬网强调线的呼吸。
+   * 开关瞬间 ease 到目标（~420ms），都到位后循环只推进相位、按 ~24fps 重绘，
+   * 不跟满帧跑；两个都关且淡出到位就自己停。导出逐帧时相位冻结，保证可复现。
+   */
+  ensureGrid() {
+    if (this.gridRaf) return;
+    const s = this.plugin.settings;
+    const animating = Math.abs((s.globeGraticule ? 1 : 0) - this.gridFade) > 4e-3 || Math.abs((s.provinceLabelTiers ? 0 : 1) - this.labelMix) > 4e-3;
+    if (!s.globeGraticule && !animating) return;
+    let last = performance.now();
+    let painted = last;
+    const step = (now) => {
+      if (document.hidden) {
+        this.gridRaf = 0;
+        return;
+      }
+      const g = this.plugin.settings.globeGraticule ? 1 : 0;
+      const l = this.plugin.settings.provinceLabelTiers ? 0 : 1;
+      const dt = Math.min(120, now - last);
+      last = now;
+      const k = 1 - Math.pow(2e-3, dt / 420);
+      this.gridFade += (g - this.gridFade) * k;
+      this.labelMix += (l - this.labelMix) * k;
+      if (g > 0) this.gridPhase = (this.gridPhase + dt / 16.67 * 7.5) % 3600;
+      const moving = Math.abs(g - this.gridFade) > 0.01 || Math.abs(l - this.labelMix) > 0.01;
+      if (now - painted > (moving ? 0 : 1e3 / 24)) {
+        painted = now;
+        if (this.isViewActive()) this.invalidate();
+      }
+      if (g <= 0 && this.gridFade <= 4e-3 && Math.abs(l - this.labelMix) <= 4e-3) {
+        this.gridFade = 0;
+        this.labelMix = l;
+        this.gridRaf = 0;
+        return;
+      }
+      this.gridRaf = requestAnimationFrame(step);
+    };
+    this.gridRaf = requestAnimationFrame(step);
+  }
+  stopGrid() {
+    if (this.gridRaf) {
+      cancelAnimationFrame(this.gridRaf);
+      this.gridRaf = 0;
+    }
+    this.gridFade = 0;
+  }
+  /** 强调线的呼吸系数：8s 一个来回，幅度很小，只让锚点线「活着」不抢戏。
+     *  导出/图版期间相位冻结（可复现），系统开了「减少动态」就取中间值不动。 */
+  gridBreath() {
+    var _a;
+    if (this.exportingFrames || this.stillExport) return 0.9;
+    if ((_a = this.player) == null ? void 0 : _a.reduced) return 0.9;
+    return 0.84 + 0.16 * (0.5 + 0.5 * Math.sin(this.gridPhase * Math.PI / 180));
+  }
   /** 每段用二次贝塞尔弯一下，curve=0 就是直线 */
   curveRoute(pts, curve) {
     if (curve <= 0.01 || pts.length < 2) return pts;
@@ -3273,12 +5216,14 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     }
   }
   renderRoutes() {
-    var _a;
     const el = this.routesEl;
     if (!el) return;
     const routes = this.plugin.index.routes;
     el.empty();
-    (_a = this.routeHead) == null ? void 0 : _a.toggleClass("is-hidden", routes.length === 0);
+    if (routes.length === 0) {
+      el.createDiv({ cls: "fy-muted", text: "\u6682\u65E0\u8DEF\u7EBF" });
+      return;
+    }
     for (const r of routes) {
       const row = el.createDiv({ cls: "fy-route-row" });
       if (this.hiddenRoutes.has(r.path)) row.addClass("is-off");
@@ -3314,6 +5259,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   // ---------- 渲染 ----------
   invalidate() {
+    this.updateStatus();
     this.needsDraw = true;
     if (!this.isViewActive()) {
       this.needsDraw = false;
@@ -3361,6 +5307,23 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.canvas.style.width = this.w + "px";
     this.canvas.style.height = this.h + "px";
     this.invalidate();
+    const dock = this.plugin.settings.toolDock;
+    let floatClamped = false;
+    for (const sl of dock.slots) {
+      if (!sl.floating || sl.fx == null || sl.fy == null) continue;
+      const nx = Math.max(4, Math.min(sl.fx, Math.max(4, this.w - 40)));
+      const ny = Math.max(4, Math.min(sl.fy, Math.max(4, this.h - 40)));
+      if (nx !== sl.fx || ny !== sl.fy) {
+        sl.fx = nx;
+        sl.fy = ny;
+        floatClamped = true;
+      }
+    }
+    if (floatClamped) {
+      this.saveToolDock();
+      this.renderDock();
+    }
+    this.updateStatus(true);
   }
   draw() {
     const ctx = this.ctx;
@@ -3506,7 +5469,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
   drawOutline(ctx) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c;
     ctx.fillStyle = "#e8eff5";
     ctx.fillRect(0, 0, this.w, this.h);
     const o = this.outline;
@@ -3533,8 +5496,8 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     const lv = this.plugin.settings.outlineLevels;
     if (fa) {
       const prov = (_a = this.outline) == null ? void 0 : _a.provinces.find((p) => p.name === fa);
-      const foreign = fc && fc !== "\u4E2D\u56FD" ? (_b = this.worldAdmin1) == null ? void 0 : _b.byKey.get(`${fc}/${fa}`) : void 0;
-      const path = (_c = prov == null ? void 0 : prov.path) != null ? _c : foreign == null ? void 0 : foreign.path;
+      const foreignArea = fc && fc !== "\u4E2D\u56FD" ? this.foreignArea(fc, fa) : void 0;
+      const path = (_b = prov == null ? void 0 : prov.path) != null ? _b : foreignArea == null ? void 0 : foreignArea.path;
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (path) {
         for (const k of copies) {
@@ -3577,7 +5540,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       return;
     }
     if (fc && fc !== "\u4E2D\u56FD") {
-      const c = (_d = this.world) == null ? void 0 : _d.byName.get(fc);
+      const c = (_c = this.world) == null ? void 0 : _c.byName.get(fc);
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (c) {
         for (const k of copies) {
@@ -3591,14 +5554,15 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
           ctx.lineWidth = 1.6 / scale;
           ctx.stroke(c.path);
           if (lv.admin1 && this.worldAdmin1) {
-            ctx.save();
-            ctx.clip(c.path, "evenodd");
-            ctx.strokeStyle = "rgba(120,113,98,0.55)";
-            ctx.lineWidth = 1.1 / scale;
-            for (const a of this.worldAdmin1.byKey.values()) {
-              if (a.country === fc) ctx.stroke(a.path);
+            const fc1 = this.worldAdmin1.byCountry.get(fc);
+            if (fc1) {
+              ctx.save();
+              ctx.clip(c.path, "evenodd");
+              ctx.strokeStyle = "rgba(120,113,98,0.55)";
+              ctx.lineWidth = 1.1 / scale;
+              ctx.stroke(fc1.path);
+              ctx.restore();
             }
-            ctx.restore();
           }
           ctx.restore();
         }
@@ -3680,9 +5644,26 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       ctx.scale(scale, scale);
       ctx.lineJoin = "round";
       if (lv.admin1) {
-        ctx.strokeStyle = "rgba(150,142,126,0.42)";
-        ctx.lineWidth = 0.7 / scale;
+        ctx.strokeStyle = "rgba(150,142,126,0.55)";
+        ctx.lineWidth = 0.9 / scale;
         for (const p of o.provinces) ctx.stroke(p.path);
+      }
+      if (lv.admin1 && !fc && this.zoom <= 12) {
+        if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
+        if (this.worldAdmin1) {
+          const halfLng = this.w / 2 / pxPerDeg;
+          const list = visibleAdmin1Countries(this.worldAdmin1, "flat", {
+            centerLng: this.center.lng,
+            halfLng,
+            zoom: this.zoom,
+            pxPerDeg
+          });
+          if (list.length) {
+            ctx.strokeStyle = "rgba(150,142,126,0.55)";
+            ctx.lineWidth = 0.9 / scale;
+            for (const c of list) ctx.stroke(c.path);
+          }
+        }
       }
       if (lv.admin3 && this.zoom >= 7) {
         if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
@@ -3733,7 +5714,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
    *  R = 256·2^z/2π，相机正下方的地面尺度与 Mercator 一致，第三期做
    *  球↔平面自动过渡时不需要在切换瞬间修正相机。 */
   drawGlobe(ctx) {
-    var _a, _b, _c;
+    var _a, _b;
     const cam = this.globeCam();
     const o = this.outline;
     if (!o) {
@@ -3752,9 +5733,8 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     const fa = focus.admin1;
     if (fa) {
       const prov = o.provinces.find((p) => p.name === fa);
-      const foreign = fc && fc !== "\u4E2D\u56FD" ? (_a = this.worldAdmin1) == null ? void 0 : _a.byKey.get(`${fc}/${fa}`) : void 0;
-      const rings = (_b = prov == null ? void 0 : prov.rings) != null ? _b : foreign == null ? void 0 : foreign.rings;
-      if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+      const foreignArea = fc && fc !== "\u4E2D\u56FD" ? this.foreignArea(fc, fa) : void 0;
+      const rings = (_a = prov == null ? void 0 : prov.rings) != null ? _a : foreignArea == null ? void 0 : foreignArea.area.rings;
       if (rings) {
         ctx.save();
         ctx.fillStyle = "#f8f6f0";
@@ -3771,8 +5751,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       return;
     }
     if (fc && fc !== "\u4E2D\u56FD") {
-      const c = (_c = this.world) == null ? void 0 : _c.byName.get(fc);
-      if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+      const c = (_b = this.world) == null ? void 0 : _b.byName.get(fc);
       if (c) {
         ctx.save();
         ctx.fillStyle = "#f8f6f0";
@@ -3784,12 +5763,12 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         ctx.fill("evenodd");
         ctx.stroke();
         if (lv.admin1 && this.worldAdmin1) {
-          ctx.strokeStyle = "rgba(120,113,98,0.55)";
-          ctx.lineWidth = 1.1;
-          for (const a of this.worldAdmin1.byKey.values()) {
-            if (a.country !== fc) continue;
+          const fc1 = this.worldAdmin1.byCountry.get(fc);
+          if (fc1) {
+            ctx.strokeStyle = "rgba(120,113,98,0.55)";
+            ctx.lineWidth = 1.1;
             ctx.beginPath();
-            for (const ring of a.rings) traceGlobeRing(ctx, ring, cam);
+            for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
           }
         }
@@ -3816,7 +5795,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
           ctx.strokeStyle = "rgba(150,142,126,0.55)";
           ctx.lineWidth = 0.8;
           for (const c of wd.countries) {
-            if (!globeBoxVisible(cam, c.box)) continue;
+            if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
             ctx.beginPath();
             for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
@@ -3833,11 +5812,11 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       ctx.fill("evenodd");
       ctx.restore();
     }
-    if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+    if (this.gridFade > 4e-3) globeGraticule(ctx, cam, this.gridFade, 0.4, this.gridBreath());
     if (lv.admin1) {
       ctx.save();
-      ctx.strokeStyle = "rgba(150,142,126,0.42)";
-      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = "rgba(150,142,126,0.55)";
+      ctx.lineWidth = 0.9;
       ctx.lineJoin = "round";
       for (const p of o.provinces) {
         ctx.beginPath();
@@ -3845,6 +5824,29 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         ctx.stroke();
       }
       ctx.restore();
+    }
+    if (lv.admin1 && !fc) {
+      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
+      if (this.worldAdmin1) {
+        const list = visibleAdmin1Countries(this.worldAdmin1, "globe", {
+          centerLng: cam.lng,
+          halfLng: 90,
+          zoom: this.zoom
+        });
+        if (list.length) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(150,142,126,0.55)";
+          ctx.lineWidth = 0.9;
+          ctx.lineJoin = "round";
+          for (const c of list) {
+            if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
+            ctx.beginPath();
+            for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
     }
     if (lv.admin2 && this.zoom >= 5.5) {
       if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
@@ -3880,16 +5882,6 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
-  /** 球面经纬网：与平面那套（直线、10°）不同，按 30° 采样成折线，过地平线自然断开 */
-  drawGlobeGraticule(ctx, cam) {
-    ctx.save();
-    ctx.strokeStyle = "rgba(118,114,102,0.12)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    globeGraticule(ctx, cam);
-    ctx.stroke();
-    ctx.restore();
-  }
   /** 每 10° 一条，极淡 */
   /** 覆盖物都只要「尺寸 + 投影」，实现放 overlay.ts，网页版图志也能复用 */
   frame() {
@@ -3910,7 +5902,8 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     if (!o) return;
     drawProvinceLabels(ctx, this.frame(), o.provinces, {
       dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
-      markers: this.plugin.index.visible(this.hidden)
+      markers: this.visiblePlaces(),
+      tierMix: this.labelMix
     });
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
@@ -3919,7 +5912,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   drawMarkers(ctx) {
     var _a;
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     this.lastMarkerInfo = {
       mode: places.length ? "idle" : "empty",
       drawn: 0,
@@ -3972,7 +5965,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     if (isDragging && (!dragged || dragged.visible === false)) return;
     const pos = dragged != null ? dragged : s;
     const a = this.propsFor(p);
-    const alpha = isDragging ? 1 : a.opacity;
+    const alpha = (isDragging ? 1 : a.opacity) * this.alphaOfPlace(p);
     if (alpha <= 4e-3) return;
     const iconName = p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
     const drew = drawMarker(ctx, {
@@ -4081,7 +6074,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   }
   drawHud(ctx) {
     if (this.exportingFrames) return;
-    const n = this.plugin.index.visible(this.hidden).length;
+    const n = this.visiblePlaces().length;
     const yearPart = this.year == null ? "" : ` \xB7 ${this.yearText(this.year)}`;
     const t = this.lastTileInfo;
     const offline = t.drawn === 0 && t.missing > 0 ? " \xB7 \u5E95\u56FE\u79BB\u7EBF" : "";
@@ -4105,6 +6098,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       if (ev.button !== 0) return;
       const rect = c.getBoundingClientRect();
       const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
+      if (!hit && this.plugin.settings.closeFlywinOnCanvasClick) this.closeAllFlywins();
       this.dragging = true;
       this.moved = false;
       this.lastPointer = { x: ev.clientX, y: ev.clientY };
@@ -4204,6 +6198,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         const dz = -ev.deltaY * 22e-4;
         this.interactions++;
         this.zoom = clamp(this.zoom + dz, this.minZoom, this.maxZoom);
+        this.syncGridBtn();
         const after = this.unproject(mx, my);
         if (before && after) {
           this.center = {
@@ -4225,11 +6220,13 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     });
   }
   hitTest(mx, my) {
-    if (this.bubbles.length > 0 || this.effectiveTier(this.plugin.index.visible(this.hidden)) > 0) return null;
-    const places = this.plugin.index.visible(this.hidden);
+    var _a;
+    if (this.bubbles.length > 0 || this.effectiveTier(this.visiblePlaces()) > 0) return null;
+    const places = this.visiblePlaces();
     let best = null;
     let bestD = 13;
     for (const p of places) {
+      if ((_a = this.layerOf(p)) == null ? void 0 : _a.locked) continue;
       const s = this.project(p);
       if (s.visible === false) continue;
       const d = Math.hypot(s.x - mx, s.y - my);
@@ -4256,14 +6253,11 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
   select(p) {
     this.selected = p;
     this.invalidate();
-    if (!p) {
-      this.previewEl.empty();
-      return;
-    }
-    void this.renderPreview(p);
+    this.updateStatus();
+    this.refreshToolBody("preview");
   }
   flyNext() {
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     if (places.length === 0) return null;
     this.cursor = (this.cursor + 1) % places.length;
     const p = places[this.cursor];
@@ -4271,8 +6265,15 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.select(p);
     return p.title;
   }
+  /** 预览面板的空态（面板没打开时 previewEl 未挂载，直接跳过） */
+  renderPreviewEmpty() {
+    if (!this.previewEl) return;
+    this.previewEl.empty();
+    this.previewEl.createDiv({ cls: "fy-muted", text: "\u70B9\u51FB\u5730\u56FE\u4E0A\u7684\u70B9\uFF0C\u8FD9\u91CC\u663E\u793A\u8BE6\u60C5" });
+  }
   async renderPreview(p) {
     const el = this.previewEl;
+    if (!el) return;
     el.empty();
     const head = el.createDiv({ cls: "fy-preview-head" });
     const dot = head.createDiv({ cls: "fy-dot" });
@@ -4381,7 +6382,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.worldImage = null;
     this.didFit = false;
     this.selected = null;
-    this.previewEl.empty();
+    this.renderPreviewEmpty();
     this.refresh();
     if (id) this.fitWorld();
     void this.loadWorldImage();
@@ -4458,12 +6459,24 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5E02\u7EA7\u8FB9\u754C\u4E0B\u8F7D\u5931\u8D25\uFF0C\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5");
     }
   }
+  /** 世界陆地/国界。返回的 promise 一直等到数据真正落地——导出要靠它，
+   *  「已在加载中」不能当成「已就绪」，否则截图会静悄悄丢掉境外全部陆地。 */
   async ensureWorld() {
-    if (this.world || this.worldLoading) return;
-    this.worldLoading = true;
-    this.world = await loadWorldOutline(this.app);
-    this.worldLoading = false;
-    this.invalidate();
+    if (this.world) return;
+    if (!this.worldPromise) {
+      this.worldLoading = true;
+      this.worldPromise = loadWorldOutline(this.app).then((w) => {
+        this.world = w;
+        this.worldLoading = false;
+        if (w && !this.currentWorld && this.basemap === "outline" && this.focusDataReady()) {
+          this.fitToFocus();
+          this.fitSettled = true;
+        }
+        this.invalidate();
+        return w;
+      });
+    }
+    await this.worldPromise;
   }
   async ensureOutline() {
     if (this.outline) return;
@@ -4473,48 +6486,23 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       this.invalidate();
       return;
     }
-    if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
+    if (!this.currentWorld && this.basemap === "outline" && this.focusDataReady()) {
+      this.fitToFocus();
+      this.fitSettled = true;
+    }
     this.invalidate();
   }
-  /** 聚焦第一级：不聚焦 / 中国 / 世界各国 */
+  /** 聚焦第一级变化后：就地重渲染聚焦面板（面板构建器自己拉最新数据） */
   syncFocusCountryOptions() {
-    var _a;
-    const sel = this.focusCountrySel;
-    if (!sel) return;
-    sel.empty();
-    sel.createEl("option", { value: "", text: "\u805A\u7126\uFF1A\u5168\u56FE" });
-    sel.createEl("option", { value: "\u4E2D\u56FD", text: "\u4E2D\u56FD" });
-    const names = (((_a = this.world) == null ? void 0 : _a.countries) || []).map((c) => c.name).sort((a, b) => a.localeCompare(b, "zh"));
-    for (const n of names) sel.createEl("option", { value: n, text: n });
-    sel.value = this.plugin.settings.focus.country || "";
+    this.refreshToolBody("focus");
   }
-  /** 聚焦第二级：聚焦国家的一级行政区；不聚焦国家时没有意义 */
+  /** 聚焦第二级变化后：就地重渲染聚焦面板 */
   syncFocusAdmin1Options() {
-    var _a;
-    const sel = this.focusAdmin1Sel;
-    if (!sel) return;
-    const fc = this.plugin.settings.focus.country;
-    sel.empty();
-    sel.createEl("option", { value: "", text: fc ? "\u5168\u90E8" : "\u5148\u9009\u56FD\u5BB6" });
-    if (!fc) {
-      sel.disabled = true;
-      return;
-    }
-    sel.disabled = false;
-    if (fc === "\u4E2D\u56FD") {
-      for (const p of ((_a = this.outline) == null ? void 0 : _a.provinces) || []) sel.createEl("option", { value: p.name, text: p.name });
-    } else if (this.worldAdmin1) {
-      const names = [];
-      for (const a of this.worldAdmin1.byKey.values()) if (a.country === fc) names.push(a.name);
-      names.sort((a, b) => a.localeCompare(b, "zh"));
-      for (const n of names) sel.createEl("option", { value: n, text: n });
-    }
-    sel.value = this.plugin.settings.focus.admin1 || "";
+    this.refreshToolBody("focus");
   }
-  /** 聚焦变化后取景到对应范围 */
   /** 聚焦变化后取景到对应范围 */
   fitToFocus() {
-    var _a, _b, _c, _d;
+    var _a, _b, _c;
     const { country, admin1 } = this.plugin.settings.focus;
     const corners = (b) => this.fitToPlaces(
       [
@@ -4526,33 +6514,122 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     if (admin1) {
       const p = (_a = this.outline) == null ? void 0 : _a.provinces.find((x) => x.name === admin1);
       if (p) return corners(p.box);
-      const a = (_b = this.worldAdmin1) == null ? void 0 : _b.byKey.get(`${country}/${admin1}`);
-      if (a) return corners(a.box);
+      const a = this.worldAdmin1 ? this.foreignArea(country, admin1) : null;
+      if (a) return corners(a.area.box);
+      if (country && country !== "\u4E2D\u56FD") return;
     }
     if (country === "\u4E2D\u56FD") {
-      const b = (_c = this.outline) == null ? void 0 : _c.boundsMain;
+      const b = (_b = this.outline) == null ? void 0 : _b.boundsMain;
       if (b) return corners([b.minLng, b.minLat, b.maxLng, b.maxLat]);
     }
     if (country) {
-      const c = (_d = this.world) == null ? void 0 : _d.byName.get(country);
-      if (c) return corners(c.box);
+      const c = (_c = this.world) == null ? void 0 : _c.byName.get(country);
+      if (c) {
+        const crossAntimeridian = c.box[2] - c.box[0] > 180;
+        return corners(
+          crossAntimeridian ? [c.centerLng - c.halfSpanLng, c.box[1], c.centerLng + c.halfSpanLng, c.box[3]] : c.box
+        );
+      }
+      return;
     }
-    this.fitAll(false);
+    this.fitWorldView();
+  }
+  /** 不聚焦 = 显示全世界：球模式整球入画，平面模式铺满世界地图 */
+  fitWorldView() {
+    if (this.basemap !== "outline" || this.currentWorld || this.plugin.settings.globeView === "flat") {
+      this.fitToPlaces(
+        [
+          { gLat: -85, gLng: -180 },
+          { gLat: 85, gLng: 180 }
+        ],
+        false
+      );
+      return;
+    }
+    const z = clamp(Math.log2(Math.min(this.w, this.h) * 0.95 * Math.PI / 256), this.minZoom, this.maxZoom);
+    this.zoom = z;
+    this.invalidate();
+  }
+  /** 图志的默认取景：图片世界与场景范围照旧走 fitAll，真实地理下按聚焦（不聚焦 = 全世界）
+   *
+   *  聚焦优先于场景范围：聚焦是用户显式圈定要看的地方，
+   *  场景范围管的是「哪些数据参与」，不该把底图取景也一并接管。
+   *  （原来 scene 存在时直接走 fitAll，导致聚焦到外国时取景仍落在场景中心）
+   *
+   *  数据到位后会补一次取景（world / admin1 都是异步加载的，先到先取景会落空）。
+   *  只补一次：用户已经开始拖了，别把镜头拽回去。 */
+  fitDefaultView() {
+    if (this.currentWorld) {
+      this.fitAll(false);
+      return;
+    }
+    const f = this.plugin.settings.focus;
+    if (f.country) {
+      this.fitToFocus();
+      this.fitSettled = true;
+      return;
+    }
+    if (this.plugin.index.scope) {
+      this.fitAll(false);
+      this.fitSettled = true;
+      return;
+    }
+    this.fitToFocus();
+    this.fitSettled = true;
+  }
+  /** 聚焦目标的数据是否已就绪（world / admin1）——没就绪就等到了再取景 */
+  focusDataReady() {
+    const f = this.plugin.settings.focus;
+    if (!f.country) return true;
+    if (!this.world) return false;
+    if (f.admin1 && f.country !== "\u4E2D\u56FD" && !this.worldAdmin1) return false;
+    return true;
   }
   async ensureWorldAdmin1() {
     if (this.worldAdmin1) return;
-    this.worldAdmin1 = await loadWorldAdmin1(this.app);
-    this.syncFocusAdmin1Options();
+    this.worldAdmin1Loading = true;
+    try {
+      this.worldAdmin1 = await loadWorldAdmin1(this.app);
+      this.syncFocusAdmin1Options();
+      const f = this.plugin.settings.focus;
+      if (this.worldAdmin1 && f.country && f.country !== "\u4E2D\u56FD") {
+        if (!this.world) await this.ensureWorld();
+        if (this.focusDataReady()) {
+          this.fitToFocus();
+          this.fitSettled = true;
+        }
+      }
+    } finally {
+      this.worldAdmin1Loading = false;
+    }
   }
-  /** 详细度按钮的亮灭与设置保持一致 */
+  /** 外国某个一级区（聚焦到它时用） */
+  foreignArea(country, areaName) {
+    if (!this.worldAdmin1) return null;
+    return admin1AreaPath(this.worldAdmin1, country, areaName);
+  }
+  /** 详细度面板开着就重渲染（亮灭由面板自身状态表达） */
   syncLevelBtns() {
-    const lv = this.plugin.settings.outlineLevels;
-    for (const [key, b] of this.levelBtns) b.toggleClass("is-active", !!lv[key]);
+    this.refreshToolBody("levels");
   }
-  /** 简图开关的亮灭与 basemap 保持一致 */
+  /** 底图面板开着就重渲染（简图/在线分段按钮状态） */
   syncBaseBtn() {
-    var _a;
-    (_a = this.baseBtn) == null ? void 0 : _a.toggleClass("is-active", this.basemap === "outline");
+    this.refreshToolBody("basemap");
+  }
+  /** 设置里改了以后调用：同步按钮状态并起渐强渐弱 */
+  applyGraticuleSetting() {
+    this.syncGridBtn();
+    this.syncLabelBtn();
+    this.ensureGrid();
+    this.invalidate();
+  }
+  /** 省名面板开着就重渲染 */
+  syncLabelBtn() {
+    this.refreshToolBody("labels");
+  }
+  /** 经纬网面板开着就重渲染 */
+  syncGridBtn() {
+    this.refreshToolBody("grid");
   }
   setBasemap(mode) {
     this.basemap = mode;
@@ -4687,7 +6764,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       return null;
     }
     const y = this.year;
-    const alive = this.plugin.index.visible(this.hidden).filter((p) => this.aliveAt(p, y)).sort((a, b) => {
+    const alive = this.visiblePlaces().filter((p) => this.aliveAt(p, y)).sort((a, b) => {
       var _a, _b;
       return ((_a = a.start) != null ? _a : 0) - ((_b = b.start) != null ? _b : 0);
     });
@@ -4754,7 +6831,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     this.w = mapW;
     this.h = mapH;
     this.dpr = 2;
-    const vis = this.plugin.index.visible(this.hidden);
+    const vis = this.visiblePlaces();
     if (national && this.outline) {
       const b = (_b = this.outline.boundsMain) != null ? _b : this.outline.bounds;
       this.fitToPlaces(
@@ -4913,8 +6990,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     if (this.basemap === "online" && !this.currentWorld) {
       new import_obsidian5.Notice("\u65B9\u8206\uFF1A\u5728\u7EBF\u5E95\u56FE\u9010\u5E27\u5BFC\u51FA\u53EF\u80FD\u7F3A\u5757\uFF1B\u8981\u53EF\u590D\u73B0\u8BF7\u5148\u5207\u5230\u7B80\u56FE\u6216\u56FE\u7247\u4E16\u754C");
     }
-    if (!this.currentWorld && this.basemap === "outline" && !this.outline) await this.ensureOutline();
-    if (this.currentWorld && !this.worldImage) await this.loadWorldImage();
+    await this.awaitBasemap();
     const W = Math.max(320, Math.round((_i = opts.width) != null ? _i : 1280));
     const H = Math.max(180, Math.round((_j = opts.height) != null ? _j : 720));
     if (this.anim) {
@@ -4968,7 +7044,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       const cam = this.plugin.index.camera;
       const covered = cam.length > 0 && from >= cam[0].t - 0.5 && to <= cam[cam.length - 1].t + 0.5;
       if (!covered && !this.currentWorld) {
-        const vis = this.plugin.index.visible(this.hidden);
+        const vis = this.visiblePlaces();
         if (vis.length) this.fitToPlaces(vis, false);
       }
       for (let i = 0; i < plan.count; i++) {
@@ -5012,7 +7088,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         globeView: this.plugin.settings.globeView,
         world: this.currentWorld,
         reducedMotion: !!((_o = this.player) == null ? void 0 : _o.reduced),
-        hiddenLayers: Array.from(this.hidden),
+        hiddenLayers: this.hiddenLayerNames(),
         hiddenRoutes: Array.from(this.hiddenRoutes),
         frameYears: years.map((y) => Number(y.toFixed(6))),
         frameHashes: hashes
@@ -5040,6 +7116,20 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     new import_obsidian5.Notice(`\u65B9\u8206\uFF1A\u5DF2\u5BFC\u51FA ${written} \u5E27 \u2192 ${folder}`);
     return folder;
   }
+  /**
+   * 导出前等底图数据就绪。等中国轮廓不够——世界陆地（world-outline.json，
+   * 近 1MB）也是异步的，没就绪就导出会静悄悄丢掉境外全部陆地与国界。
+   */
+  async awaitBasemap() {
+    if (this.currentWorld) {
+      if (!this.worldImage) await this.loadWorldImage();
+      return;
+    }
+    if (this.basemap !== "outline") return;
+    if (!this.outline) await this.ensureOutline();
+    const lv = this.plugin.settings.outlineLevels;
+    if (lv.continent || lv.country) await this.ensureWorld();
+  }
   async exportSnapshot() {
     var _a, _b, _c;
     if (this.w === 0 || this.h === 0) {
@@ -5049,9 +7139,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         this.resize();
       }
     }
-    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
-      await this.ensureOutline();
-    }
+    await this.awaitBasemap();
     if (this.anim) {
       cancelAnimationFrame(this.anim);
       this.anim = 0;
@@ -5090,8 +7178,8 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
         source: this.plugin.index.sceneSource || null
       },
       index: this.plugin.index.stats,
-      visible: this.plugin.index.visible(this.hidden).length,
-      hiddenLayers: Array.from(this.hidden),
+      visible: this.visiblePlaces().length,
+      hiddenLayers: this.hiddenLayerNames(),
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
@@ -5107,7 +7195,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
       lastFit: this.lastFit,
       interactions: this.interactions,
       year: this.year,
-      aliveAtYear: this.year == null ? null : this.plugin.index.visible(this.hidden).filter((p) => this.aliveAt(p, this.year)).length,
+      aliveAtYear: this.year == null ? null : this.visiblePlaces().filter((p) => this.aliveAt(p, this.year)).length,
       editStack: { undo: this.plugin.history.canUndo, redo: this.plugin.history.canRedo },
       layerColors: Object.fromEntries(this.layerColors),
       canvasTainted: false
@@ -5123,7 +7211,7 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     return {
       center: this.center,
       zoom: this.zoom,
-      hidden: Array.from(this.hidden),
+      hidden: this.hiddenLayerNames(),
       year: this.year,
       world: this.currentWorld
     };
@@ -5137,7 +7225,14 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     } else {
       this.didFit = false;
     }
-    if (Array.isArray(state.hidden)) this.hidden = new Set(state.hidden);
+    if (Array.isArray(state.hidden)) {
+      const want = new Set(state.hidden);
+      for (const l of this.plugin.settings.layers) l.hidden = want.has(l.name) || !!l.filter.type && want.has(l.filter.type);
+      this.refreshLayerIndex();
+      this.resolveLayers();
+      this.renderLayers();
+      void this.plugin.saveSettings();
+    }
     if (typeof state.world === "string" && state.world !== this.currentWorld) {
       this.setWorld(state.world);
     }
@@ -5153,6 +7248,22 @@ var FangyuMapView = class extends import_obsidian5.ItemView {
     }
   }
 };
+// ---------- UI：顶部状态栏 + 右侧工具坞 ----------
+/** defH = 展开模式默认内容高度；defFold = 展开模式默认折叠（点标题展开，内容滚动浏览）。
+ *  展开模式的面板堆叠顺序（未手动排序时）按 defH 由高到低 = 展示优先级 */
+_FangyuMapView.TOOLS = {
+  layers: { icon: "layers", name: "\u56FE\u5C42", defH: 420 },
+  preview: { icon: "file-text", name: "\u9884\u89C8", defH: 380 },
+  history: { icon: "history", name: "\u5386\u53F2", defH: 300 },
+  routes: { icon: "route", name: "\u8DEF\u7EBF", defH: 220, defFold: true },
+  focus: { icon: "crosshair", name: "\u805A\u7126", defH: 200 },
+  levels: { icon: "mountain", name: "\u8BE6\u7EC6\u5EA6", defH: 180 },
+  basemap: { icon: "map", name: "\u5E95\u56FE", defH: 170 },
+  view: { icon: "maximize", name: "\u53D6\u666F", defH: 150 },
+  grid: { icon: "globe", name: "\u7ECF\u7EAC\u7F51", defH: 130 },
+  labels: { icon: "tags", name: "\u7701\u540D", defH: 130 }
+};
+var FangyuMapView = _FangyuMapView;
 function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -6077,6 +8188,14 @@ var EditHistory = class {
   peekRedo() {
     return this.redoStack[this.redoStack.length - 1] || null;
   }
+  /** 只读快照：已做的修改（旧 → 新）。历史面板列表用 */
+  undoEntries() {
+    return [...this.undoStack];
+  }
+  /** 只读快照：待重做的修改（将来的执行顺序）。历史面板列表用 */
+  redoEntries() {
+    return [...this.redoStack];
+  }
   takeUndo() {
     const op = this.undoStack.pop();
     if (!op) return null;
@@ -6696,6 +8815,27 @@ var FangyuPlugin = class extends import_obsidian8.Plugin {
       }
     });
     this.addCommand({
+      id: "toggle-graticule",
+      name: "\u5207\u6362\u7403\u9762\u7ECF\u7EAC\u7F51\uFF08\u8D64\u9053 / \u672C\u521D\u5B50\u5348\u7EBF / \u5357\u5317\u6781\uFF09",
+      callback: async () => {
+        this.settings.globeGraticule = !this.settings.globeGraticule;
+        await this.saveSettings();
+        const v = await this.mapView();
+        v == null ? void 0 : v.applyGraticuleSetting();
+        new import_obsidian8.Notice(`\u65B9\u8206\uFF1A\u7403\u9762\u7ECF\u7EAC\u7F51 \u2192 ${this.settings.globeGraticule ? "\u5F00" : "\u5173"}`);
+      }
+    });
+    this.addCommand({
+      id: "toggle-province-labels",
+      name: "\u5207\u6362\u7701\u540D\u5206\u5C42\u663E\u793A\uFF08\u5927\u76D8\u7701\u5E38\u663E / \u5C0F\u76D8\u7701\u968F\u7F29\u653E\u6DE1\u5165\uFF09",
+      callback: async () => {
+        this.settings.provinceLabelTiers = !this.settings.provinceLabelTiers;
+        await this.saveSettings();
+        this.refreshViews();
+        new import_obsidian8.Notice(`\u65B9\u8206\uFF1A\u7701\u540D\u5206\u5C42\u663E\u793A \u2192 ${this.settings.provinceLabelTiers ? "\u5F00" : "\u5173"}`);
+      }
+    });
+    this.addCommand({
       id: "rebuild-view",
       name: "\u91CD\u5EFA\u5730\u56FE\u89C6\u56FE",
       callback: async () => {
@@ -6784,7 +8924,7 @@ var FangyuPlugin = class extends import_obsidian8.Plugin {
     });
     this.addCommand({
       id: "focus-reset",
-      name: "\u805A\u7126\uFF1A\u91CD\u7F6E\u4E3A\u5168\u56FE",
+      name: "\u805A\u7126\uFF1A\u91CD\u7F6E\u4E3A\u5168\u4E16\u754C",
       callback: async () => {
         this.settings.focus = { country: "", admin1: "" };
         await this.saveSettings();
@@ -6797,7 +8937,7 @@ var FangyuPlugin = class extends import_obsidian8.Plugin {
             v.invalidate();
           }
         }
-        new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u805A\u7126\u5DF2\u91CD\u7F6E\u4E3A\u5168\u56FE");
+        new import_obsidian8.Notice("\u65B9\u8206\uFF1A\u805A\u7126\u5DF2\u91CD\u7F6E\u4E3A\u5168\u4E16\u754C");
       }
     });
     this.addCommand({

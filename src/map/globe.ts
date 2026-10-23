@@ -6,12 +6,13 @@
  *
  *   Canvas 2D 画球的三件事：
  *   ① 正交投影 + 背面标记（z = 与相机中心的天顶角余弦）
- *   ② 多边形过地平线时按 z 线性插值切在 limb 上，隐藏段沿球缘弧线闭合
- *      （弦闭合会在球缘留下可见的平切面，弧线才是球的边界）
- *   ③ 经纬网/路线按固定步长采样成折线，过 limb 自然断开
+ *   ② 多边形过地平线时按 z 线性插值切在 limb 上（屏幕线性插值恰好精确），
+ *      隐藏段沿球缘弧线闭合，弧线方向由「弧中点是否落在环内」判定
+ *   ③ 球面不画经纬网——球体本身就是经纬网的实体化，再描一层淡线只会糊成
+ *      扇骨；要格线就缩到平面模式（overlay.ts 的 10° 格线归设置开关管）
  */
 
-import { wrapLng } from "../geo/wrap";
+import { wrapLng, deltaLng } from "../geo/wrap";
 
 const PI = Math.PI;
 const D2R = PI / 180;
@@ -169,12 +170,50 @@ export function limbPen(ctx: CanvasRenderingContext2D) {
   };
 }
 
+/** 经纬度点是否在环内：evenodd 射线法（向 +x 半射线）。
+ *
+ *  经度必须**沿环连续解卷绕**：从首点起，每走一步都累加「最近的一步」
+ *  （deltaLng），得到一条在展开平面上首尾相接的多边形。
+ *  踩过的坑：早先按「每个顶点各自取近路、再逐边修正」算，欧亚非大陆那种
+ *  横跨 198° 经度的大环会被算成自交多边形，环内外判定整个反过来——
+ *  球缘弧线因此选了绕远路那条，整环闭合成绕球一圈的形状，fill 的奇偶性
+ *  在整个可见半球上翻转（陆海反色）。俄罗斯那种跨日界线的环同样要靠解卷绕才对。 */
+function ringContainsPoint(ring: number[], lng: number, lat: number): boolean {
+  const n = ring.length / 2;
+  if (n < 3) return false;
+  const firstX = deltaLng(lng, ring[0]);
+  const firstY = ring[1];
+  let prevX = firstX;
+  let prevY = firstY;
+  let inside = false;
+  for (let i = 1; i <= n; i++) {
+    let curX: number;
+    let curY: number;
+    if (i < n) {
+      curX = prevX + deltaLng(ring[(i - 1) * 2], ring[i * 2]); // 连续解卷绕
+      curY = ring[i * 2 + 1];
+    } else {
+      curX = firstX; // 闭合边：末点接回首点
+      curY = firstY;
+    }
+    if ((prevY > lat) !== (curY > lat)) {
+      const t = (lat - prevY) / (curY - prevY);
+      if (prevX + t * (curX - prevX) > 0) inside = !inside;
+    }
+    prevX = curX;
+    prevY = curY;
+  }
+  return inside;
+}
+
 /**
  * 把一度坐标环画到球面上。ring = [lng, lat, ...] 扁平数组。
  * 先过一遍无三角函数的包围盒粗筛（整环在背面且张角小 → 跳过）。
  * 可见区域的边界 = 多边形的正面边 + 球缘弧线（隐藏段）：陆地躲在球后，
- * 边界就沿地平圆走，弧线鼓向远离正面质心的一侧。整环一笔连续画出，
- * fill 与 stroke 都正确（弦闭合会在球缘留下可见的平切面）。
+ * 边界就沿地平圆走。弧线方向用「弧中点反投影回球面、落在环内」判定——
+ * 质心那种模糊启发式会把远侧环的碎屑闭合成横跨球面的垃圾多边形。
+ * 整环一笔连续画出（内部不再 beginPath：路径由调用方开，多环才能累积
+ * 进同一个 fill/stroke），fill 与 stroke 都正确。
  */
 export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], cam: GlobeCam) {
   const n = ring.length / 2;
@@ -209,41 +248,55 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
   }
   if (start < 0) return; // 整环背面
 
-  // 正面质心：球缘弧线往「远离陆地」的一侧鼓
-  let gx = 0;
-  let gy = 0;
-  let gn = 0;
-  for (let i = 0; i < n; i++) {
-    if (pts[i].visible) {
-      gx += pts[i].x;
-      gy += pts[i].y;
-      gn++;
-    }
-  }
-  gx /= gn;
-  gy /= gn;
   const ccx = cam.w / 2;
   const ccy = cam.h / 2;
   const R = globeRadius(cam.zoom);
   const TWO_PI = Math.PI * 2;
 
-  /** 出口角 → 入口角的球缘弧线采样点（两个方向取远离正面质心的那个） */
-  const limbArc = (a0: number, a1: number, steps = 4): Array<[number, number]> => {
-    const sample = (sweep: number, at: number): [number, number] => {
-      const ang = a0 + (sweep * at) / steps;
-      return [ccx + R * Math.cos(ang), ccy + R * Math.sin(ang)];
-    };
-    const cw = (((a1 - a0) % TWO_PI) + TWO_PI) % TWO_PI;
+  /** 出口角 → 入口角的球缘弧线采样点。
+   *  方向判定：把弧中点反投影回球面，落在环内的那段弧才是可见区的边界
+   *  （陆地躲在球后，边界沿地平圆走）。两个中点都在环外 = 整环几乎都在
+   *  背面、只剩贴球缘的碎屑，取短弧——碎屑贴球缘画，绝不横跨球面。 */
+  const limbArc = (a0: number, a1: number): Array<[number, number]> => {
+    let cw = (((a1 - a0) % TWO_PI) + TWO_PI) % TWO_PI;
+    if (cw > TWO_PI - 1e-9) cw = 0;
+    // 出口即入口（环在球缘上点了一下又缩回正面）：没有隐藏段，无需弧线。
+    // 不拦的话「另一方向」会是整圈，碎屑被闭合成内切球面的怪形。
+    if (cw < 1e-9) return [];
     const ccw = TWO_PI - cw;
-    const mid = (sweep: number) => sample(sweep, steps / 2);
-    const d = (p: [number, number]) => Math.hypot(p[0] - gx, p[1] - gy);
-    const sweep = d(mid(cw)) >= d(mid(ccw)) ? cw : ccw;
+    const shortCw = cw <= Math.PI;
+    const insideAt = (ang: number) => {
+      // 中点稍往球心收 0.1%：反投影的输入要稳稳落在圆盘内（浮点边界）
+      const sx = ccx + R * 0.999 * Math.cos(ang);
+      const sy = ccy + R * 0.999 * Math.sin(ang);
+      const p = globeUnproject(sx, sy, cam);
+      return p ? ringContainsPoint(ring, p.lng, p.lat) : false;
+    };
+    const inShort = insideAt(shortCw ? a0 + cw / 2 : a0 - ccw / 2);
+    const inLong = insideAt(shortCw ? a0 - ccw / 2 : a0 + cw / 2);
+    const sweep = inShort
+      ? shortCw
+        ? cw
+        : -ccw
+      : inLong
+        ? shortCw
+          ? -ccw
+          : cw
+        : shortCw
+          ? cw
+          : -ccw;
+    // 采样步数随张角自适应：大弧画出来也是弧线，不会露折线
+    const steps = Math.max(2, Math.min(24, Math.ceil((Math.abs(sweep) / Math.PI) * 12)));
     const out: Array<[number, number]> = [];
-    for (let s = 1; s < steps; s++) out.push(sample(sweep, s));
+    for (let s = 1; s < steps; s++) {
+      const ang = a0 + (sweep * s) / steps;
+      out.push([ccx + R * Math.cos(ang), ccy + R * Math.sin(ang)]);
+    }
     return out;
   };
 
-  ctx.beginPath();
+  // 注意：这里不 beginPath——路径由调用方开。多个环 trace 进同一条路径，
+  // fill/stroke 才能一次覆盖全部（各自 moveTo 起笔，天然分子路径）。
   let started = false;
   let outAngle = 0;
   for (let k = 0; k < n; k++) {
@@ -282,7 +335,7 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
   }
 }
 
-/** 按固定步长采样一条经纬度线并描上线（经纬网用） */
+/** 按固定步长采样一条经纬度线并描上线（过 limb 自然断开；经纬网用） */
 export function strokeGlobeLine(
   ctx: CanvasRenderingContext2D,
   cam: GlobeCam,
@@ -300,24 +353,99 @@ export function strokeGlobeLine(
  *  步长默认 30°：10° 在平面地图上是淡直线很合适，但球面上 36 条经线往极点
  *  收敛会炸成一片扇骨（极区视图尤其明显），30° 才像一颗正经地球的经纬网。
  *  采样密度随球半径自适应：弦切差压到 ~2px 以内，大球上画出来的才是弧线。 */
-export function globeGraticule(ctx: CanvasRenderingContext2D, cam: GlobeCam, step = 30) {
+/**
+ * 球面经纬网。分两层：
+ *  ① 常规网格——经线 30° 一条、纬线 ±30/±60，很淡，只交代「这是颗球」
+ *  ② 强调线——赤道（南北纬的分界）、本初子午线（东西经的分界）、180° 经线
+ *     （国际日期变更线），再标出南北极点。这几条才是看图时的方位锚点。
+ *
+ *  alpha 是总强度（开关的渐强渐弱靠它），emphasis 是强调线相对常规线的权重；
+ *  breath 由调用方给的呼吸系数（0..1），用于强调线的缓慢明暗。
+ *  经纬网默认不画：球体本身就是经纬网的实体化，再糊一层淡线只会显脏。
+ */
+export function globeGraticule(
+  ctx: CanvasRenderingContext2D,
+  cam: GlobeCam,
+  alpha: number,
+  emphasis = 0.4,
+  breath = 1
+) {
+  if (alpha <= 0.004) return;
   const R = globeRadius(cam.zoom);
-  const seg = Math.max(6, Math.min(72, Math.round(Math.sqrt(R) * 1.2)));
-  for (let lng = -180; lng < 180; lng += step) {
+  const seg = Math.max(8, Math.min(96, Math.round(Math.sqrt(R) * 1.5)));
+  const TWO_PI = Math.PI * 2;
+
+  ctx.save();
+  ctx.lineCap = "round";
+
+  // ① 常规网格：0° 经线与赤道留给强调层，这里跳过
+  ctx.beginPath();
+  for (let lng = -150; lng < 180; lng += 30) {
     strokeGlobeLine(ctx, cam, (t) => [lng, -90 + t * 180], seg);
   }
-  for (const lat of [-80, -60, -30, 0, 30, 60, 80]) {
+  for (const lat of [-60, -30, 30, 60]) {
     strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, lat], seg * 2);
   }
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(112,108,96,${(0.11 * alpha).toFixed(4)})`;
+  ctx.stroke();
+
+  // ② 强调线：赤道 + 本初子午线 + 180° 经线
+  ctx.beginPath();
+  strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, 0], seg * 2);
+  strokeGlobeLine(ctx, cam, (t) => [0, -90 + t * 180], seg);
+  strokeGlobeLine(ctx, cam, (t) => [180, -90 + t * 180], seg);
+  ctx.lineWidth = Math.max(1.1, R * 0.0022);
+  ctx.strokeStyle = `rgba(88,82,70,${(emphasis * alpha * breath).toFixed(4)})`;
+  ctx.stroke();
+
+  // 南北极：极点不是线，画环 + 十字当「顶」的标记
+  const pr = Math.max(4, Math.min(11, R * 0.016));
+  for (const lat of [90, -90]) {
+    const p = globeProject(0, lat, cam);
+    if (!p.visible) continue;
+    if (p.x < -pr * 3 || p.x > cam.w + pr * 3 || p.y < -pr * 3 || p.y > cam.h + pr * 3) continue;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, pr, 0, TWO_PI);
+    ctx.moveTo(p.x - pr * 2.1, p.y);
+    ctx.lineTo(p.x + pr * 2.1, p.y);
+    ctx.moveTo(p.x, p.y - pr * 2.1);
+    ctx.lineTo(p.x, p.y + pr * 2.1);
+    ctx.lineWidth = Math.max(1, R * 0.0018);
+    ctx.strokeStyle = `rgba(88,82,70,${(emphasis * alpha * breath * 1.1).toFixed(4)})`;
+    ctx.stroke();
+    // 极点注记：只标北极/南极。偏移一律朝球心方向——极点贴到球缘时，
+    // 朝外摆的注记会被球盘裁掉；极点转到球心正上方时朝内没有方向了，
+    // 退化成「北极在下、南极在上」。
+    ctx.font = `10px system-ui, -apple-system, "PingFang SC", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = `rgba(88,82,70,${(emphasis * alpha * breath * 1.3).toFixed(4)})`;
+    const vx = cam.w / 2 - p.x;
+    const vy = cam.h / 2 - p.y;
+    const vlen = Math.hypot(vx, vy);
+    const nearCenter = vlen < R * 0.25;
+    const lx = nearCenter ? p.x : p.x + (vx / vlen) * pr * 2.9;
+    const ly = nearCenter
+      ? p.y + (lat > 0 ? pr * 2.9 : -pr * 2.9)
+      : p.y + (vy / vlen) * pr * 2.9;
+    ctx.fillText(lat > 0 ? "北极" : "南极", lx, ly);
+  }
+
+  ctx.restore();
 }
 
 /** 包围盒粗筛：盒子中心在正面 → 画；在背面但张角够大（跨到 limb 附近）也画。
  *  宁可多画几个不出现的国家，不可把可见的裁掉。 */
 export function globeBoxVisible(
   cam: GlobeCam,
-  box: [number, number, number, number]
+  box: [number, number, number, number],
+  centerLng?: number
 ): boolean {
-  const p = globeProject((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, cam);
+  // 跨 ±180° 的国家 box 是 [-180, 180]，(min+max)/2 会把中心落到大西洋上
+  // （俄罗斯因此被判到背面）——这种国家请传圆周中心经度。
+  const clng = centerLng ?? (box[0] + box[2]) / 2;
+  const p = globeProject(clng, (box[1] + box[3]) / 2, cam);
   if (p.z > 0) return true;
   const theta = Math.acos(Math.max(-1, Math.min(1, p.z))) / D2R;
   const r = Math.max(box[2] - box[0], box[3] - box[1]) / 2;

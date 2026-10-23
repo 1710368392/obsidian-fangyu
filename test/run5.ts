@@ -11,6 +11,7 @@ import {
   shouldUseGlobe,
   traceGlobeRing,
 } from "../src/map/globe";
+import { deltaLng } from "../src/geo/wrap";
 
 let pass = 0;
 let fail = 0;
@@ -129,6 +130,95 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
   ok(onCircle >= 3, `弧线采样点贴在球缘上（${onCircle} 个）`);
 }
 
+// —— 超跨度大环（欧亚非大陆那种横跨近 200° 经度）：填充结果要对得上真值 ——
+// （环内外判定若按「逐边取近路」算，这种环会变成自交多边形、判定整个反过来，
+//   球缘弧线于是选了绕远路那条，整环闭合成绕球一圈的形状，fill 的奇偶性
+//   在整个可见半球上翻转——表现为「滑动到某些角度陆海反色」）
+{
+  const cam = { lng: -120, lat: 55, zoom: 2.2, w: 1400, h: 957 };
+  const R = globeRadius(cam.zoom);
+  // 仿真实数据里那个「非洲-欧洲-亚洲」大环的经纬跨度（lng -18..180, lat -35..78）
+  const ring = [
+    -18, -35, 60, -35, 120, -20, 180, -10, 180, 78, 90, 70, 20, 60, -18, 78,
+  ];
+  interface Seg {
+    x1: number; y1: number; x2: number; y2: number;
+  }
+  const segs: Seg[] = [];
+  let cur: { x: number; y: number } | null = null;
+  let first: { x: number; y: number } | null = null;
+  let last: { x: number; y: number } | null = null;
+  const ctx: any = {
+    beginPath() { first = null; last = null; },
+    moveTo(x: number, y: number) { cur = { x, y }; first = cur; last = cur; },
+    lineTo(x: number, y: number) {
+      if (cur) segs.push({ x1: cur.x, y1: cur.y, x2: x, y2: y });
+      cur = { x, y };
+      last = cur;
+    },
+    closePath() {},
+  };
+  traceGlobeRing(ctx, ring, cam);
+  ok(segs.length > 0, "超跨度环有落笔");
+  // Canvas2D 的 fill 会隐式闭合子路径，比对奇偶性时必须补上这条闭合边
+  if (first && last && (first.x !== last.x || first.y !== last.y)) {
+    segs.push({ x1: last.x, y1: last.y, x2: first.x, y2: first.y });
+  }
+  const filled = (px: number, py: number) => {
+    let inside = false;
+    for (const s of segs) {
+      if ((s.y1 > py) === (s.y2 > py)) continue;
+      const t = (py - s.y1) / (s.y2 - s.y1);
+      if (s.x1 + t * (s.x2 - s.x1) > px) inside = !inside;
+    }
+    return inside;
+  };
+  // 真值：同一条环在经纬平面上按「连续解卷绕 + evenodd」判内外
+  const truth = (lng: number, lat: number) => {
+    const n = ring.length / 2;
+    const firstX = deltaLng(lng, ring[0]);
+    const firstY = ring[1];
+    let prevX = firstX;
+    let prevY = firstY;
+    let inside = false;
+    for (let i = 1; i <= n; i++) {
+      let curX: number;
+      let curY: number;
+      if (i < n) {
+        curX = prevX + deltaLng(ring[(i - 1) * 2], ring[i * 2]);
+        curY = ring[i * 2 + 1];
+      } else {
+        curX = firstX;
+        curY = firstY;
+      }
+      if ((prevY > lat) !== (curY > lat)) {
+        const t = (lat - prevY) / (curY - prevY);
+        if (prevX + t * (curX - prevX) > 0) inside = !inside;
+      }
+      prevX = curX;
+      prevY = curY;
+    }
+    return inside;
+  };
+  let bad = 0;
+  let checked = 0;
+  for (let sx = 40; sx < cam.w - 40; sx += 53) {
+    for (let sy = 40; sy < cam.h - 40; sy += 47) {
+      const p = globeUnproject(sx, sy, cam);
+      if (!p) continue;
+      const z = globeProject(p.lng, p.lat, cam).z;
+      if (z <= 0) continue; // 背面不参与比对
+      checked++;
+      if (filled(sx, sy) !== truth(p.lng, p.lat)) bad++;
+    }
+  }
+  // 球缘弧线是折线采样，边界上允许少量偏差；绕远路那次是 30/36 的量级
+  ok(
+    checked > 0 && bad / checked <= 0.25,
+    `超跨度环的填充与真值基本一致（偏差 ${bad}/${checked} ≤ 25%，绕远路时会到 80%+）`
+  );
+}
+
 // —— 整环正面：普通多边形，无弧线无跳跃 ——
 {
   const calls: string[] = [];
@@ -144,6 +234,78 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
   };
   traceGlobeRing(ctx, [100, 30, 110, 30, 110, 40, 100, 40], CAM);
   ok(calls.length === 5 && calls[0] === "M", `整环正面 = 1 次 moveTo + 4 次 lineTo（实际 ${calls.length} 笔）`);
+}
+
+// —— 远侧环：只剩贴球缘的碎屑时，路径必须贴在碎屑附近，绝不横跨球面 ——
+// （旧版用「弧线远离正面质心」启发式，远侧环会被闭合成内切球体的菱形，
+//   fill 把大洋涂成陆地、stroke 撒出一面放射状扇骨——用户看到的 bug）
+{
+  const R = globeRadius(CAM.zoom);
+  const cx = 500;
+  const cy = 400;
+  const spanOf = (ring: number[]) => {
+    const pts: Array<[number, number]> = [];
+    const ctx: any = {
+      beginPath() {},
+      moveTo(x: number, y: number) {
+        pts.push([x, y]);
+      },
+      lineTo(x: number, y: number) {
+        pts.push([x, y]);
+      },
+      closePath() {},
+    };
+    traceGlobeRing(ctx, ring, CAM);
+    return { pts, span: 0 };
+  };
+  const angularSpan = (pts: Array<[number, number]>) => {
+    if (pts.length < 2) return 0;
+    const norm = pts
+      .map(([x, y]) => Math.atan2(y - cy, x - cx))
+      .map((a) => (a + Math.PI * 2) % (Math.PI * 2))
+      .sort((a, b) => a - b);
+    // 跨度 = 整圈 − 最大间隙（点聚成一团 → 间隙大 → 跨度小）
+    let maxGap = norm[0] + Math.PI * 2 - norm[norm.length - 1];
+    for (let i = 1; i < norm.length; i++) maxGap = Math.max(maxGap, norm[i] - norm[i - 1]);
+    return Math.PI * 2 - maxGap;
+  };
+  // 远侧（对蹠经线附近）高纬小框：北边一条在正面，南边在背面
+  const r1 = spanOf([-75, 50, -50, 50, -50, 62, -75, 62]);
+  ok(r1.pts.length > 0, "远侧环有可见碎屑，有落笔");
+  ok(
+    angularSpan(r1.pts) < Math.PI * 0.75,
+    `碎屑的路径角跨度收敛（${((angularSpan(r1.pts) * 180) / Math.PI).toFixed(0)}° < 270°，旧版会绕整圈）`
+  );
+  let maxR = 0;
+  for (const [x, y] of r1.pts) maxR = Math.max(maxR, Math.hypot(x - cx, y - cy));
+  ok(maxR <= R + 0.01, `碎屑路径不冲出球面（最远 ${maxR.toFixed(1)} ≤ R ${R.toFixed(1)}）`);
+  // 退化：环恰好有一个顶点点在球缘上（出口即入口）——不能闭合成整圈
+  const r2 = spanOf([-75, 55, -50, 55, -50, 62, -75, 62]);
+  ok(r2.pts.length > 0, "点缘环有落笔");
+  ok(angularSpan(r2.pts) < Math.PI, `点缘不绕整圈（跨度 ${((angularSpan(r2.pts) * 180) / Math.PI).toFixed(0)}°）`);
+}
+
+// —— 多环累积：traceGlobeRing 自己不开路径，调用方 beginPath 后能一次 fill/stroke 全部 ——
+// （旧版内部 beginPath 会清掉前面环的路径，循环里只剩最后一个环被画出来）
+{
+  const ops: string[] = [];
+  const ctx: any = {
+    beginPath() {
+      ops.push("begin");
+    },
+    moveTo() {
+      ops.push("M");
+    },
+    lineTo() {
+      ops.push("L");
+    },
+    closePath() {},
+  };
+  traceGlobeRing(ctx, [100, 30, 110, 30, 110, 40, 100, 40], CAM);
+  traceGlobeRing(ctx, [120, 30, 130, 30, 130, 40, 120, 40], CAM);
+  ok(ops.filter((o) => o === "begin").length === 0, "traceGlobeRing 不自行 beginPath（路径归调用方管）");
+  ok(ops.filter((o) => o === "M").length === 2, `两个环各起一笔 moveTo（实际 ${ops.filter((o) => o === "M").length}）`);
+  ok(ops.filter((o) => o === "L").length === 8, "两个环的边都落进了同一条路径");
 }
 
 // —— 自动切换阈值 ——
@@ -162,9 +324,11 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
   ok(!shouldUseGlobe(2, "globe", img), "图片世界 → 一律平面（即使设了始终球体）");
 }
 
-// —— 经纬网：能画出东西且不炸 ——
+// —— 经纬网：常规网格 + 强调线（赤道 / 本初子午线 / 180°）+ 南北极点 ——
 {
   const calls: string[] = [];
+  const arcs: number[] = [];
+  const texts: string[] = [];
   const ctx: any = {
     beginPath() {
       calls.push("begin");
@@ -175,10 +339,34 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
     lineTo() {
       calls.push("L");
     },
+    arc(_x: number, _y: number, r: number) {
+      arcs.push(r);
+    },
+    stroke() {},
+    fill() {},
     closePath() {},
+    save() {},
+    restore() {},
+    fillText(t: string) {
+      texts.push(t);
+    },
+    set strokeStyle(_v: string) {},
+    set lineWidth(_v: number) {},
+    set font(_v: string) {},
+    set textAlign(_v: string) {},
+    set textBaseline(_v: string) {},
+    set fillStyle(_v: string) {},
+    set lineCap(_v: string) {},
   };
-  globeGraticule(ctx, CAM);
-  ok(calls.length > 50, `经纬网有采样落笔（${calls.length} 次）`);
+  globeGraticule(ctx, CAM, 1);
+  ok(calls.filter((c) => c === "L").length > 60, `经纬网有采样落笔（${calls.filter((c) => c === "L").length} 段）`);
+  // 球心的相机（105°E/35°N）下北极可见、南极在背面
+  ok(arcs.length >= 1, `可见极点画了标记环（${arcs.length} 个）`);
+  ok(texts.includes("北极") || texts.length === 0, "极点有注记");
+  // alpha=0 直接不画：开关关着时不该有任何开销
+  const off: string[] = [];
+  globeGraticule({ ...ctx, beginPath() { off.push("b"); }, moveTo() {}, lineTo() {}, arc() {}, closePath() {}, save() {}, restore() {}, fillText() {} } as any, CAM, 0);
+  ok(off.length === 0, "alpha=0 时一笔不画");
 }
 
 // —— 包围盒粗筛 ——

@@ -40,6 +40,48 @@ export const LEVEL_AVAILABLE: Record<keyof OutlineLevels, boolean> = {
   admin3: true,
 };
 
+export interface DockLayer {
+  id: string;
+  /** 显示名，可随时改；不改笔记里的「类型」 */
+  name: string;
+  groupId?: string;
+  /** 栈内顺序：大 = 更靠上（更前、优先级更高） */
+  order: number;
+  /** 取内容的规则（AND 组合）；全空 = 匹配全部 */
+  filter: { type?: string; tag?: string; dir?: string };
+  /** 样式（P2 才有编辑 UI，先存） */
+  style: {
+    color?: string;
+    shape?: "circle" | "square" | "diamond" | "triangle";
+    size?: number;
+    stroke?: boolean;
+    labelSize?: number;
+  };
+  alpha: number;
+  hidden: boolean;
+  /** 锁定：不可选中、不可拖动 */
+  locked: boolean;
+}
+
+export interface DockLayerGroup {
+  id: string;
+  name: string;
+  order: number;
+  collapsed?: boolean;
+  hidden?: boolean;
+  alpha?: number;
+}
+
+export interface LayerComp {
+  id: string;
+  name: string;
+  /** 可见的图层 id */
+  visible: string[];
+  focus?: { country: string; admin1: string } | null;
+  year?: number | null;
+  view?: { center: { lng: number; lat: number }; zoom: number } | null;
+}
+
 export interface FangyuSettings {
   /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
   basemapMode: "outline" | "online";
@@ -55,8 +97,12 @@ export interface FangyuSettings {
   worlds: WorldDef[];
   /** 简图：省名标注 */
   outlineLabels: boolean;
-  /** 简图：经纬网 */
+  /** 简图：经纬网（仅平面模式，球体模式不画） */
   outlineGraticule: boolean;
+  /** 球面经纬网：常规网格 + 赤道/本初子午线/180°经线 + 南北极（工具栏按钮切换，带渐强渐弱） */
+  globeGraticule: boolean;
+  /** 省名分层显示：大盘省低缩放常显、小盘省随缩放淡入（工具栏按钮切换，带渐强渐弱） */
+  provinceLabelTiers: boolean;
   /** 简图：比例尺 */
   outlineScaleBar: boolean;
   /** 简图：全国尺度下画南海诸岛小图 */
@@ -70,12 +116,43 @@ export interface FangyuSettings {
   globeView: GlobeViewMode;
   /** 底图聚焦：只画这个国家（及其一级行政区）。空 = 不聚焦 */
   focus: { country: string; admin1: string };
+  /** 右侧工具坞布局：收起(图标+浮窗)/展开(文字面板堆叠) 两态。
+   *  slots = 图标栏/面板堆叠的槽位序列，一个槽位可只含一个工具，
+   *  也可含多个「粘合成组」的工具（组内共享一个浮窗/面板，顶部标签切换） */
+  toolDock: {
+    mode: "collapsed" | "expanded";
+    slots: Array<{
+      tools: string[];
+      /** 两态共享的开关状态：收起形态=浮窗显示；展开形态=内容展开 */
+      open?: boolean;
+      active?: string;
+      /** 槽位脱离图标栏自由浮动（fx/fy = 浮动图标位置，浮窗贴其左缘） */
+      floating?: boolean;
+      fx?: number;
+      fy?: number;
+    }>;
+    /** 展开模式面板区宽度（可拖分隔条调节，上限跟随窗口） */
+    panelW: number;
+    /** 收起模式图标栏宽度（可拖分隔条调节；够宽时图标右侧显示工具名，对标 PS 宽栏） */
+    railW?: number;
+    /** 展开模式各工具调节后的内容高度（缺省用 TOOLS.defH） */
+    heights: Record<string, number>;
+  };
+  /** 图层栈（方案 B）：order 大 = 更靠上（更前）；filter 决定从笔记里取哪些内容。
+   *  内容永远来自笔记，这里只存「呈现与组织」——所以导出可复现。 */
+  layers: DockLayer[];
+  /** 图层组（P1 用，先落结构） */
+  layerGroups: DockLayerGroup[];
+  /** 图层复合（P4）：一键切「哪些层可见 + 取景 + 年份」 */
+  layerComps: LayerComp[];
   /** 图版：横版（默认竖版 A4） */
   plateLandscape: boolean;
   /** 图版：显示图例 */
   plateLegend: boolean;
   /** 按图层画图标（关闭则一律圆点） */
   markerIcons: boolean;
+  /** 点画布空白处时关闭浮窗（Q2 拍板：默认不关——浮窗是工作台，开着方便对照画布） */
+  closeFlywinOnCanvasClick: boolean;
   /** 当前激活的场景笔记路径；空字符串 = 全库一图 */
   activeScene: string;
 }
@@ -91,14 +168,35 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   worlds: [],
   outlineLabels: true,
   outlineGraticule: true,
+  globeGraticule: false,
+  provinceLabelTiers: true,
   outlineScaleBar: true,
   outlineInset: true,
   outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
   globeView: "auto",
   focus: { country: "", admin1: "" },
+  toolDock: {
+    mode: "collapsed",
+    // 默认分组与排序按用户 2026-10-24 的实际排列（上→下即栏内顺序）：
+    // 图层+路线 / 历史 / 底图+预览 / 取景+经纬网+省名+聚焦 / 详细度
+    slots: [
+      { tools: ["layers", "routes"] },
+      { tools: ["history"] },
+      { tools: ["basemap", "preview"] },
+      { tools: ["view", "grid", "labels", "focus"] },
+      { tools: ["levels"] },
+    ],
+    panelW: 300,
+    railW: 46,
+    heights: {},
+  },
+  layers: [],
+  layerGroups: [],
+  layerComps: [],
   plateLandscape: false,
   plateLegend: true,
   markerIcons: true,
+  closeFlywinOnCanvasClick: false,
   activeScene: "",
 };
 
@@ -133,7 +231,17 @@ export class FangyuSettingTab extends PluginSettingTab {
 
     const toggles: Array<[keyof FangyuSettings, string, string]> = [
       ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
-      ["outlineGraticule", "经纬网", "每 10° 一条，很淡。"],
+      ["outlineGraticule", "经纬网（平面）", "每 10° 一条，极淡。球体模式另用工具栏的「经纬」按钮。"],
+      [
+        "globeGraticule",
+        "经纬网（球体）",
+        "常规网格 + 赤道、本初子午线、180° 经线与南北极；开关有渐强渐弱，强调线缓慢呼吸。与工具栏「经纬」按钮同源。",
+      ],
+      [
+        "provinceLabelTiers",
+        "省名分层显示",
+        "大盘省（直辖市 + 面积前列）在任何缩放都标，小盘省随缩放 5.2→5.9 渐次淡入：全国图自动清爽，放大后自然填满。与工具栏「省名」按钮同源。",
+      ],
       ["outlineScaleBar", "比例尺", "左下角，长度自动取整。"],
       ["outlineInset", "南海诸岛小图", "全国尺度下在右下角补一块南海，主图才框得满。"],
     ];
@@ -183,7 +291,10 @@ export class FangyuSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("外国一级行政区")
-      .setDesc("已内置：Natural Earth 50m admin-1，881KB（目前覆盖俄/美/印/印尼/巴西/加/南非/澳）");
+      .setDesc(
+        "已内置：Natural Earth 1:10m admin-1，3.0MB（244 国 / 4388 个一级区，含中文名）。" +
+          "世界视图下，一国在画面上够大就自动画出它的内部界；聚焦某国可在下拉里选到具体一级区。",
+      );
 
     const citySetting = new Setting(containerEl).setName("市（中国地级市）");
     const refreshCityDesc = async () => {
@@ -235,6 +346,22 @@ export class FangyuSettingTab extends PluginSettingTab {
           await this.plugin.clearAdmin3Cache();
           void refreshCountyDesc();
         }),
+      );
+
+    containerEl.createEl("h3", { text: "工具坞" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "右侧工具坞的布局（图标栏/面板堆叠、槽位顺序、浮窗位置）会随操作自动记忆，无需在此配置。",
+    });
+
+    new Setting(containerEl)
+      .setName("点画布空白处关闭浮窗")
+      .setDesc("默认关：浮窗是工作台，开着方便对照画布（Photoshop 的浮动面板失焦会让位，这里把它变成可选）。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.closeFlywinOnCanvasClick).onChange(async (v) => {
+          this.plugin.settings.closeFlywinOnCanvasClick = v;
+          await this.plugin.saveSettings();
+        })
       );
 
     containerEl.createEl("h3", { text: "标记" });

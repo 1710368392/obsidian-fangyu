@@ -6,10 +6,12 @@ import { deltaLng, lngBoxVisible, visibleWorldCopies, wrapLng } from "../geo/wra
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
-import { LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
+import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
-import { WorldAdmin1, WorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
+import { WorldAdmin1, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
+import { visibleAdmin1Countries } from "./admin1";
+import { countryZh } from "./countryNames";
 import {
   Admin2Data,
   Admin3Province,
@@ -58,6 +60,19 @@ import type FangyuPlugin from "../main";
 
 export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 
+/** 工具坞槽位：一个槽位 = 一个工具，或多个粘合成组的工具（组内共享浮窗/面板，顶部标签切换）。
+ *  open 是两种形态共享的开关状态：收起形态 = 浮窗显示；展开形态 = 内容展开（否则只剩标题条）。
+ *  fx/fy 是收起形态特有的浮窗位置；heights（在 toolDock 上）是展开形态特有的面板高度。 */
+export type ToolDockSlot = {
+  tools: string[];
+  open?: boolean;
+  active?: string;
+  /** 槽位脱离图标栏自由浮动（fx/fy = 浮动图标位置，浮窗永远贴其左缘） */
+  floating?: boolean;
+  fx?: number;
+  fy?: number;
+};
+
 const PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
 
 /** 消失后留一抹灰影，而不是彻底消失——历史不该被擦掉 */
@@ -81,17 +96,81 @@ function hashId(s: string): number {
   return h >>> 0;
 }
 
+/** 图层栈（方案 B）：空集合，留给 index.visible 的历史签名 */
+const NO_HIDDEN: Set<string> = new Set();
+const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+/** 一条过滤规则是否命中某个点（AND 组合） */
+function layerMatches(f: DockLayer["filter"], p: Place): boolean {
+  if (f.type && p.layer !== f.type) return false;
+  if (f.tag && !(p.tags || []).includes(f.tag)) return false;
+  if (f.dir && !p.path.startsWith(f.dir)) return false;
+  return true;
+}
+
 export class FangyuMapView extends ItemView {
   plugin: FangyuPlugin;
 
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
   private mapWrap!: HTMLElement;
-  private sidebarEl!: HTMLElement;
+  /** 浮动图标/浮窗的宿主层：覆盖整个右侧区域（含图标栏），**不受 mapWrap 的 overflow 裁切**，
+   *  这样浮动单元才能被拖到工具栏上方自由移动（2026-10-24 用户要求） */
+  private dockOverlayEl!: HTMLElement;
   private layersEl!: HTMLElement;
   private previewEl!: HTMLElement;
   private hudEl!: HTMLElement;
   private emptyEl!: HTMLElement;
+
+  /** PS 式面板 dock：图标栏 + 面板堆栈 */
+  /** 顶部状态栏（纯状态显示：视图 / 年份 / 开关 / 选中元素） */
+  private statusEl?: HTMLElement;
+  private lastStatusKey = "";
+  /** 右侧工具坞：图标仓库（收起）/ 文字面板堆叠（展开）/ 分隔条 + 内容浮窗 */
+  private railEl?: HTMLElement;
+  private dockPanelEl?: HTMLElement;
+  private dockHeadEl?: HTMLElement;
+  private panelBodyEl?: HTMLElement;
+  private dividerEl?: HTMLElement;
+  /** 工具坞拖拽状态机：slot=收起模式槽图标；exhead=展开模式面板标题条；flywin=拖动浮窗 */
+  private toolDrag: {
+    kind: "rail" | "float" | "exhead";
+    el: HTMLElement;
+    idx?: number;
+    /** rail：拖的具体工具（一个图标 = 一个工具，组是图标紧挨的那一段） */
+    tool?: string;
+    /** 按下那一瞬间，被按的槽是不是开着——按下会先全关，单击时靠它还原「开/关」语义 */
+    wasOpen?: boolean;
+    slot?: ToolDockSlot;
+    sx: number;
+    sy: number;
+    moved: boolean;
+    /** flywin：抓取点在浮窗内的偏移 */
+    gx?: number;
+    gy?: number;
+    /** 拖动中记录的粘合目标槽位索引（up 时先读它再清高亮，顺序不能反） */
+    mergeIdx?: number;
+    /** rail：拖动中算出的落位计划（并入哪个组第几位 / 组内排序 / 独立成组），up 时执行 */
+    dropPlan?: { kind: "merge" | "reorder" | "new" | "none"; slotIdx?: number; index?: number; boundary?: number; flat?: number };
+    /** Esc 取消时的还原闭包——只有动过 settings 结构的来源才挂
+     *  （脱离/剥离改了 slots，位置拖动只改 fx/fy；没挂 = 纯视觉拖动，清样式即可） */
+    undo?: () => void;
+  } | null = null;
+  private slotCaret: HTMLElement | null = null;
+  /** 并入预告的「光环」：罩住目标整组的一圈描边+辉光（对标 PS，2026-10-24 用户要求） */
+  private mergeHaloEl: HTMLElement | null = null;
+  private exCaret: HTMLElement | null = null;
+  private mergeSlotEl: HTMLElement | null = null;
+  /** 栏内图标连点两次的记录（双击 = 进展开模式定位该工具的面板，见 onToolDragUp） */
+  private lastRailClick: { idx: number; tool?: string; t: number } | null = null;
+  /** 本次 renderCollapsedDock 要给哪个槽的浮窗放淡入动画（只有开合 transition 才放，
+   *  切标签/排序等全量重渲染不放——否则每次交互所有浮窗都闪一遍）。渲染后即清。 */
+  private flywinAnimSlot: number | null = null;
+  /** 当前显示浮窗的激活工具 id（吸附浮窗同屏一个；脱离浮窗各自持久） */
+  private lastFlyId: string | null = null;
+  /** 历史面板主体 */
+  private historyEl?: HTMLElement;
+  /** 只看此层：当前 solo 的图层 id（P1 面板用） */
+  private soloLayer: string | null = null;
 
   private tiles!: TileLayer;
 
@@ -100,8 +179,13 @@ export class FangyuMapView extends ItemView {
   private readonly minZoom = 2;
   private readonly maxZoom = 17;
 
-  private hidden = new Set<string>();
   private layerColors = new Map<string, string>();
+  /** 点 → 所属图层 id（resolveLayers 算好，B1 上层优先） */
+  private placeLayer = new Map<string, string>();
+  /** 图层 id → 图层对象（settings.layers 快查） */
+  private layerById = new Map<string, DockLayer>();
+  /** 索引/层结构指纹：变了才重算归属 */
+  private layersStamp = "";
   private selected: Place | null = null;
 
   private w = 0;
@@ -112,15 +196,23 @@ export class FangyuMapView extends ItemView {
   private ro?: ResizeObserver;
   /** 尺寸巡检：RO 在某些布局变化（收起侧栏）下不报事件，用它兜底 */
   private sizeWatch = 0;
-  private baseBtn?: HTMLButtonElement;
-  private levelBtns = new Map<keyof OutlineLevels, HTMLButtonElement>();
+  /** 省名分层混合度 0..1：0 = 完全分层（小盘省随缩放淡入），1 = 不分层（全量）。
+   *  与 gridFade 共用同一个缓动循环，开关时渐强渐弱地走过去。 */
+  private labelMix = 0;
+  /** 经纬网当前不透明度 0..1：向目标渐强渐弱，不落状态（重开视图直接到目标值） */
+  private gridFade = 0;
+  /** 强调线的呼吸相位（度） */
+  private gridPhase = 0;
+  private gridRaf = 0;
   /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
   private world: WorldOutline | null = null;
   private worldLoading = false;
+  /** 世界轮廓的在飞 promise：让 await 能等到真正落地（见 ensureWorld） */
+  private worldPromise: Promise<WorldOutline | null> | null = null;
   /** 外国一级行政区（聚焦系统的第二级下拉用） */
   private worldAdmin1: WorldAdmin1 | null = null;
-  private focusCountrySel?: HTMLSelectElement;
-  private focusAdmin1Sel?: HTMLSelectElement;
+  /** 一级行政区数据正在加载（防止每帧重复触发加载） */
+  private worldAdmin1Loading = false;
   /** 市级边界（按需下载，首次约 4MB） */
   private admin2: Admin2Data | null = null;
   private admin2Loading = false;
@@ -139,8 +231,6 @@ export class FangyuMapView extends ItemView {
   private dragCoord: { lat: number; lng: number } | null = null;
   private pinned = false;
 
-  private undoBtn?: HTMLButtonElement;
-  private redoBtn?: HTMLButtonElement;
   private timeBar?: HTMLElement;
   private timeRange?: HTMLInputElement;
   private timeLabel?: HTMLElement;
@@ -148,7 +238,6 @@ export class FangyuMapView extends ItemView {
   /** null = 不限年代 */
   private basemap: "outline" | "online" = "outline";
   private routesEl?: HTMLElement;
-  private routeHead?: HTMLElement;
   /** 导出图版时为 true：跳过画布上的出处文字（图版自己画） */
   private renderingPlate = false;
   /** 静态图版：只画当年存世的点，不留鬼影 */
@@ -179,13 +268,15 @@ export class FangyuMapView extends ItemView {
   private lastPlaying = false;
   /** 镜头跟随：拖动时间轴/播放时，按 `镜头:` 采样中心与缩放 */
   private cameraFollow = true;
-  private cameraBtn?: HTMLButtonElement;
   /** 当前正在播放的「有日期路线」；它借用统一播放头，不再单开 rAF */
   private activeRoute: string | null = null;
   /** inPoint/outPoint 是否由路线播放设置，停止时归还 */
   private routeInOut = false;
 
   private didFit = false;
+  /** 聚焦取景是否已落到最终位置（数据齐了、镜头定了）——
+   *  异步数据到位后要补一次取景，但只补一次，别把用户的镜头拽回去。 */
+  private fitSettled = false;
   private fitRetries = 0;
   private anim = 0;
   private animGuard = 0;
@@ -217,7 +308,7 @@ export class FangyuMapView extends ItemView {
     root.empty();
     root.addClass("fangyu-view");
 
-    this.buildToolbar(root);
+    this.buildStatusBar(root);
 
     const body = root.createDiv({ cls: "fy-body" });
     this.mapWrap = body.createDiv({ cls: "fy-map-wrap" });
@@ -226,14 +317,23 @@ export class FangyuMapView extends ItemView {
     this.emptyEl = this.mapWrap.createDiv({ cls: "fy-empty" });
     this.buildTimeBar();
 
-    this.sidebarEl = body.createDiv({ cls: "fy-sidebar" });
-    const layerHead = this.sidebarEl.createDiv({ cls: "fy-section-head" });
-    layerHead.createSpan({ text: "图层" });
-    this.layersEl = this.sidebarEl.createDiv({ cls: "fy-layers" });
-    this.routeHead = this.sidebarEl.createDiv({ cls: "fy-section-head is-hidden" });
-    this.routeHead.createSpan({ text: "路线" });
-    this.routesEl = this.sidebarEl.createDiv({ cls: "fy-routes" });
-    this.previewEl = this.sidebarEl.createDiv({ cls: "fy-preview" });
+    // 右侧工具坞：分隔条 + 可展开面板 + 图标仓库（悬浮工具条浮在画布上）
+    this.dividerEl = body.createDiv({ cls: "fy-dock-divider" });
+    this.dividerEl.style.display = "none";
+    this.dockPanelEl = body.createDiv({ cls: "fy-dockpanel" });
+    this.dockPanelEl.style.display = "none";
+    this.dockHeadEl = this.dockPanelEl.createDiv({ cls: "fy-dockhead" });
+    this.panelBodyEl = this.dockPanelEl.createDiv({ cls: "fy-dockbody" });
+    this.railEl = body.createDiv({ cls: "fy-toolrail" });
+    this.dockOverlayEl = body.createDiv({ cls: "fy-dock-overlay" });
+    this.buildToolDock();
+    this.wireDivider();
+    this.wireToolDrag();
+    // 隐藏本叶子的 view-header（返回/前进 + 笔记标题 + 更多选项 那行）
+    // —— 状态栏与 ⋯ 菜单已接管其职责；切到别的页签不受影响
+    const viewHeader = (this as unknown as { headerEl?: HTMLElement }).headerEl
+      ?? this.containerEl?.querySelector(":scope > .view-header");
+    (viewHeader as HTMLElement | null)?.addClass("fy-hide-viewheader");
 
     const ctx = this.canvas.getContext("2d");
     if (!ctx) {
@@ -241,6 +341,11 @@ export class FangyuMapView extends ItemView {
       return;
     }
     this.ctx = ctx;
+
+    // 视图刚建好就把两个淡入值补到目标（不用等用户点一下）
+    if (this.plugin.settings.globeGraticule) this.gridFade = 1;
+    this.labelMix = this.plugin.settings.provinceLabelTiers ? 0 : 1;
+    this.ensureGrid();
 
     this.tiles = new TileLayer(this.app, AMAP_PROVIDER(this.plugin.settings.tileStyle), () =>
       this.invalidate()
@@ -307,6 +412,82 @@ export class FangyuMapView extends ItemView {
       this.stepYear(1);
       return false;
     });
+    // Esc：取消进行中的工具拖拽（结构改动随 undo 闭包还原）；没拖拽就关最上层浮窗
+    this.scope.register([], "Escape", () => {
+      if (this.toolDrag) {
+        this.cancelToolDrag();
+        return false;
+      }
+      this.closeTopmostFlywin();
+      return false;
+    });
+  }
+
+  /** Esc 取消拖拽：调用来源挂的 undo 还原 settings，再清拖动视觉、重渲染归位。
+   *  标记拖动不归这里管（「中途反悔直接拖回去」是既有设计，见 04-使用说明）。 */
+  private cancelToolDrag() {
+    const d = this.toolDrag;
+    if (!d) return;
+    this.toolDrag = null;
+    d.undo?.();
+    d.el.classList.remove("dragging");
+    d.el.style.pointerEvents = "";
+    if (d.kind === "rail") {
+      d.el.style.transform = "";
+      d.el.style.zIndex = "";
+    }
+    this.clearDragUi();
+    this.renderDock();
+  }
+
+  /** Esc 关浮窗：先关栏内当前显示的吸附浮窗（lastFlyId），再关最后面的浮动单元 */
+  private closeTopmostFlywin() {
+    const s = this.plugin.settings.toolDock;
+    let target: ToolDockSlot | null = null;
+    if (this.lastFlyId != null) {
+      target = s.slots.find((sl) => !sl.floating && sl.open && sl.tools.includes(this.lastFlyId!)) ?? null;
+    }
+    if (!target) {
+      for (let i = s.slots.length - 1; i >= 0; i--) {
+        if (s.slots[i].open) {
+          target = s.slots[i];
+          break;
+        }
+      }
+    }
+    if (!target) return;
+    target.open = false;
+    if (this.lastFlyId != null && target.tools.includes(this.lastFlyId)) this.lastFlyId = null;
+    this.saveToolDock();
+    this.renderDock();
+  }
+
+  /** 点画布空白处（设置开启时）：所有浮窗让位 */
+  private closeAllFlywins() {
+    const s = this.plugin.settings.toolDock;
+    let changed = false;
+    for (const sl of s.slots) {
+      if (sl.open) {
+        sl.open = false;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.lastFlyId = null;
+    this.saveToolDock();
+    this.renderDock();
+  }
+
+  /** 记下「本次渲染给哪个槽的浮窗放淡入」——在 open 由 false 转 true 的处置位，
+   *  紧邻 renderDock 之前调用；renderCollapsedDock 消费后即清 */
+  private markFlywinAnim(slot: ToolDockSlot) {
+    this.flywinAnimSlot = this.plugin.settings.toolDock.slots.indexOf(slot);
+  }
+
+  /** 展开模式里把某个槽的面板滚到可见（双击栏内图标进展开态后定位用） */
+  private scrollPanelIntoView(idx: number) {
+    const panel = this.panelBodyEl?.querySelector(`.fy-expanel[data-slot="${idx}"]`) as HTMLElement | null;
+    panel?.scrollIntoView({ block: "nearest" });
   }
 
   private buildTimeBar() {
@@ -373,7 +554,7 @@ export class FangyuMapView extends ItemView {
 
   private syncTimeBar() {
     if (!this.timeLabel || !this.timeAlive) return;
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     const y = this.year;
     this.timeLabel.setText(y == null ? "全部年代" : this.yearText(y));
     if (this.timeRange && y != null) this.timeRange.value = String(y);
@@ -609,120 +790,1444 @@ export class FangyuMapView extends ItemView {
     this.ro?.disconnect();
     if (this.sizeWatch) window.clearInterval(this.sizeWatch);
     if (this.raf) cancelAnimationFrame(this.raf);
+    this.stopGrid();
     this.player?.dispose();
     this.stopPlay();
     this.tiles?.clear();
   }
 
-  // ---------- UI ----------
+  // ---------- UI：顶部状态栏 + 右侧工具坞 ----------
 
-  private buildToolbar(root: HTMLElement) {
-    const bar = root.createDiv({ cls: "fy-toolbar" });
-
-    const worlds = this.plugin.settings.worlds || [];
-    if (worlds.length > 0) {
-      const sel = bar.createEl("select", { cls: "dropdown fy-world-select" });
-      sel.createEl("option", { value: "", text: "真实地理" });
-      for (const w of worlds) sel.createEl("option", { value: w.id, text: w.name });
-      sel.value = this.currentWorld;
-      sel.onchange = () => this.setWorld(sel.value);
-    }
-
-    // 简图 / 真实地图合成一个开关：点亮 = 简图（离线轮廓），熄灭 = 在线瓦片
-    const baseGroup = bar.createDiv({ cls: "fy-group fy-base-group" });
-    const baseBtn = baseGroup.createEl("button", { cls: "fy-btn", text: "简图" });
-    baseBtn.dataset.mode = "outline";
-    baseBtn.setAttr("aria-label", "简图：离线轮廓绘制；关闭则用在线地图");
-    this.baseBtn = baseBtn;
-    this.syncBaseBtn();
-    baseBtn.onclick = () => {
-      this.setBasemap(this.basemap === "outline" ? "online" : "outline");
-      this.syncBaseBtn();
+  /** defH = 展开模式默认内容高度；defFold = 展开模式默认折叠（点标题展开，内容滚动浏览）。
+   *  展开模式的面板堆叠顺序（未手动排序时）按 defH 由高到低 = 展示优先级 */
+  private static readonly TOOLS: Record<string, { icon: string; name: string; defH: number; defFold?: boolean }> = {
+    layers: { icon: "layers", name: "图层", defH: 420 },
+    preview: { icon: "file-text", name: "预览", defH: 380 },
+    history: { icon: "history", name: "历史", defH: 300 },
+    routes: { icon: "route", name: "路线", defH: 220, defFold: true },
+    focus: { icon: "crosshair", name: "聚焦", defH: 200 },
+    levels: { icon: "mountain", name: "详细度", defH: 180 },
+    basemap: { icon: "map", name: "底图", defH: 170 },
+    view: { icon: "maximize", name: "取景", defH: 150 },
+    grid: { icon: "globe", name: "经纬网", defH: 130 },
+    labels: { icon: "tags", name: "省名", defH: 130 },
+  };
+  /** 顶部状态栏：纯状态显示（视图 / 年份 / 开关 / 聚焦 / 选中元素）+ 右端低频动作 */
+  private buildStatusBar(root: HTMLElement) {
+    const bar = root.createDiv({ cls: "fy-statusbar" });
+    bar.createDiv({ cls: "fy-status-chips" });
+    this.statusEl = bar;
+    const kebab = bar.createEl("button", { cls: "fy-btn fy-icon-btn fy-status-more" });
+    setIcon(kebab, "more-vertical");
+    kebab.title = "更多";
+    kebab.onclick = (ev) => {
+      new Menu()
+        .addItem((mi) =>
+          mi.setTitle("重建索引").setIcon("refresh-cw").onClick(async () => {
+            await this.plugin.rebuildIndex();
+            this.didFit = false;
+            this.refresh();
+            new Notice(`方舆：索引 ${this.plugin.index.stats.total} 个地点`);
+          })
+        )
+        .addItem((mi) =>
+          mi.setTitle("聚焦：重置为全世界").setIcon("globe").onClick(async () => {
+            this.plugin.settings.focus = { country: "", admin1: "" };
+            await this.plugin.saveSettings();
+            this.refreshToolBody("focus");
+            this.fitToFocus();
+            this.invalidate();
+          })
+        )
+        .addItem((mi) =>
+          mi.setTitle("向右分屏").setIcon("split-square-horizontal").onClick(() => {
+            (this.app as unknown as { commands: { executeCommandById: (id: string) => void } }).commands.executeCommandById(
+              "workspace:split-vertical"
+            );
+          })
+        )
+        .showAtMouseEvent(ev);
     };
+    this.updateStatus(true);
+  }
 
-    // 详细度：点亮的层级才画边界。缩放交给滚轮/双击，不再占按钮
-    const levelGroup = bar.createDiv({ cls: "fy-group fy-level-group" });
-    this.levelBtns.clear();
+
+
+
+  /** 状态章只在这一处重建：内容没变就不动 DOM（draw 每帧都会调，靠 key 缓存挡掉） */
+  private updateStatus(force = false) {
+    if (!this.statusEl) return;
+    const chips = this.statusEl.querySelector(".fy-status-chips") as HTMLElement | null;
+    if (!chips) return;
+    const s = this.plugin.settings;
+    const lvName: Record<keyof OutlineLevels, string> = {
+      continent: "洲", country: "国", admin1: "省", admin2: "市", admin3: "县",
+    };
+    const lvOn = (["continent", "country", "admin1", "admin2", "admin3"] as const)
+      .filter((k) => s.outlineLevels[k])
+      .map((k) => lvName[k])
+      .join("");
+    const focusTxt = s.focus.country
+      ? `聚焦：${countryZh(s.focus.country)}${s.focus.admin1 && s.focus.admin1 !== "全部" ? "·" + s.focus.admin1 : ""}`
+      : "";
+    const scopeTxt = this.plugin.index.scope
+      ? `场景：${this.plugin.index.scope.folder.split("/").filter(Boolean).pop() ?? ""}`
+      : "";
+    const sel = this.selected;
+    const selTxt = sel
+      ? `选中：${sel.label || sel.title} [${sel.layer}] · ${sel.lat.toFixed(2)}, ${sel.lng.toFixed(2)}`
+      : "未选中元素";
+    const globe = this.currentWorld ? "图世界" : this.globeActive ? "球体" : "平面";
+    const count = this.visiblePlaces().length;
+    const key = [
+      s.basemapMode, globe, scopeTxt, this.year, count,
+      s.globeGraticule, s.provinceLabelTiers, lvOn, focusTxt, selTxt,
+    ].join("|");
+    if (!force && key === this.lastStatusKey) return;
+    this.lastStatusKey = key;
+    chips.empty();
+    const chip = (txt: string, cls?: string) => chips.createSpan({ cls: "fy-chip" + (cls ? " " + cls : ""), text: txt });
+    chip(`视图：${s.basemapMode === "outline" ? "简图" : "在线"} · ${globe}`);
+    if (scopeTxt) chip(scopeTxt);
+    chip(this.year == null ? "全部年代" : formatYear(this.year));
+    chip(`${count} 个地点`);
+    if (s.globeGraticule) chip("经纬网 开");
+    if (s.provinceLabelTiers) chip("省名 开");
+    if (lvOn) chip("边界：" + lvOn);
+    if (focusTxt) chip(focusTxt);
+    chip(selTxt, sel ? "fy-chip-sel" : "fy-chip-dim");
+    // 窄窗溢出：放不下的 chip 收进「⋯」（保底保留首个「视图」与末尾「选中」）。
+    // clientWidth 为 0 = 还没布局（onOpen 首次调用），这时不判断，等 resize 的强制刷新
+    const chipEls = Array.from(chips.querySelectorAll<HTMLElement>(".fy-chip"));
+    if (chipEls.length > 2 && chips.clientWidth > 0 && chips.scrollWidth > chips.clientWidth + 1) {
+      const hidden: string[] = [];
+      for (let i = chipEls.length - 2; i >= 1; i--) {
+        if (chips.scrollWidth <= chips.clientWidth + 1) break;
+        hidden.unshift(chipEls[i].textContent || "");
+        chipEls[i].remove();
+      }
+      if (hidden.length) {
+        const more = chips.createSpan({ cls: "fy-chip fy-chip-more", text: "⋯" });
+        more.title = `状态栏放不下，已折叠 ${hidden.length} 项`;
+        chips.insertBefore(more, chipEls[chipEls.length - 1]);
+        more.onclick = (ev) => {
+          const menu = new Menu();
+          for (const t of hidden) menu.addItem((mi) => mi.setTitle(t).setDisabled(true));
+          menu.showAtMouseEvent(ev);
+        };
+      }
+    }
+  }
+
+  /** 右侧工具坞：填图标仓库 + 恢复悬浮工具条（坞体元素在 onOpen 里创建） */
+  private buildToolDock() {
+    try {
+      this.buildToolDockInner();
+    } catch (e) {
+      // 诊断期：坞构建失败不能把整个视图拖死（onOpen 后续的 bindEvents/resize 都要活）。
+      // 错误弹 Notice——窗口右上角能截到。定位到根因后这段保留为兜底。
+      new Notice("方舆：坞构建失败 " + (e instanceof Error ? e.message : String(e)));
+      console.error("[fangyu] buildToolDock failed", e);
+    }
+  }
+
+  private buildToolDockInner() {
+    const s = this.plugin.settings.toolDock;
+    const known = Object.keys(FangyuMapView.TOOLS);
+    // 规范化槽位：过滤未知工具、去重（同一工具只归一个槽）、补齐缺失
+    s.slots = (s.slots || []).filter(
+      (sl) => sl && Array.isArray(sl.tools) && sl.tools.length && sl.tools.every((t) => known.includes(t))
+    );
+    const seen = new Set<string>();
+    for (const sl of s.slots) sl.tools = sl.tools.filter((t) => (seen.has(t) ? false : (seen.add(t), true)));
+    for (const id of known) if (!seen.has(id)) s.slots.push({ tools: [id] });
+    // 稳定分区：停靠槽在前（栏内/面板列的顺序），浮动槽一律挪到尾部。
+    // 不变式：面板列/图标栏只渲染停靠槽 → 「列里的插位下标」=「slots 下标」，
+    // 浮动单元在展开态也能直接拖回列里停靠（2026-10-23 用户实拍反馈：展开态不该把
+    // 散出去的浮动单元一网打尽收回，见 09-PS对标清单 / 08 P1d）
+    const docked = s.slots.filter((sl) => !sl.floating);
+    const floats = s.slots.filter((sl) => sl.floating);
+    s.slots = [...docked, ...floats];
+    if (s.mode !== "expanded") s.mode = "collapsed";
+    // 不变式：收起态同屏只允许一个**栏内**浮窗（浮动的各管各的）。
+    // 早先拖动并入会把目标组也打开，和原已开的拼成两个面板（2026-10-24 用户反馈）
+    if (s.mode === "collapsed") {
+      let opened = false;
+      for (const sl of s.slots) {
+        if (sl.floating) continue;
+        if (sl.open) {
+          if (opened) sl.open = false;
+          else opened = true;
+        }
+      }
+    }
+    // 钳制与 divider/CSS 对齐；展开态上限跟随窗口（拖动时再按实时宽度收），
+    // 收起态上限 220（够显出工具名）
+    s.panelW = Math.min(2000, Math.max(180, s.panelW || 300));
+    s.railW = Math.min(220, Math.max(46, s.railW ?? 46));
+    if (!s.heights) s.heights = {};
+    this.lastFlyId = null;
+    // 两态共享的 open：从未动过的槽按 defFold 给默认（defFold 工具默认收起），用户动过的不碰
+    for (const sl of s.slots) {
+      if (sl.open === undefined) sl.open = !FangyuMapView.TOOLS[this.slotActive(sl)].defFold;
+    }
+    this.renderDock();
+    void this.ensureWorld().then(() => {
+      this.refreshToolBody("focus");
+      const fc0 = this.plugin.settings.focus.country;
+      if (fc0 && fc0 !== "中国") void this.ensureWorldAdmin1();
+    });
+  }
+
+  private slotActive(slot: ToolDockSlot): string {
+    return slot.active && slot.tools.includes(slot.active) ? slot.active : slot.tools[0];
+  }
+
+  /** 按模式渲染整个工具坞：收起 = 图标栏 + 浮窗；展开 = 停靠槽的面板列。
+   *  **浮动单元跨形态保留**：进展开态只收走停靠槽的浮窗（它们变成面板），
+   *  浮动单元（图标+浮窗）原样留在画布上——PS 的浮动面板也是拖出去就自己浮着，
+   *  不因为坞展开而被收回（2026-10-23 用户实拍反馈） */
+  private renderDock() {
+    const s = this.plugin.settings.toolDock;
+    const expanded = s.mode === "expanded";
+    // 两种形态都能拖宽：展开态 = 面板区宽度（最大铺满视图），收起态 = 图标栏宽度
+    // （≥92px 显示工具名，对标 PS 的可调宽面板栏）
+    const bodyW = this.mapWrap.parentElement?.clientWidth ?? this.w;
+    const panelMax = Math.max(180, bodyW - 16);
+    const panelW = Math.min(panelMax, Math.max(180, s.panelW || 300));
+    this.dockPanelEl!.style.flex = `0 0 ${panelW}px`;
+    const railW = Math.min(220, Math.max(46, s.railW ?? 46));
+    this.railEl!.style.width = `${railW}px`;
+    this.railEl!.style.flex = `0 0 ${railW}px`;
+    this.railEl!.classList.toggle("is-wide", railW >= 92);
+    this.railEl!.style.display = expanded ? "none" : "flex";
+    this.dockPanelEl!.style.display = expanded ? "flex" : "none";
+    // 分隔条两态都在：展开态调面板宽度，收起态调图标栏宽度
+    this.dividerEl!.style.display = "";
+    if (expanded) {
+      // 只收走停靠槽的浮窗（.floating 是浮动单元的，留着）；收起态则由
+      // renderCollapsedDock 全量重建（含浮动单元）
+      this.dockOverlayEl.querySelectorAll(".fy-flywin:not(.floating)").forEach((n) => n.remove());
+      this.renderExpandedPanels();
+    } else {
+      this.dockOverlayEl.querySelectorAll(".fy-flywin, .fy-floaticon").forEach((n) => n.remove());
+      this.renderCollapsedDock();
+    }
+  }
+
+  /** 收起模式：图标栏（栏内槽位）+ 浮动单元（拖出栏外的槽位：图标+浮窗一体）+ 浮窗。
+   *  浮窗**永远紧贴它的按钮左缘**：栏内 = 贴图标栏；浮动 = 贴浮动图标。 */
+  /** 组间分隔：一条向下垂的圆弧（中间实、向两端渐隐）。
+   *  用 SVG 画弧 + CSS mask 做两端淡出——直线换成弧线是用户 2026-10-24 的要求 */
+  private makeRailSep(): SVGSVGElement {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "fy-rail-sep");
+    svg.setAttribute("width", "100%");
+    svg.setAttribute("height", "5");
+    svg.setAttribute("viewBox", "0 0 46 5");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", "M 1.2 1.1 Q 23 4.4 45 1.2");
+    path.setAttribute("fill", "none");
+    // 比 border 重一档：用 text-muted 混透明，弧线才看得清（用户 2026-10-24「表现再重一点」）
+    path.setAttribute("stroke", "color-mix(in srgb, var(--text-muted) 70%, transparent)");
+    path.setAttribute("stroke-width", "1.3");
+    path.setAttribute("stroke-linecap", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  private renderCollapsedDock() {
+    const s = this.plugin.settings.toolDock;
+    const rail = this.railEl!;
+    rail.empty();
+    this.dockOverlayEl.querySelectorAll(".fy-flywin, .fy-floaticon").forEach((n) => n.remove());
+    const expand = rail.createEl("button", { cls: "fy-rt fy-railmode" });
+    setIcon(expand, "chevrons-left");
+    expand.title = "展开为面板模式（文字按钮 + 面板堆叠）";
+    expand.onclick = () => {
+      s.mode = "expanded";
+      this.lastFlyId = null;
+      void this.plugin.saveSettings();
+      this.renderDock();
+    };
+    const mwr = this.mapWrap.getBoundingClientRect();
+    s.slots.forEach((slot, i) => {
+      const active = this.slotActive(slot);
+      let ix = 0;
+      let iy = 0;
+      let wx = 0;
+      let wy = 0;
+      if (!slot.floating) {
+        // 组与组之间一条割断线（PS 工具栏式）：第一个停靠组前不加线
+        if (rail.querySelector(".fy-rt:not(.fy-railmode)")) rail.appendChild(this.makeRailSep());
+        // 一个工具一个图标、全部常显；同组图标紧挨、组间有线——不用数字徽标。
+        // is-cur 只给「浮窗正开着的那一组」的当前工具：否则每组都常亮，
+        // 10 个图标 8 个灰底（2026-10-23 用户反馈「很多按钮常态就是灰色」）
+        for (const tid of slot.tools) {
+          const t = document.createElement("div");
+          t.className = "fy-rt" + (slot.open && tid === active ? " is-cur" : "");
+          t.dataset.slot = String(i);
+          t.dataset.tool = tid;
+          setIcon(t, FangyuMapView.TOOLS[tid].icon);
+          // 宽栏（≥92px）时图标右侧显示工具名——对标 PS 的可调宽面板栏
+          t.createSpan({ cls: "fy-rt-name", text: FangyuMapView.TOOLS[tid].name });
+          t.title =
+            FangyuMapView.TOOLS[tid].name +
+            (slot.tools.length > 1
+              ? `（同组：${slot.tools.map((x) => FangyuMapView.TOOLS[x].name).join(" / ")}）`
+              : "") +
+            " · 点击弹出浮窗；拖到别的图标上并入那一组，拖到空位独立成组，拖出栏 = 脱离成浮动单元";
+          rail.appendChild(t);
+        }
+        // 浮窗以「当前激活工具」的图标为锚点
+        const anchor = rail.querySelector(`.fy-rt[data-slot="${i}"][data-tool="${active}"]`) as HTMLElement | null;
+        const ir = (anchor ?? rail.lastElementChild)!.getBoundingClientRect();
+        ix = ir.left - mwr.left;
+        iy = ir.top - mwr.top;
+        // 吸附：浮窗右缘严格贴住图标栏左缘（无缝），纵向与图标对齐
+        wx = this.railEl!.getBoundingClientRect().left - mwr.left - 264;
+        wy = iy - 4;
+      } else {
+        // 浮动单元：浮窗贴浮动图标左缘。覆盖层不裁切，只保底 4px
+        ix = Math.max(4, slot.fx ?? 80);
+        iy = Math.max(4, slot.fy ?? 90);
+        slot.fx = ix;
+        slot.fy = iy;
+        wx = ix - 264;
+        wy = iy - 4;
+      }
+      // 浮动图标先挂出来：浮窗关着它也必须在（点它才能再打开）。
+      // 早先这块在 open 检查之后——浮动槽一关浮窗就图标带浮窗全消失，
+      // 工具既不在栏内也不在画布上，直接失联（2026-10-23 修）
+      if (slot.floating) {
+        const fi = document.createElement("div");
+        fi.className = "fy-rt fy-floaticon";
+        fi.dataset.slot = String(i);
+        setIcon(fi, FangyuMapView.TOOLS[active].icon);
+        fi.title = "点它开/关浮窗；拖动移动；拖回工具栏插回";
+        // 位置就是 fx/fy 本身（拖拽时也是这个值）——曾经写 +266，重渲染会让图标
+        // 往右跳 266px 和浮窗脱开（浮窗在 fx-264，本应贴图标左缘）
+        fi.style.left = ix + "px";
+        fi.style.top = iy + "px";
+        this.dockOverlayEl.appendChild(fi);
+      }
+      if (!slot.open) return;
+      const win = document.createElement("div");
+      win.className = "fy-flywin" + (slot.floating ? " floating" : "");
+      // 只有本次开合 transition 涉及的槽放淡入（切标签/排序等重渲染不闪）
+      if (this.flywinAnimSlot === i) win.classList.add("fy-flyin");
+      win.dataset.slot = String(i);
+      win.style.left = Math.max(4, wx) + "px";
+      win.style.top = Math.max(4, Math.min(wy, Math.max(4, this.h - 200))) + "px";
+      const tabs = win.createDiv({ cls: "fy-flytabs" + (slot.tools.length === 1 ? " is-single" : "") });
+      for (const tid of slot.tools) {
+        const tab = tabs.createEl("button", {
+          cls: "fy-flytab" + (tid === active ? " on" : ""),
+          text: FangyuMapView.TOOLS[tid].name,
+        });
+        tab.dataset.tool = tid;
+        // 多工具 = 组（标签切换 + 拖标签剥离）；单工具 = 标题栏（拖它 = 拆成浮动单元）
+        tab.title =
+          slot.tools.length > 1
+            ? "点击切换；按住拖出去 = 剥离成独立单元"
+            : "按住拖出去 = 拆成浮动单元（拖回右栏归队）";
+        tab.onclick = () => {
+          if (!tab.isConnected) return; // 拖动剥离后原标签已离场
+          slot.active = tid;
+          this.lastFlyId = tid;
+          this.saveToolDock();
+          this.renderDock();
+        };
+        this.wireFlyTab(win, slot, tab, tid);
+      }
+      const close = tabs.createSpan({ cls: "fy-flyclose", text: "✕" });
+      close.title = "关闭浮窗（两种形态共享开/关状态）";
+      close.onclick = () => {
+        slot.open = false;
+        if (this.lastFlyId != null && slot.tools.includes(this.lastFlyId)) this.lastFlyId = null;
+        this.saveToolDock();
+        this.renderDock();
+      };
+      const bodyEl = win.createDiv({ cls: "fy-flybody" });
+      bodyEl.dataset.tool = active;
+      this.renderToolBody(active, bodyEl);
+      this.dockOverlayEl.appendChild(win);
+    });
+    this.flywinAnimSlot = null;
+  }
+
+  /** 展开模式：**只渲染停靠槽**的面板堆叠。贪心分配高度——顶部优先完整展示，放不下的保底成标题条。
+   *  浮动单元不进列（它们以图标+浮窗形态留在画布上，可随时拖回列里停靠） */
+  private renderExpandedPanels() {
+    const s = this.plugin.settings.toolDock;
+    this.dockHeadEl!.empty();
+    this.dockHeadEl!.createSpan({ cls: "fy-docktitle", text: "面板" });
+    const collapseBtn = this.dockHeadEl!.createSpan({ cls: "fy-dockclose", text: "»" });
+    collapseBtn.title = "收起为图标模式";
+    collapseBtn.onclick = () => {
+      s.mode = "collapsed";
+      this.lastFlyId = null;
+      void this.plugin.saveSettings();
+      this.renderDock();
+    };
+    const body = this.panelBodyEl!;
+    body.empty();
+    const HEAD = 30;
+    const avail = Math.max(160, body.clientHeight || 560);
+    let remaining = avail;
+    s.slots.forEach((slot, i) => {
+      if (slot.floating) return; // 浮动单元在画布上，不进面板列
+      const active = this.slotActive(slot);
+      const folded = !slot.open;
+      const hDef = s.heights[active] ?? FangyuMapView.TOOLS[active].defH;
+      const fits = !folded && remaining >= HEAD + hDef;
+      const panel = body.createDiv({ cls: "fy-expanel" + (folded || !fits ? " is-fold" : "") });
+      panel.dataset.slot = String(i);
+      const head = panel.createDiv({ cls: "fy-exhead" });
+      if (slot.tools.length > 1) {
+        // 组：标题条就是切换标签
+        for (const tid of slot.tools) {
+          const tab = head.createEl("button", {
+            cls: "fy-extab" + (tid === active ? " on" : ""),
+            text: FangyuMapView.TOOLS[tid].name,
+          });
+          tab.onclick = () => {
+            slot.active = tid;
+            this.saveToolDock();
+            this.renderDock();
+          };
+        }
+      } else {
+        head.createSpan({ cls: "fy-exhead-title", text: FangyuMapView.TOOLS[active].name });
+      }
+      if (!folded && fits) {
+        const bodyEl = panel.createDiv({ cls: "fy-toolbody" });
+        bodyEl.dataset.tool = active;
+        bodyEl.style.height = hDef + "px";
+        this.renderToolBody(active, bodyEl);
+        this.wirePanelResize(panel.createDiv({ cls: "fy-exresize" }), bodyEl, active, hDef);
+        remaining -= HEAD + hDef;
+      } else {
+        remaining -= HEAD;
+      }
+    });
+  }
+
+  /** 面板底边拖拽调高（记忆到 heights，松手重渲染 → 空间按优先级重新分配） */
+  private wirePanelResize(handle: HTMLElement, bodyEl: HTMLElement, toolId: string, baseH: number) {
+    handle.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const startY = ev.clientY;
+      const move = (e: PointerEvent) => {
+        const h = Math.max(80, Math.min(900, baseH + (e.clientY - startY)));
+        this.plugin.settings.toolDock.heights[toolId] = h;
+        bodyEl.style.height = h + "px";
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        this.saveToolDock();
+        this.renderDock();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+
+  /** 浮窗顶部标签：点击切换；按住拖出 = 剥离成独立浮动单元（图标+浮窗一体，跟手），
+   *  拖回栏内插回，落到别的浮动单元上 = 组合并（由 float 拖拽分支处理） */
+  private wireFlyTab(win: HTMLElement, slot: ToolDockSlot, tab: HTMLElement, tid: string) {
+    tab.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const sx = ev.clientX;
+      const sy = ev.clientY;
+      let detached = false;
+      const move = (e: PointerEvent) => {
+        if (detached) return;
+        if (Math.hypot(e.clientX - sx, e.clientY - sy) < 8) return;
+        detached = true;
+        const st = this.plugin.settings.toolDock;
+        const idx = st.slots.indexOf(slot);
+        if (idx < 0) return;
+        // 留底：Esc 取消剥离时把工具还回原来的组（连同 active 与槽位序）
+        const fromTools = slot.tools.slice();
+        const fromActive = slot.active;
+        slot.tools = slot.tools.filter((x) => x !== tid);
+        if (slot.active === tid) slot.active = slot.tools[0];
+        const mwr = this.mapWrap.getBoundingClientRect();
+        const ns: ToolDockSlot = {
+          tools: [tid],
+          open: true,
+          active: tid,
+          floating: true,
+          fx: e.clientX - mwr.left - 17,
+          fy: e.clientY - mwr.top - 17,
+        };
+        st.slots.push(ns); // 浮动槽一律在尾部（不变式）
+        if (slot.tools.length === 0) st.slots.splice(idx, 1);
+        this.saveToolDock();
+        this.markFlywinAnim(ns);
+        this.renderDock();
+        const fi = this.dockOverlayEl.querySelector(`.fy-floaticon[data-slot="${st.slots.indexOf(ns)}"]`) as HTMLElement | null;
+        if (fi) {
+          this.toolDrag = {
+            kind: "float",
+            el: fi,
+            idx: st.slots.indexOf(ns),
+            slot: ns,
+            sx: e.clientX,
+            sy: e.clientY,
+            moved: true,
+            gx: 17,
+            gy: 17,
+            undo: () => {
+              const i = st.slots.indexOf(ns);
+              if (i >= 0) st.slots.splice(i, 1);
+              slot.tools = fromTools;
+              slot.active = fromActive;
+              if (!st.slots.includes(slot)) st.slots.splice(Math.min(idx, st.slots.length), 0, slot);
+            },
+          };
+        }
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+
+  /** 分隔条拖动 = 分屏式拉开/收窄面板 */
+  private wireDivider() {
+    const s = this.plugin.settings.toolDock;
+    this.dividerEl!.title = "拖动调整宽度（展开=面板宽度，收起=图标栏宽度）；双击恢复默认";
+    this.dividerEl!.addEventListener("dblclick", () => {
+      if (s.mode === "expanded") s.panelW = 300;
+      else s.railW = 46;
+      void this.plugin.saveSettings();
+      this.renderDock();
+    });
+    this.dividerEl!.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      this.dividerEl!.classList.add("on");
+      const expanded = s.mode === "expanded";
+      const move = (e: PointerEvent) => {
+        const bodyR = this.mapWrap.parentElement!.getBoundingClientRect();
+        if (expanded) {
+          // 展开态：想拉多宽拉多宽，最大铺满整个视图（留 16px 给分隔条）
+          const max = Math.max(180, bodyR.width - 16);
+          const w = Math.min(max, Math.max(180, bodyR.right - e.clientX));
+          s.panelW = w;
+          this.dockPanelEl!.style.flex = `0 0 ${w}px`;
+        } else {
+          // 收起态：46（图标一点点余量）~ 220（够显工具名）
+          const w = Math.min(220, Math.max(46, bodyR.right - e.clientX));
+          s.railW = w;
+          this.railEl!.style.width = `${w}px`;
+          this.railEl!.style.flex = `0 0 ${w}px`;
+          this.railEl!.classList.toggle("is-wide", w >= 92);
+        }
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        this.dividerEl!.classList.remove("on");
+        void this.plugin.saveSettings();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+
+  /** 面板内容：每个工具一份，重渲染即可刷新状态 */
+  private renderToolBody(id: string, container: HTMLElement) {
+    container.empty();
+    container.dataset.tool = id;
+    if (id === "layers") {
+      this.layersEl = container.createDiv({ cls: "fy-layers" });
+      this.renderLayers();
+    } else if (id === "preview") {
+      this.previewEl = container.createDiv({ cls: "fy-preview" });
+      if (this.selected) void this.renderPreview(this.selected);
+      else this.renderPreviewEmpty();
+    } else if (id === "routes") {
+      this.routesEl = container.createDiv({ cls: "fy-routes" });
+      this.renderRoutes();
+    } else if (id === "history") {
+      const row = container.createDiv({ cls: "fy-history-btns" });
+      const undo = row.createEl("button", { cls: "fy-btn", text: "↶ 撤销" });
+      undo.disabled = !this.plugin.history.canUndo;
+      undo.onclick = () => void this.plugin.undoEdit();
+      const redo = row.createEl("button", { cls: "fy-btn", text: "重做 ↷" });
+      redo.disabled = !this.plugin.history.canRedo;
+      redo.onclick = () => void this.plugin.redoEdit();
+      this.historyEl = container.createDiv({ cls: "fy-history" });
+      this.renderHistory();
+    } else if (id === "basemap") {
+      this.buildBasemapBody(container);
+    } else if (id === "grid") {
+      this.buildSwitchBody(container, "grid", "球面经纬网", "常规网格 + 赤道 / 本初子午线 / 180° 经线 / 南北极（球体模式）");
+    } else if (id === "labels") {
+      this.buildSwitchBody(container, "labels", "省名分层显示", "大盘省常显，小盘省随缩放淡入");
+    } else if (id === "levels") {
+      this.buildLevelsBody(container);
+    } else if (id === "focus") {
+      this.buildFocusBody(container);
+    } else if (id === "view") {
+      this.buildViewBody(container);
+    }
+  }
+
+  /** 该工具的所有打开宿主（浮窗 / 展开面板）就地重渲染 */
+  private refreshToolBody(id: string) {
+    this.mapWrap.querySelectorAll(`.fy-flybody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
+    this.dockPanelEl?.querySelectorAll(`.fy-toolbody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
+    this.updateStatus();
+  }
+
+  private buildSwitchBody(container: HTMLElement, id: "grid" | "labels", name: string, desc: string) {
+    const s = this.plugin.settings;
+    const on = id === "grid" ? s.globeGraticule : s.provinceLabelTiers;
+    const row = container.createDiv({ cls: "fy-optrow" });
+    row.createSpan({ text: name });
+    const sw = row.createDiv({ cls: "fy-switch" + (on ? " on" : "") });
+    sw.onclick = () => {
+      if (id === "grid") {
+        s.globeGraticule = !s.globeGraticule;
+        void this.plugin.saveSettings();
+        this.syncGridBtn();
+        this.ensureGrid();
+        if (this.gridFade <= 0.004) this.invalidate();
+      } else {
+        s.provinceLabelTiers = !s.provinceLabelTiers;
+        void this.plugin.saveSettings();
+        this.syncLabelBtn();
+        this.ensureGrid();
+        if (this.labelMix <= 0.004) this.invalidate();
+      }
+    };
+    container.createDiv({ cls: "fy-muted", text: desc });
+  }
+
+  private buildLevelsBody(container: HTMLElement) {
+    container.createDiv({ cls: "fy-muted", text: "点亮的层级才画边界：" });
+    const wrap = container.createDiv({ cls: "fy-lvwrap" });
     for (const [key, label, title] of LEVEL_LABELS) {
-      const b = levelGroup.createEl("button", { cls: "fy-btn", text: label });
+      const b = wrap.createEl("button", { cls: "fy-lvbtn", text: label });
+      b.dataset.lv = key;
+      b.toggleClass("on", this.plugin.settings.outlineLevels[key]);
       b.title = LEVEL_AVAILABLE[key] ? title : `${title} —— 尚未内置数据`;
-      b.dataset.level = key;
-      if (!LEVEL_AVAILABLE[key]) b.addClass("is-disabled"), (b.disabled = true);
+      if (!LEVEL_AVAILABLE[key]) b.disabled = true;
       b.onclick = () => {
-        const lv = this.plugin.settings.outlineLevels;
+        const lv: OutlineLevels = this.plugin.settings.outlineLevels;
         lv[key] = !lv[key];
         void this.plugin.saveSettings();
         this.syncLevelBtns();
         this.invalidate();
       };
-      this.levelBtns.set(key, b);
     }
-    this.syncLevelBtns();
+  }
 
-    // 聚焦：从大到小选一块地域，底图只画它（数据不受影响）
-    const focusGroup = bar.createDiv({ cls: "fy-group fy-focus-group" });
-    this.focusCountrySel = focusGroup.createEl("select", { cls: "dropdown" });
-    this.focusAdmin1Sel = focusGroup.createEl("select", { cls: "dropdown" });
-    this.focusCountrySel.onchange = async () => {
-      this.plugin.settings.focus = { country: this.focusCountrySel!.value, admin1: "" };
+  private buildBasemapBody(container: HTMLElement) {
+    const s = this.plugin.settings;
+    const worlds = s.worlds || [];
+    if (worlds.length > 0) {
+      const rowW = container.createDiv({ cls: "fy-optrow" });
+      rowW.createSpan({ text: "世界" });
+      const selW = rowW.createEl("select", { cls: "dropdown" });
+      selW.createEl("option", { value: "", text: "真实地理" });
+      for (const w of worlds) selW.createEl("option", { value: w.id, text: w.name });
+      selW.value = this.currentWorld;
+      selW.onchange = () => this.setWorld(selW.value);
+    }
+    const rowB = container.createDiv({ cls: "fy-optrow" });
+    rowB.createSpan({ text: "底图" });
+    const seg = rowB.createDiv({ cls: "fy-seg" });
+    const mkSeg = (mode: "outline" | "online", label: string, title: string) => {
+      const b = seg.createEl("button", { cls: "fy-btn", text: label });
+      b.toggleClass("on", this.basemap === mode);
+      b.title = title;
+      b.onclick = () => {
+        this.setBasemap(mode);
+        this.syncBaseBtn();
+      };
+    };
+    mkSeg("outline", "简图", "离线轮廓绘制（球体）");
+    mkSeg("online", "在线", "高德瓦片（需网络，无球面）");
+    const rowG = container.createDiv({ cls: "fy-optrow" });
+    rowG.createSpan({ text: "球体视图" });
+    const gv = rowG.createEl("select", { cls: "dropdown" });
+    for (const [v, label] of [["auto", "自动"], ["globe", "始终球体"], ["flat", "始终平面"]] as const) {
+      gv.createEl("option", { value: v, text: label });
+    }
+    gv.value = s.globeView;
+    gv.onchange = () => {
+      s.globeView = gv.value as GlobeViewMode;
+      void this.plugin.saveSettings();
+      this.invalidate();
+      this.updateStatus();
+    };
+    container.createDiv({ cls: "fy-muted", text: "自动：缩放低于 6.5 画成球体，以上展成平面（简图才有球面）" });
+  }
+
+  private buildFocusBody(container: HTMLElement) {
+    const s = this.plugin.settings;
+    const row1 = container.createDiv({ cls: "fy-optrow" });
+    row1.createSpan({ text: "国家" });
+    const sel = row1.createEl("select", { cls: "dropdown" });
+    sel.createEl("option", { value: "", text: "全世界（不聚焦）" });
+    sel.createEl("option", { value: "中国", text: "中国" });
+    const names = (this.world?.countries || [])
+      .map((c) => ({ value: c.name, label: countryZh(c.name) }))
+      .sort((a, b) => a.label.localeCompare(b.label, "zh"));
+    for (const { value, label } of names) sel.createEl("option", { value, text: label });
+    sel.value = s.focus.country || "";
+    sel.onchange = async () => {
+      s.focus = { country: sel.value, admin1: "" };
       await this.plugin.saveSettings();
-      if (this.focusCountrySel!.value && this.focusCountrySel!.value !== "中国") await this.ensureWorldAdmin1();
-      this.syncFocusAdmin1Options();
+      if (sel.value && sel.value !== "中国") await this.ensureWorldAdmin1();
+      this.renderToolBody("focus", container);
       this.fitToFocus();
       this.invalidate();
+      this.updateStatus();
     };
-    this.focusAdmin1Sel.onchange = async () => {
-      this.plugin.settings.focus.admin1 = this.focusAdmin1Sel!.value;
-      await this.plugin.saveSettings();
-      this.fitToFocus();
-      this.invalidate();
-    };
-    void this.ensureWorld().then(() => {
-      this.syncFocusCountryOptions();
-      this.syncFocusAdmin1Options();
-    });
-    this.focusCountrySel.value = this.plugin.settings.focus.country;
+    if (s.focus.country) {
+      const row2 = container.createDiv({ cls: "fy-optrow" });
+      row2.createSpan({ text: "一级行政区" });
+      const sel2 = row2.createEl("select", { cls: "dropdown" });
+      sel2.createEl("option", { value: "", text: "全部" });
+      if (s.focus.country === "中国") {
+        for (const p of this.outline?.provinces || []) sel2.createEl("option", { value: p.name, text: p.name });
+      } else if (this.worldAdmin1) {
+        // 外国：列出该国全部一级区，显示中文名 + 类型（State / Province / Governorate…）
+        const c = this.worldAdmin1.byCountry.get(s.focus.country);
+        for (const a of c?.areas || []) {
+          const label = a.zh ? (a.type ? `${a.zh}（${a.type}）` : a.zh) : a.name;
+          sel2.createEl("option", { value: a.name, text: label });
+        }
+      }
+      sel2.value = s.focus.admin1 || "";
+      sel2.onchange = async () => {
+        s.focus.admin1 = sel2.value;
+        await this.plugin.saveSettings();
+        this.fitToFocus();
+        this.invalidate();
+        this.updateStatus();
+      };
+      if (s.focus.country !== "中国" && !this.worldAdmin1) {
+        void this.ensureWorldAdmin1().then(() => this.refreshToolBody("focus"));
+      }
+    }
+    container.createDiv({ cls: "fy-muted", text: "聚焦后底图只画选中地域（数据笔记不受影响）" });
+  }
 
-    const spacer = bar.createDiv({ cls: "fy-spacer" });
-    spacer.style.flex = "1";
-
-    const mk = (icon: string, title: string, fn: () => void) => {
-      const b = bar.createEl("button", { cls: "fy-btn fy-icon-btn" });
-      setIcon(b, icon);
+  private buildViewBody(container: HTMLElement) {
+    const wrap = container.createDiv({ cls: "fy-lvwrap" });
+    const mk = (label: string, title: string, fn: () => void) => {
+      const b = wrap.createEl("button", { cls: "fy-btn", text: label });
       b.title = title;
       b.onclick = fn;
       return b;
     };
-
-    mk("plus", "放大", () => this.zoomBy(0.8));
-    mk("minus", "缩小", () => this.zoomBy(-0.8));
-    mk("maximize", "缩放到全部地点", () => this.fitAll());
-    this.cameraBtn = mk("video", "镜头跟随：播放/拖动时按「镜头:」取景", () => {
-      this.cameraFollow = !this.cameraFollow;
-      this.cameraBtn?.toggleClass("is-active", this.cameraFollow);
-      if (this.cameraFollow && this.year != null) {
-        this.applyCamera(this.year);
-        this.invalidate();
+    mk("＋ 放大", "放大一级", () => this.zoomBy(0.8));
+    mk("－ 缩小", "缩小一级", () => this.zoomBy(-0.8));
+    mk("⛶ 全部地点", "缩放到全部地点", () => this.fitAll());
+    const cam = mk(
+      this.cameraFollow ? "🎥 镜头跟随：开" : "🎥 镜头跟随：关",
+      "播放/拖动时间轴时按「镜头:」取景",
+      () => {
+        this.cameraFollow = !this.cameraFollow;
+        cam.setText(this.cameraFollow ? "🎥 镜头跟随：开" : "🎥 镜头跟随：关");
+        cam.toggleClass("on", this.cameraFollow);
+        if (this.cameraFollow && this.year != null) {
+          this.applyCamera(this.year);
+          this.invalidate();
+        }
       }
-    });
-    this.cameraBtn.toggleClass("is-active", this.cameraFollow);
-    this.undoBtn = mk("undo", "撤销坐标修改 (Ctrl+Z)", () => void this.plugin.undoEdit());
-    this.redoBtn = mk("redo", "重做坐标修改 (Ctrl+Y)", () => void this.plugin.redoEdit());
-    mk("refresh-cw", "重建索引", async () => {
-      await this.plugin.rebuildIndex();
-      this.didFit = false;
-      this.refresh();
-      new Notice(`方舆：索引 ${this.plugin.index.stats.total} 个地点`);
-    });
-    mk("camera", "导出截图", async () => {
+    );
+    cam.toggleClass("on", this.cameraFollow);
+    mk("📷 导出截图", "导出当前地图截图", async () => {
       const p = await this.exportSnapshot();
       new Notice("方舆：已导出 " + p);
     });
   }
 
+  // ---------- 工具坞拖拽状态机 ----------
+  // 落点规则：放到空位 = 排序（不粘合）；落到别的工具/标题上 = 粘合成组
+
+  private clearDragUi() {
+    if (this.slotCaret) {
+      this.slotCaret.remove();
+      this.slotCaret = null;
+    }
+    if (this.exCaret) {
+      this.exCaret.remove();
+      this.exCaret = null;
+    }
+    if (this.mergeHaloEl) {
+      this.mergeHaloEl.remove();
+      this.mergeHaloEl = null;
+    }
+    // 并入反馈可能点亮整组图标/整块面板（多元素），统一在视图根里清
+    this.contentEl.querySelectorAll(".merge-hot").forEach((el) => el.classList.remove("merge-hot"));
+    this.mergeSlotEl = null;
+  }
+
+  private saveToolDock() {
+    void this.plugin.saveSettings();
+  }
+
+  /** 按下图标的**那一刹那**就把所有栏内浮窗收掉：拖动时旁边不留竞品面板。
+   *  只改 open 并直接摘掉浮窗 DOM，不整栏重渲染——重渲染会把正被按的图标节点换掉。
+   *  单击的「开/关」语义由 callers 用 wasOpen 还原（见 onToolDragUp）。
+   *  （用户 2026-10-24 的方案） */
+  private closeAllDockedFlywins() {
+    const s = this.plugin.settings.toolDock;
+    let closed = false;
+    s.slots.forEach((sl, i) => {
+      if (sl.floating || !sl.open) return;
+      sl.open = false;
+      closed = true;
+      this.dockOverlayEl.querySelectorAll(`.fy-flywin[data-slot="${i}"]`).forEach((n) => n.remove());
+    });
+    if (closed) this.saveToolDock();
+  }
+
+  private wireToolDrag() {
+    // 来源一：栏内工具图标（一个图标 = 一个工具；拖拽在工具粒度上做排序/并入组/脱离）
+    this.railEl!.addEventListener("pointerdown", (ev) => {
+      const rt = (ev.target as HTMLElement).closest(".fy-rt:not(.fy-railmode)") as HTMLElement | null;
+      if (!rt) return;
+      if (ev.button !== 0) return; // 右键留给上下文菜单（P2）
+      ev.preventDefault();
+      const idx0 = Number(rt.dataset.slot);
+      const wasOpen = !!this.plugin.settings.toolDock.slots[idx0]?.open;
+      this.closeAllDockedFlywins();
+      this.toolDrag = {
+        kind: "rail",
+        el: rt,
+        idx: idx0,
+        tool: rt.dataset.tool,
+        wasOpen,
+        sx: ev.clientX,
+        sy: ev.clientY,
+        moved: false,
+      };
+    });
+    // 来源二：浮动单元的图标（移动 / 拖回栏插入）。图标住在覆盖层里，监听必须挂覆盖层
+    this.dockOverlayEl.addEventListener("pointerdown", (ev) => {
+      const fi = (ev.target as HTMLElement).closest(".fy-floaticon") as HTMLElement | null;
+      if (!fi) return;
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      this.closeAllDockedFlywins();
+      const r = fi.getBoundingClientRect();
+      const idx = Number(fi.dataset.slot);
+      const slot0 = this.plugin.settings.toolDock.slots[idx];
+      // Esc 取消 = 回到拖动前位置（move 里直接改的是 slot.fx/fy，得留原值）
+      const ox = slot0?.fx;
+      const oy = slot0?.fy;
+      this.toolDrag = {
+        kind: "float",
+        el: fi,
+        idx,
+        slot: slot0,
+        sx: ev.clientX,
+        sy: ev.clientY,
+        moved: false,
+        gx: ev.clientX - r.left,
+        gy: ev.clientY - r.top,
+        undo: slot0
+          ? () => {
+              if (ox != null) slot0.fx = ox;
+              if (oy != null) slot0.fy = oy;
+            }
+          : undefined,
+      };
+    });
+    // 来源三：展开模式的面板标题条（排序 / 粘合 / 点击开合）
+    this.panelBodyEl!.addEventListener("pointerdown", (ev) => {
+      const head = (ev.target as HTMLElement).closest(".fy-exhead") as HTMLElement | null;
+      if (!head || (ev.target as HTMLElement).closest("button")) return;
+      const panel = head.closest(".fy-expanel") as HTMLElement | null;
+      if (!panel) return;
+      ev.preventDefault();
+      this.toolDrag = { kind: "exhead", el: panel, idx: Number(panel.dataset.slot), sx: ev.clientX, sy: ev.clientY, moved: false };
+    });
+    window.addEventListener("pointermove", (ev) => this.onToolDragMove(ev));
+    window.addEventListener("pointerup", (ev) => this.onToolDragUp(ev));
+  }
+
+  /** 栏内工具拖出：这个工具转成只含它的浮动单元（同组的其他工具留在栏内），继续跟手 */
+  private detachToolToFloat(d: { idx?: number; tool?: string }, ev: PointerEvent) {
+    const s = this.plugin.settings.toolDock;
+    const slot = s.slots[d.idx!];
+    const tool = d.tool;
+    if (!slot || !tool || !slot.tools.includes(tool)) return null;
+    this.takeTool(d.idx!, tool);
+    const mwr = this.mapWrap.getBoundingClientRect();
+    const ns: ToolDockSlot = {
+      tools: [tool],
+      open: true,
+      active: tool,
+      floating: true,
+      fx: ev.clientX - mwr.left - 17,
+      fy: ev.clientY - mwr.top - 17,
+    };
+    s.slots.push(ns); // 浮动槽在尾部（不变式）
+    this.saveToolDock();
+    this.renderDock();
+    const fi = this.dockOverlayEl.querySelector(`.fy-floaticon[data-slot="${s.slots.indexOf(ns)}"]`) as HTMLElement | null;
+    return fi;
+  }
+
+  /** 从槽里摘掉一个工具；槽空了就删槽。返回被删槽的索引（没删返回 -1） */
+  private takeTool(slotIdx: number, tool: string): number {
+    const s = this.plugin.settings.toolDock;
+    const slot = s.slots[slotIdx];
+    if (!slot || !slot.tools.includes(tool)) return -1;
+    slot.tools = slot.tools.filter((x) => x !== tool);
+    if (slot.active === tool) slot.active = slot.tools[0];
+    if (slot.tools.length === 0) {
+      const i = s.slots.indexOf(slot);
+      if (i >= 0) {
+        s.slots.splice(i, 1);
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** 光标上方最近的图标属于哪个停靠槽（新槽插到它后面） */
+  private slotAboveCursor(clientY: number): ToolDockSlot | null {
+    const icons = Array.from(this.railEl!.querySelectorAll(".fy-rt:not(.fy-railmode)")) as HTMLElement[];
+    let found: ToolDockSlot | null = null;
+    for (const el of icons) {
+      const r = el.getBoundingClientRect();
+      if (clientY > r.top + r.height / 2) {
+        const sl = this.plugin.settings.toolDock.slots[Number(el.dataset.slot)];
+        if (sl) found = sl;
+      }
+    }
+    return found;
+  }
+
+  private onToolDragMove(ev: PointerEvent) {
+    const d = this.toolDrag;
+    if (!d) return;
+    if (!d.moved) {
+      if (Math.hypot(ev.clientX - d.sx, ev.clientY - d.sy) < 5) return;
+      d.moved = true;
+      d.el.classList.add("dragging");
+      d.el.style.pointerEvents = "none";
+    }
+    const s = this.plugin.settings.toolDock;
+
+    if (d.kind === "float") {
+      const slot = s.slots[d.idx!];
+      if (!slot) return;
+      const mwr = this.mapWrap.getBoundingClientRect();
+      // 现在挂在覆盖层里、不再被 mapWrap 裁切，可以自由拖到工具栏上方
+      // （只在最外侧留 4px，别让它整个跑出视图）
+      slot.fx = Math.max(4, ev.clientX - mwr.left - (d.gx ?? 0));
+      slot.fy = Math.max(4, ev.clientY - mwr.top - (d.gy ?? 0));
+      d.el.style.left = slot.fx + "px";
+      d.el.style.top = slot.fy + "px";
+      // 浮窗贴着图标左缘跟动
+      const win = this.dockOverlayEl.querySelector(`.fy-flywin[data-slot="${d.idx}"]`) as HTMLElement | null;
+      if (win) {
+        win.style.left = Math.max(4, slot.fx! - 264) + "px";
+        win.style.top = Math.max(4, slot.fy! - 4) + "px";
+      }
+      // 拖回栏内：插位线；压在别的浮动单元上：粘合预览
+      this.clearDragUi();
+      const rr = this.railEl!.getBoundingClientRect();
+      const railVisible = this.railEl!.style.display !== "none";
+      if (railVisible && ev.clientX > rr.left - 10 && ev.clientY > rr.top - 8 && ev.clientY < rr.bottom + 8) {
+        // 浮动单元拖回栏：插位线画在光标上方那个图标所属组之后
+        const anchor = this.slotAboveCursor(ev.clientY);
+        const icons = Array.from(this.railEl!.querySelectorAll(".fy-rt:not(.fy-railmode)")) as HTMLElement[];
+        let flat = icons.length;
+        if (anchor) {
+          const lastOfAnchor = icons.map((el, i) => ({ el, i })).filter(({ el }) => this.plugin.settings.toolDock.slots[Number(el.dataset.slot)] === anchor).pop();
+          if (lastOfAnchor) flat = lastOfAnchor.i + 1;
+        } else flat = 0;
+        this.showRailCaret(flat);
+        return;
+      }
+      // 展开态：栏子藏着，拖到面板列上 = 停靠回去（插位线落在列里）
+      if (!railVisible) {
+        const pr = this.dockPanelEl!.getBoundingClientRect();
+        if (ev.clientX > pr.left - 10 && ev.clientX < pr.right + 10 && ev.clientY > pr.top - 8 && ev.clientY < pr.bottom + 8) {
+          this.showExCaret(ev.clientY);
+          return;
+        }
+      }
+      const others = (Array.from(this.dockOverlayEl.querySelectorAll(".fy-floaticon")) as HTMLElement[]).filter(
+        (f) => Number(f.dataset.slot) !== d.idx
+      );
+      const overF = others.find((f) => {
+        const r = f.getBoundingClientRect();
+        return ev.clientX > r.left - 4 && ev.clientX < r.right + 4 && ev.clientY > r.top - 4 && ev.clientY < r.bottom + 4;
+      });
+      if (overF) {
+        this.mergeSlotEl = overF;
+        overF.classList.add("merge-hot");
+        d.mergeIdx = Number(overF.dataset.slot);
+      } else {
+        d.mergeIdx = undefined;
+      }
+      return;
+    }
+
+    if (d.kind === "rail") {
+      const rr = this.railEl!.getBoundingClientRect();
+      const inRail = ev.clientY >= rr.top - 8 && ev.clientY <= rr.bottom + 8 && ev.clientX > rr.left - 40;
+      this.clearDragUi();
+      // 拖动中只画落点，不做任何转换：落点在栏内 = 插入线/整组高亮；
+      // 落点在栏外 = 什么都不画，松手时才脱离成浮动单元（早先这里是「拖出即转浮动+跟手」，
+      // 会拖出一团影子、还会在途中就改 slots（2026-10-24 用户反馈「一直跟随太奇怪」）
+      if (inRail) {
+        const plan = this.planRailDrop(ev.clientY);
+        d.dropPlan = plan;
+        this.showRailPlan(plan);
+      }
+      return;
+    }
+
+    if (d.kind === "exhead") {
+      this.clearDragUi();
+      const heads = (Array.from(this.panelBodyEl!.querySelectorAll(".fy-exhead")) as HTMLElement[]).filter(
+        (h) => Number((h.closest(".fy-expanel") as HTMLElement).dataset.slot) !== d.idx
+      );
+      const over = heads.find((h) => {
+        const r = h.getBoundingClientRect();
+        return ev.clientY > r.top - 4 && ev.clientY < r.bottom + 4;
+      });
+      if (over) {
+        // 并入反馈 = 整块面板高亮（对标 PS：拖组落到组上时整块亮框）
+        const panel = over.closest(".fy-expanel") as HTMLElement;
+        this.mergeSlotEl = panel;
+        panel.classList.add("merge-hot");
+        d.mergeIdx = Number(panel.dataset.slot);
+      } else {
+        d.mergeIdx = undefined;
+        if (ev.clientX > this.mapWrap.getBoundingClientRect().right - 70) {
+          this.showExCaret(ev.clientY);
+        }
+      }
+      return;
+    }
+  }
+
+  private onToolDragUp(ev: PointerEvent) {
+    const d = this.toolDrag;
+    if (!d) return;
+    this.toolDrag = null;
+    const mergeIdx = d.mergeIdx; // ⚠️ 必须在 clearDragUi 之前取（它会清掉 mergeSlotEl）
+    this.clearDragUi();
+    const s = this.plugin.settings.toolDock;
+
+    if (!d.moved) {
+      // 点击（未拖动）
+      if (d.kind === "rail") {
+        const slot = s.slots[d.idx!];
+        if (slot) {
+          // 双击（350ms 内再点同一图标）= 进展开模式并把该工具的面板展开、滚到可见；
+          // 单击仍是开/关浮窗。open 是两态共享状态，双击不会留下「闪一下浮窗」的中间态
+          const now = Date.now();
+          const isDbl =
+            !!this.lastRailClick &&
+            this.lastRailClick.idx === d.idx! &&
+            this.lastRailClick.tool === d.tool &&
+            now - this.lastRailClick.t < 350;
+          if (isDbl) {
+            this.lastRailClick = null;
+            slot.open = true;
+            s.mode = "expanded";
+            this.ensureExpandedFit(slot);
+            this.lastFlyId = this.slotActive(slot);
+            this.saveToolDock();
+            this.renderDock();
+            this.scrollPanelIntoView(d.idx!);
+            return;
+          }
+          this.lastRailClick = { idx: d.idx!, tool: d.tool, t: now };
+          // 按下那一刻已经全关了（closeAllDockedFlywins），所以开/关语义看 wasOpen：
+          // 本来开着 = 这次单击是"收起"；本来关着 = 打开并把这个工具设为当前
+          if (d.wasOpen) {
+            if (this.lastFlyId != null && slot.tools.includes(this.lastFlyId)) this.lastFlyId = null;
+          } else {
+            if (d.tool) slot.active = d.tool;
+            slot.open = true;
+            this.markFlywinAnim(slot);
+            this.lastFlyId = d.tool ?? this.slotActive(slot);
+          }
+          this.saveToolDock();
+          this.renderDock();
+        }
+      } else if (d.kind === "float") {
+        const slot = s.slots[d.idx!];
+        if (slot) {
+          // 点浮动图标 = 开/关它的浮窗（浮窗永远贴着图标）
+          slot.open = !slot.open;
+          if (slot.open) this.markFlywinAnim(slot);
+          this.saveToolDock();
+          this.renderDock();
+        }
+      } else if (d.kind === "exhead") {
+        const slot = s.slots[d.idx!];
+        if (slot) {
+          slot.open = !slot.open;
+          if (slot.open) {
+            this.ensureExpandedFit(slot);
+            this.markFlywinAnim(slot);
+            this.lastFlyId = this.slotActive(slot);
+          }
+          this.saveToolDock();
+          this.renderDock();
+        }
+      }
+      return;
+    }
+    d.el.classList.remove("dragging");
+    d.el.style.pointerEvents = "";
+
+    if (d.kind === "rail") {
+      d.el.style.transform = "";
+      d.el.style.zIndex = "";
+      const rr = this.railEl!.getBoundingClientRect();
+      const inRail = ev.clientY >= rr.top - 8 && ev.clientY <= rr.bottom + 8 && ev.clientX > rr.left - 40;
+      const src = s.slots[d.idx!];
+      const tool = d.tool;
+      if (!src || !tool || !src.tools.includes(tool)) return;
+      if (!inRail) {
+        // 落到画布上（move 里通常已转成 float 拖拽，这里兜底）：脱离成只含它的浮动单元
+        this.takeTool(d.idx!, tool);
+        const mwr = this.mapWrap.getBoundingClientRect();
+        const ns: ToolDockSlot = {
+          tools: [tool],
+          open: true,
+          active: tool,
+          floating: true,
+          fx: ev.clientX - mwr.left - 17,
+          fy: ev.clientY - mwr.top - 17,
+        };
+        s.slots.push(ns);
+        this.saveToolDock();
+        this.renderDock();
+        return;
+      }
+      // 按最终光标位置重算计划（拖动中缓存的 dropPlan 可能停在旧位置）
+      const plan = this.planRailDrop(ev.clientY, d);
+      if (!plan || plan.kind === "none") return; // 落回原组/无效：什么都不动
+      if (plan.kind === "merge") {
+        // 并入：插在第几位由落点决定（图标上半=之前、下半=之后）
+        const target = s.slots[plan.slotIdx!];
+        if (!target || target === src) return;
+        const at = Math.max(0, Math.min(plan.index ?? target.tools.length, target.tools.length));
+        this.takeTool(d.idx!, tool);
+        target.tools.splice(at, 0, tool);
+        // 不自动开浮窗：整理坞时弹面板很干扰，还会和已开的拼成两个（用户 2026-10-24 反馈）
+        target.active = tool;
+        this.markFlywinAnim(target);
+        this.lastFlyId = tool;
+        this.saveToolDock();
+        this.renderDock();
+        new Notice(`方舆：已并入一组（共 ${target.tools.length} 个工具，第 ${at + 1} 位）`);
+        return;
+      }
+      if (plan.kind === "reorder") {
+        // 组内排序
+        const slot = s.slots[plan.slotIdx!];
+        if (!slot || slot !== src) return;
+        const from = slot.tools.indexOf(tool);
+        if (from < 0) return;
+        let to = Math.max(0, Math.min(plan.index ?? from, slot.tools.length));
+        slot.tools.splice(from, 1);
+        if (to > from) to--;
+        slot.tools.splice(Math.max(0, Math.min(to, slot.tools.length)), 0, tool);
+        this.saveToolDock();
+        this.renderDock();
+        return;
+      }
+      // new：这个工具独立成一组，插在边界处（原本就在组里 = 从组里拆出来）
+      const wasSingle = src.tools.length === 1;
+      const srcIdx = s.slots.indexOf(src);
+      let at = Math.max(0, plan.boundary ?? 0);
+      if (wasSingle && srcIdx >= 0 && srcIdx < at) at--;
+      this.takeTool(d.idx!, tool);
+      const ns: ToolDockSlot = { tools: [tool], open: false, active: tool };
+      s.slots.splice(Math.max(0, Math.min(at, s.slots.length)), 0, ns);
+      this.lastFlyId = tool;
+      this.saveToolDock();
+      this.renderDock();
+      return;
+    }
+
+    if (d.kind === "float") {
+      const slot = s.slots[d.idx!];
+      if (!slot) return;
+      const rr = this.railEl!.getBoundingClientRect();
+      const railVisible = this.railEl!.style.display !== "none";
+      const overRail =
+        railVisible && ev.clientY >= rr.top - 8 && ev.clientY <= rr.bottom + 8 && ev.clientX > rr.left - 40;
+      if (overRail) {
+        // 拖回栏：插在光标上方那个图标所属组之后（工具图标一格一个，插位按组算）
+        const anchor = this.slotAboveCursor(ev.clientY);
+        const idx = anchor ? s.slots.indexOf(anchor) + 1 : 0;
+        slot.floating = false;
+        slot.fx = undefined;
+        slot.fy = undefined;
+        const i = s.slots.indexOf(slot);
+        if (i >= 0) s.slots.splice(i, 1);
+        s.slots.splice(Math.min(idx, s.slots.length), 0, slot);
+        this.saveToolDock();
+        this.renderDock();
+        return;
+      }
+      // 展开态：拖进面板列 = 停靠成列中的一节（插位下标即 slots 下标：停靠槽是前缀）
+      if (!railVisible) {
+        const pr = this.dockPanelEl!.getBoundingClientRect();
+        if (ev.clientX > pr.left - 10 && ev.clientX < pr.right + 10 && ev.clientY > pr.top - 8 && ev.clientY < pr.bottom + 8) {
+          const idx = this.exInsertIndex(ev.clientY);
+          slot.floating = false;
+          slot.fx = undefined;
+          slot.fy = undefined;
+          const i = s.slots.indexOf(slot);
+          if (i >= 0) s.slots.splice(i, 1);
+          s.slots.splice(Math.min(idx, s.slots.length), 0, slot);
+          this.saveToolDock();
+          this.renderDock();
+          new Notice("方舆：已停靠进面板列");
+          return;
+        }
+      }
+      if (mergeIdx !== undefined) {
+        // 落在别的浮动单元上：组组合并（tools 拼接，保留目标开合状态）
+        const target = s.slots[mergeIdx];
+        if (target && target !== slot) {
+          target.tools = [...target.tools, ...slot.tools];
+          if (slot.open) {
+            target.open = true;
+            this.markFlywinAnim(target);
+            this.lastFlyId = this.slotActive(target);
+          }
+          const i = s.slots.indexOf(slot);
+          if (i >= 0) s.slots.splice(i, 1);
+          this.saveToolDock();
+          this.renderDock();
+          new Notice(`方舆：已粘合成组（${target.tools.length} 个工具）`);
+        }
+        return;
+      }
+      this.saveToolDock(); // 位置记忆
+      return;
+    }
+
+    if (d.kind === "exhead") {
+      const src = s.slots[d.idx!];
+      if (!src) return;
+      if (mergeIdx !== undefined && mergeIdx !== d.idx) {
+        // 落在别的标题条上：粘合成组
+        const target = s.slots[mergeIdx];
+        if (target && target !== src) {
+          target.tools = [...target.tools, ...src.tools];
+          const j = s.slots.indexOf(src);
+          if (j >= 0) s.slots.splice(j, 1);
+          this.saveToolDock();
+          this.renderDock();
+          new Notice(`方舆：已粘合成组（${target.tools.length} 个工具，标题条可切换）`);
+        }
+        return;
+      }
+      // 面板间隙：排序
+      const idx = this.exInsertIndex(ev.clientY);
+      const i = s.slots.indexOf(src);
+      if (i >= 0) {
+        s.slots.splice(i, 1);
+        s.slots.splice(Math.min(idx > i ? idx - 1 : idx, s.slots.length), 0, src);
+      }
+      this.saveToolDock();
+      this.renderDock();
+      return;
+    }
+  }
+
+  /** 展开形态：打开 slot 后保证放得下——放不下就自下而上关闭其他已打开面板（保底标题条） */
+  private ensureExpandedFit(slot: ToolDockSlot) {
+    const st = this.plugin.settings.toolDock;
+    const body = this.panelBodyEl;
+    const HEAD = 30;
+    const avail = Math.max(160, (body && body.clientHeight) || 560);
+    const need = (sl: ToolDockSlot) =>
+      HEAD + (st.heights[this.slotActive(sl)] ?? FangyuMapView.TOOLS[this.slotActive(sl)].defH);
+    let guard = 60;
+    while (guard-- > 0) {
+      let total = 0;
+      // 只算停靠槽：浮动单元的画布浮窗不占面板列的高度预算
+      for (const sl of st.slots) if (!sl.floating && sl.open) total += need(sl);
+      if (total <= avail) break;
+      const openIdx = st.slots.map((sl, i) => (!sl.floating && sl.open && sl !== slot ? i : -1)).filter((i) => i >= 0);
+      if (openIdx.length === 0) break;
+      st.slots[openIdx[openIdx.length - 1]].open = false; // 最底部的先关
+    }
+  }
+
+  /** 收起态落位计划：光标处应该发生什么 + 插入线画在哪。
+   *  用户 2026-10-24 定的规则：并入的顺序跟落点走（图标上半区=插在前面、下半区=插在后面）；
+   *  同组内部拖动 = 组内排序；跨组之间的空位 = 独立成组 */
+  private planRailDrop(clientY: number, d = this.toolDrag): {
+    kind: "merge" | "reorder" | "new" | "none";
+    slotIdx?: number;
+    index?: number;
+    boundary?: number;
+    flat?: number;
+  } {
+    if (!d || d.kind !== "rail" || d.tool == null) return { kind: "none" };
+    const s = this.plugin.settings.toolDock;
+    const icons = Array.from(this.railEl!.querySelectorAll(".fy-rt:not(.fy-railmode)")) as HTMLElement[];
+    if (!icons.length) return { kind: "none" };
+    // 1) 光标真的落在某个图标框里（±2px 容差）：并入它所在的组，
+    //    插在它前（上半区）或后（下半区）。**组首图标的上半区也算并入 index 0**——
+    //    早先只判「上下邻同组」，落在组首上半区会退化成"独立成组"（2026-10-24 修）
+    for (let i = 0; i < icons.length; i++) {
+      const el = icons[i];
+      const r = el.getBoundingClientRect();
+      if (clientY >= r.top - 2 && clientY <= r.bottom + 2) {
+        const si = Number(el.dataset.slot);
+        const slot = s.slots[si];
+        if (!slot) break;
+        const local = Math.max(0, slot.tools.indexOf(el.dataset.tool!));
+        const upper = clientY < r.top + r.height / 2;
+        const idx = upper ? local : local + 1;
+        const flat = i + (upper ? 0 : 1);
+        if (si === d.idx) return { kind: "reorder", slotIdx: si, index: idx, flat };
+        return { kind: "merge", slotIdx: si, index: idx, flat };
+      }
+    }
+    // 2) 落在图标之间的空位：同组内部 = 组内排序；跨组 = 独立成组
+    let flat = icons.length;
+    for (let i = 0; i < icons.length; i++) {
+      const r = icons[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) {
+        flat = i;
+        break;
+      }
+    }
+    const above = flat > 0 ? icons[flat - 1] : null;
+    const below = flat < icons.length ? icons[flat] : null;
+    if (above && below && above.dataset.slot === below.dataset.slot) {
+      const si = Number(below.dataset.slot);
+      const slot = s.slots[si];
+      if (slot) {
+        const localIdx = Math.max(0, slot.tools.indexOf(below.dataset.tool!));
+        if (si === d.idx) return { kind: "reorder", slotIdx: si, index: localIdx, flat };
+        return { kind: "merge", slotIdx: si, index: localIdx, flat };
+      }
+    }
+    return { kind: "new", boundary: above ? Number(above.dataset.slot) + 1 : 0, flat };
+  }
+
+  /** 按落位计划画反馈：并入 = 整组高亮；插入线 = 覆盖式细线（不挤开任何图标） */
+  private showRailPlan(plan: { kind: string; slotIdx?: number; flat?: number }) {
+    if (plan.kind === "none" || plan.flat == null) return;
+    if (plan.kind === "merge" && plan.slotIdx != null) this.showMergeHalo(plan.slotIdx);
+    this.showRailCaret(plan.flat);
+  }
+
+  /** 并入光环：罩住目标组的**整段图标**（一个圆角框+辉光），不像素级给每个图标描边——
+   *  对标 PS 拖面板落到组上时「整组亮起一圈」的预告 */
+  private showMergeHalo(slotIdx: number) {
+    const icons = Array.from(this.railEl!.querySelectorAll(`.fy-rt[data-slot="${slotIdx}"]`)) as HTMLElement[];
+    if (!icons.length) return;
+    const railR = this.railEl!.getBoundingClientRect();
+    const top = icons[0].getBoundingClientRect().top - railR.top;
+    const bottom = icons[icons.length - 1].getBoundingClientRect().bottom - railR.top;
+    if (!this.mergeHaloEl || this.mergeHaloEl.parentNode !== this.railEl) {
+      this.mergeHaloEl = document.createElement("div");
+      this.mergeHaloEl.className = "fy-merge-halo";
+      this.railEl!.appendChild(this.mergeHaloEl);
+    }
+    this.mergeHaloEl.style.top = `${Math.max(0, top - 3)}px`;
+    this.mergeHaloEl.style.height = `${bottom - top + 6}px`;
+  }
+
+  /** 插入线：绝对定位覆盖在图标之间，不参与 flex 流（不挤开图标） */
+  private showRailCaret(flatIdx: number) {
+    const icons = Array.from(this.railEl!.querySelectorAll(".fy-rt:not(.fy-railmode)")) as HTMLElement[];
+    const railR = this.railEl!.getBoundingClientRect();
+    const r0 = flatIdx > 0 ? icons[flatIdx - 1]?.getBoundingClientRect() : null;
+    const r1 = flatIdx < icons.length ? icons[flatIdx]?.getBoundingClientRect() : null;
+    let y: number | null = null;
+    if (r0 && r1) y = (r0.bottom + r1.top) / 2 - railR.top;
+    else if (r0) y = r0.bottom + 5 - railR.top;
+    else if (r1) y = r1.top - 5 - railR.top;
+    if (y == null) return;
+    if (!this.slotCaret || this.slotCaret.parentNode !== this.railEl) {
+      this.slotCaret = document.createElement("div");
+      this.slotCaret.className = "fy-rt-caret";
+      this.railEl!.appendChild(this.slotCaret);
+    }
+    this.slotCaret.style.top = `${Math.max(0, y - 1.5)}px`;
+  }
+
+  private exInsertIndex(clientY: number): number {
+    const panels = Array.from(this.panelBodyEl!.querySelectorAll(".fy-expanel")) as HTMLElement[];
+    for (let i = 0; i < panels.length; i++) {
+      const r = panels[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) return i;
+    }
+    return panels.length;
+  }
+
+  /** 展开态插入线：绝对定位覆盖在面板之间，不挤开面板（对标 PS 拖组时的蓝线） */
+  private showExCaret(clientY: number) {
+    const panels = Array.from(this.panelBodyEl!.querySelectorAll(".fy-expanel")) as HTMLElement[];
+    const bodyR = this.panelBodyEl!.getBoundingClientRect();
+    let idx = panels.length;
+    for (let i = 0; i < panels.length; i++) {
+      const r = panels[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) {
+        idx = i;
+        break;
+      }
+    }
+    const r0 = idx > 0 ? panels[idx - 1]?.getBoundingClientRect() : null;
+    const r1 = idx < panels.length ? panels[idx]?.getBoundingClientRect() : null;
+    let y: number | null = null;
+    if (r0 && r1) y = (r0.bottom + r1.top) / 2 - bodyR.top;
+    else if (r0) y = r0.bottom + 4 - bodyR.top;
+    else if (r1) y = r1.top - 4 - bodyR.top;
+    if (y == null) return;
+    if (!this.exCaret || this.exCaret.parentNode !== this.panelBodyEl) {
+      this.exCaret = document.createElement("div");
+      this.exCaret.className = "fy-excaret";
+      this.panelBodyEl!.appendChild(this.exCaret);
+    }
+    this.exCaret.style.top = `${Math.max(0, y - 1.5)}px`;
+  }
   // ---------- 数据 ----------
 
   refresh() {
+    // 图层栈：索引/层结构变了才重算「点→层」归属（每次 refresh 都算会白烧 CPU）
+    const stamp = `${this.plugin.index.stats.layers.map((l) => `${l.name}:${l.count}`).join("|")}#${this.plugin.settings.layers.length}`;
+    if (stamp !== this.layersStamp) {
+      this.layersStamp = stamp;
+      this.syncLayers();
+      this.renderLayers();
+    }
+    // 设置面板改过开关：按钮状态与渐强渐弱要跟上
+    this.syncGridBtn();
+    this.syncLabelBtn();
+    this.ensureGrid();
     // 场景自带底图：每次都从场景推导，不依赖视图存量状态
     // （setState 恢复的 world 会把它冲掉，靠"变了才改"是修不住的）
     const sw = this.plugin.index.sceneWorld;
@@ -743,7 +2248,7 @@ export class FangyuMapView extends ItemView {
     this.emphasisCache.clear();
     this.assignColors();
     this.renderLayers();
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     this.emptyEl.toggleClass("is-visible", places.length === 0);
     if (places.length === 0) {
       this.emptyEl.empty();
@@ -757,24 +2262,13 @@ export class FangyuMapView extends ItemView {
     }
     if (!this.didFit && places.length > 0) {
       this.didFit = true;
-      this.fitAll(false);
+      this.fitDefaultView();
     }
     this.renderRoutes();
     this.updateTimeBounds();
     this.syncTimeBar();
-    this.updateEditButtons();
+    this.renderHistory();
     this.invalidate();
-  }
-
-  private updateEditButtons() {
-    if (this.undoBtn) {
-      this.undoBtn.disabled = !this.plugin.history.canUndo;
-      this.undoBtn.toggleClass("is-disabled", !this.plugin.history.canUndo);
-    }
-    if (this.redoBtn) {
-      this.redoBtn.disabled = !this.plugin.history.canRedo;
-      this.redoBtn.toggleClass("is-disabled", !this.plugin.history.canRedo);
-    }
   }
 
   private assignColors() {
@@ -797,27 +2291,215 @@ export class FangyuMapView extends ItemView {
     return c;
   }
 
+  // ---------- 面板内容 ----------
+
+  /** 图层面板：按**图层栈**渲染（上=栈顶），状态全部落在 settings.layers 里（可复现） */
   private renderLayers() {
+    if (!this.layersEl) return;
     this.layersEl.empty();
-    const layers = this.plugin.index.stats.layers;
+    this.refreshLayerIndex();
+    const s = this.plugin.settings;
+    const layers = [...s.layers].sort((a, b) => b.order - a.order);
     if (layers.length === 0) {
-      this.layersEl.createDiv({ cls: "fy-muted", text: "暂无图层" });
+      this.layersEl.createDiv({ cls: "fy-muted", text: "暂无图层（类型笔记建好后会自动出现）" });
       return;
     }
+    // 每层点数
+    const counts = new Map<string, number>();
+    for (const id of this.placeLayer.values()) counts.set(id, (counts.get(id) || 0) + 1);
+
     for (const l of layers) {
       const row = this.layersEl.createDiv({ cls: "fy-layer-row" });
-      const cb = row.createEl("input", { type: "checkbox" });
-      cb.checked = !this.hidden.has(l.name);
-      cb.onchange = () => {
-        if (cb.checked) this.hidden.delete(l.name);
-        else this.hidden.add(l.name);
+      row.toggleClass("is-off", l.hidden);
+      const main = row.createDiv({ cls: "fy-layer-main" });
+
+      const eye = main.createEl("button", { cls: "fy-eye fy-icon-btn" });
+      setIcon(eye, l.hidden ? "eye-off" : "eye");
+      eye.title = l.hidden ? "显示此图层" : "隐藏此图层";
+      eye.onclick = () => {
+        this.soloLayer = null;
+        l.hidden = !l.hidden;
+        void this.plugin.saveSettings();
+        this.renderLayers();
         this.invalidate();
       };
-      const dot = row.createDiv({ cls: "fy-dot" });
-      dot.style.background = this.colorOf(l.name);
-      row.createSpan({ cls: "fy-layer-name", text: l.name });
-      row.createSpan({ cls: "fy-layer-count", text: String(l.count) });
+
+      const dot = main.createDiv({ cls: "fy-dot" });
+      dot.style.background = l.style.color || this.colorOf(l.filter.type || l.name);
+
+      const name = main.createSpan({ cls: "fy-layer-name", text: l.name });
+      name.title = "点击展开样式（不透明度）";
+      main.createSpan({ cls: "fy-layer-count", text: String(counts.get(l.id) || 0) });
+
+      const solo = main.createEl("button", { cls: "fy-solo fy-icon-btn" });
+      setIcon(solo, "crosshair");
+      solo.toggleClass("is-active", this.soloLayer === l.id);
+      solo.title = this.soloLayer === l.id ? "退出只看此层" : "只看此层";
+      solo.onclick = () => {
+        if (this.soloLayer === l.id) {
+          this.soloLayer = null;
+          for (const x of s.layers) x.hidden = false;
+        } else {
+          this.soloLayer = l.id;
+          for (const x of s.layers) x.hidden = x.id !== l.id;
+        }
+        void this.plugin.saveSettings();
+        this.renderLayers();
+        this.invalidate();
+      };
+
+      // 不透明度：点名字展开
+      const extra = row.createDiv({ cls: "fy-layer-extra is-hidden" });
+      name.onclick = () => extra.toggleClass("is-hidden", !extra.hasClass("is-hidden"));
+      const op = l.alpha;
+      const slider = extra.createEl("input", { type: "range", cls: "fy-layer-slider" });
+      slider.min = "0";
+      slider.max = "100";
+      slider.value = String(Math.round(op * 100));
+      const val = extra.createSpan({ cls: "fy-layer-op", text: `${Math.round(op * 100)}%` });
+      slider.oninput = () => {
+        l.alpha = Number(slider.value) / 100;
+        val.setText(`${slider.value}%`);
+        void this.plugin.saveSettings();
+        this.invalidate();
+      };
+      slider.title = "双击恢复 100%";
+      slider.ondblclick = () => {
+        slider.value = "100";
+        if (slider.oninput) slider.oninput(new Event("input"));
+      };
     }
+  }
+
+  // ---------- 图层栈（方案 B）：迁移 / 归属解析 / 查询 ----------
+
+  /** 确保每个笔记类型都有图层认领（新类型自动补到栈顶）；再解析点→层 */
+  private syncLayers() {
+    const s = this.plugin.settings;
+    let changed = false;
+    const types = this.plugin.index.stats.layers;
+    for (let i = 0; i < types.length; i++) {
+      const t = types[i];
+      if (!s.layers.some((l) => l.filter.type === t.name && !l.filter.tag && !l.filter.dir)) {
+        const maxOrder = s.layers.reduce((m, l) => Math.max(m, l.order), 0);
+        // 首次迁移：按 stats 顺序（一般是数量从多到少）从**栈顶往下**排——
+        // 第一个类型在最上面，和用户原来的面板顺序一致；后来新增的类型才补到栈顶
+        s.layers.push({
+          id: uid("L"),
+          name: t.name,
+          order: s.layers.length === 0 ? types.length - i : maxOrder + 1,
+          filter: { type: t.name },
+          style: {},
+          alpha: 1,
+          hidden: false,
+          locked: false,
+        });
+        changed = true;
+      }
+    }
+    this.refreshLayerIndex();
+    this.resolveLayers();
+    if (changed) void this.plugin.saveSettings();
+  }
+
+  private refreshLayerIndex() {
+    this.layerById.clear();
+    for (const l of this.plugin.settings.layers) this.layerById.set(l.id, l);
+  }
+
+  /** 点 → 图层：按 order 从高到低取第一个命中的层（B1 上层优先，一个点只画一次） */
+  private resolveLayers() {
+    this.placeLayer.clear();
+    const layers = [...this.plugin.settings.layers].sort((a, b) => b.order - a.order);
+    for (const p of this.plugin.index.places) {
+      for (const l of layers) {
+        if (layerMatches(l.filter, p)) {
+          this.placeLayer.set(p.id, l.id);
+          break;
+        }
+      }
+    }
+  }
+
+  /** 隐藏的图层名（序列化/截图 JSON 用；兼容老格式的「类型名」） */
+  private hiddenLayerNames(): string[] {
+    return this.plugin.settings.layers.filter((l) => l.hidden).map((l) => l.name);
+  }
+
+  private layerOf(p: Place): DockLayer | null {
+    const id = this.placeLayer.get(p.id);
+    return id ? this.layerById.get(id) ?? null : null;
+  }
+
+  private colorOfPlace(p: Place): string {
+    return this.layerOf(p)?.style.color || this.colorOf(p.layer);
+  }
+
+  private alphaOfPlace(p: Place): number {
+    return this.layerOf(p)?.alpha ?? 1;
+  }
+
+  /** 当前可见的点：世界过滤之后再按图层隐藏过滤 */
+  private visiblePlaces(): Place[] {
+    return this.plugin.index.visible(NO_HIDDEN).filter((p) => !this.layerOf(p)?.hidden);
+  }
+
+  /** 调试用：图层匹配报告（控制台 `__fangyuLayerReport()`） */
+  layerReport() {
+    const rows = [...this.plugin.settings.layers]
+      .sort((a, b) => b.order - a.order)
+      .map((l) => ({
+        层: l.name,
+        order: l.order,
+        过滤: JSON.stringify(l.filter),
+        点数: [...this.placeLayer.values()].filter((id) => id === l.id).length,
+        可见: !l.hidden,
+        透明度: l.alpha,
+      }));
+    console.table(rows);
+    return rows;
+  }
+
+  private renderHistory() {
+    const el = this.historyEl;
+    if (!el) return;
+    el.empty();
+    const done = this.plugin.history.undoEntries(); // 旧 → 新
+    const future = this.plugin.history.redoEntries(); // next-to-redo 在前
+    if (!done.length && !future.length) {
+      el.createDiv({ cls: "fy-muted", text: "还没有坐标修改。拖动标记改坐标后，这里可以逐步回退。" });
+      return;
+    }
+    done.forEach((op, i) => {
+      const row = el.createDiv({ cls: "fy-history-row" });
+      row.createSpan({ cls: "fy-history-idx", text: String(i + 1) });
+      row.createSpan({ cls: "fy-history-name", text: op.label || op.title });
+      row.createSpan({
+        cls: "fy-history-meta",
+        text: `${op.after.lat.toFixed(3)}, ${op.after.lng.toFixed(3)}`,
+      });
+      row.title = `点击回退到第 ${i + 1} 步之后的状态`;
+      row.onclick = () => void this.jumpHistoryBack(i);
+    });
+    el.createDiv({ cls: "fy-history-now", text: "● 当前状态" });
+    future.forEach((op, k) => {
+      const row = el.createDiv({ cls: "fy-history-row is-redo" });
+      row.createSpan({ cls: "fy-history-idx", text: "↷" });
+      row.createSpan({ cls: "fy-history-name", text: op.label || op.title });
+      row.title = `点击连做 ${k + 1} 步重做到这里`;
+      row.onclick = () => void this.jumpHistoryForward(k);
+    });
+  }
+
+  /** 回退到第 i 步（0 基）之后：把之后的步骤逐个撤销 */
+  private async jumpHistoryBack(i: number) {
+    const n = this.plugin.history.undoEntries().length - 1 - i;
+    for (let k = 0; k < n; k++) await this.plugin.undoEdit();
+  }
+
+  /** 连做 (k+1) 次重做，落到 future 的第 k 步 */
+  private async jumpHistoryForward(k: number) {
+    for (let n = 0; n <= k; n++) await this.plugin.redoEdit();
   }
 
   // ---------- 视图变换 ----------
@@ -886,6 +2568,7 @@ export class FangyuMapView extends ItemView {
       this.anim = 0;
       this.center = { lng: wrapLng(center.lng), lat: center.lat };
       this.zoom = zoom;
+      this.syncGridBtn();
       this.invalidate();
       this.draw();
       return;
@@ -904,6 +2587,7 @@ export class FangyuMapView extends ItemView {
       this.anim = 0;
       this.center = { lng: wrapLng(to.lng), lat: to.lat };
       this.zoom = to.zoom;
+      this.syncGridBtn();
       this.invalidate();
       this.draw();
     };
@@ -921,6 +2605,8 @@ export class FangyuMapView extends ItemView {
         this.anim = requestAnimationFrame(step);
       } else {
         this.anim = 0;
+        // 正常跑完的落定路径：跨过球↔平面阈值时按钮的可用状态要跟上
+        this.syncGridBtn();
         if (this.animGuard) {
           window.clearTimeout(this.animGuard);
           this.animGuard = 0;
@@ -933,7 +2619,7 @@ export class FangyuMapView extends ItemView {
   }
 
   fitAll(animate = true) {
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     if (this.currentWorld) {
       this.fitWorld();
       return;
@@ -1133,6 +2819,72 @@ export class FangyuMapView extends ItemView {
     }
   }
 
+  /**
+   * 经纬网与省名两个开关共用的渐强渐弱循环 + 经纬网强调线的呼吸。
+   * 开关瞬间 ease 到目标（~420ms），都到位后循环只推进相位、按 ~24fps 重绘，
+   * 不跟满帧跑；两个都关且淡出到位就自己停。导出逐帧时相位冻结，保证可复现。
+   */
+  private ensureGrid() {
+    if (this.gridRaf) return;
+    const s = this.plugin.settings;
+    // 只有「经纬网开着（要呼吸）」或「两个淡入淡出还没到位」才需要循环
+    const animating =
+      Math.abs((s.globeGraticule ? 1 : 0) - this.gridFade) > 0.004 ||
+      Math.abs((s.provinceLabelTiers ? 0 : 1) - this.labelMix) > 0.004;
+    if (!s.globeGraticule && !animating) return;
+    let last = performance.now();
+    let painted = last;
+    const step = (now: number) => {
+      if (document.hidden) {
+        this.gridRaf = 0;
+        return;
+      }
+      const g = this.plugin.settings.globeGraticule ? 1 : 0;
+      const l = this.plugin.settings.provinceLabelTiers ? 0 : 1;
+      const dt = Math.min(120, now - last);
+      last = now;
+      // 帧率无关的指数逼近：420ms 内走完 99.8%
+      const k = 1 - Math.pow(0.002, dt / 420);
+      this.gridFade += (g - this.gridFade) * k;
+      this.labelMix += (l - this.labelMix) * k;
+      if (g > 0) this.gridPhase = (this.gridPhase + (dt / 16.67) * 7.5) % 3600;
+      // 呼吸期间 24fps 足够；淡入淡出期间跟满帧才顺
+      const moving = Math.abs(g - this.gridFade) > 0.01 || Math.abs(l - this.labelMix) > 0.01;
+      if (now - painted > (moving ? 0 : 1000 / 24)) {
+        painted = now;
+        if (this.isViewActive()) this.invalidate();
+      }
+      if (
+        g <= 0 &&
+        this.gridFade <= 0.004 &&
+        Math.abs(l - this.labelMix) <= 0.004
+      ) {
+        this.gridFade = 0;
+        this.labelMix = l;
+        this.gridRaf = 0;
+        return;
+      }
+      this.gridRaf = requestAnimationFrame(step);
+    };
+    this.gridRaf = requestAnimationFrame(step);
+  }
+
+  private stopGrid() {
+    if (this.gridRaf) {
+      cancelAnimationFrame(this.gridRaf);
+      this.gridRaf = 0;
+    }
+    this.gridFade = 0;
+  }
+
+/** 强调线的呼吸系数：8s 一个来回，幅度很小，只让锚点线「活着」不抢戏。
+   *  导出/图版期间相位冻结（可复现），系统开了「减少动态」就取中间值不动。 */
+private gridBreath(): number {
+  if (this.exportingFrames || this.stillExport) return 0.9;
+  if (this.player?.reduced) return 0.9;
+  return 0.84 + 0.16 * (0.5 + 0.5 * Math.sin((this.gridPhase * Math.PI) / 180));
+  }
+
   /** 每段用二次贝塞尔弯一下，curve=0 就是直线 */
   private curveRoute(pts: Array<{ x: number; y: number }>, curve: number) {
     if (curve <= 0.01 || pts.length < 2) return pts;
@@ -1303,7 +3055,10 @@ export class FangyuMapView extends ItemView {
     if (!el) return;
     const routes = this.plugin.index.routes;
     el.empty();
-    this.routeHead?.toggleClass("is-hidden", routes.length === 0);
+    if (routes.length === 0) {
+      el.createDiv({ cls: "fy-muted", text: "暂无路线" });
+      return;
+    }
 
     for (const r of routes) {
       const row = el.createDiv({ cls: "fy-route-row" });
@@ -1347,6 +3102,7 @@ export class FangyuMapView extends ItemView {
   // ---------- 渲染 ----------
 
   invalidate() {
+    this.updateStatus();
     this.needsDraw = true;
     if (!this.isViewActive()) {
       // 非激活标签页 rAF 不跑，直接同步绘制
@@ -1401,6 +3157,27 @@ export class FangyuMapView extends ItemView {
     this.canvas.style.width = this.w + "px";
     this.canvas.style.height = this.h + "px";
     this.invalidate();
+    // 浮动单元（拖出栏外的槽位）别被窗口变化甩出画布：位置以 settings 为准，纠回界内。
+    // （早年这里选择器写的是 .fy-floatbar——改名 .fy-floaticon 后成了死代码，
+    //  浮窗实际根本不回收，与 07 文档「resize 会把越界浮窗收回来」不符，本次一并修）
+    const dock = this.plugin.settings.toolDock;
+    let floatClamped = false;
+    for (const sl of dock.slots) {
+      if (!sl.floating || sl.fx == null || sl.fy == null) continue;
+      const nx = Math.max(4, Math.min(sl.fx, Math.max(4, this.w - 40)));
+      const ny = Math.max(4, Math.min(sl.fy, Math.max(4, this.h - 40)));
+      if (nx !== sl.fx || ny !== sl.fy) {
+        sl.fx = nx;
+        sl.fy = ny;
+        floatClamped = true;
+      }
+    }
+    if (floatClamped) {
+      this.saveToolDock();
+      this.renderDock();
+    }
+    // 状态章按新宽度重新评估要不要把 chip 收进 ⋯（宽度变了但内容 key 可能没变）
+    this.updateStatus(true);
   }
 
   private draw() {
@@ -1609,8 +3386,8 @@ export class FangyuMapView extends ItemView {
     if (fa) {
       // 聚焦到一级行政区：连国家都不画
       const prov = this.outline?.provinces.find((p) => p.name === fa);
-      const foreign = fc && fc !== "中国" ? this.worldAdmin1?.byKey.get(`${fc}/${fa}`) : undefined;
-      const path = prov?.path ?? foreign?.path;
+      const foreignArea = fc && fc !== "中国" ? this.foreignArea(fc, fa) : undefined;
+      const path = prov?.path ?? foreignArea?.path;
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (path) {
         for (const k of copies) {
@@ -1670,14 +3447,15 @@ export class FangyuMapView extends ItemView {
           ctx.lineWidth = 1.6 / scale;
           ctx.stroke(c.path);
           if (lv.admin1 && this.worldAdmin1) {
-            ctx.save();
-            ctx.clip(c.path, "evenodd");
-            ctx.strokeStyle = "rgba(120,113,98,0.55)";
-            ctx.lineWidth = 1.1 / scale;
-            for (const a of this.worldAdmin1.byKey.values()) {
-              if (a.country === fc) ctx.stroke(a.path);
+            const fc1 = this.worldAdmin1.byCountry.get(fc);
+            if (fc1) {
+              ctx.save();
+              ctx.clip(c.path, "evenodd");
+              ctx.strokeStyle = "rgba(120,113,98,0.55)";
+              ctx.lineWidth = 1.1 / scale;
+              ctx.stroke(fc1.path);
+              ctx.restore();
             }
-            ctx.restore();
           }
           ctx.restore();
         }
@@ -1785,9 +3563,29 @@ export class FangyuMapView extends ItemView {
       ctx.lineJoin = "round";
 
       if (lv.admin1) {
-        ctx.strokeStyle = "rgba(150,142,126,0.42)";
-        ctx.lineWidth = 0.7 / scale;
+        ctx.strokeStyle = "rgba(150,142,126,0.55)";
+        ctx.lineWidth = 0.9 / scale;
         for (const p of o.provinces) ctx.stroke(p.path);
+      }
+
+      // 外国一级区界：不用手动聚焦——一国在画面上够大就自动画。
+      // 门槛见 MIN_COUNTRY_PX：世界全景只有大国够格，放大后更多国家「长出来」。
+      if (lv.admin1 && !fc && this.zoom <= 12) {
+        if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
+        if (this.worldAdmin1) {
+          const halfLng = this.w / 2 / pxPerDeg;
+          const list = visibleAdmin1Countries(this.worldAdmin1, "flat", {
+            centerLng: this.center.lng,
+            halfLng,
+            zoom: this.zoom,
+            pxPerDeg,
+          });
+          if (list.length) {
+            ctx.strokeStyle = "rgba(150,142,126,0.55)";
+            ctx.lineWidth = 0.9 / scale;
+            for (const c of list) ctx.stroke(c.path);
+          }
+        }
       }
 
       // 县级：按省分块 + 视口裁剪，只画看得见的省
@@ -1874,9 +3672,8 @@ export class FangyuMapView extends ItemView {
     // 聚焦到省：只画它（连国家都不画），与平面模式同一套语义
     if (fa) {
       const prov = o.provinces.find((p) => p.name === fa);
-      const foreign = fc && fc !== "中国" ? this.worldAdmin1?.byKey.get(`${fc}/${fa}`) : undefined;
-      const rings = prov?.rings ?? foreign?.rings;
-      if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+      const foreignArea = fc && fc !== "中国" ? this.foreignArea(fc, fa) : undefined;
+      const rings = prov?.rings ?? foreignArea?.area.rings;
       if (rings) {
         ctx.save();
         ctx.fillStyle = "#f8f6f0";
@@ -1896,7 +3693,6 @@ export class FangyuMapView extends ItemView {
     // 聚焦到外国：只画这个国家（球上没有「国界单独一份」的预烘焙，逐环保留）
     if (fc && fc !== "中国") {
       const c = this.world?.byName.get(fc);
-      if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
       if (c) {
         ctx.save();
         ctx.fillStyle = "#f8f6f0";
@@ -1908,12 +3704,12 @@ export class FangyuMapView extends ItemView {
         ctx.fill("evenodd");
         ctx.stroke();
         if (lv.admin1 && this.worldAdmin1) {
-          ctx.strokeStyle = "rgba(120,113,98,0.55)";
-          ctx.lineWidth = 1.1;
-          for (const a of this.worldAdmin1.byKey.values()) {
-            if (a.country !== fc) continue;
+          const fc1 = this.worldAdmin1.byCountry.get(fc);
+          if (fc1) {
+            ctx.strokeStyle = "rgba(120,113,98,0.55)";
+            ctx.lineWidth = 1.1;
             ctx.beginPath();
-            for (const ring of a.rings) traceGlobeRing(ctx, ring, cam);
+            for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
           }
         }
@@ -1942,7 +3738,7 @@ export class FangyuMapView extends ItemView {
           ctx.strokeStyle = "rgba(150,142,126,0.55)";
           ctx.lineWidth = 0.8;
           for (const c of wd.countries) {
-            if (!globeBoxVisible(cam, c.box)) continue;
+            if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
             ctx.beginPath();
             for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
@@ -1962,13 +3758,14 @@ export class FangyuMapView extends ItemView {
       ctx.restore();
     }
 
-    if (this.plugin.settings.outlineGraticule) this.drawGlobeGraticule(ctx, cam);
+    // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰
+    if (this.gridFade > 0.004) globeGraticule(ctx, cam, this.gridFade, 0.4, this.gridBreath());
 
     // 省界
     if (lv.admin1) {
       ctx.save();
-      ctx.strokeStyle = "rgba(150,142,126,0.42)";
-      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = "rgba(150,142,126,0.55)";
+      ctx.lineWidth = 0.9;
       ctx.lineJoin = "round";
       for (const p of o.provinces) {
         ctx.beginPath();
@@ -1976,6 +3773,33 @@ export class FangyuMapView extends ItemView {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    // 外国一级区界：与平面同一套门槛——一国在球面上够宽才画它的内部界。
+    // 球面用投影后的横向跨度算：R·cos(lat)·Δλ 就是那一段经度在屏幕上的弧长。
+    if (lv.admin1 && !fc) {
+      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
+      if (this.worldAdmin1) {
+        // 球面上任一时刻最多看到 ±90° 经度
+        const list = visibleAdmin1Countries(this.worldAdmin1, "globe", {
+          centerLng: cam.lng,
+          halfLng: 90,
+          zoom: this.zoom,
+        });
+        if (list.length) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(150,142,126,0.55)";
+          ctx.lineWidth = 0.9;
+          ctx.lineJoin = "round";
+          for (const c of list) {
+            if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
+            ctx.beginPath();
+            for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
     }
 
     // 市界：与平面同一缩放门槛（5.5），球面深层缩放也不再缺界
@@ -2018,17 +3842,6 @@ export class FangyuMapView extends ItemView {
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
 
-  /** 球面经纬网：与平面那套（直线、10°）不同，按 30° 采样成折线，过地平线自然断开 */
-  private drawGlobeGraticule(ctx: CanvasRenderingContext2D, cam: GlobeCam) {
-    ctx.save();
-    ctx.strokeStyle = "rgba(118,114,102,0.12)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    globeGraticule(ctx, cam);
-    ctx.stroke();
-    ctx.restore();
-  }
-
   /** 每 10° 一条，极淡 */
   /** 覆盖物都只要「尺寸 + 投影」，实现放 overlay.ts，网页版图志也能复用 */
   private frame(): ViewFrame {
@@ -2049,7 +3862,8 @@ export class FangyuMapView extends ItemView {
     if (!o) return;
     paintLabels(ctx, this.frame(), o.provinces, {
       dim: this.player?.playing ? 0.3 : 1,
-      markers: this.plugin.index.visible(this.hidden),
+      markers: this.visiblePlaces(),
+      tierMix: this.labelMix,
     });
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
@@ -2057,7 +3871,7 @@ export class FangyuMapView extends ItemView {
     paintScaleBar(ctx, this.frame(), this.center.lat, alignRight);
   }
   private drawMarkers(ctx: CanvasRenderingContext2D) {
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     this.lastMarkerInfo = {
       mode: places.length ? "idle" : "empty",
       drawn: 0,
@@ -2124,7 +3938,8 @@ export class FangyuMapView extends ItemView {
     const pos = dragged ?? s;
 
     const a: AnimProps = this.propsFor(p);
-    const alpha = isDragging ? 1 : a.opacity;
+    // 图层不透明度（面板滑杆）× 动画不透明度
+    const alpha = (isDragging ? 1 : a.opacity) * this.alphaOfPlace(p);
     // 已经完全淡出就别画了，省下每帧几十次路径操作
     if (alpha <= 0.004) return;
 
@@ -2254,7 +4069,7 @@ export class FangyuMapView extends ItemView {
   private drawHud(ctx: CanvasRenderingContext2D) {
     // 逐帧导出：不画角标、不改 DOM，成片更干净
     if (this.exportingFrames) return;
-    const n = this.plugin.index.visible(this.hidden).length;
+    const n = this.visiblePlaces().length;
     const yearPart = this.year == null ? "" : ` · ${this.yearText(this.year)}`;
     const t = this.lastTileInfo;
     const offline = t.drawn === 0 && t.missing > 0 ? " · 底图离线" : "";
@@ -2289,6 +4104,9 @@ export class FangyuMapView extends ItemView {
       if (ev.button !== 0) return;
       const rect = c.getBoundingClientRect();
       const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
+
+      // 点画布空白 = 完成一次交互：按设置让浮窗让位（Q2 拍板默认不关，设置里可开）
+      if (!hit && this.plugin.settings.closeFlywinOnCanvasClick) this.closeAllFlywins();
 
       this.dragging = true;
       this.moved = false;
@@ -2413,6 +4231,7 @@ export class FangyuMapView extends ItemView {
         const dz = -ev.deltaY * 0.0022;
         this.interactions++;
         this.zoom = clamp(this.zoom + dz, this.minZoom, this.maxZoom);
+        this.syncGridBtn();
         const after = this.unproject(mx, my);
         // 光标下的地理点不动：经度偏移走最短差值，跨日界线缩放不会跳一圈
         // （球模式光标在球面外时 before/after 为 null，跳过校正只缩放）
@@ -2438,11 +4257,13 @@ export class FangyuMapView extends ItemView {
   }
 
   private hitTest(mx: number, my: number): Place | null {
-    if (this.bubbles.length > 0 || this.effectiveTier(this.plugin.index.visible(this.hidden)) > 0) return null;
-    const places = this.plugin.index.visible(this.hidden);
+    if (this.bubbles.length > 0 || this.effectiveTier(this.visiblePlaces()) > 0) return null;
+    const places = this.visiblePlaces();
     let best: Place | null = null;
     let bestD = 13;
     for (const p of places) {
+      // 锁定图层不参与拾取（P0 先接上语义，右键菜单在 P1）
+      if (this.layerOf(p)?.locked) continue;
       const s = this.project(p);
       if (s.visible === false) continue; // 球模式背面点不参与拾取
       const d = Math.hypot(s.x - mx, s.y - my);
@@ -2474,17 +4295,16 @@ export class FangyuMapView extends ItemView {
   select(p: Place | null) {
     this.selected = p;
     this.invalidate();
-    if (!p) {
-      this.previewEl.empty();
-      return;
-    }
-    void this.renderPreview(p);
+    this.updateStatus();
+    // 预览浮窗/面板若开着，就地刷新内容
+    this.refreshToolBody("preview");
   }
+
 
   /** 逐个浏览：飞到下一个地点并选中 */
   private cursor = -1;
   flyNext(): string | null {
-    const places = this.plugin.index.visible(this.hidden);
+    const places = this.visiblePlaces();
     if (places.length === 0) return null;
     this.cursor = (this.cursor + 1) % places.length;
     const p = places[this.cursor];
@@ -2493,8 +4313,16 @@ export class FangyuMapView extends ItemView {
     return p.title;
   }
 
+  /** 预览面板的空态（面板没打开时 previewEl 未挂载，直接跳过） */
+  private renderPreviewEmpty() {
+    if (!this.previewEl) return;
+    this.previewEl.empty();
+    this.previewEl.createDiv({ cls: "fy-muted", text: "点击地图上的点，这里显示详情" });
+  }
+
   private async renderPreview(p: Place) {
     const el = this.previewEl;
+    if (!el) return;
     el.empty();
 
     const head = el.createDiv({ cls: "fy-preview-head" });
@@ -2617,7 +4445,7 @@ export class FangyuMapView extends ItemView {
     this.worldImage = null;
     this.didFit = false;
     this.selected = null;
-    this.previewEl.empty();
+    this.renderPreviewEmpty();
     this.refresh();
     if (id) this.fitWorld();
     void this.loadWorldImage();
@@ -2701,12 +4529,27 @@ export class FangyuMapView extends ItemView {
     }
   }
 
+  /** 世界陆地/国界。返回的 promise 一直等到数据真正落地——导出要靠它，
+   *  「已在加载中」不能当成「已就绪」，否则截图会静悄悄丢掉境外全部陆地。 */
   private async ensureWorld() {
-    if (this.world || this.worldLoading) return;
-    this.worldLoading = true;
-    this.world = await loadWorldOutline(this.app);
-    this.worldLoading = false;
-    this.invalidate();
+    if (this.world) return;
+    if (!this.worldPromise) {
+      this.worldLoading = true;
+      this.worldPromise = loadWorldOutline(this.app).then((w) => {
+        this.world = w;
+        this.worldLoading = false;
+        // 聚焦到外国国家时，取景要用 world 里的国界包围盒。
+        // world 是异步到的：取景若跑在它前面，匹配不到就落到「全世界」。
+        // 这里数据到位后补一次取景。
+        if (w && !this.currentWorld && this.basemap === "outline" && this.focusDataReady()) {
+          this.fitToFocus();
+          this.fitSettled = true;
+        }
+        this.invalidate();
+        return w;
+      });
+    }
+    await this.worldPromise;
   }
 
   private async ensureOutline() {
@@ -2717,47 +4560,25 @@ export class FangyuMapView extends ItemView {
       this.invalidate();
       return;
     }
-    // 轮廓就绪后按中国重新取景（此前 fitAll 拿不到边界）
-    if (!this.currentWorld && this.basemap === "outline") this.fitAll(false);
+    // 轮廓就绪后重新取景（此前聚焦中国/省份可能拿不到边界，先落在了全世界）
+    // 聚焦外国时还要等 world / admin1 都到位，否则匹配不到国界还是落在全世界
+    if (!this.currentWorld && this.basemap === "outline" && this.focusDataReady()) {
+      this.fitToFocus();
+      this.fitSettled = true;
+    }
     this.invalidate();
   }
 
-  /** 聚焦第一级：不聚焦 / 中国 / 世界各国 */
+  /** 聚焦第一级变化后：就地重渲染聚焦面板（面板构建器自己拉最新数据） */
   syncFocusCountryOptions() {
-    const sel = this.focusCountrySel;
-    if (!sel) return;
-    sel.empty();
-    sel.createEl("option", { value: "", text: "聚焦：全图" });
-    sel.createEl("option", { value: "中国", text: "中国" });
-    const names = (this.world?.countries || []).map((c) => c.name).sort((a, b) => a.localeCompare(b, "zh"));
-    for (const n of names) sel.createEl("option", { value: n, text: n });
-    sel.value = this.plugin.settings.focus.country || "";
+    this.refreshToolBody("focus");
   }
 
-  /** 聚焦第二级：聚焦国家的一级行政区；不聚焦国家时没有意义 */
+  /** 聚焦第二级变化后：就地重渲染聚焦面板 */
   syncFocusAdmin1Options() {
-    const sel = this.focusAdmin1Sel;
-    if (!sel) return;
-    const fc = this.plugin.settings.focus.country;
-    sel.empty();
-    sel.createEl("option", { value: "", text: fc ? "全部" : "先选国家" });
-    if (!fc) {
-      sel.disabled = true;
-      return;
-    }
-    sel.disabled = false;
-    if (fc === "中国") {
-      for (const p of this.outline?.provinces || []) sel.createEl("option", { value: p.name, text: p.name });
-    } else if (this.worldAdmin1) {
-      const names: string[] = [];
-      for (const a of this.worldAdmin1.byKey.values()) if (a.country === fc) names.push(a.name);
-      names.sort((a, b) => a.localeCompare(b, "zh"));
-      for (const n of names) sel.createEl("option", { value: n, text: n });
-    }
-    sel.value = this.plugin.settings.focus.admin1 || "";
+    this.refreshToolBody("focus");
   }
 
-  /** 聚焦变化后取景到对应范围 */
   /** 聚焦变化后取景到对应范围 */
   fitToFocus() {
     const { country, admin1 } = this.plugin.settings.focus;
@@ -2772,8 +4593,10 @@ export class FangyuMapView extends ItemView {
     if (admin1) {
       const p = this.outline?.provinces.find((x) => x.name === admin1);
       if (p) return corners(p.box);
-      const a = this.worldAdmin1?.byKey.get(`${country}/${admin1}`);
-      if (a) return corners(a.box);
+      const a = this.worldAdmin1 ? this.foreignArea(country, admin1) : null;
+      if (a) return corners(a.area.box);
+      // 外国的一级区：数据没到位就等，别落到「全世界」——等到了会补取景
+      if (country && country !== "中国") return;
     }
     if (country === "中国") {
       const b = this.outline?.boundsMain;
@@ -2781,26 +4604,133 @@ export class FangyuMapView extends ItemView {
     }
     if (country) {
       const c = this.world?.byName.get(country);
-      if (c) return corners(c.box);
+      if (c) {
+        // 跨 ±180° 的国家（俄罗斯、斐济）box 是 [-180, 180]，直接取两个角点
+        // 等于「从 -180 到 180」，镜头会被扔到全世界。这类改用圆周中心 ± 半宽。
+        const crossAntimeridian = c.box[2] - c.box[0] > 180;
+        return corners(
+          crossAntimeridian
+            ? [c.centerLng - c.halfSpanLng, c.box[1], c.centerLng + c.halfSpanLng, c.box[3]]
+            : c.box
+        );
+      }
+      // 国界数据没到位，同样等
+      return;
     }
-    this.fitAll(false);
+    // 不聚焦 = 显示全世界
+    this.fitWorldView();
+  }
+
+  /** 不聚焦 = 显示全世界：球模式整球入画，平面模式铺满世界地图 */
+  fitWorldView() {
+    if (this.basemap !== "outline" || this.currentWorld || this.plugin.settings.globeView === "flat") {
+      // 在线瓦片 / 图片世界 / 强制平面：按世界经纬范围取景（墨卡托 ±85°）
+      this.fitToPlaces(
+        [
+          { gLat: -85, gLng: -180 },
+          { gLat: 85, gLng: 180 },
+        ] as any,
+        false
+      );
+      return;
+    }
+    // 简图即球体：R = 256·2^z / 2π，整球（直径 2R）放进较短边，留 5% 边距。
+    // 中心保持不动——球没有「世界中心」，转到哪儿都是全世界
+    const z = clamp(Math.log2((Math.min(this.w, this.h) * 0.95 * Math.PI) / 256), this.minZoom, this.maxZoom);
+    this.zoom = z;
+    this.invalidate();
+  }
+
+  /** 图志的默认取景：图片世界与场景范围照旧走 fitAll，真实地理下按聚焦（不聚焦 = 全世界）
+   *
+   *  聚焦优先于场景范围：聚焦是用户显式圈定要看的地方，
+   *  场景范围管的是「哪些数据参与」，不该把底图取景也一并接管。
+   *  （原来 scene 存在时直接走 fitAll，导致聚焦到外国时取景仍落在场景中心）
+   *
+   *  数据到位后会补一次取景（world / admin1 都是异步加载的，先到先取景会落空）。
+   *  只补一次：用户已经开始拖了，别把镜头拽回去。 */
+  fitDefaultView() {
+    if (this.currentWorld) {
+      this.fitAll(false);
+      return;
+    }
+    const f = this.plugin.settings.focus;
+    if (f.country) {
+      this.fitToFocus();
+      this.fitSettled = true;
+      return;
+    }
+    if (this.plugin.index.scope) {
+      this.fitAll(false);
+      this.fitSettled = true;
+      return;
+    }
+    this.fitToFocus();
+    this.fitSettled = true;
+  }
+
+  /** 聚焦目标的数据是否已就绪（world / admin1）——没就绪就等到了再取景 */
+  private focusDataReady(): boolean {
+    const f = this.plugin.settings.focus;
+    if (!f.country) return true;
+    if (!this.world) return false;
+    if (f.admin1 && f.country !== "中国" && !this.worldAdmin1) return false;
+    return true;
   }
 
   private async ensureWorldAdmin1() {
     if (this.worldAdmin1) return;
-    this.worldAdmin1 = await loadWorldAdmin1(this.app);
-    this.syncFocusAdmin1Options();
+    this.worldAdmin1Loading = true;
+    try {
+      this.worldAdmin1 = await loadWorldAdmin1(this.app);
+      this.syncFocusAdmin1Options();
+      // 聚焦指向某个外国时，取景要等 world（国界包围盒）和 admin1（省包围盒）都到位。
+      // 数据晚到一步，取景就早跑一步，结果落在全世界——这里补一次。
+      const f = this.plugin.settings.focus;
+      if (this.worldAdmin1 && f.country && f.country !== "中国") {
+        if (!this.world) await this.ensureWorld();
+        if (this.focusDataReady()) {
+          this.fitToFocus();
+          this.fitSettled = true;
+        }
+      }
+    } finally {
+      this.worldAdmin1Loading = false;
+    }
   }
 
-  /** 详细度按钮的亮灭与设置保持一致 */
+  /** 外国某个一级区（聚焦到它时用） */
+  private foreignArea(country: string, areaName: string) {
+    if (!this.worldAdmin1) return null;
+    return admin1AreaPath(this.worldAdmin1, country, areaName);
+  }
+
+  /** 详细度面板开着就重渲染（亮灭由面板自身状态表达） */
   private syncLevelBtns() {
-    const lv = this.plugin.settings.outlineLevels;
-    for (const [key, b] of this.levelBtns) b.toggleClass("is-active", !!lv[key]);
+    this.refreshToolBody("levels");
   }
 
-  /** 简图开关的亮灭与 basemap 保持一致 */
+  /** 底图面板开着就重渲染（简图/在线分段按钮状态） */
   private syncBaseBtn() {
-    this.baseBtn?.toggleClass("is-active", this.basemap === "outline");
+    this.refreshToolBody("basemap");
+  }
+
+  /** 设置里改了以后调用：同步按钮状态并起渐强渐弱 */
+  applyGraticuleSetting() {
+    this.syncGridBtn();
+    this.syncLabelBtn();
+    this.ensureGrid();
+    this.invalidate();
+  }
+
+  /** 省名面板开着就重渲染 */
+  private syncLabelBtn() {
+    this.refreshToolBody("labels");
+  }
+
+  /** 经纬网面板开着就重渲染 */
+  private syncGridBtn() {
+    this.refreshToolBody("grid");
   }
 
   private setBasemap(mode: "outline" | "online") {
@@ -2951,8 +4881,7 @@ export class FangyuMapView extends ItemView {
       return null;
     }
     const y = this.year;
-    const alive = this.plugin.index
-      .visible(this.hidden)
+    const alive = this.visiblePlaces()
       .filter((p) => this.aliveAt(p, y))
       .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
 
@@ -3035,7 +4964,7 @@ export class FangyuMapView extends ItemView {
     // （轮廓含南海诸岛，纵向会被拉长，画面会空掉一半）。
     // 有范围（场景）时按点取景，一张图版画一个图志；
     // 全库图版按国界取景——按点取景会把新疆、西藏裁在画外，标题还写着「中国」。
-    const vis = this.plugin.index.visible(this.hidden);
+    const vis = this.visiblePlaces();
     if (national && this.outline) {
       const b = this.outline!.boundsMain ?? this.outline!.bounds;
       this.fitToPlaces(
@@ -3218,8 +5147,7 @@ export class FangyuMapView extends ItemView {
     }
 
     // 等底图资源就绪，避免第一帧是空白
-    if (!this.currentWorld && this.basemap === "outline" && !this.outline) await this.ensureOutline();
-    if (this.currentWorld && !this.worldImage) await this.loadWorldImage();
+    await this.awaitBasemap();
 
     const W = Math.max(320, Math.round(opts.width ?? 1280));
     const H = Math.max(180, Math.round(opts.height ?? 720));
@@ -3288,7 +5216,7 @@ export class FangyuMapView extends ItemView {
       const covered =
         cam.length > 0 && from >= cam[0].t - 0.5 && to <= cam[cam.length - 1].t + 0.5;
       if (!covered && !this.currentWorld) {
-        const vis = this.plugin.index.visible(this.hidden);
+        const vis = this.visiblePlaces();
         if (vis.length) this.fitToPlaces(vis, false);
       }
 
@@ -3338,7 +5266,7 @@ export class FangyuMapView extends ItemView {
         globeView: this.plugin.settings.globeView,
         world: this.currentWorld,
         reducedMotion: !!this.player?.reduced,
-        hiddenLayers: Array.from(this.hidden),
+        hiddenLayers: this.hiddenLayerNames(),
         hiddenRoutes: Array.from(this.hiddenRoutes),
         frameYears: years.map((y) => Number(y.toFixed(6))),
         frameHashes: hashes,
@@ -3369,6 +5297,21 @@ export class FangyuMapView extends ItemView {
     return folder;
   }
 
+  /**
+   * 导出前等底图数据就绪。等中国轮廓不够——世界陆地（world-outline.json，
+   * 近 1MB）也是异步的，没就绪就导出会静悄悄丢掉境外全部陆地与国界。
+   */
+  private async awaitBasemap() {
+    if (this.currentWorld) {
+      if (!this.worldImage) await this.loadWorldImage();
+      return;
+    }
+    if (this.basemap !== "outline") return;
+    if (!this.outline) await this.ensureOutline();
+    const lv = this.plugin.settings.outlineLevels;
+    if (lv.continent || lv.country) await this.ensureWorld();
+  }
+
   async exportSnapshot(): Promise<string> {
     // 刚创建的视图可能还没布局完，先等一帧拿到尺寸
     if (this.w === 0 || this.h === 0) {
@@ -3379,9 +5322,7 @@ export class FangyuMapView extends ItemView {
       }
     }
     // 简图模式：等轮廓数据就绪，否则会导出"加载中"那一帧
-    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
-      await this.ensureOutline();
-    }
+    await this.awaitBasemap();
 
     // 停止动画（动画期间不加载瓦片），先画一帧再等缺块补齐
     if (this.anim) {
@@ -3430,8 +5371,8 @@ export class FangyuMapView extends ItemView {
         source: this.plugin.index.sceneSource || null,
       },
       index: this.plugin.index.stats,
-      visible: this.plugin.index.visible(this.hidden).length,
-      hiddenLayers: Array.from(this.hidden),
+      visible: this.visiblePlaces().length,
+      hiddenLayers: this.hiddenLayerNames(),
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
@@ -3452,7 +5393,7 @@ export class FangyuMapView extends ItemView {
       aliveAtYear:
         this.year == null
           ? null
-          : this.plugin.index.visible(this.hidden).filter((p) => this.aliveAt(p, this.year!)).length,
+          : this.visiblePlaces().filter((p) => this.aliveAt(p, this.year!)).length,
       editStack: { undo: this.plugin.history.canUndo, redo: this.plugin.history.canRedo },
       layerColors: Object.fromEntries(this.layerColors),
       canvasTainted: false,
@@ -3470,7 +5411,7 @@ export class FangyuMapView extends ItemView {
     return {
       center: this.center,
       zoom: this.zoom,
-      hidden: Array.from(this.hidden),
+      hidden: this.hiddenLayerNames(),
       year: this.year,
       world: this.currentWorld,
     };
@@ -3488,7 +5429,14 @@ export class FangyuMapView extends ItemView {
     } else {
       this.didFit = false;
     }
-    if (Array.isArray(state.hidden)) this.hidden = new Set(state.hidden);
+    if (Array.isArray(state.hidden)) {
+      const want = new Set(state.hidden as string[]);
+      for (const l of this.plugin.settings.layers) l.hidden = want.has(l.name) || (!!l.filter.type && want.has(l.filter.type));
+      this.refreshLayerIndex();
+      this.resolveLayers();
+      this.renderLayers();
+      void this.plugin.saveSettings();
+    }
     if (typeof state.world === "string" && state.world !== this.currentWorld) {
       this.setWorld(state.world);
     }
