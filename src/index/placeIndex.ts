@@ -204,7 +204,31 @@ export interface IndexStats {
   lastBuildMs: number;
 }
 
-const ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
+/**
+ * 路线配色按**风格族**取，不按数组下标轮询。
+ *
+ *  为什么不能按下标：下标法下新增/删除一条路线笔记，后面所有路线的颜色都会变——
+ *  同一份资料前后两次导出的图版颜色不一致，违反「导出可复现」红线。
+ *  按风格族取色：颜色只由 `风格:` 决定，增删路线不影响别人，且颜色自带语义
+ *  （褐=行军、青=交通、紫=人文、灰绿=关系）。族内区分靠 dash/width/箭头，
+ *  那是预设里逐项定好的。frontmatter 写了 `路线颜色:` 的永远优先。
+ */
+const ROUTE_STYLE_GROUP: Record<string, string> = {
+  行军: "行进", 急行: "行进", 进攻: "行进", 撤退: "行进", 合围: "行进", 对峙: "行进", 补给: "行进",
+  驿道: "交通", 铁路: "交通", 航线: "交通", 水路: "交通", 商路: "交通",
+  迁徙: "人文", 朝圣: "人文", 巡幸: "人文", 传承: "人文",
+  关系: "关系", 影响: "关系",
+};
+const ROUTE_GROUP_COLOR: Record<string, string> = {
+  行进: "#8c6d4f", // 暖褐：陆上推进
+  交通: "#5b7d8c", // 青：道路与运输
+  人文: "#7d6b8c", // 紫：人口与文化流动
+  关系: "#6d8c6b", // 灰绿：非实体的关联
+};
+/** 未知风格按「行进」兜底（与 preset 的兜底一致） */
+function routeColorOf(style: string): string {
+  return ROUTE_GROUP_COLOR[ROUTE_STYLE_GROUP[style] ?? "行进"];
+}
 
 export interface RoutePreset {
   curve: number;
@@ -737,7 +761,7 @@ function resolveRoutes(
         path: r.path,
         title: r.title,
         name: r.name,
-        color: toStr((r as any).color) || ROUTE_COLORS[i % ROUTE_COLORS.length],
+        color: toStr((r as any).color) || routeColorOf(style),
         stops,
         missing,
         style,

@@ -7796,7 +7796,40 @@ function parsePlaceList(v) {
   }
   return out;
 }
-var ROUTE_COLORS = ["#8c6d4f", "#5b7d8c", "#7d6b8c", "#6d8c6b", "#8c5b5b"];
+var ROUTE_STYLE_GROUP = {
+  \u884C\u519B: "\u884C\u8FDB",
+  \u6025\u884C: "\u884C\u8FDB",
+  \u8FDB\u653B: "\u884C\u8FDB",
+  \u64A4\u9000: "\u884C\u8FDB",
+  \u5408\u56F4: "\u884C\u8FDB",
+  \u5BF9\u5CD9: "\u884C\u8FDB",
+  \u8865\u7ED9: "\u884C\u8FDB",
+  \u9A7F\u9053: "\u4EA4\u901A",
+  \u94C1\u8DEF: "\u4EA4\u901A",
+  \u822A\u7EBF: "\u4EA4\u901A",
+  \u6C34\u8DEF: "\u4EA4\u901A",
+  \u5546\u8DEF: "\u4EA4\u901A",
+  \u8FC1\u5F99: "\u4EBA\u6587",
+  \u671D\u5723: "\u4EBA\u6587",
+  \u5DE1\u5E78: "\u4EBA\u6587",
+  \u4F20\u627F: "\u4EBA\u6587",
+  \u5173\u7CFB: "\u5173\u7CFB",
+  \u5F71\u54CD: "\u5173\u7CFB"
+};
+var ROUTE_GROUP_COLOR = {
+  \u884C\u8FDB: "#8c6d4f",
+  // 暖褐：陆上推进
+  \u4EA4\u901A: "#5b7d8c",
+  // 青：道路与运输
+  \u4EBA\u6587: "#7d6b8c",
+  // 紫：人口与文化流动
+  \u5173\u7CFB: "#6d8c6b"
+  // 灰绿：非实体的关联
+};
+function routeColorOf(style) {
+  var _a;
+  return ROUTE_GROUP_COLOR[(_a = ROUTE_STYLE_GROUP[style]) != null ? _a : "\u884C\u8FDB"];
+}
 var ROUTE_PRESETS = {
   // —— 行进 ——
   \u884C\u519B: { curve: 0.18, dash: "solid", arrow: "end", flow: 0, width: 1.6, desc: "\u9646\u8DEF\u63A8\u8FDB\uFF0C\u5B9E\u7EBF\u5E26\u7EC8\u70B9\u7BAD\u5934" },
@@ -8214,7 +8247,7 @@ function resolveRoutes(raws, places) {
         path: r.path,
         title: r.title,
         name: r.name,
-        color: toStr(r.color) || ROUTE_COLORS[i % ROUTE_COLORS.length],
+        color: toStr(r.color) || routeColorOf(style),
         stops,
         missing,
         style,

@@ -530,5 +530,65 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(withAlpha("not-a-color", 0.5) === "not-a-color", "认不出来时原样返回，不产生 NaN");
 }
 
+// ---------- 21. 路线配色：按风格族稳定取色（导出可复现） ----------
+{
+  const files: any[] = [];
+  const caches = new Map<string, any>();
+  const app: any = {
+    vault: { getMarkdownFiles: () => files },
+    metadataCache: {
+      getFileCache: (f: any) => caches.get(f.path) ?? null,
+      getFirstLinkpathDest: () => null,
+    },
+  };
+  const addRoute = (path: string, name: string, style: string | undefined, extra: any = {}) => {
+    files.push({ path, basename: name, stat: { mtime: 300, size: 2048 } });
+    caches.set(path, { frontmatter: { 类型: "路线", 路线: name, 途经: ["城A", "城B"], ...(style ? { 风格: style } : {}), ...extra }, links: [], tags: [] });
+  };
+  // 两座站点笔记：途经要能解析到地点（≥2 站）路线才入列
+  for (const [p, lng, lat] of [["城A.md", 114.05, 34.75], ["城B.md", 104.0, 30.0]] as const) {
+    files.push({ path: p, basename: p.replace(".md", ""), stat: { mtime: 300, size: 2048 } });
+    caches.set(p, { frontmatter: { 类型: "地点", 坐标: `${lat}, ${lng}` }, links: [], tags: [] });
+  }
+  const colorsOf = (idx: any) => new Map(idx.routes.map((r: any) => [r.name, r.color]));
+
+  // 基线：三条不同族的路线
+  addRoute("r1.md", "北伐", "行军");
+  addRoute("r2.md", "漕运", "水路");
+  addRoute("r3.md", "南渡", "迁徙");
+  const base = new PlaceIndex(app);
+  await base.rebuild();
+  const c0 = colorsOf(base);
+  ok(c0.get("北伐") === "#8c6d4f", "行军族 = 暖褐");
+  ok(c0.get("漕运") === "#5b7d8c", "交通族 = 青");
+  ok(c0.get("南渡") === "#7d6b8c", "人文族 = 紫");
+  ok(c0.get("北伐") !== c0.get("漕运") && c0.get("漕运") !== c0.get("南渡"), "族与族不同色");
+
+  // 同族同色：急行也是行进族
+  addRoute("r4.md", "奔袭", "急行");
+  const withKin = new PlaceIndex(app);
+  await withKin.rebuild();
+  const c1 = colorsOf(withKin);
+  ok(c1.get("奔袭") === c1.get("北伐"), "同族同色（急行与行军都是行进族）");
+
+  // 稳定性：在中间插一条路线，原有路线颜色不许变（旧的下标法这里全乱）
+  files.splice(1, 0, { path: "r0.md", basename: "奇袭", stat: { mtime: 300, size: 2048 } });
+  caches.set("r0.md", { frontmatter: { 类型: "路线", 路线: "奇袭", 途经: ["城A", "城B"], 风格: "进攻" }, links: [], tags: [] });
+  const after = new PlaceIndex(app);
+  await after.rebuild();
+  const c2 = colorsOf(after);
+  ok(c2.get("北伐") === c0.get("北伐") && c2.get("漕运") === c0.get("漕运") && c2.get("南渡") === c0.get("南渡"),
+    "插入新路线后，原有路线颜色不变（下标法会整体位移）");
+
+  // frontmatter 显式颜色优先；未知风格按行进兜底
+  addRoute("r5.md", "自定义", "关系", { 路线颜色: "#123456" });
+  addRoute("r6.md", "野风格", "不存在之风");
+  const misc = new PlaceIndex(app);
+  await misc.rebuild();
+  const c3 = colorsOf(misc);
+  ok(c3.get("自定义") === "#123456", "frontmatter 写了路线颜色就优先");
+  ok(c3.get("野风格") === "#8c6d4f", "未知风格按行进族兜底");
+}
+
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);
 if (fail > 0) process.exit(1);
