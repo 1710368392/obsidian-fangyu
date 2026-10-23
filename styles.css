@@ -1498,6 +1498,31 @@
   cursor: pointer;
 }
 
+/* 新类型自动补的层：「新」角标（点该行任意处即消） */
+.fy-layer-new {
+  flex: 0 0 auto;
+  margin-left: 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: 10px;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+/* 锁定层指示（切换锁的 UI 在 P1 右键菜单） */
+.fy-layer-lock {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+  color: var(--text-muted);
+}
+.fy-layer-lock svg {
+  width: 11px;
+  height: 11px;
+}
+
 .fy-layer-extra {
   display: flex;
   align-items: center;

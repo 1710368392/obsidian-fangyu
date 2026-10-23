@@ -19,21 +19,62 @@ export interface MarkerDraw {
   /** 光环半径倍率 */
   aura: number;
   auraAlpha: number;
-  /** 权重决定基础半径 */
+  /** 权重决定基础半径（层样式给了 size 就以它为准） */
   weight: number;
-  /** 图标路径；太小或没配就不画图标，退回实心圆 */
+  /** 图标路径；太小或没配就不画图标，退回实心形状 */
   icon?: Path2D | null;
+  /** 层样式：形状（默认圆） */
+  shape?: "circle" | "square" | "diamond" | "triangle";
+  /** 层样式：半径直接覆盖（px） */
+  size?: number;
+  /** 层样式：是否画外圈描边（默认画；false = 光板） */
+  stroke?: boolean;
   selected?: boolean;
   dragging?: boolean;
   /** 低帧率降级时关掉光环 */
   auraEnabled?: boolean;
 }
 
+/** 形状路径：以 (x, y) 为中心、外接半径 r。调用方负责 beginPath。 */
+function traceShape(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  shape: NonNullable<MarkerDraw["shape"]>
+): void {
+  if (shape === "circle") {
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    return;
+  }
+  if (shape === "square") {
+    const s = r * 0.88; // 方片视觉重量与圆对齐（面积近似）
+    ctx.rect(x - s, y - s, s * 2, s * 2);
+    return;
+  }
+  if (shape === "diamond") {
+    ctx.moveTo(x, y - r * 1.1);
+    ctx.lineTo(x + r * 1.1, y);
+    ctx.lineTo(x, y + r * 1.1);
+    ctx.lineTo(x - r * 1.1, y);
+    ctx.closePath();
+    return;
+  }
+  // triangle：等边、尖朝上
+  const t = r * 1.18;
+  ctx.moveTo(x, y - t);
+  ctx.lineTo(x + t * 0.866, y + t * 0.5);
+  ctx.lineTo(x - t * 0.866, y + t * 0.5);
+  ctx.closePath();
+}
+
 /** @returns 是否真的画了（调用方用它统计 drawn） */
 export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolean {
-  const base = clamp(4.4 + 2.2 * m.weight, 4.4, 12);
+  const base = m.size ?? clamp(4.4 + 2.2 * m.weight, 4.4, 12);
   const r = (m.selected || m.dragging ? base + 3 : base) * m.scale;
   const cy = m.y + m.lift;
+  const shape = m.shape ?? "circle";
+  const stroked = m.stroke !== false;
 
   // 光环：出现、事件、焦点共用同一套视觉签名，只是参数不同
   if (m.aura > 0.01 && m.auraAlpha > 0.004 && m.auraEnabled !== false) {
@@ -65,11 +106,14 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
     ctx.fill();
     ctx.restore();
 
-    ctx.beginPath();
-    ctx.arc(m.x, cy, discR, 0, Math.PI * 2);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = m.dragging ? "#185FA5" : withAlpha(m.color, 0.45);
-    ctx.stroke();
+    // 层样式 stroke=false：只留白底与剪影，不画彩环（「描边」关）
+    if (stroked) {
+      ctx.beginPath();
+      ctx.arc(m.x, cy, discR, 0, Math.PI * 2);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = m.dragging ? "#185FA5" : withAlpha(m.color, 0.45);
+      ctx.stroke();
+    }
 
     const size = discR * 1.2;
     const k = size / ICON_VIEWBOX;
@@ -83,12 +127,15 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
     ctx.restore();
   } else {
     ctx.beginPath();
-    ctx.arc(m.x, cy, r, 0, Math.PI * 2);
+    traceShape(ctx, m.x, cy, r, shape);
     ctx.fillStyle = m.color;
     ctx.fill();
-    ctx.lineWidth = m.dragging ? 2.5 : 2;
-    ctx.strokeStyle = m.dragging ? "#185FA5" : "#ffffff";
-    ctx.stroke();
+    // 层样式 stroke=false：实心形状不描白边（选中/拖拽时的蓝边保留，是状态不是装饰）
+    if (stroked || m.dragging) {
+      ctx.lineWidth = m.dragging ? 2.5 : 2;
+      ctx.strokeStyle = m.dragging ? "#185FA5" : "#ffffff";
+      ctx.stroke();
+    }
   }
 
   if (m.selected || m.dragging) {

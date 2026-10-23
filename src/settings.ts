@@ -61,6 +61,8 @@ export interface DockLayer {
   hidden: boolean;
   /** 锁定：不可选中、不可拖动 */
   locked: boolean;
+  /** 迁移自动生成的层（自愈重排只动这些；用户手排/自建后清掉） */
+  auto?: boolean;
 }
 
 export interface DockLayerGroup {

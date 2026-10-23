@@ -924,6 +924,72 @@ var FangyuSettingTab = class extends import_obsidian3.PluginSettingTab {
   }
 };
 
+// src/map/layers.ts
+function layerMatches(f, p) {
+  if (f.type && p.layer !== f.type) return false;
+  if (f.tag && !(p.tags || []).includes(f.tag)) return false;
+  if (f.dir && !p.path.startsWith(f.dir)) return false;
+  return true;
+}
+function resolveLayerOf(layers, p) {
+  let best = null;
+  for (const l of layers) {
+    if (!best || l.order > best.order) {
+      if (layerMatches(l.filter, p)) best = l;
+    }
+  }
+  return best;
+}
+function ensureTypeLayers(layers, typeNames, makeId) {
+  const added = [];
+  const firstBatch = layers.length === 0;
+  for (let i = 0; i < typeNames.length; i++) {
+    const name = typeNames[i];
+    if (layers.some((l) => l.filter.type === name && !l.filter.tag && !l.filter.dir)) continue;
+    const maxOrder = layers.reduce((m, l) => Math.max(m, l.order), 0);
+    const id = makeId();
+    layers.push({
+      id,
+      name,
+      // 首次迁移：按传入顺序（一般是数量从多到少）从栈顶往下排——第一个类型在最上面，
+      // 和用户原来的面板顺序一致；之后新增的类型才补到栈顶
+      order: firstBatch ? typeNames.length - i : maxOrder + 1,
+      filter: { type: name },
+      style: {},
+      alpha: 1,
+      hidden: false,
+      locked: false,
+      // 迁移自动生成的层：自愈重排只动这些；用户自建/拖排序/改样式后应清掉
+      // （P1 拖排序记得清，否则自愈会和用户的手排打架）
+      auto: true
+    });
+    added.push(id);
+  }
+  return added;
+}
+function reorderAutoLayers(layers, statsNames) {
+  const auto = layers.filter((l) => l.auto);
+  if (auto.length < 2) return false;
+  const rank = new Map(statsNames.map((n, i) => [n, i]));
+  const sorted = [...auto].sort((a, b) => {
+    var _a, _b;
+    return ((_a = rank.get(a.name)) != null ? _a : 1e9) - ((_b = rank.get(b.name)) != null ? _b : 1e9);
+  });
+  const orders = auto.map((l) => l.order);
+  const lo = Math.min(...orders);
+  const hi = Math.max(...orders);
+  const step = (hi - lo) / (auto.length - 1);
+  let changed = false;
+  sorted.forEach((l, i) => {
+    const want = hi - step * i;
+    if (l.order !== want) {
+      l.order = want;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
 // src/map/outline.ts
 var cache = null;
 var loading = null;
@@ -1751,10 +1817,37 @@ function desaturate(color, sat) {
 }
 
 // src/map/marker.ts
+function traceShape(ctx, x, y, r, shape) {
+  if (shape === "circle") {
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    return;
+  }
+  if (shape === "square") {
+    const s = r * 0.88;
+    ctx.rect(x - s, y - s, s * 2, s * 2);
+    return;
+  }
+  if (shape === "diamond") {
+    ctx.moveTo(x, y - r * 1.1);
+    ctx.lineTo(x + r * 1.1, y);
+    ctx.lineTo(x, y + r * 1.1);
+    ctx.lineTo(x - r * 1.1, y);
+    ctx.closePath();
+    return;
+  }
+  const t = r * 1.18;
+  ctx.moveTo(x, y - t);
+  ctx.lineTo(x + t * 0.866, y + t * 0.5);
+  ctx.lineTo(x - t * 0.866, y + t * 0.5);
+  ctx.closePath();
+}
 function drawMarker(ctx, m) {
-  const base = clamp(4.4 + 2.2 * m.weight, 4.4, 12);
+  var _a, _b;
+  const base = (_a = m.size) != null ? _a : clamp(4.4 + 2.2 * m.weight, 4.4, 12);
   const r = (m.selected || m.dragging ? base + 3 : base) * m.scale;
   const cy = m.y + m.lift;
+  const shape = (_b = m.shape) != null ? _b : "circle";
+  const stroked = m.stroke !== false;
   if (m.aura > 0.01 && m.auraAlpha > 4e-3 && m.auraEnabled !== false) {
     ctx.save();
     ctx.globalAlpha = m.alpha * m.auraAlpha;
@@ -1779,11 +1872,13 @@ function drawMarker(ctx, m) {
     ctx.fillStyle = "rgba(255,255,255,0.97)";
     ctx.fill();
     ctx.restore();
-    ctx.beginPath();
-    ctx.arc(m.x, cy, discR, 0, Math.PI * 2);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = m.dragging ? "#185FA5" : withAlpha(m.color, 0.45);
-    ctx.stroke();
+    if (stroked) {
+      ctx.beginPath();
+      ctx.arc(m.x, cy, discR, 0, Math.PI * 2);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = m.dragging ? "#185FA5" : withAlpha(m.color, 0.45);
+      ctx.stroke();
+    }
     const size = discR * 1.2;
     const k = size / ICON_VIEWBOX;
     const half = ICON_VIEWBOX / 2;
@@ -1796,12 +1891,14 @@ function drawMarker(ctx, m) {
     ctx.restore();
   } else {
     ctx.beginPath();
-    ctx.arc(m.x, cy, r, 0, Math.PI * 2);
+    traceShape(ctx, m.x, cy, r, shape);
     ctx.fillStyle = m.color;
     ctx.fill();
-    ctx.lineWidth = m.dragging ? 2.5 : 2;
-    ctx.strokeStyle = m.dragging ? "#185FA5" : "#ffffff";
-    ctx.stroke();
+    if (stroked || m.dragging) {
+      ctx.lineWidth = m.dragging ? 2.5 : 2;
+      ctx.strokeStyle = m.dragging ? "#185FA5" : "#ffffff";
+      ctx.stroke();
+    }
   }
   if (m.selected || m.dragging) {
     ctx.beginPath();
@@ -2656,12 +2753,6 @@ function hashId(s) {
 }
 var NO_HIDDEN = /* @__PURE__ */ new Set();
 var uid = (prefix) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-function layerMatches(f, p) {
-  if (f.type && p.layer !== f.type) return false;
-  if (f.tag && !(p.tags || []).includes(f.tag)) return false;
-  if (f.dir && !p.path.startsWith(f.dir)) return false;
-  return true;
-}
 var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -2691,6 +2782,8 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.placeLayer = /* @__PURE__ */ new Map();
     /** 图层 id → 图层对象（settings.layers 快查） */
     this.layerById = /* @__PURE__ */ new Map();
+    /** 本次会话自动补的层（面板「新」角标；不落盘——重载后层已存在，不会再补） */
+    this.newLayerIds = /* @__PURE__ */ new Set();
     /** 索引/层结构指纹：变了才重算归属 */
     this.layersStamp = "";
     this.selected = null;
@@ -2840,6 +2933,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.zoom = this.plugin.settings.zoom;
     this.bindEvents();
     this.registerKeys();
+    window.__fangyuLayerReport = () => this.layerReport();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.mapWrap);
     this.registerDomEvent(window, "resize", () => this.resize());
@@ -3237,6 +3331,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     (_b = this.player) == null ? void 0 : _b.dispose();
     this.stopPlay();
     (_c = this.tiles) == null ? void 0 : _c.clear();
+    if (window.__fangyuLayerReport) delete window.__fangyuLayerReport;
   }
   /** 顶部状态栏：纯状态显示（视图 / 年份 / 开关 / 聚焦 / 选中元素）+ 右端低频动作 */
   buildStatusBar(root) {
@@ -4511,7 +4606,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   // ---------- 数据 ----------
   refresh() {
     var _a, _b;
-    const stamp = `${this.plugin.index.stats.layers.map((l) => `${l.name}:${l.count}`).join("|")}#${this.plugin.settings.layers.length}`;
+    const stamp = `${this.plugin.index.stats.layers.map((l) => `${l.name}:${l.count}`).join("|")}#${this.plugin.settings.layers.map((l) => `${l.order}:${JSON.stringify(l.filter)}`).join(",")}`;
     if (stamp !== this.layersStamp) {
       this.layersStamp = stamp;
       this.syncLayers();
@@ -4592,6 +4687,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       (0, import_obsidian5.setIcon)(eye, l.hidden ? "eye-off" : "eye");
       eye.title = l.hidden ? "\u663E\u793A\u6B64\u56FE\u5C42" : "\u9690\u85CF\u6B64\u56FE\u5C42";
       eye.onclick = () => {
+        this.newLayerIds.delete(l.id);
         this.soloLayer = null;
         l.hidden = !l.hidden;
         void this.plugin.saveSettings();
@@ -4603,6 +4699,15 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       const name = main.createSpan({ cls: "fy-layer-name", text: l.name });
       name.title = "\u70B9\u51FB\u5C55\u5F00\u6837\u5F0F\uFF08\u4E0D\u900F\u660E\u5EA6\uFF09";
       main.createSpan({ cls: "fy-layer-count", text: String(counts.get(l.id) || 0) });
+      if (this.newLayerIds.has(l.id)) {
+        const badge = main.createSpan({ cls: "fy-layer-new", text: "\u65B0" });
+        badge.title = "\u65B0\u7C7B\u578B\u81EA\u52A8\u8865\u7684\u5C42\uFF08\u70B9\u672C\u884C\u4EFB\u610F\u5904\u53D6\u6D88\u6807\u8BB0\uFF09";
+      }
+      if (l.locked) {
+        const lock = main.createEl("span", { cls: "fy-layer-lock" });
+        (0, import_obsidian5.setIcon)(lock, "lock");
+        lock.title = "\u5DF2\u9501\u5B9A\uFF1A\u4E0D\u53EF\u9009\u4E2D\u3001\u4E0D\u53EF\u62D6\u52A8";
+      }
       const solo = main.createEl("button", { cls: "fy-solo fy-icon-btn" });
       (0, import_obsidian5.setIcon)(solo, "crosshair");
       solo.toggleClass("is-active", this.soloLayer === l.id);
@@ -4620,7 +4725,10 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         this.invalidate();
       };
       const extra = row.createDiv({ cls: "fy-layer-extra is-hidden" });
-      name.onclick = () => extra.toggleClass("is-hidden", !extra.hasClass("is-hidden"));
+      name.onclick = () => {
+        this.newLayerIds.delete(l.id);
+        extra.toggleClass("is-hidden", !extra.hasClass("is-hidden"));
+      };
       const op = l.alpha;
       const slider = extra.createEl("input", { type: "range", cls: "fy-layer-slider" });
       slider.min = "0";
@@ -4644,44 +4752,29 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   /** 确保每个笔记类型都有图层认领（新类型自动补到栈顶）；再解析点→层 */
   syncLayers() {
     const s = this.plugin.settings;
-    let changed = false;
-    const types = this.plugin.index.stats.layers;
-    for (let i = 0; i < types.length; i++) {
-      const t = types[i];
-      if (!s.layers.some((l) => l.filter.type === t.name && !l.filter.tag && !l.filter.dir)) {
-        const maxOrder = s.layers.reduce((m, l) => Math.max(m, l.order), 0);
-        s.layers.push({
-          id: uid("L"),
-          name: t.name,
-          order: s.layers.length === 0 ? types.length - i : maxOrder + 1,
-          filter: { type: t.name },
-          style: {},
-          alpha: 1,
-          hidden: false,
-          locked: false
-        });
-        changed = true;
+    for (const l of s.layers) {
+      if (l.auto === void 0 && l.filter.type && !l.filter.tag && !l.filter.dir && l.name === l.filter.type && Object.keys(l.style).length === 0 && l.alpha === 1) {
+        l.auto = true;
       }
     }
+    const types = this.plugin.index.stats.layers.map((l) => l.name);
+    const added = ensureTypeLayers(s.layers, types, () => uid("L"));
+    for (const id of added) this.newLayerIds.add(id);
+    const reordered = reorderAutoLayers(s.layers, types);
     this.refreshLayerIndex();
     this.resolveLayers();
-    if (changed) void this.plugin.saveSettings();
+    if (added.length || reordered) void this.plugin.saveSettings();
   }
   refreshLayerIndex() {
     this.layerById.clear();
     for (const l of this.plugin.settings.layers) this.layerById.set(l.id, l);
   }
-  /** 点 → 图层：按 order 从高到低取第一个命中的层（B1 上层优先，一个点只画一次） */
+  /** 点 → 图层：B1 上层优先（order 大的先），一个点只归一层、只画一次 */
   resolveLayers() {
     this.placeLayer.clear();
-    const layers = [...this.plugin.settings.layers].sort((a, b) => b.order - a.order);
     for (const p of this.plugin.index.places) {
-      for (const l of layers) {
-        if (layerMatches(l.filter, p)) {
-          this.placeLayer.set(p.id, l.id);
-          break;
-        }
-      }
+      const l = resolveLayerOf(this.plugin.settings.layers, p);
+      if (l) this.placeLayer.set(p.id, l.id);
     }
   }
   /** 隐藏的图层名（序列化/截图 JSON 用；兼容老格式的「类型名」） */
@@ -4716,7 +4809,9 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       \u8FC7\u6EE4: JSON.stringify(l.filter),
       \u70B9\u6570: [...this.placeLayer.values()].filter((id) => id === l.id).length,
       \u53EF\u89C1: !l.hidden,
-      \u900F\u660E\u5EA6: l.alpha
+      \u9501\u5B9A: l.locked,
+      \u900F\u660E\u5EA6: l.alpha,
+      \u6837\u5F0F: JSON.stringify(l.style)
     }));
     console.table(rows);
     return rows;
@@ -5957,7 +6052,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     return desaturate(hex, sat);
   }
   drawPoint(ctx, p, s) {
-    var _a, _b;
+    var _a, _b, _c, _d, _e;
     if (s.visible === false) return;
     if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return;
     const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
@@ -5971,22 +6066,27 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     const drew = drawMarker(ctx, {
       x: pos.x,
       y: pos.y,
-      color: desaturate(this.colorOf(p.layer), a.saturate),
+      // 层样式优先（方案 B P0：颜色从层取，缺省才按类型自动配色）
+      color: desaturate(this.colorOfPlace(p), a.saturate),
       alpha,
       scale: a.scale,
       lift: a.lift,
       aura: a.aura,
       auraAlpha: a.auraAlpha,
       weight: (_a = p.weight) != null ? _a : 1,
+      shape: (_b = this.layerOf(p)) == null ? void 0 : _b.style.shape,
+      size: (_c = this.layerOf(p)) == null ? void 0 : _c.style.size,
+      stroke: (_d = this.layerOf(p)) == null ? void 0 : _d.style.stroke,
       icon: iconName ? iconPath(iconName) : null,
       selected: !!(this.selected && this.selected.id === p.id),
       dragging: !!isDragging,
-      auraEnabled: !((_b = this.player) == null ? void 0 : _b.degraded)
+      auraEnabled: !((_e = this.player) == null ? void 0 : _e.degraded)
     });
     if (drew) this.lastMarkerInfo.drawn++;
   }
   /** 按层级分段聚合：同省的合成一个带名字的气泡 */
   drawGroups(ctx, places, tier) {
+    var _a, _b, _c;
     const y = this.year;
     const groups = /* @__PURE__ */ new Map();
     const rest = [];
@@ -6040,10 +6140,12 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           layer = k;
         }
       }
-      const color = this.colorOf(layer);
+      const rep = (_a = (n > 0 ? aliveArr : arr).find((p) => p.layer === layer)) != null ? _a : arr[0];
+      const color = this.colorOfPlace(rep);
+      const layerAlpha = this.alphaOfPlace(rep);
       const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
       ctx.save();
-      ctx.globalAlpha = op;
+      ctx.globalAlpha = op * layerAlpha;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
@@ -6056,7 +6158,8 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(String(n > 0 ? n : arr.length), cx, cy + 0.5);
-      ctx.font = "500 12px system-ui, sans-serif";
+      const labelSize = (_c = (_b = this.layerOf(rep)) == null ? void 0 : _b.style.labelSize) != null ? _c : 12;
+      ctx.font = `500 ${labelSize}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.lineWidth = 3;

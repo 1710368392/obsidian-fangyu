@@ -7,6 +7,7 @@ import { gcj02ToWgs84 } from "../geo/gcj02";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
+import { ensureTypeLayers, reorderAutoLayers, resolveLayerOf } from "./layers";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
 import { WorldAdmin1, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
@@ -99,13 +100,6 @@ function hashId(s: string): number {
 /** 图层栈（方案 B）：空集合，留给 index.visible 的历史签名 */
 const NO_HIDDEN: Set<string> = new Set();
 const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-/** 一条过滤规则是否命中某个点（AND 组合） */
-function layerMatches(f: DockLayer["filter"], p: Place): boolean {
-  if (f.type && p.layer !== f.type) return false;
-  if (f.tag && !(p.tags || []).includes(f.tag)) return false;
-  if (f.dir && !p.path.startsWith(f.dir)) return false;
-  return true;
-}
 
 export class FangyuMapView extends ItemView {
   plugin: FangyuPlugin;
@@ -184,6 +178,8 @@ export class FangyuMapView extends ItemView {
   private placeLayer = new Map<string, string>();
   /** 图层 id → 图层对象（settings.layers 快查） */
   private layerById = new Map<string, DockLayer>();
+  /** 本次会话自动补的层（面板「新」角标；不落盘——重载后层已存在，不会再补） */
+  private newLayerIds = new Set<string>();
   /** 索引/层结构指纹：变了才重算归属 */
   private layersStamp = "";
   private selected: Place | null = null;
@@ -356,6 +352,8 @@ export class FangyuMapView extends ItemView {
 
     this.bindEvents();
     this.registerKeys();
+    // 调试入口：控制台 __fangyuLayerReport() 看每层匹配多少点、被上层覆盖多少
+    (window as any).__fangyuLayerReport = () => this.layerReport();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.mapWrap);
     this.registerDomEvent(window, "resize", () => this.resize());
@@ -794,6 +792,8 @@ export class FangyuMapView extends ItemView {
     this.player?.dispose();
     this.stopPlay();
     this.tiles?.clear();
+    // 调试全局随视图一起撤，避免关掉地图后还指着已销毁的视图
+    if ((window as any).__fangyuLayerReport) delete (window as any).__fangyuLayerReport;
   }
 
   // ---------- UI：顶部状态栏 + 右侧工具坞 ----------
@@ -2217,8 +2217,11 @@ export class FangyuMapView extends ItemView {
   // ---------- 数据 ----------
 
   refresh() {
-    // 图层栈：索引/层结构变了才重算「点→层」归属（每次 refresh 都算会白烧 CPU）
-    const stamp = `${this.plugin.index.stats.layers.map((l) => `${l.name}:${l.count}`).join("|")}#${this.plugin.settings.layers.length}`;
+    // 图层栈：索引/层结构变了才重算「点→层」归属（每次 refresh 都算会白烧 CPU）。
+    // 指纹必须含 order + filter——P1 拖排序会改赢家（B1 上层优先），只数个数不够
+    const stamp = `${this.plugin.index.stats.layers.map((l) => `${l.name}:${l.count}`).join("|")}#${this.plugin.settings.layers
+      .map((l) => `${l.order}:${JSON.stringify(l.filter)}`)
+      .join(",")}`;
     if (stamp !== this.layersStamp) {
       this.layersStamp = stamp;
       this.syncLayers();
@@ -2317,6 +2320,7 @@ export class FangyuMapView extends ItemView {
       setIcon(eye, l.hidden ? "eye-off" : "eye");
       eye.title = l.hidden ? "显示此图层" : "隐藏此图层";
       eye.onclick = () => {
+        this.newLayerIds.delete(l.id);
         this.soloLayer = null;
         l.hidden = !l.hidden;
         void this.plugin.saveSettings();
@@ -2330,6 +2334,18 @@ export class FangyuMapView extends ItemView {
       const name = main.createSpan({ cls: "fy-layer-name", text: l.name });
       name.title = "点击展开样式（不透明度）";
       main.createSpan({ cls: "fy-layer-count", text: String(counts.get(l.id) || 0) });
+
+      // 新类型自动补的层：打个「新」角标，避免写完笔记却看不见（点一下即消）
+      if (this.newLayerIds.has(l.id)) {
+        const badge = main.createSpan({ cls: "fy-layer-new", text: "新" });
+        badge.title = "新类型自动补的层（点本行任意处取消标记）";
+      }
+      // 锁定态指示（切换锁的 UI 在 P1 右键菜单；这里先让状态可见）
+      if (l.locked) {
+        const lock = main.createEl("span", { cls: "fy-layer-lock" });
+        setIcon(lock, "lock");
+        lock.title = "已锁定：不可选中、不可拖动";
+      }
 
       const solo = main.createEl("button", { cls: "fy-solo fy-icon-btn" });
       setIcon(solo, "crosshair");
@@ -2350,7 +2366,10 @@ export class FangyuMapView extends ItemView {
 
       // 不透明度：点名字展开
       const extra = row.createDiv({ cls: "fy-layer-extra is-hidden" });
-      name.onclick = () => extra.toggleClass("is-hidden", !extra.hasClass("is-hidden"));
+      name.onclick = () => {
+        this.newLayerIds.delete(l.id);
+        extra.toggleClass("is-hidden", !extra.hasClass("is-hidden"));
+      };
       const op = l.alpha;
       const slider = extra.createEl("input", { type: "range", cls: "fy-layer-slider" });
       slider.min = "0";
@@ -2376,30 +2395,32 @@ export class FangyuMapView extends ItemView {
   /** 确保每个笔记类型都有图层认领（新类型自动补到栈顶）；再解析点→层 */
   private syncLayers() {
     const s = this.plugin.settings;
-    let changed = false;
-    const types = this.plugin.index.stats.layers;
-    for (let i = 0; i < types.length; i++) {
-      const t = types[i];
-      if (!s.layers.some((l) => l.filter.type === t.name && !l.filter.tag && !l.filter.dir)) {
-        const maxOrder = s.layers.reduce((m, l) => Math.max(m, l.order), 0);
-        // 首次迁移：按 stats 顺序（一般是数量从多到少）从**栈顶往下**排——
-        // 第一个类型在最上面，和用户原来的面板顺序一致；后来新增的类型才补到栈顶
-        s.layers.push({
-          id: uid("L"),
-          name: t.name,
-          order: s.layers.length === 0 ? types.length - i : maxOrder + 1,
-          filter: { type: t.name },
-          style: {},
-          alpha: 1,
-          hidden: false,
-          locked: false,
-        });
-        changed = true;
+    // 兼容回填：auto 字段是后加的，早期迁移出来的层没有它。在用户还能自建层
+    // （P1）之前，「纯类型 + 名字与类型相同 + 默认样式」的层一律视为迁移层，
+    // 让下面的自愈重排能铺到旧档（P1 自建层会显式 auto: false，不受影响）
+    for (const l of s.layers) {
+      if (
+        l.auto === undefined &&
+        l.filter.type &&
+        !l.filter.tag &&
+        !l.filter.dir &&
+        l.name === l.filter.type &&
+        Object.keys(l.style).length === 0 &&
+        l.alpha === 1
+      ) {
+        l.auto = true;
       }
     }
+    const types = this.plugin.index.stats.layers.map((l) => l.name);
+    const added = ensureTypeLayers(s.layers, types, () => uid("L"));
+    // 「新」标记：避免写完新类型却看不见（层出现在栈顶但用户没注意到）。
+    // 运行时集合、不落盘——重载后层已存在，不会再补，标记自然消失
+    for (const id of added) this.newLayerIds.add(id);
+    // 自愈：早期迁移弄反的 order 归位（只动 auto 层，幂等）
+    const reordered = reorderAutoLayers(s.layers, types);
     this.refreshLayerIndex();
     this.resolveLayers();
-    if (changed) void this.plugin.saveSettings();
+    if (added.length || reordered) void this.plugin.saveSettings();
   }
 
   private refreshLayerIndex() {
@@ -2407,17 +2428,12 @@ export class FangyuMapView extends ItemView {
     for (const l of this.plugin.settings.layers) this.layerById.set(l.id, l);
   }
 
-  /** 点 → 图层：按 order 从高到低取第一个命中的层（B1 上层优先，一个点只画一次） */
+  /** 点 → 图层：B1 上层优先（order 大的先），一个点只归一层、只画一次 */
   private resolveLayers() {
     this.placeLayer.clear();
-    const layers = [...this.plugin.settings.layers].sort((a, b) => b.order - a.order);
     for (const p of this.plugin.index.places) {
-      for (const l of layers) {
-        if (layerMatches(l.filter, p)) {
-          this.placeLayer.set(p.id, l.id);
-          break;
-        }
-      }
+      const l = resolveLayerOf(this.plugin.settings.layers, p);
+      if (l) this.placeLayer.set(p.id, l.id);
     }
   }
 
@@ -2454,7 +2470,9 @@ export class FangyuMapView extends ItemView {
         过滤: JSON.stringify(l.filter),
         点数: [...this.placeLayer.values()].filter((id) => id === l.id).length,
         可见: !l.hidden,
+        锁定: l.locked,
         透明度: l.alpha,
+        样式: JSON.stringify(l.style),
       }));
     console.table(rows);
     return rows;
@@ -3950,13 +3968,17 @@ private gridBreath(): number {
     const drew = drawMarker(ctx, {
       x: pos.x,
       y: pos.y,
-      color: desaturate(this.colorOf(p.layer), a.saturate),
+      // 层样式优先（方案 B P0：颜色从层取，缺省才按类型自动配色）
+      color: desaturate(this.colorOfPlace(p), a.saturate),
       alpha,
       scale: a.scale,
       lift: a.lift,
       aura: a.aura,
       auraAlpha: a.auraAlpha,
       weight: p.weight ?? 1,
+      shape: this.layerOf(p)?.style.shape,
+      size: this.layerOf(p)?.style.size,
+      stroke: this.layerOf(p)?.style.stroke,
       icon: iconName ? iconPath(iconName) : null,
       selected: !!(this.selected && this.selected.id === p.id),
       dragging: !!isDragging,
@@ -4015,7 +4037,7 @@ private gridBreath(): number {
       }
       if (op <= 0.004) continue;
 
-      // 主色：取存活数量最多的图层
+      // 主色：取存活数量最多的图层；样式从该层的一个代表点取（方案 B P0）
       const counts = new Map<string, number>();
       for (const p of n > 0 ? aliveArr : arr) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
       let layer = arr[0].layer;
@@ -4026,11 +4048,14 @@ private gridBreath(): number {
           layer = k;
         }
       }
-      const color = this.colorOf(layer);
+      const rep = (n > 0 ? aliveArr : arr).find((p) => p.layer === layer) ?? arr[0];
+      const color = this.colorOfPlace(rep);
+      // 气泡透明度也吃 dominant 层的 alpha（与散点同一套「从层取」规则）
+      const layerAlpha = this.alphaOfPlace(rep);
 
       const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
       ctx.save();
-      ctx.globalAlpha = op;
+      ctx.globalAlpha = op * layerAlpha;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
@@ -4046,8 +4071,9 @@ private gridBreath(): number {
       // 有活的报活数；全灭才报总数（之前写成 max，等于永远显示总数）
       ctx.fillText(String(n > 0 ? n : arr.length), cx, cy + 0.5);
 
-      // 组名放在气泡下方，带白色描边保证在任何底图上都读得清
-      ctx.font = "500 12px system-ui, sans-serif";
+      // 组名放在气泡下方，带白色描边保证在任何底图上都读得清；字号吃层的 labelSize
+      const labelSize = this.layerOf(rep)?.style.labelSize ?? 12;
+      ctx.font = `500 ${labelSize}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.lineWidth = 3;
