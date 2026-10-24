@@ -14,7 +14,7 @@ import { IconPickerModal } from "../ui/iconPickerModal";
 import { moveListBlockItem, setFieldLine } from "../ai/extract";
 import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { TimeTracks, TrackLayer, fmtInterval } from "../ui/timeTracks";
-import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
+import { DockLayer, LayerComp, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { resolveLayerOf } from "./layers";
 import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, MIN_PROVINCE_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, ZOOM_LOD } from "./lod";
 import {
@@ -2887,6 +2887,8 @@ export class FangyuMapView extends ItemView {
   private openLayerIds = new Set<string>();
   /** 正在行内改名的层（renderLayers 渲染成 input，全选待输入——PS 式） */
   private editingLayerId: string | null = null;
+  /** 正在行内改名的复合 id（双击 chip 进入；与 editingLayerId 同一套交互） */
+  private editingCompId: string | null = null;
 
   private renderLayers() {
     if (!this.layersEl) return;
@@ -3308,10 +3310,13 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 图层底部图标条：PS 的 fx / 新建 / 删除 那一排（无文字，靠 tooltip）。
-   *  方舆多两个领域动作：引入标点、在此层创建标点。 */
+   *  方舆多两个领域动作：引入标点、在此层创建标点。
+   *  图标条上方先渲染复合 chips 行（方案 B·P4）——「一键回某个视角」的预设位。 */
   private renderLayersBar() {
     const bar = this.layersBarEl;
     if (!bar) return;
+    bar.empty();
+    this.renderCompChips(bar);
     const sel = this.selectedLayerId ? this.plugin.settings.layers.find((x) => x.id === this.selectedLayerId) ?? null : null;
     const mk = (icon: string, title: string, fn: () => void, needSel = false) => {
       const b = bar.createEl("button", { cls: "fy-layer-bar-btn", attr: { "aria-label": title } });
@@ -4209,6 +4214,136 @@ export class FangyuMapView extends ItemView {
     }
     this.refreshLayerIndex();
     this.resolveLayers();
+  }
+
+  // ---------- 图层复合（方案 B·P4，Ⅲ 2026-10-25） ----------
+
+  /** 抓当前状态为复合内容（不含 id/name）：可见层 + 聚焦 + 年份 + 取景 */
+  private captureComp(): LayerComp {
+    const s = this.plugin.settings;
+    return {
+      id: "",
+      name: "",
+      visible: s.layers.filter((l) => !l.hidden).map((l) => l.id),
+      focus: { ...s.focus },
+      year: this.year,
+      view: { center: { ...this.center }, zoom: this.zoom },
+    };
+  }
+
+  /** 应用复合：显隐 → 聚焦+取景 → 年份。
+   *  view 优先于 fitToFocus——用户存复合时的画面可能手动调过（缩放/平移），
+   *  那才是他要回到的视角；只有没存 view 的老复合才按聚焦取景。 */
+  private applyComp(c: LayerComp) {
+    const s = this.plugin.settings;
+    for (const l of s.layers) l.hidden = !c.visible.includes(l.id);
+    s.focus = c.focus ? { ...c.focus } : { country: "", admin1: "" };
+    if (c.view) this.animateTo(c.view.center, c.view.zoom, 420);
+    else this.fitToFocus();
+    this.setYear(c.year ?? null);
+    this.refreshToolBody("focus");
+    this.syncTimeBar();
+    void this.plugin.saveSettings();
+    this.renderLayers();
+    this.invalidate();
+    new Notice(`已切换到复合「${c.name}」`);
+  }
+
+  /** 把当前状态存为新复合（名字「复合 N」，双击 chip 改名） */
+  private saveCompAs() {
+    const s = this.plugin.settings;
+    const c = this.captureComp();
+    c.id = `comp-${Date.now().toString(36)}`;
+    c.name = `复合 ${s.layerComps.length + 1}`;
+    s.layerComps.push(c);
+    void this.plugin.saveSettings();
+    this.renderLayers();
+    new Notice(`已存为复合「${c.name}」——双击改名，以后点它就回到这个视角`);
+  }
+
+  /** 用当前状态覆盖一个既有复合 */
+  private updateComp(c: LayerComp) {
+    const fresh = this.captureComp();
+    c.visible = fresh.visible;
+    c.focus = fresh.focus;
+    c.year = fresh.year;
+    c.view = fresh.view;
+    void this.plugin.saveSettings();
+    this.renderLayers();
+    new Notice(`复合「${c.name}」已更新为当前状态`);
+  }
+
+  /** 复合 chips 行（图层面板底部、图标条上方）：
+   *  点 = 应用；双击 = 改名；右键 = 更新/改名/删除；尾部 ＋ = 存当前状态 */
+  private renderCompChips(host: HTMLElement) {
+    const s = this.plugin.settings;
+    const row = host.createDiv({ cls: "fy-comp-row" });
+    row.createSpan({ cls: "fy-comp-lbl", text: "复合" });
+    for (const c of s.layerComps) {
+      if (this.editingCompId === c.id) {
+        const input = row.createEl("input", { cls: "fy-comp-name-input", attr: { type: "text" } });
+        input.value = c.name;
+        const commit = (restore: boolean) => {
+          if (!restore) {
+            const nv = input.value.trim();
+            if (nv) c.name = nv;
+          }
+          this.editingCompId = null;
+          void this.plugin.saveSettings();
+          this.renderLayers();
+        };
+        input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        input.addEventListener("keydown", (ev) => {
+          ev.stopPropagation();
+          if (ev.key === "Enter") commit(false);
+          else if (ev.key === "Escape") commit(true);
+        });
+        setTimeout(() => {
+          input.focus();
+          input.select();
+        }, 0);
+        continue;
+      }
+      const chip = row.createEl("button", {
+        cls: "fy-comp-chip",
+        text: `${c.name}${c.year != null ? ` · ${Math.round(c.year)}` : ""}`,
+        attr: { title: "点我回到这个视角（层显隐 + 聚焦 + 年份 + 取景）" },
+      });
+      chip.onclick = () => this.applyComp(c);
+      chip.ondblclick = (ev) => {
+        ev.stopPropagation();
+        this.editingCompId = c.id;
+        this.renderLayers();
+      };
+      chip.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        new Menu()
+          .addItem((mi) => mi.setTitle("更新为当前状态").setIcon("refresh-cw").onClick(() => this.updateComp(c)))
+          .addItem((mi) =>
+            mi.setTitle("重命名").setIcon("pencil").onClick(() => {
+              this.editingCompId = c.id;
+              this.renderLayers();
+            })
+          )
+          .addSeparator()
+          .addItem((mi) =>
+            mi.setTitle("删除").setIcon("trash-2").onClick(() => {
+              const i = s.layerComps.indexOf(c);
+              if (i >= 0) s.layerComps.splice(i, 1);
+              void this.plugin.saveSettings();
+              this.renderLayers();
+            })
+          )
+          .showAtMouseEvent(ev);
+      });
+    }
+    const add = row.createEl("button", {
+      cls: "fy-comp-add",
+      attr: { title: "把当前状态（层显隐 + 聚焦 + 年份 + 取景）存为复合" },
+    });
+    setIcon(add, "plus");
+    add.onclick = () => this.saveCompAs();
   }
 
   /** F2 世界层 LOD 名单：够宽（≥ LOD_COUNTRY_PX=150px）且可见的外国，

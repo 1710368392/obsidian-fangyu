@@ -2031,6 +2031,82 @@
   border-radius: 4px;
   padding: 0 4px;
 }
+/* 图层复合 chips 行（方案 B·P4）：底部图标条上方。
+   点 = 一键回到这个视角（层显隐+聚焦+年份+取景）；右键 = 更新/改名/删除 */
+.fy-comp-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.fy-comp-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+  letter-spacing: 0.05em;
+  margin-right: 2px;
+}
+
+.fy-comp-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 130px;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fy-comp-chip:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--interactive-accent);
+}
+
+.fy-comp-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-faint);
+  background: transparent;
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.fy-comp-add:hover {
+  color: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+}
+
+.fy-comp-add svg {
+  width: 12px;
+  height: 12px;
+}
+
+.fy-comp-name-input {
+  flex: 1;
+  min-width: 80px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border: 1px solid var(--interactive-accent);
+  border-radius: 999px;
+  background: var(--background-primary);
+}
+
 .fy-layer-bar {
   display: flex;
   gap: 4px;
