@@ -22,7 +22,7 @@ import {
 import { lineUnit } from "./units";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
-import { WorldAdmin1, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
+import { WorldAdmin1, WorldAdmin1Area, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { visibleAdmin1Countries } from "./admin1";
 import { countryZh } from "./countryNames";
 import {
@@ -36,7 +36,13 @@ import {
 import { drawMarker } from "./marker";
 import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
-import { ViewFrame, drawGraticule as paintGraticule, drawProvinceLabels as paintLabels, drawScaleBar as paintScaleBar } from "./overlay";
+import {
+  ViewFrame,
+  drawForeignLabels as paintForeignLabels,
+  drawGraticule as paintGraticule,
+  drawProvinceLabels as paintLabels,
+  drawScaleBar as paintScaleBar,
+} from "./overlay";
 import {
   GlobeCam,
   GlobeViewMode,
@@ -3479,6 +3485,7 @@ private gridBreath(): number {
     if (fc && fc !== "中国") {
       // 聚焦到外国：只画这个国家
       const c = this.world?.byName.get(fc);
+      const fc1 = lv.admin1 && this.worldAdmin1 ? this.worldAdmin1.byCountry.get(fc) : undefined;
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (c) {
         for (const k of copies) {
@@ -3486,24 +3493,30 @@ private gridBreath(): number {
           ctx.translate(ox + k * TILE * scale, oy);
           ctx.scale(scale, scale);
           ctx.lineJoin = "round";
-          ctx.fillStyle = LAND;
-          ctx.fill(c.path, "evenodd");
-          ctx.strokeStyle = COAST_CN;
-          ctx.lineWidth = 1.6 * this.unit / scale;
-          ctx.stroke(c.path);
-          if (lv.admin1 && this.worldAdmin1) {
-            const fc1 = this.worldAdmin1.byCountry.get(fc);
-            if (fc1) {
-              ctx.save();
-              ctx.clip(c.path, "evenodd");
-              ctx.strokeStyle = "rgba(120,113,98,0.55)";
-              ctx.lineWidth = 1.1 * this.unit / scale;
-              ctx.stroke(fc1.path);
-              ctx.restore();
+          // 国土填充与最外那圈国界分开受开关管（同球模式，见那边注释）：
+          // 关「国」= 不画最外层那圈线；两级全关 = 空白地图
+          if (lv.country || lv.admin1) {
+            ctx.fillStyle = LAND;
+            ctx.fill(c.path, "evenodd");
+            if (lv.country) {
+              ctx.strokeStyle = COAST_CN;
+              ctx.lineWidth = 1.6 * this.unit / scale;
+              ctx.stroke(c.path);
             }
+          }
+          if (fc1) {
+            ctx.save();
+            ctx.clip(c.path, "evenodd");
+            ctx.strokeStyle = "rgba(120,113,98,0.55)";
+            ctx.lineWidth = 1.1 * this.unit / scale;
+            ctx.stroke(fc1.path);
+            ctx.restore();
           }
           ctx.restore();
         }
+        // 外国一级区中文注记（F5）：屏幕空间，copies 循环外画一次；
+        // 与一级区内界同受「省」开关管，再受「省名」开关管
+        if (fc1 && this.plugin.settings.outlineLabels) this.drawForeignLabels(ctx, fc1.areas);
       }
       if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
@@ -3738,27 +3751,42 @@ private gridBreath(): number {
     // 聚焦到外国：只画这个国家（球上没有「国界单独一份」的预烘焙，逐环保留）
     if (fc && fc !== "中国") {
       const c = this.world?.byName.get(fc);
+      const fc1 = lv.admin1 && this.worldAdmin1 ? this.worldAdmin1.byCountry.get(fc) : undefined;
       if (c) {
         ctx.save();
-        ctx.fillStyle = LAND;
-        ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.6 * this.unit;
         ctx.lineJoin = "round";
-        ctx.beginPath();
-        for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
-        ctx.fill("evenodd");
-        ctx.stroke();
-        if (lv.admin1 && this.worldAdmin1) {
-          const fc1 = this.worldAdmin1.byCountry.get(fc);
-          if (fc1) {
-            ctx.strokeStyle = "rgba(120,113,98,0.55)";
-            ctx.lineWidth = 1.1 * this.unit;
-            ctx.beginPath();
-            for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
+        // 国土填充与最外那圈国界分开受开关管（用户 2026-10-24 的需求：法国最外层
+        // 那层直来直去的线想关掉）——关「国」= 不画这圈 110m 国界；
+        // 两级全关 = 空白地图只留底色（和不聚焦时同一套语义）
+        if (lv.country || lv.admin1) {
+          ctx.fillStyle = LAND;
+          ctx.beginPath();
+          for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+          ctx.fill("evenodd");
+          if (lv.country) {
+            ctx.strokeStyle = COAST_CN;
+            ctx.lineWidth = 1.6 * this.unit;
             ctx.stroke();
           }
         }
+        if (fc1) {
+          // 一级区内界裁在国土里画：沿岸区的环就是海岸线，不裁的话国界上会
+          // 有一圈完整的细线，「关国」也关不干净——裁掉外半圈，最多剩一道细影
+          ctx.save();
+          ctx.beginPath();
+          for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+          ctx.clip();
+          ctx.beginPath();
+          for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
+          ctx.strokeStyle = "rgba(120,113,98,0.55)";
+          ctx.lineWidth = 1.1 * this.unit;
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.restore();
+        // 外国一级区中文注记（F5）：与一级区内界同受「省」开关管，
+        // 再受「省名」开关管（和中国省名同一个 toggle）
+        if (fc1 && this.plugin.settings.outlineLabels) this.drawForeignLabels(ctx, fc1.areas);
       }
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
       return;
@@ -3921,6 +3949,14 @@ private gridBreath(): number {
       dim: this.player?.playing ? 0.3 : 1,
       markers: this.visiblePlaces(),
       tierMix: this.labelMix,
+    });
+  }
+
+  /** 外国一级区中文注记（F5）：聚焦某国时才画；受「省名」开关管 */
+  private drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]) {
+    paintForeignLabels(ctx, this.frame(), areas, {
+      dim: this.player?.playing ? 0.3 : 1,
+      markers: this.visiblePlaces(),
     });
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */

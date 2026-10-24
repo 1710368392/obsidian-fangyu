@@ -26,6 +26,58 @@ const MUNICIPALITY = new Set(["北京", "天津", "上海", "重庆", "香港", 
 /** 面积太小，标出来只是噪声（南海诸岛另有 skipLabel） */
 const MICRO_SKIP = new Set(["香港", "澳门"]);
 
+/** 外国一级区中文注记（F5）：**聚焦某国时**才画（世界视图下画会成粥）。
+ *  规矩和中国省名同一套：面积从大到小优先占位、屏幕上太小的不标、
+ *  和标记/彼此矩形避让。中文名来自 admin-1 数据（build-admin1 的
+ *  ADMIN_ALIAS 已和两份数据的国名对齐过）。 */
+export function drawForeignLabels(
+  ctx: CanvasRenderingContext2D,
+  f: ViewFrame,
+  areas: Array<{ zh: string; anchor: { lng: number; lat: number }; weight: number }>,
+  opts: { dim?: number; markers?: LabelMarker[] } = {}
+) {
+  if (!areas.length) return;
+  const pxPerDeg = (256 * Math.pow(2, f.zoom)) / 360;
+  const dim = opts.dim ?? 1;
+  if (dim <= 0.004) return;
+
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  // 标记先占位（与中国省名同一套避让）
+  const placed: Array<[number, number, number, number]> = [];
+  for (const m of opts.markers ?? []) {
+    const sp = f.project(m.gLng, m.gLat);
+    if (sp.visible === false) continue;
+    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) * 1.9;
+    placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
+  }
+
+  const sorted = [...areas].sort((a, b) => b.weight - a.weight);
+  for (const a of sorted) {
+    // 屏幕上太小不标：一级区在画面上窄于约 45px 就只会添乱
+    if (Math.sqrt(a.weight) * pxPerDeg < 45) continue;
+    const s = f.project(a.anchor.lng, a.anchor.lat);
+    if (s.visible === false) continue; // 球模式背面不标
+    if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
+
+    ctx.font = `12px ${SERIF}`;
+    ctx.fillStyle = labelText((0.8 * dim).toFixed(3));
+    const bw = ctx.measureText(a.zh).width + 8;
+    const bh = 17;
+    const box: [number, number, number, number] = [s.x - bw / 2, s.y - bh / 2, bw, bh];
+    const clash = placed.some(
+      (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
+    );
+    if (clash) continue;
+
+    placed.push(box);
+    ctx.fillText(a.zh, s.x, s.y);
+  }
+  ctx.restore();
+}
+
 /** 每 10° 一条，极淡 */
 export function drawGraticule(ctx: CanvasRenderingContext2D, f: ViewFrame, step = 10) {
   ctx.save();

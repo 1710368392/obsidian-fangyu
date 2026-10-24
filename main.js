@@ -1265,12 +1265,24 @@ async function loadWorldAdmin1(app) {
           maxY = Math.max(maxY, box[3]);
           maxX = Math.max(maxX, box[2]);
           minY = Math.min(minY, box[1]);
+          const big = areaRings.reduce((x, y) => y.length > x.length ? y : x, areaRings[0]);
+          let ax = 0;
+          let ay = 0;
+          let an = 0;
+          for (let i = 0; i + 1 < big.length; i += 2) {
+            ax += big[i];
+            ay += big[i + 1];
+            an++;
+          }
+          const anchor = an ? { lng: ax / an, lat: ay / an } : { lng: (box[0] + box[2]) / 2, lat: (box[1] + box[3]) / 2 };
           areas.push({
             key: `${c.n}/${a.n}`,
             name: a.n,
             zh: a.z || a.n,
             type: a.t || "",
             box,
+            anchor,
+            weight: Math.max(1e-6, (box[2] - box[0]) * (box[3] - box[1])),
             rings: areaRings
           });
         }
@@ -2030,6 +2042,42 @@ function sampleCamera(keys, year, limits) {
 var SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
 var MUNICIPALITY = /* @__PURE__ */ new Set(["\u5317\u4EAC", "\u5929\u6D25", "\u4E0A\u6D77", "\u91CD\u5E86", "\u9999\u6E2F", "\u6FB3\u95E8", "\u53F0\u6E7E"]);
 var MICRO_SKIP = /* @__PURE__ */ new Set(["\u9999\u6E2F", "\u6FB3\u95E8"]);
+function drawForeignLabels(ctx, f, areas, opts = {}) {
+  var _a, _b, _c;
+  if (!areas.length) return;
+  const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
+  const dim = (_a = opts.dim) != null ? _a : 1;
+  if (dim <= 4e-3) return;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const placed = [];
+  for (const m of (_b = opts.markers) != null ? _b : []) {
+    const sp = f.project(m.gLng, m.gLat);
+    if (sp.visible === false) continue;
+    const rr = clamp(4.4 + 2.2 * ((_c = m.weight) != null ? _c : 1), 4.4, 12) * 1.9;
+    placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
+  }
+  const sorted = [...areas].sort((a, b) => b.weight - a.weight);
+  for (const a of sorted) {
+    if (Math.sqrt(a.weight) * pxPerDeg < 45) continue;
+    const s = f.project(a.anchor.lng, a.anchor.lat);
+    if (s.visible === false) continue;
+    if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
+    ctx.font = `12px ${SERIF}`;
+    ctx.fillStyle = labelText((0.8 * dim).toFixed(3));
+    const bw = ctx.measureText(a.zh).width + 8;
+    const bh = 17;
+    const box = [s.x - bw / 2, s.y - bh / 2, bw, bh];
+    const clash = placed.some(
+      (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
+    );
+    if (clash) continue;
+    placed.push(box);
+    ctx.fillText(a.zh, s.x, s.y);
+  }
+  ctx.restore();
+}
 function drawGraticule(ctx, f, step = 10) {
   ctx.save();
   ctx.strokeStyle = "rgba(118,114,102,0.12)";
@@ -5699,6 +5747,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     }
     if (fc && fc !== "\u4E2D\u56FD") {
       const c = (_c = this.world) == null ? void 0 : _c.byName.get(fc);
+      const fc1 = lv.admin1 && this.worldAdmin1 ? this.worldAdmin1.byCountry.get(fc) : void 0;
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
       if (c) {
         for (const k of copies) {
@@ -5706,24 +5755,26 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           ctx.translate(ox + k * TILE * scale, oy);
           ctx.scale(scale, scale);
           ctx.lineJoin = "round";
-          ctx.fillStyle = LAND;
-          ctx.fill(c.path, "evenodd");
-          ctx.strokeStyle = COAST_CN;
-          ctx.lineWidth = 1.6 * this.unit / scale;
-          ctx.stroke(c.path);
-          if (lv.admin1 && this.worldAdmin1) {
-            const fc1 = this.worldAdmin1.byCountry.get(fc);
-            if (fc1) {
-              ctx.save();
-              ctx.clip(c.path, "evenodd");
-              ctx.strokeStyle = "rgba(120,113,98,0.55)";
-              ctx.lineWidth = 1.1 * this.unit / scale;
-              ctx.stroke(fc1.path);
-              ctx.restore();
+          if (lv.country || lv.admin1) {
+            ctx.fillStyle = LAND;
+            ctx.fill(c.path, "evenodd");
+            if (lv.country) {
+              ctx.strokeStyle = COAST_CN;
+              ctx.lineWidth = 1.6 * this.unit / scale;
+              ctx.stroke(c.path);
             }
+          }
+          if (fc1) {
+            ctx.save();
+            ctx.clip(c.path, "evenodd");
+            ctx.strokeStyle = "rgba(120,113,98,0.55)";
+            ctx.lineWidth = 1.1 * this.unit / scale;
+            ctx.stroke(fc1.path);
+            ctx.restore();
           }
           ctx.restore();
         }
+        if (fc1 && this.plugin.settings.outlineLabels) this.drawForeignLabels(ctx, fc1.areas);
       }
       if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
@@ -5910,27 +5961,35 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     }
     if (fc && fc !== "\u4E2D\u56FD") {
       const c = (_b = this.world) == null ? void 0 : _b.byName.get(fc);
+      const fc1 = lv.admin1 && this.worldAdmin1 ? this.worldAdmin1.byCountry.get(fc) : void 0;
       if (c) {
         ctx.save();
-        ctx.fillStyle = LAND;
-        ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.6 * this.unit;
         ctx.lineJoin = "round";
-        ctx.beginPath();
-        for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
-        ctx.fill("evenodd");
-        ctx.stroke();
-        if (lv.admin1 && this.worldAdmin1) {
-          const fc1 = this.worldAdmin1.byCountry.get(fc);
-          if (fc1) {
-            ctx.strokeStyle = "rgba(120,113,98,0.55)";
-            ctx.lineWidth = 1.1 * this.unit;
-            ctx.beginPath();
-            for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
+        if (lv.country || lv.admin1) {
+          ctx.fillStyle = LAND;
+          ctx.beginPath();
+          for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+          ctx.fill("evenodd");
+          if (lv.country) {
+            ctx.strokeStyle = COAST_CN;
+            ctx.lineWidth = 1.6 * this.unit;
             ctx.stroke();
           }
         }
+        if (fc1) {
+          ctx.save();
+          ctx.beginPath();
+          for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+          ctx.clip();
+          ctx.beginPath();
+          for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
+          ctx.strokeStyle = "rgba(120,113,98,0.55)";
+          ctx.lineWidth = 1.1 * this.unit;
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.restore();
+        if (fc1 && this.plugin.settings.outlineLabels) this.drawForeignLabels(ctx, fc1.areas);
       }
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
       return;
@@ -6070,6 +6129,14 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
       markers: this.visiblePlaces(),
       tierMix: this.labelMix
+    });
+  }
+  /** 外国一级区中文注记（F5）：聚焦某国时才画；受「省名」开关管 */
+  drawForeignLabels(ctx, areas) {
+    var _a;
+    drawForeignLabels(ctx, this.frame(), areas, {
+      dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
+      markers: this.visiblePlaces()
     });
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */

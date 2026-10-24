@@ -98,6 +98,10 @@ export interface WorldAdmin1Area {
   /** 类型原文（State / Province / Governorate…） */
   type: string;
   box: [number, number, number, number];
+  /** 注记锚点：点数最多的环的形心（F5 中文注记用；与 rings 同坐标系） */
+  anchor: { lng: number; lat: number };
+  /** 面积代理（包围盒，度²）：标注优先级，大的先占位 */
+  weight: number;
   rings: number[][];
 }
 
@@ -142,12 +146,28 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
           maxY = Math.max(maxY, box[3]);
           maxX = Math.max(maxX, box[2]);
           minY = Math.min(minY, box[1]);
+          // 注记锚点：点数最多的环的形心（和中国省名同一套思路——取大环主体，
+          // 小湾小岬不会把锚点拉偏）；万一环为空退回盒子中心
+          const big = areaRings.reduce((x, y) => (y.length > x.length ? y : x), areaRings[0]);
+          let ax = 0;
+          let ay = 0;
+          let an = 0;
+          for (let i = 0; i + 1 < big.length; i += 2) {
+            ax += big[i];
+            ay += big[i + 1];
+            an++;
+          }
+          const anchor = an
+            ? { lng: ax / an, lat: ay / an }
+            : { lng: (box[0] + box[2]) / 2, lat: (box[1] + box[3]) / 2 };
           areas.push({
             key: `${c.n}/${a.n}`,
             name: a.n,
             zh: a.z || a.n,
             type: a.t || "",
             box,
+            anchor,
+            weight: Math.max(1e-6, (box[2] - box[0]) * (box[3] - box[1])),
             rings: areaRings,
           });
         }
