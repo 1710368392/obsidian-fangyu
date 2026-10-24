@@ -37,6 +37,7 @@ export default class FangyuPlugin extends Plugin {
         const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
         const view = leaves[0]?.view;
         const d = (window as any).__fyDiag;
+        const st = this.settings;
         const snap = {
           t: Date.now(),
           hasMapLeaf: leaves.length > 0,
@@ -44,6 +45,16 @@ export default class FangyuPlugin extends Plugin {
           activeLeafType: (this.app.workspace.activeLeaf as any)?.view?.getViewType?.() ?? null,
           documentHidden: document.hidden,
           fyDiag: d ? { ...d } : null,
+          // 坞与复合的状态快照（排查「设置读了吗」类问题）
+          dock: {
+            mode: st.toolDock.mode,
+            slots: st.toolDock.slots.length,
+            openSlots: st.toolDock.slots.filter((s) => s.open).length,
+            pinnedSlots: st.toolDock.slots.filter((s) => s.pinned).length,
+          },
+          layerComps: (st.layerComps ?? []).map((c) => ({ id: c.id, name: c.name, visible: c.visible.length, year: c.year ?? null, hasView: !!c.view })),
+          layers: st.layers.length,
+          focus: st.focus,
         };
         await this.app.vault.adapter.write(
           `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
@@ -240,6 +251,26 @@ export default class FangyuPlugin extends Plugin {
             /* ignore */
           }
           new Notice("方舆：图版导出失败，详见控制台");
+        }
+      },
+    });
+
+    this.addCommand({
+      id: "export-plate-comps",
+      name: "按图层复合批量导出图版（设定集）",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new Notice("方舆：地图视图创建失败");
+          return;
+        }
+        try {
+          const p = await view.exportPlateBatch({ comps: true });
+          new Notice("方舆：已按复合导出 → " + p);
+        } catch (e: any) {
+          if (String(e?.message || "").includes("layerComps 为空")) return; // 已提示过怎么存
+          console.error("[fangyu] 按复合导出图版失败", e);
+          new Notice("方舆：" + (e?.message || "按复合导出失败，详见控制台"));
         }
       },
     });
