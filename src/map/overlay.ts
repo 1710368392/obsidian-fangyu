@@ -50,10 +50,12 @@ export function drawForeignLabels(
   for (const m of opts.markers ?? []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
-    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) * 1.9;
+    // R2.2：占位缩到「点的实际半径 + 2px」（原来 ×1.9 ≈ 25px 见方，太贪）
+    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
 
+  let drawn = 0;
   const sorted = [...areas].sort((a, b) => b.weight - a.weight);
   for (const a of sorted) {
     // 屏幕上太小不标：一级区在画面上窄于约 45px 就只会添乱
@@ -66,16 +68,32 @@ export function drawForeignLabels(
     ctx.fillStyle = labelText((0.8 * dim).toFixed(3));
     const bw = ctx.measureText(a.zh).width + 8;
     const bh = 17;
-    const box: [number, number, number, number] = [s.x - bw / 2, s.y - bh / 2, bw, bh];
-    const clash = placed.some(
-      (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
-    );
-    if (clash) continue;
+    // 撞了别立刻丢：按备选位挪一圈（R2.2 同省名）
+    let tx = s.x;
+    let ty = s.y;
+    let ok = false;
+    for (const [dx, dy] of LABEL_NUDGE) {
+      const cand: [number, number, number, number] = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
+      if (cand[0] < 4 || cand[0] + bw > f.w - 4 || cand[1] < 2 || cand[1] + bh > f.h - 2) continue;
+      if (placed.some((r) => overlap(cand, r))) continue;
+      placed.push(cand);
+      tx = s.x + dx;
+      ty = s.y + dy;
+      ok = true;
+      break;
+    }
+    if (!ok) continue;
 
-    placed.push(box);
-    ctx.fillText(a.zh, s.x, s.y);
+    // 白描边衬底（R2.3 C4）：压在省界/海岸上也读得清
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,255,255,0.82)";
+    ctx.strokeText(a.zh, tx, ty);
+    ctx.fillText(a.zh, tx, ty);
+    drawn++;
   }
   ctx.restore();
+  return drawn;
 }
 
 /** 每 10° 一条，极淡 */
@@ -105,6 +123,21 @@ export interface LabelMarker {
   gLng: number;
   gLat: number;
   weight?: number;
+}
+
+/** 注记被挤时的备选位（R2.2 B2）：先原位，再上下 14px、左右 16px 试一圈。
+ *  不许把所有候选都占进 placed——只占最终命中的那个。 */
+const LABEL_NUDGE: Array<[number, number]> = [
+  [0, 0],
+  [0, -14],
+  [0, 14],
+  [16, 0],
+  [-16, 0],
+];
+
+/** 两个矩形是否相交（注记避让用） */
+function overlap(a: [number, number, number, number], b: [number, number, number, number]): boolean {
+  return !(a[0] > b[0] + b[2] || a[0] + a[2] < b[0] || a[1] > b[1] + b[3] || a[1] + a[3] < b[1]);
 }
 
 export interface LabelOptions {
@@ -143,11 +176,11 @@ export function drawProvinceLabels(
   provinces: OutlineProvince[],
   opts: LabelOptions = {}
 ) {
-  if (!provinces.length) return;
+  if (!provinces.length) return 0;
   const pxPerDeg = (256 * Math.pow(2, f.zoom)) / 360;
   const dim = opts.dim ?? 1;
   const mix = clamp(opts.tierMix ?? 1, 0, 1);
-  if (dim <= 0.004) return;
+  if (dim <= 0.004) return 0;
   const fadeIn = zoomFadeIn(f.zoom);
 
   ctx.save();
@@ -159,7 +192,9 @@ export function drawProvinceLabels(
   for (const m of opts.markers ?? []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue; // 球模式背面标记不占位
-    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) * 1.9;
+    // R2.2：占位缩到「点的实际半径 + 2px」（原来 ×1.9 ≈ 25px 见方，46 个点
+    // 铺在华东就能把常显省名从 7 个压到 3 个）
+    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
 
@@ -168,6 +203,7 @@ export function drawProvinceLabels(
     .map((p) => ({ p, tier: labelTier(p) }))
     .sort((a, b) => a.tier - b.tier || b.p.weight - a.p.weight);
 
+  let drawn = 0;
   for (const { p, tier } of sorted) {
     // 分层时小盘省的透明度 = 缩放淡入系数；不分层时一律 1（老行为）
     const base = tier === 0 ? 1 : mix + (1 - mix) * fadeIn;
@@ -186,16 +222,32 @@ export function drawProvinceLabels(
     ctx.fillStyle = labelText((0.8 * alpha).toFixed(3));
     const bw = ctx.measureText(p.short).width + 8;
     const bh = size + 5;
-    const box: [number, number, number, number] = [s.x - bw / 2, s.y - bh / 2, bw, bh];
-    const clash = placed.some(
-      (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
-    );
-    if (clash) continue;
+    // 撞了别立刻放弃：原位 → 上下 14px → 左右 16px，挪一圈再丢（R2.2 重点）
+    let tx = s.x;
+    let ty = s.y;
+    let ok = false;
+    for (const [dx, dy] of LABEL_NUDGE) {
+      const cand: [number, number, number, number] = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
+      if (cand[0] < 4 || cand[0] + bw > f.w - 4 || cand[1] < 2 || cand[1] + bh > f.h - 2) continue;
+      if (placed.some((r) => overlap(cand, r))) continue;
+      placed.push(cand);
+      tx = s.x + dx;
+      ty = s.y + dy;
+      ok = true;
+      break;
+    }
+    if (!ok) continue;
 
-    placed.push(box);
-    ctx.fillText(p.short, s.x, s.y);
+    // 白描边衬底（R2.3 C4）：压在省界/海岸上也读得清（聚合气泡组名早就这么干了）
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,255,255,0.82)";
+    ctx.strokeText(p.short, tx, ty);
+    ctx.fillText(p.short, tx, ty);
+    drawn++;
   }
   ctx.restore();
+  return drawn;
 }
 
 /** 比例尺，长度取 1/2/5 ×10ⁿ 公里 */

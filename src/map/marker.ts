@@ -76,6 +76,20 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
   const shape = m.shape ?? "circle";
   const stroked = m.stroke !== false;
 
+  // R2.1 低 alpha 降级（B3）：< 0.28 只画一个小实心圆——白盘、阴影、图标、光环
+  // 在这个透明度下本来就看不见，只是把地弄脏（东部一团灰的来源）。
+  // 选中/拖拽不降级：那是状态，必须看得见。
+  if (m.alpha < 0.28 && !m.selected && !m.dragging) {
+    ctx.save();
+    ctx.globalAlpha = m.alpha;
+    ctx.beginPath();
+    ctx.arc(m.x, cy, Math.max(1, r * 0.55), 0, Math.PI * 2);
+    ctx.fillStyle = m.color;
+    ctx.fill();
+    ctx.restore();
+    return true;
+  }
+
   // 光环：出现、事件、焦点共用同一套视觉签名，只是参数不同
   if (m.aura > 0.01 && m.auraAlpha > 0.004 && m.auraEnabled !== false) {
     ctx.save();

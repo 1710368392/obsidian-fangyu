@@ -1911,6 +1911,16 @@ function drawMarker(ctx, m) {
   const cy = m.y + m.lift;
   const shape = (_b = m.shape) != null ? _b : "circle";
   const stroked = m.stroke !== false;
+  if (m.alpha < 0.28 && !m.selected && !m.dragging) {
+    ctx.save();
+    ctx.globalAlpha = m.alpha;
+    ctx.beginPath();
+    ctx.arc(m.x, cy, Math.max(1, r * 0.55), 0, Math.PI * 2);
+    ctx.fillStyle = m.color;
+    ctx.fill();
+    ctx.restore();
+    return true;
+  }
   if (m.aura > 0.01 && m.auraAlpha > 4e-3 && m.auraEnabled !== false) {
     ctx.save();
     ctx.globalAlpha = m.alpha * m.auraAlpha;
@@ -2055,9 +2065,10 @@ function drawForeignLabels(ctx, f, areas, opts = {}) {
   for (const m of (_b = opts.markers) != null ? _b : []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
-    const rr = clamp(4.4 + 2.2 * ((_c = m.weight) != null ? _c : 1), 4.4, 12) * 1.9;
+    const rr = clamp(4.4 + 2.2 * ((_c = m.weight) != null ? _c : 1), 4.4, 12) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
+  let drawn = 0;
   const sorted = [...areas].sort((a, b) => b.weight - a.weight);
   for (const a of sorted) {
     if (Math.sqrt(a.weight) * pxPerDeg < 45) continue;
@@ -2068,15 +2079,29 @@ function drawForeignLabels(ctx, f, areas, opts = {}) {
     ctx.fillStyle = labelText((0.8 * dim).toFixed(3));
     const bw = ctx.measureText(a.zh).width + 8;
     const bh = 17;
-    const box = [s.x - bw / 2, s.y - bh / 2, bw, bh];
-    const clash = placed.some(
-      (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
-    );
-    if (clash) continue;
-    placed.push(box);
-    ctx.fillText(a.zh, s.x, s.y);
+    let tx = s.x;
+    let ty = s.y;
+    let ok = false;
+    for (const [dx, dy] of LABEL_NUDGE) {
+      const cand = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
+      if (cand[0] < 4 || cand[0] + bw > f.w - 4 || cand[1] < 2 || cand[1] + bh > f.h - 2) continue;
+      if (placed.some((r) => overlap(cand, r))) continue;
+      placed.push(cand);
+      tx = s.x + dx;
+      ty = s.y + dy;
+      ok = true;
+      break;
+    }
+    if (!ok) continue;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,255,255,0.82)";
+    ctx.strokeText(a.zh, tx, ty);
+    ctx.fillText(a.zh, tx, ty);
+    drawn++;
   }
   ctx.restore();
+  return drawn;
 }
 function drawGraticule(ctx, f, step = 10) {
   ctx.save();
@@ -2098,6 +2123,16 @@ function drawGraticule(ctx, f, step = 10) {
   ctx.stroke();
   ctx.restore();
 }
+var LABEL_NUDGE = [
+  [0, 0],
+  [0, -14],
+  [0, 14],
+  [16, 0],
+  [-16, 0]
+];
+function overlap(a, b) {
+  return !(a[0] > b[0] + b[2] || a[0] + a[2] < b[0] || a[1] > b[1] + b[3] || a[1] + a[3] < b[1]);
+}
 var LABEL_FADE_IN = 5.2;
 var LABEL_FADE_FULL = 5.9;
 function labelTier(p) {
@@ -2111,11 +2146,11 @@ function zoomFadeIn(zoom) {
 }
 function drawProvinceLabels(ctx, f, provinces, opts = {}) {
   var _a, _b, _c, _d;
-  if (!provinces.length) return;
+  if (!provinces.length) return 0;
   const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
   const dim = (_a = opts.dim) != null ? _a : 1;
   const mix = clamp((_b = opts.tierMix) != null ? _b : 1, 0, 1);
-  if (dim <= 4e-3) return;
+  if (dim <= 4e-3) return 0;
   const fadeIn = zoomFadeIn(f.zoom);
   ctx.save();
   ctx.textAlign = "center";
@@ -2124,10 +2159,11 @@ function drawProvinceLabels(ctx, f, provinces, opts = {}) {
   for (const m of (_c = opts.markers) != null ? _c : []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
-    const rr = clamp(4.4 + 2.2 * ((_d = m.weight) != null ? _d : 1), 4.4, 12) * 1.9;
+    const rr = clamp(4.4 + 2.2 * ((_d = m.weight) != null ? _d : 1), 4.4, 12) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
   const sorted = provinces.filter((p) => !p.skipLabel && !MICRO_SKIP.has(p.short)).map((p) => ({ p, tier: labelTier(p) })).sort((a, b) => a.tier - b.tier || b.p.weight - a.p.weight);
+  let drawn = 0;
   for (const { p, tier } of sorted) {
     const base = tier === 0 ? 1 : mix + (1 - mix) * fadeIn;
     const alpha = base * dim;
@@ -2141,15 +2177,29 @@ function drawProvinceLabels(ctx, f, provinces, opts = {}) {
     ctx.fillStyle = labelText((0.8 * alpha).toFixed(3));
     const bw = ctx.measureText(p.short).width + 8;
     const bh = size + 5;
-    const box = [s.x - bw / 2, s.y - bh / 2, bw, bh];
-    const clash = placed.some(
-      (r) => !(box[0] > r[0] + r[2] || box[0] + box[2] < r[0] || box[1] > r[1] + r[3] || box[1] + box[3] < r[1])
-    );
-    if (clash) continue;
-    placed.push(box);
-    ctx.fillText(p.short, s.x, s.y);
+    let tx = s.x;
+    let ty = s.y;
+    let ok = false;
+    for (const [dx, dy] of LABEL_NUDGE) {
+      const cand = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
+      if (cand[0] < 4 || cand[0] + bw > f.w - 4 || cand[1] < 2 || cand[1] + bh > f.h - 2) continue;
+      if (placed.some((r) => overlap(cand, r))) continue;
+      placed.push(cand);
+      tx = s.x + dx;
+      ty = s.y + dy;
+      ok = true;
+      break;
+    }
+    if (!ok) continue;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,255,255,0.82)";
+    ctx.strokeText(p.short, tx, ty);
+    ctx.fillText(p.short, tx, ty);
+    drawn++;
   }
   ctx.restore();
+  return drawn;
 }
 function drawScaleBar(ctx, f, centerLat, alignRight = false) {
   const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
@@ -2966,7 +3016,17 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.anim = 0;
     this.animGuard = 0;
     this.lastTileInfo = { z: 0, drawn: 0, missing: 0 };
-    this.lastMarkerInfo = { mode: "idle", drawn: 0, clusters: 0, tier: 0, ungrouped: 0 };
+    this.lastMarkerInfo = {
+      mode: "idle",
+      drawn: 0,
+      clusters: 0,
+      tier: 0,
+      ungrouped: 0,
+      /** alpha 直方图（R2.0 灰雾量化）：[0,.02) [.02,.1) [.1,.28) [.28,.6) [.6,.9) [.9,1] */
+      alphaHist: [0, 0, 0, 0, 0, 0]
+    };
+    /** 每帧实际画出的注记数（R2 验收指标：省名数量不许回退） */
+    this.lastLabelInfo = { provinces: 0, foreign: 0 };
     this.bubbles = [];
     this.lastFit = null;
     this.interactions = 0;
@@ -5530,6 +5590,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, this.w, this.h);
+    this.lastLabelInfo = { provinces: 0, foreign: 0 };
     if (this.globeActive) {
       const R = globeRadius(this.zoom);
       ctx.save();
@@ -6125,7 +6186,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     var _a;
     const o = this.outline;
     if (!o) return;
-    drawProvinceLabels(ctx, this.frame(), o.provinces, {
+    this.lastLabelInfo.provinces = drawProvinceLabels(ctx, this.frame(), o.provinces, {
       dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
       markers: this.visiblePlaces(),
       tierMix: this.labelMix
@@ -6134,7 +6195,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   /** 外国一级区中文注记（F5）：聚焦某国时才画；受「省名」开关管 */
   drawForeignLabels(ctx, areas) {
     var _a;
-    drawForeignLabels(ctx, this.frame(), areas, {
+    this.lastLabelInfo.foreign = drawForeignLabels(ctx, this.frame(), areas, {
       dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
       markers: this.visiblePlaces()
     });
@@ -6151,7 +6212,8 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       drawn: 0,
       clusters: 0,
       tier: 0,
-      ungrouped: 0
+      ungrouped: 0,
+      alphaHist: [0, 0, 0, 0, 0, 0]
     };
     this.bubbles = [];
     if (places.length === 0) return;
@@ -6199,7 +6261,9 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     const pos = dragged != null ? dragged : s;
     const a = this.propsFor(p);
     const alpha = (isDragging ? 1 : a.opacity) * this.alphaOfPlace(p);
-    if (alpha <= 4e-3) return;
+    const hist = this.lastMarkerInfo.alphaHist;
+    hist[alpha < 0.02 ? 0 : alpha < 0.1 ? 1 : alpha < 0.28 ? 2 : alpha < 0.6 ? 3 : alpha < 0.9 ? 4 : 5]++;
+    if (alpha <= 0.02) return;
     const iconName = p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
     const drew = drawMarker(ctx, {
       x: pos.x,
@@ -7420,6 +7484,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       hiddenLayers: this.hiddenLayerNames(),
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
+      labels: { ...this.lastLabelInfo },
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
       routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
       preview: this.selected ? {

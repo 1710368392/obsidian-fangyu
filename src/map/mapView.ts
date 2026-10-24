@@ -300,7 +300,17 @@ export class FangyuMapView extends ItemView {
   private anim = 0;
   private animGuard = 0;
   private lastTileInfo = { z: 0, drawn: 0, missing: 0 };
-  private lastMarkerInfo = { mode: "idle", drawn: 0, clusters: 0, tier: 0, ungrouped: 0 };
+  private lastMarkerInfo = {
+    mode: "idle",
+    drawn: 0,
+    clusters: 0,
+    tier: 0,
+    ungrouped: 0,
+    /** alpha 直方图（R2.0 灰雾量化）：[0,.02) [.02,.1) [.1,.28) [.28,.6) [.6,.9) [.9,1] */
+    alphaHist: [0, 0, 0, 0, 0, 0],
+  };
+  /** 每帧实际画出的注记数（R2 验收指标：省名数量不许回退） */
+  private lastLabelInfo = { provinces: 0, foreign: 0 };
   private bubbles: Array<{ x: number; y: number; r: number; key: string; places: Place[] }> = [];
   private lastFit: any = null;
   private interactions = 0;
@@ -3227,6 +3237,8 @@ private gridBreath(): number {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, this.w, this.h);
+    // 注记计数每帧清零（在 globe/flat 里画注记时再填）
+    this.lastLabelInfo = { provinces: 0, foreign: 0 };
 
     if (this.globeActive) {
       // 球模式：整帧地理内容裁进球盘。陆地/经纬网/路线/标记不管因为什么原因
@@ -3945,7 +3957,7 @@ private gridBreath(): number {
   private drawProvinceLabels(ctx: CanvasRenderingContext2D) {
     const o = this.outline;
     if (!o) return;
-    paintLabels(ctx, this.frame(), o.provinces, {
+    this.lastLabelInfo.provinces = paintLabels(ctx, this.frame(), o.provinces, {
       dim: this.player?.playing ? 0.3 : 1,
       markers: this.visiblePlaces(),
       tierMix: this.labelMix,
@@ -3954,7 +3966,7 @@ private gridBreath(): number {
 
   /** 外国一级区中文注记（F5）：聚焦某国时才画；受「省名」开关管 */
   private drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]) {
-    paintForeignLabels(ctx, this.frame(), areas, {
+    this.lastLabelInfo.foreign = paintForeignLabels(ctx, this.frame(), areas, {
       dim: this.player?.playing ? 0.3 : 1,
       markers: this.visiblePlaces(),
     });
@@ -3971,6 +3983,7 @@ private gridBreath(): number {
       clusters: 0,
       tier: 0,
       ungrouped: 0,
+      alphaHist: [0, 0, 0, 0, 0, 0],
     };
     this.bubbles = [];
     if (places.length === 0) return;
@@ -4033,8 +4046,13 @@ private gridBreath(): number {
     const a: AnimProps = this.propsFor(p);
     // 图层不透明度（面板滑杆）× 动画不透明度
     const alpha = (isDragging ? 1 : a.opacity) * this.alphaOfPlace(p);
-    // 已经完全淡出就别画了，省下每帧几十次路径操作
-    if (alpha <= 0.004) return;
+    // R2.0 灰雾量化：alpha 分桶（进截图 JSON 的 markers.alphaHist），
+    // 早退之前先计数——「淡到看不见」的那批也要知道有多少
+    const hist = this.lastMarkerInfo.alphaHist;
+    hist[alpha < 0.02 ? 0 : alpha < 0.1 ? 1 : alpha < 0.28 ? 2 : alpha < 0.6 ? 3 : alpha < 0.9 ? 4 : 5]++;
+    // 已经完全淡出就别画了，省下每帧几十次路径操作（R2.1：阈值 0.004 → 0.02，
+    // 淡成 1% 的点本来就看不见，留着只是灰雾）
+    if (alpha <= 0.02) return;
 
     // 图标：frontmatter 显式指定的永远生效；按图层推导的受设置开关控制
     const iconName =
@@ -5474,6 +5492,7 @@ private gridBreath(): number {
       hiddenLayers: this.hiddenLayerNames(),
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
+      labels: { ...this.lastLabelInfo },
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
       routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
       preview: this.selected
