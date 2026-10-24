@@ -45,12 +45,16 @@ export default class FangyuPlugin extends Plugin {
           activeLeafType: (this.app.workspace.activeLeaf as any)?.view?.getViewType?.() ?? null,
           documentHidden: document.hidden,
           fyDiag: d ? { ...d } : null,
-          // 分镜引擎状态（排查「幕为什么不切」）
+          // 分镜引擎状态（排查「幕为什么不切」）+ 演出窗口（③入场/④出场）
           act: {
             active: (view as unknown as { activeAct?: { name: string } | null })?.activeAct?.name ?? null,
             actCount: this.index.tempo?.acts?.length ?? 0,
             tempoSource: this.index.tempoSource,
             acts: (this.index.tempo?.acts ?? []).map((a) => ({ name: a.name, from: a.from, to: a.to, layers: a.layers?.length ?? 0, hasView: !!a.view, enter: a.enter ?? null })),
+            actEnter: (() => {
+              const e = (view as unknown as { actEnter?: { at: number; fx: string; layers: Set<string> } | null }).actEnter;
+              return e ? { fx: e.fx, layers: [...e.layers], ms: Math.round(performance.now() - e.at) } : null;
+            })(),
           },
           // 坞与复合的状态快照（排查「设置读了吗」类问题）
           dock: {

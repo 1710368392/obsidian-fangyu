@@ -28,5 +28,7 @@ run("node node_modules/esbuild/bin/esbuild test/run10.ts --bundle --platform=nod
 run("node test/out10.mjs");
 run("node node_modules/esbuild/bin/esbuild test/run11.ts --bundle --platform=node --format=esm --outfile=test/out11.mjs --log-level=error");
 run("node test/out11.mjs");
+run("node node_modules/esbuild/bin/esbuild test/run12.ts --bundle --platform=node --format=esm --outfile=test/out12.mjs --log-level=error");
+run("node test/out12.mjs");
 
 console.log("\n全部测试通过");

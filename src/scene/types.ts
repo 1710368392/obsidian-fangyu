@@ -57,7 +57,7 @@ export interface Act {
   focusText?: string;
   /** 取景：中心（lat,lng）+ 缩放。没有 = 这幕不接管镜头 */
   view?: { lat: number; lng: number; zoom: number };
-  /** 入场特效：fade（淡入上浮）/ grow（炸开）/ flyin（飞入）/ slide（沿路线滑入） */
+  /** 入场特效：fade（淡入上浮）/ grow（炸开弹出）/ flyin（自上飞入）/ slide（自左滑入） */
   enter?: "fade" | "grow" | "flyin" | "slide";
 }
 
