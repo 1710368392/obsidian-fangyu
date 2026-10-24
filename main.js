@@ -1282,6 +1282,9 @@ function drawSouthSeaInset(ctx, outline, w, h, style = INSET_LIGHT, align = "lef
 }
 
 // src/map/worldOutline.ts
+function dropWorldOutline(precision) {
+  caches.delete(precision);
+}
 var caches = /* @__PURE__ */ new Map();
 var loadingBy = /* @__PURE__ */ new Map();
 function buildRings2(rings, path, out) {
@@ -7661,6 +7664,9 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.w = mapW;
     this.h = mapH;
     this.dpr = S;
+    const hiRes = await loadWorldOutline(this.app, 10);
+    const screenWorld = this.world;
+    if (hiRes) this.world = hiRes;
     const vis = this.visiblePlaces();
     if (national && this.outline) {
       const b = (_c = this.outline.boundsMain) != null ? _c : this.outline.bounds;
@@ -7683,6 +7689,9 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.w = saveW;
     this.h = saveH;
     this.dpr = saveDpr;
+    const restored = await loadWorldOutline(this.app, 110);
+    this.world = restored != null ? restored : screenWorld;
+    dropWorldOutline(10);
     this.center = saveCenter;
     this.zoom = saveZoom;
     this.invalidate();

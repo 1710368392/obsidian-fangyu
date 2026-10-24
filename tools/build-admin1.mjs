@@ -90,12 +90,28 @@ function rdp(points, eps) {
   return out;
 }
 
-/** 均匀抽稀到 maxPts 上限（保首尾） */
+/** 按累计弧长均匀抽稀到 maxPts 上限（保首尾）。
+ *
+ *  **别改成「按下标均匀抽样」**——按下标抽样在**点数分布不均**的环上会失真：
+ *  点数密集处（湾壁、半岛、岛链）被抽稀得最狠，凹湾的两侧湾壁可能被整段抹平，
+ *  于是「湾」被判成陆地。build-world10m.mjs 里踩过同一个坑（渤海被判成陆地）。
+ *  按弧长抽样保证「每隔相同地理距离留一个点」，凹湾轮廓保得住。 */
 function thin(points, maxPts) {
   if (points.length <= maxPts) return points;
-  const step = (points.length - 1) / (maxPts - 1);
+  const cum = new Float64Array(points.length);
+  for (let i = 1; i < points.length; i++) {
+    const dx = points[i][0] - points[i - 1][0];
+    const dy = points[i][1] - points[i - 1][1];
+    cum[i] = cum[i - 1] + Math.hypot(dx, dy);
+  }
+  const total = cum[points.length - 1];
   const out = [];
-  for (let i = 0; i < maxPts; i++) out.push(points[Math.round(i * step)]);
+  let j = 0;
+  for (let i = 0; i < maxPts; i++) {
+    const target = (total * i) / (maxPts - 1);
+    while (j < points.length - 1 && cum[j + 1] < target) j++;
+    out.push(points[j]);
+  }
   out[out.length - 1] = points[points.length - 1];
   return out;
 }

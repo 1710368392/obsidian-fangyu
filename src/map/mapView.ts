@@ -5492,12 +5492,18 @@ private gridBreath(): number {
     this.w = mapW;
     this.h = mapH;
     this.dpr = S;
-    // 图版换 10m 底图的开关先关着（2026-10-24）：10m 数据在球面填充上还有
-    // 黄海/渤海被染成陆地的 bug（怀疑 shp 解析在部分要素上读坏环，
-    // 110m 那份是从 GeoJSON 建的、没这问题）。等数据管线验证通过再打开：
-    //   const saveWorld = this.world;
-    //   const hiRes = await loadWorldOutline(this.app, 10);
-    //   if (hiRes) this.world = hiRes;
+    // 图版换 10m 底图：只在图版导出这一次离屏渲染里换，屏幕视图仍是 110m。
+    // 2026-10-24 打开：数据管线的 bug 已定位并修掉（tools/build-world10m.mjs 的
+    // thin() 原本按「下标均匀抽样」，把渤海这种凹湾的湾壁整段抹平 → 海被判成陆）。
+    // 改成按弧长抽样后 24 个地海探针全部判对，体积不变（2.88MB）。
+    //
+    // **还原必须回到 110m 槽，不能靠 saveWorld**：saveWorld 采集的是「此刻的
+    // this.world」，而导出过程中 ensureWorld() 可能已经把 10m 写进了 this.world
+    // （踩过：导出一次后屏幕底图永久变成 10m，此后每帧都在 trace 5311 个环）。
+    // 所以这里显式向 110m 槽要回实例，而不是拿 saveWorld 顶上。
+    const hiRes = await loadWorldOutline(this.app, 10);
+    const screenWorld = this.world;
+    if (hiRes) this.world = hiRes;
 
     // 图版取景：优先按「全部可见地点」的范围框，这样同一场景的每一张图版
     // 尺度完全一致，横排拼进设定集不会一张大一张小；一个点都没有才退回整张轮廓
@@ -5527,8 +5533,11 @@ private gridBreath(): number {
     this.w = saveW;
     this.h = saveH;
     this.dpr = saveDpr;
-    // this.world = saveWorld;   // 与上面的 10m 切换配套
-    // dropWorldOutline(10);
+    // 还原屏幕底图：向 110m 槽要实例（不靠 saveWorld —— 它可能已经是 10m）。
+    // 10m 用完即扔：常驻会让 GC 抖动（实测帧时 15ms → 50–100ms）。
+    const restored = await loadWorldOutline(this.app, 110);
+    this.world = restored ?? screenWorld;
+    dropWorldOutline(10);
     this.center = saveCenter;
     this.zoom = saveZoom;
     this.invalidate();
