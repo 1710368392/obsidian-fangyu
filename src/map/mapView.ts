@@ -8165,7 +8165,11 @@ private gridBreath(): number {
     }
     // 全国图版自动横版：中国是横向的，A4 竖版上下会空掉一半。
     // 场景图版仍按用户设置（设定集多为竖版）。
-    const national = !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline";
+    // 聚焦态不算全国图版——它按用户设置定向（聚焦对象形状各异，见下面取景分支）。
+    const focus = this.plugin.settings.focus;
+    const hasFocus = !!(focus.country || focus.admin1);
+    const national =
+      !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline" && !hasFocus;
     const { W, H, M, mapX, mapY, mapW, mapH } = plateLayout({
       portrait: national ? false : !st.plateLandscape,
       legend: st.plateLegend,
@@ -8213,8 +8217,24 @@ private gridBreath(): number {
     // （轮廓含南海诸岛，纵向会被拉长，画面会空掉一半）。
     // 有范围（场景）时按点取景，一张图版画一个图志；
     // 全库图版按国界取景——按点取景会把新疆、西藏裁在画外，标题还写着「中国」。
+    // **聚焦态（2026-10-25 修）**：聚焦某国/省时图版取景跟随聚焦。原来聚焦态
+    // 仍走 national 分支按中国 boundsMain 取景，而聚焦态底图只画聚焦对象——
+    // 出来的图版「整幅是海，聚焦对象在画外」（13 号文档记录的缺陷）。
+    // fitToFocus 已处理全部聚焦分支：外国=主集群（跨日界/海外属地都对）、
+    // 中国省=省界 box、外国一级区=该区 box。
     const vis = this.visiblePlaces();
-    if (national && this.outline) {
+    if (hasFocus) {
+      // 数据就绪再取景：fitToFocus 数据没到位会静默 return，取景就留在原处
+      if (focus.country && focus.country !== "中国") {
+        if (!this.world) await this.ensureWorld();
+        if (focus.admin1 && focus.admin1 !== "全部" && !this.worldAdmin1) {
+          await this.ensureWorldAdmin1();
+        }
+      } else if (!this.outline) {
+        await this.ensureOutline();
+      }
+      this.fitToFocus();
+    } else if (national && this.outline) {
       const b = this.outline!.boundsMain ?? this.outline!.bounds;
       this.fitToPlaces(
         [
@@ -8266,7 +8286,13 @@ private gridBreath(): number {
     p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
 
     const serif = PLATE_SERIF;
-    const title = opts.title || this.currentWorld || "中国";
+    // 标题：图片世界 > 聚焦对象（国/省）> 中国。聚焦态默认带聚焦名——
+    // 否则导出的法国图版标题写着「中国」（与取景不同步的老问题）
+    const focusName = focus.country
+      ? (focus.country === "中国" ? "中国" : countryZh(focus.country)) +
+        (focus.admin1 && focus.admin1 !== "全部" ? `·${focus.admin1}` : "")
+      : "";
+    const title = opts.title || this.currentWorld || focusName || "中国";
     p.textAlign = "left";
     p.textBaseline = "alphabetic";
     p.fillStyle = "#2f2b25";
