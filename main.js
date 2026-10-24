@@ -1055,6 +1055,7 @@ var LOD_COUNTRY_PX = 150;
 var LOD_POINT_BUDGET = 12e3;
 var ZOOM_LOD = 5.2;
 var MIN_PROVINCE_PX = 90;
+var MIN_COUNTRY_LABEL_PX = 150;
 function decimateRing(ring, eps = 0.02) {
   if (ring.length <= 4) return ring;
   const e2 = eps * eps;
@@ -2122,8 +2123,57 @@ function sampleCamera(keys, year, limits) {
 var SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
 var MUNICIPALITY = /* @__PURE__ */ new Set(["\u5317\u4EAC", "\u5929\u6D25", "\u4E0A\u6D77", "\u91CD\u5E86", "\u9999\u6E2F", "\u6FB3\u95E8", "\u53F0\u6E7E"]);
 var MICRO_SKIP = /* @__PURE__ */ new Set(["\u9999\u6E2F", "\u6FB3\u95E8"]);
+function drawCountryLabels(ctx, f, items, opts = {}) {
+  var _a, _b, _c, _d, _e;
+  const dim = (_a = opts.dim) != null ? _a : 1;
+  if (!items.length || dim <= 4e-3) return 0;
+  const minPx = (_b = opts.minPx) != null ? _b : 120;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const placed = (_c = opts.placed) != null ? _c : [];
+  for (const m of (_d = opts.markers) != null ? _d : []) {
+    const sp = f.project(m.gLng, m.gLat);
+    if (sp.visible === false) continue;
+    const rr = clamp(4.4 + 2.2 * ((_e = m.weight) != null ? _e : 1), 4.4, 12) + 2;
+    placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
+  }
+  let drawn = 0;
+  for (const it of [...items].sort((a, b) => b.wpx - a.wpx)) {
+    if (it.wpx < minPx) continue;
+    const s = f.project(it.lng, it.lat);
+    if (s.visible === false) continue;
+    if (s.x < 30 || s.x > f.w - 30 || s.y < 22 || s.y > f.h - 22) continue;
+    ctx.font = `600 14px ${SERIF}`;
+    const bw = ctx.measureText(it.zh).width + 16;
+    const bh = 21;
+    let tx = 0;
+    let ty = 0;
+    let ok = false;
+    for (const [dx, dy] of LABEL_NUDGE) {
+      const cand = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
+      if (cand[0] < 6 || cand[0] + bw > f.w - 6 || cand[1] < 4 || cand[1] + bh > f.h - 4) continue;
+      if (placed.some((r) => overlap(cand, r))) continue;
+      placed.push(cand);
+      tx = s.x + dx;
+      ty = s.y + dy;
+      ok = true;
+      break;
+    }
+    if (!ok) continue;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    ctx.strokeText(it.zh, tx, ty);
+    ctx.fillStyle = labelText((0.85 * dim).toFixed(3));
+    ctx.fillText(it.zh, tx, ty);
+    drawn++;
+  }
+  ctx.restore();
+  return drawn;
+}
 function drawForeignLabels(ctx, f, areas, opts = {}) {
-  var _a, _b, _c, _d;
+  var _a, _b, _c, _d, _e, _f;
   if (!areas.length) return;
   const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
   const dim = (_a = opts.dim) != null ? _a : 1;
@@ -2138,17 +2188,19 @@ function drawForeignLabels(ctx, f, areas, opts = {}) {
     const rr = clamp(4.4 + 2.2 * ((_d = m.weight) != null ? _d : 1), 4.4, 12) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
+  const minAreaPx = (_e = opts.minAreaPx) != null ? _e : 45;
+  const fontSize = (_f = opts.size) != null ? _f : 12;
   let drawn = 0;
   const sorted = [...areas].sort((a, b) => b.weight - a.weight);
   for (const a of sorted) {
-    if (Math.sqrt(a.weight) * pxPerDeg < 45) continue;
+    if (Math.sqrt(a.weight) * pxPerDeg < minAreaPx) continue;
     const s = f.project(a.anchor.lng, a.anchor.lat);
     if (s.visible === false) continue;
     if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
-    ctx.font = `12px ${SERIF}`;
+    ctx.font = `${fontSize}px ${SERIF}`;
     ctx.fillStyle = labelText((0.8 * dim).toFixed(3));
     const bw = ctx.measureText(a.zh).width + 8;
-    const bh = 17;
+    const bh = fontSize + 5;
     let tx = s.x;
     let ty = s.y;
     let ok = false;
@@ -3120,6 +3172,8 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.rotating = false;
     /** 诊断：最近一帧的 LOD 名单（截图 JSON 的 lod 字段） */
     this.lastLodInfo = [];
+    /** 注记共享占位表：国名 → 中国省名 → 外国一级区名，后来的避开先来的 */
+    this.labelPlaced = [];
     /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
     this.mergedProvincePath = null;
     this.mergedProvinceSrc = null;
@@ -5746,6 +5800,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, this.w, this.h);
     this.lastLabelInfo = { provinces: 0, foreign: 0 };
+    this.labelPlaced = [];
     if (this.globeActive) {
       const R = globeRadius(this.zoom);
       ctx.save();
@@ -6167,7 +6222,11 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       }
       ctx.restore();
     }
-    if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (this.plugin.settings.outlineLabels) {
+      this.drawCountryLabels(ctx);
+      if (lv.admin1) this.drawProvinceLabels(ctx);
+      if (lv.admin1 && !fc) this.drawWorldForeignLabels(ctx);
+    }
     if (showInset) ctx.restore();
     if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx, showInset);
     if (showInset && lv.country) drawSouthSeaInset(ctx, o, this.w, this.h);
@@ -6245,7 +6304,10 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           ctx.restore();
         }
         ctx.restore();
-        if (fc1 && this.plugin.settings.outlineLabels) this.drawForeignLabels(ctx, fc1.areas);
+        if (this.plugin.settings.outlineLabels) {
+          this.drawCountryLabels(ctx, countryZh(fc));
+          if (fc1 && lv.admin1) this.drawForeignLabels(ctx, fc1.areas);
+        }
       }
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
       return;
@@ -6400,7 +6462,11 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, this.w, this.h);
     }
-    if (lv.admin1 && this.plugin.settings.outlineLabels && !this.rotating) this.drawProvinceLabels(ctx);
+    if (this.plugin.settings.outlineLabels && !this.rotating) {
+      this.drawCountryLabels(ctx);
+      if (lv.admin1) this.drawProvinceLabels(ctx);
+      if (lv.admin1 && !fc) this.drawWorldForeignLabels(ctx);
+    }
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
   /** 每 10° 一条，极淡 */
@@ -6424,16 +6490,89 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.lastLabelInfo.provinces = drawProvinceLabels(ctx, this.frame(), o.provinces, {
       dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
       markers: this.visiblePlaces(),
-      tierMix: this.labelMix
+      tierMix: this.labelMix,
+      placed: this.labelPlaced
     });
   }
-  /** 外国一级区中文注记（F5）：聚焦某国时才画；受「省名」开关管 */
+  /** 国名注记（③）：中国 + 够宽的在屏外国，锚在各自主集群中心 */
+  countryLabelItems() {
+    var _a;
+    const out = [];
+    const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
+    const cosAt = (lat) => this.globeActive ? Math.cos(lat * Math.PI / 180) : 1;
+    const b = (_a = this.outline) == null ? void 0 : _a.boundsMain;
+    if (b) {
+      const midLat = (b.minLat + b.maxLat) / 2;
+      const spanLng = b.maxLng - b.minLng;
+      out.push({
+        zh: "\u4E2D\u56FD",
+        lng: (b.minLng + b.maxLng) / 2,
+        lat: midLat,
+        wpx: spanLng * pxPerDeg * cosAt(midLat)
+      });
+    }
+    const wd = this.world;
+    if (wd) {
+      for (const c of wd.countries) {
+        const midLat = (c.latMin + c.latMax) / 2;
+        const wpx = c.halfSpanLng * 2 * pxPerDeg * cosAt(midLat);
+        if (wpx < MIN_COUNTRY_LABEL_PX) continue;
+        out.push({ zh: countryZh(c.name), lng: c.centerLng, lat: midLat, wpx });
+      }
+    }
+    return out;
+  }
+  drawCountryLabels(ctx, only) {
+    var _a;
+    const items = only ? this.countryLabelItems().filter((x) => x.zh === only) : this.countryLabelItems();
+    if (!items.length) return;
+    drawCountryLabels(ctx, this.frame(), items, {
+      dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
+      markers: this.visiblePlaces(),
+      placed: this.labelPlaced,
+      minPx: MIN_COUNTRY_LABEL_PX
+    });
+  }
+  /** 外国一级区中文注记（F5）：聚焦某国时画全部；世界视图画够宽国家的（新增） */
   drawForeignLabels(ctx, areas) {
     var _a;
     this.lastLabelInfo.foreign = drawForeignLabels(ctx, this.frame(), areas, {
       dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
-      markers: this.visiblePlaces()
+      markers: this.visiblePlaces(),
+      placed: this.labelPlaced
     });
+  }
+  /** 世界视图的外国一级区名：只取「够宽且中心在屏」的国家，排在中国省名之后占位。
+   *  **z≥5 才出现**——z4.6 时一屏有 130 个区名，整个画面变字墙；那一步只标国名。 */
+  drawWorldForeignLabels(ctx) {
+    var _a;
+    if (!this.worldAdmin1 || this.zoom < 5) return;
+    const pxPerDeg = 256 * Math.pow(2, this.zoom) / 360;
+    const cam = this.globeActive ? this.globeCam() : null;
+    const list = visibleAdmin1Countries(
+      this.worldAdmin1,
+      this.globeActive ? "globe" : "flat",
+      {
+        centerLng: cam ? cam.lng : this.center.lng,
+        halfLng: cam ? 90 : this.w / 2 / pxPerDeg,
+        zoom: this.zoom,
+        pxPerDeg
+      }
+    );
+    const areas = [];
+    for (const c of list) {
+      if (!this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)) continue;
+      for (const a of c.areas) areas.push(a);
+    }
+    if (areas.length) {
+      this.lastLabelInfo.foreign = drawForeignLabels(ctx, this.frame(), areas, {
+        dim: ((_a = this.player) == null ? void 0 : _a.playing) ? 0.3 : 1,
+        markers: this.visiblePlaces(),
+        placed: this.labelPlaced,
+        minAreaPx: 70,
+        size: 11
+      });
+    }
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
   drawScaleBar(ctx, alignRight = false) {

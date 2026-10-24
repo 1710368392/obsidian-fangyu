@@ -9,7 +9,7 @@ import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { ensureTypeLayers, reorderAutoLayers, resolveLayerOf } from "./layers";
-import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_PROVINCE_PX, ZOOM_LOD } from "./lod";
+import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, MIN_PROVINCE_PX, ZOOM_LOD } from "./lod";
 import {
   BORDER_ADMIN1,
   BORDER_ADMIN2,
@@ -40,6 +40,8 @@ import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
 import {
   ViewFrame,
+  CountryLabelItem,
+  drawCountryLabels as paintCountryLabels,
   drawForeignLabels as paintForeignLabels,
   drawGraticule as paintGraticule,
   drawProvinceLabels as paintLabels,
@@ -354,6 +356,8 @@ export class FangyuMapView extends ItemView {
   private rotating = false;
   /** 诊断：最近一帧的 LOD 名单（截图 JSON 的 lod 字段） */
   private lastLodInfo: Array<{ n: string; pts: number }> = [];
+  /** 注记共享占位表：国名 → 中国省名 → 外国一级区名，后来的避开先来的 */
+  private labelPlaced: Array<[number, number, number, number]> = [];
   /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
   private mergedProvincePath: Path2D | null = null;
   private mergedProvinceSrc: Outline | null = null;
@@ -3373,8 +3377,9 @@ private gridBreath(): number {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, this.w, this.h);
-    // 注记计数每帧清零（在 globe/flat 里画注记时再填）
+    // 注记计数与占位表每帧清零（在 globe/flat 里画注记时再填）
     this.lastLabelInfo = { provinces: 0, foreign: 0 };
+    this.labelPlaced = [];
 
     if (this.globeActive) {
       // 球模式：整帧地理内容裁进球盘。陆地/经纬网/路线/标记不管因为什么原因
@@ -3881,7 +3886,11 @@ private gridBreath(): number {
       ctx.restore();
     }
 
-    if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (this.plugin.settings.outlineLabels) {
+      this.drawCountryLabels(ctx);
+      if (lv.admin1) this.drawProvinceLabels(ctx);
+      if (lv.admin1 && !fc) this.drawWorldForeignLabels(ctx);
+    }
 
     if (showInset) ctx.restore();
 
@@ -3978,9 +3987,11 @@ private gridBreath(): number {
           ctx.restore();
         }
         ctx.restore();
-        // 外国一级区中文注记（F5）：与一级区内界同受「省」开关管，
-        // 再受「省名」开关管（和中国省名同一个 toggle）
-        if (fc1 && this.plugin.settings.outlineLabels) this.drawForeignLabels(ctx, fc1.areas);
+        // 注记：国名（只标聚焦的这国——邻居的陆地没画，名字会飘在空处）→ 一级区名
+        if (this.plugin.settings.outlineLabels) {
+          this.drawCountryLabels(ctx, countryZh(fc));
+          if (fc1 && lv.admin1) this.drawForeignLabels(ctx, fc1.areas);
+        }
       }
       this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
       return;
@@ -4161,7 +4172,12 @@ private gridBreath(): number {
       ctx.fillRect(0, 0, this.w, this.h);
     }
 
-    if (lv.admin1 && this.plugin.settings.outlineLabels && !this.rotating) this.drawProvinceLabels(ctx);
+    // 注记三层（占位优先级：国名 → 中国省名 → 外国一级区名）
+    if (this.plugin.settings.outlineLabels && !this.rotating) {
+      this.drawCountryLabels(ctx);
+      if (lv.admin1) this.drawProvinceLabels(ctx);
+      if (lv.admin1 && !fc) this.drawWorldForeignLabels(ctx);
+    }
 
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
@@ -4188,15 +4204,90 @@ private gridBreath(): number {
       dim: this.player?.playing ? 0.3 : 1,
       markers: this.visiblePlaces(),
       tierMix: this.labelMix,
+      placed: this.labelPlaced,
     });
   }
 
-  /** 外国一级区中文注记（F5）：聚焦某国时才画；受「省名」开关管 */
+  /** 国名注记（③）：中国 + 够宽的在屏外国，锚在各自主集群中心 */
+  private countryLabelItems(): CountryLabelItem[] {
+    const out: CountryLabelItem[] = [];
+    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
+    const cosAt = (lat: number) => (this.globeActive ? Math.cos((lat * Math.PI) / 180) : 1);
+    const b = this.outline?.boundsMain;
+    if (b) {
+      const midLat = (b.minLat + b.maxLat) / 2;
+      const spanLng = b.maxLng - b.minLng;
+      out.push({
+        zh: "中国",
+        lng: (b.minLng + b.maxLng) / 2,
+        lat: midLat,
+        wpx: spanLng * pxPerDeg * cosAt(midLat),
+      });
+    }
+    const wd = this.world;
+    if (wd) {
+      for (const c of wd.countries) {
+        const midLat = (c.latMin + c.latMax) / 2;
+        const wpx = c.halfSpanLng * 2 * pxPerDeg * cosAt(midLat);
+        if (wpx < MIN_COUNTRY_LABEL_PX) continue;
+        out.push({ zh: countryZh(c.name), lng: c.centerLng, lat: midLat, wpx });
+      }
+    }
+    return out;
+  }
+
+  private drawCountryLabels(ctx: CanvasRenderingContext2D, only?: string) {
+    const items = only
+      ? this.countryLabelItems().filter((x) => x.zh === only)
+      : this.countryLabelItems();
+    if (!items.length) return;
+    paintCountryLabels(ctx, this.frame(), items, {
+      dim: this.player?.playing ? 0.3 : 1,
+      markers: this.visiblePlaces(),
+      placed: this.labelPlaced,
+      minPx: MIN_COUNTRY_LABEL_PX,
+    });
+  }
+
+  /** 外国一级区中文注记（F5）：聚焦某国时画全部；世界视图画够宽国家的（新增） */
   private drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]) {
     this.lastLabelInfo.foreign = paintForeignLabels(ctx, this.frame(), areas, {
       dim: this.player?.playing ? 0.3 : 1,
       markers: this.visiblePlaces(),
+      placed: this.labelPlaced,
     });
+  }
+
+  /** 世界视图的外国一级区名：只取「够宽且中心在屏」的国家，排在中国省名之后占位。
+   *  **z≥5 才出现**——z4.6 时一屏有 130 个区名，整个画面变字墙；那一步只标国名。 */
+  private drawWorldForeignLabels(ctx: CanvasRenderingContext2D) {
+    if (!this.worldAdmin1 || this.zoom < 5) return;
+    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
+    const cam = this.globeActive ? this.globeCam() : null;
+    const list = visibleAdmin1Countries(
+      this.worldAdmin1,
+      this.globeActive ? "globe" : "flat",
+      {
+        centerLng: cam ? cam.lng : this.center.lng,
+        halfLng: cam ? 90 : this.w / 2 / pxPerDeg,
+        zoom: this.zoom,
+        pxPerDeg,
+      }
+    );
+    const areas: WorldAdmin1Area[] = [];
+    for (const c of list) {
+      if (!this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)) continue;
+      for (const a of c.areas) areas.push(a);
+    }
+    if (areas.length) {
+      this.lastLabelInfo.foreign = paintForeignLabels(ctx, this.frame(), areas, {
+        dim: this.player?.playing ? 0.3 : 1,
+        markers: this.visiblePlaces(),
+        placed: this.labelPlaced,
+        minAreaPx: 70,
+        size: 11,
+      });
+    }
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
   private drawScaleBar(ctx: CanvasRenderingContext2D, alignRight = false) {

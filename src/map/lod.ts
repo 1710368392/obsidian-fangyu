@@ -34,6 +34,10 @@ export const ZOOM_LOD = 5.2;
 /** 中国：省窄于这么多像素，不画它的市/县界（球面县界暂无数据，平面用）。 */
 export const MIN_PROVINCE_PX = 90;
 
+/** 国名注记：国家在画面上窄于这么多像素不标（比省名严——国名是最大一号字，
+ *  一屏最多七八个，宁可少标也不挤） */
+export const MIN_COUNTRY_LABEL_PX = 150;
+
 /** 中国省名注记：省在画面上小于这么多像素就不标（overlay.ts 沿用） */
 export const MIN_LABEL_PX = 18;
 

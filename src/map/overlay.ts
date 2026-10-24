@@ -26,6 +26,67 @@ const MUNICIPALITY = new Set(["北京", "天津", "上海", "重庆", "香港", 
 /** 面积太小，标出来只是噪声（南海诸岛另有 skipLabel） */
 const MICRO_SKIP = new Set(["香港", "澳门"]);
 
+/** 国名注记（②③）：**一帧里最先占位**的一层——比省名/一级区名都大一号，
+ *  带白衬底；够宽（minPx）且中心在视口内才画，放不下就跳过。
+ *  中国与外国同一套规则（中国名锚在 boundsMain 中心，外国锚在主集群中心）。 */
+export function drawCountryLabels(
+  ctx: CanvasRenderingContext2D,
+  f: ViewFrame,
+  items: CountryLabelItem[],
+  opts: { dim?: number; markers?: LabelMarker[]; placed?: Array<[number, number, number, number]>; minPx?: number } = {}
+): number {
+  const dim = opts.dim ?? 1;
+  if (!items.length || dim <= 0.004) return 0;
+  const minPx = opts.minPx ?? 120;
+
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const placed: Array<[number, number, number, number]> = opts.placed ?? [];
+  for (const m of opts.markers ?? []) {
+    const sp = f.project(m.gLng, m.gLat);
+    if (sp.visible === false) continue;
+    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) + 2;
+    placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
+  }
+
+  let drawn = 0;
+  for (const it of [...items].sort((a, b) => b.wpx - a.wpx)) {
+    if (it.wpx < minPx) continue;
+    const s = f.project(it.lng, it.lat);
+    if (s.visible === false) continue;
+    if (s.x < 30 || s.x > f.w - 30 || s.y < 22 || s.y > f.h - 22) continue;
+    ctx.font = `600 14px ${SERIF}`;
+    const bw = ctx.measureText(it.zh).width + 16;
+    const bh = 21;
+    // 撞了也试备选位（和省市名同一套）：国名的锚点是几何中心，经常正落在
+    // 点簇上（「中国」就压在三国 37 个点的正中间），不挪的话整条国名消失
+    let tx = 0;
+    let ty = 0;
+    let ok = false;
+    for (const [dx, dy] of LABEL_NUDGE) {
+      const cand: [number, number, number, number] = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
+      if (cand[0] < 6 || cand[0] + bw > f.w - 6 || cand[1] < 4 || cand[1] + bh > f.h - 4) continue;
+      if (placed.some((r) => overlap(cand, r))) continue;
+      placed.push(cand);
+      tx = s.x + dx;
+      ty = s.y + dy;
+      ok = true;
+      break;
+    }
+    if (!ok) continue;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    ctx.strokeText(it.zh, tx, ty);
+    ctx.fillStyle = labelText((0.85 * dim).toFixed(3));
+    ctx.fillText(it.zh, tx, ty);
+    drawn++;
+  }
+  ctx.restore();
+  return drawn;
+}
+
 /** 外国一级区中文注记（F5）：**聚焦某国时**才画（世界视图下画会成粥）。
  *  规矩和中国省名同一套：面积从大到小优先占位、屏幕上太小的不标、
  *  和标记/彼此矩形避让。中文名来自 admin-1 数据（build-admin1 的
@@ -34,7 +95,15 @@ export function drawForeignLabels(
   ctx: CanvasRenderingContext2D,
   f: ViewFrame,
   areas: Array<{ zh: string; anchor: { lng: number; lat: number }; weight: number }>,
-  opts: { dim?: number; markers?: LabelMarker[] } = {}
+  opts: {
+    dim?: number;
+    markers?: LabelMarker[];
+    placed?: Array<[number, number, number, number]>;
+    /** 一级区在屏幕上的最小宽度（px）：聚焦态 45，世界视图要更大（60–70） */
+    minAreaPx?: number;
+    /** 字号：聚焦态 12，世界视图可降到 11（比国名小一档） */
+    size?: number;
+  } = {}
 ) {
   if (!areas.length) return;
   const pxPerDeg = (256 * Math.pow(2, f.zoom)) / 360;
@@ -45,8 +114,8 @@ export function drawForeignLabels(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  // 标记先占位（与中国省名同一套避让）
-  const placed: Array<[number, number, number, number]> = [];
+  // 标记先占位（与中国省名同一套避让；占位表可共享）
+  const placed: Array<[number, number, number, number]> = opts.placed ?? [];
   for (const m of opts.markers ?? []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
@@ -55,19 +124,21 @@ export function drawForeignLabels(
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
 
+  const minAreaPx = opts.minAreaPx ?? 45;
+  const fontSize = opts.size ?? 12;
   let drawn = 0;
   const sorted = [...areas].sort((a, b) => b.weight - a.weight);
   for (const a of sorted) {
-    // 屏幕上太小不标：一级区在画面上窄于约 45px 就只会添乱
-    if (Math.sqrt(a.weight) * pxPerDeg < 45) continue;
+    // 屏幕上太小不标：一级区在画面上窄于门槛就只会添乱
+    if (Math.sqrt(a.weight) * pxPerDeg < minAreaPx) continue;
     const s = f.project(a.anchor.lng, a.anchor.lat);
     if (s.visible === false) continue; // 球模式背面不标
     if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
 
-    ctx.font = `12px ${SERIF}`;
+    ctx.font = `${fontSize}px ${SERIF}`;
     ctx.fillStyle = labelText((0.8 * dim).toFixed(3));
     const bw = ctx.measureText(a.zh).width + 8;
-    const bh = 17;
+    const bh = fontSize + 5;
     // 撞了别立刻丢：按备选位挪一圈（R2.2 同省名）
     let tx = s.x;
     let ty = s.y;
@@ -148,6 +219,18 @@ export interface LabelOptions {
   /** 分层混合度：0 = 完全分层（小盘省随缩放淡入），1 = 不分层（全量显示）。
    *  工具栏开关的渐强渐弱就靠它从 1 走到 0 再走回来。 */
   tierMix?: number;
+  /** 共享占位表：一帧里「国名 → 中国省名 → 外国一级区名」依次占位，
+   *  后来的避开先来的（三者各自调用，但占位是同一张表）。 */
+  placed?: Array<[number, number, number, number]>;
+}
+
+/** 国名注记条目 */
+export interface CountryLabelItem {
+  zh: string;
+  lng: number;
+  lat: number;
+  /** 屏幕宽度（px）：大的先占位 */
+  wpx: number;
 }
 
 /** 小盘省的淡入区间：到这个缩放已全显 */
@@ -187,8 +270,8 @@ export function drawProvinceLabels(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  // 先把标记占的位置标成禁区
-  const placed: Array<[number, number, number, number]> = [];
+  // 先把标记占的位置标成禁区（占位表可与国名/外国名共享）
+  const placed: Array<[number, number, number, number]> = opts.placed ?? [];
   for (const m of opts.markers ?? []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue; // 球模式背面标记不占位
