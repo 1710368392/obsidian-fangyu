@@ -738,6 +738,7 @@ var DEFAULT_SETTINGS = {
   layerComps: [],
   plateLandscape: false,
   plateLegend: true,
+  plateScale: 2,
   markerIcons: true,
   closeFlywinOnCanvasClick: false,
   activeScene: ""
@@ -5884,13 +5885,16 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           ctx.fillStyle = LAND;
           ctx.fill(wd.land, "evenodd");
           if (lv0.continent) {
+            ctx.strokeStyle = "rgba(255,255,255,0.85)";
+            ctx.lineWidth = 1.9 * this.unit / scale;
+            ctx.stroke(wd.land);
             ctx.strokeStyle = COAST_WORLD;
-            ctx.lineWidth = 0.9 * this.unit / scale;
+            ctx.lineWidth = 1 * this.unit / scale;
             ctx.stroke(wd.land);
           }
           if (lv0.country) {
             ctx.strokeStyle = BORDER_ADMIN1;
-            ctx.lineWidth = 0.8 * this.unit / scale;
+            ctx.lineWidth = 0.9 * this.unit / scale;
             for (const c of wd.countries) {
               const [, b, , y2] = c.box;
               if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
@@ -5921,7 +5925,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       ctx.lineJoin = "round";
       if (lv.admin1) {
         ctx.strokeStyle = BORDER_ADMIN1;
-        ctx.lineWidth = 0.9 * this.unit / scale;
+        ctx.lineWidth = 0.85 * this.unit / scale;
         for (const p of o.provinces) ctx.stroke(p.path);
       }
       if (lv.admin1 && !fc && this.zoom <= 12) {
@@ -5936,7 +5940,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           });
           if (list.length) {
             ctx.strokeStyle = BORDER_ADMIN1;
-            ctx.lineWidth = 0.9 * this.unit / scale;
+            ctx.lineWidth = 0.85 * this.unit / scale;
             for (const c of list) ctx.stroke(c.path);
           }
         }
@@ -5968,10 +5972,10 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       }
       if (lv.country) {
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 3.4 * this.unit / scale;
+        ctx.lineWidth = 2.6 * this.unit / scale;
         ctx.stroke(o.country);
         ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.7 * this.unit / scale;
+        ctx.lineWidth = 1.5 * this.unit / scale;
         ctx.stroke(o.country);
       } else if (lv.admin1) {
         ctx.strokeStyle = "#a49b8b";
@@ -6071,12 +6075,15 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
         ctx.fill("evenodd");
         if (lv.continent) {
+          ctx.strokeStyle = "rgba(255,255,255,0.85)";
+          ctx.lineWidth = 1.9 * this.unit;
+          ctx.stroke();
           ctx.strokeStyle = COAST_WORLD;
-          ctx.lineWidth = 0.9 * this.unit;
+          ctx.lineWidth = 1 * this.unit;
           ctx.stroke();
         }
         if (lv.country) {
-          ctx.lineWidth = 0.8 * this.unit;
+          ctx.lineWidth = 0.9 * this.unit;
           for (const c of wd.countries) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
             const midLat = (c.latMin + c.latMax) / 2;
@@ -6104,7 +6111,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     if (lv.admin1) {
       ctx.save();
       ctx.strokeStyle = BORDER_ADMIN1;
-      ctx.lineWidth = 0.9 * this.unit;
+      ctx.lineWidth = 0.85 * this.unit;
       ctx.lineJoin = "round";
       for (const p of o.provinces) {
         ctx.beginPath();
@@ -6123,7 +6130,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         });
         if (list.length) {
           ctx.save();
-          ctx.lineWidth = 0.9 * this.unit;
+          ctx.lineWidth = 0.85 * this.unit;
           ctx.lineJoin = "round";
           for (const c of list) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
@@ -6160,10 +6167,10 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
       if (lv.country) {
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 3.4 * this.unit;
+        ctx.lineWidth = 2.6 * this.unit;
         ctx.stroke();
         ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.7 * this.unit;
+        ctx.lineWidth = 1.5 * this.unit;
       } else {
         ctx.strokeStyle = "#a49b8b";
         ctx.lineWidth = 1.1 * this.unit;
@@ -7119,7 +7126,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
    * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
    */
   async exportPlate(opts = {}) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e;
     const st = this.plugin.settings;
     if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
       await this.ensureOutline();
@@ -7133,8 +7140,9 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     const savedYear = this.year;
     if (opts.year !== void 0) this.year = opts.year;
     const off = document.createElement("canvas");
-    off.width = Math.max(1, Math.round(mapW * 2));
-    off.height = Math.max(1, Math.round(mapH * 2));
+    const S = clamp((_b = st.plateScale) != null ? _b : 2, 1, 3);
+    off.width = Math.max(1, Math.round(mapW * S));
+    off.height = Math.max(1, Math.round(mapH * S));
     const octx = off.getContext("2d");
     if (!octx) throw new Error("\u65E0\u6CD5\u521B\u5EFA\u79BB\u5C4F\u753B\u5E03");
     const saveCtx = this.ctx;
@@ -7146,10 +7154,10 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.ctx = octx;
     this.w = mapW;
     this.h = mapH;
-    this.dpr = 2;
+    this.dpr = S;
     const vis = this.visiblePlaces();
     if (national && this.outline) {
-      const b = (_b = this.outline.boundsMain) != null ? _b : this.outline.bounds;
+      const b = (_c = this.outline.boundsMain) != null ? _c : this.outline.bounds;
       this.fitToPlaces(
         [
           { gLat: b.minLat, gLng: b.minLng },
@@ -7173,10 +7181,11 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.zoom = saveZoom;
     this.invalidate();
     const plate = document.createElement("canvas");
-    plate.width = W;
-    plate.height = H;
+    plate.width = Math.round(W * S);
+    plate.height = Math.round(H * S);
     const p = plate.getContext("2d");
     if (!p) throw new Error("\u65E0\u6CD5\u521B\u5EFA\u56FE\u7248\u753B\u5E03");
+    p.scale(S, S);
     p.fillStyle = "#fbfaf6";
     p.fillRect(0, 0, W, H);
     p.drawImage(off, mapX, mapY, mapW, mapH);
@@ -7222,7 +7231,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     const credit = this.currentWorld ? "\u5E95\u56FE\uFF1A\u81EA\u6709\u56FE\u7247" : this.basemap === "outline" ? "\u8FB9\u754C\u6570\u636E\uFF1ADataV.GeoAtlas" : "\u5E95\u56FE\uFF1A\xA9 \u9AD8\u5FB7\u5730\u56FE";
     p.fillText(`${credit} \xB7 ${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}`, M, H - M + 10);
     const buf = dataUrlPngBytes(plate.toDataURL("image/png"));
-    const dir = ((_d = (_c = opts.dir) != null ? _c : st.screenshotFolder) != null ? _d : "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
+    const dir = ((_e = (_d = opts.dir) != null ? _d : st.screenshotFolder) != null ? _e : "\u5DE5\u4F5C\u533A").replace(/\/$/, "");
     if (dir && !await this.app.vault.adapter.exists(dir)) await this.app.vault.adapter.mkdir(dir);
     const path = `${dir ? dir + "/" : ""}${plateFileName(title, year)}`;
     await this.app.vault.adapter.writeBinary(path, buf.buffer);

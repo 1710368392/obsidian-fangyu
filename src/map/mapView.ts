@@ -3603,13 +3603,17 @@ private gridBreath(): number {
           ctx.fill(wd.land, "evenodd");
 
           if (lv0.continent) {
+            // 世界海岸白衬底（R4.3，同球面）
+            ctx.strokeStyle = "rgba(255,255,255,0.85)";
+            ctx.lineWidth = 1.9 * this.unit / scale;
+            ctx.stroke(wd.land);
             ctx.strokeStyle = COAST_WORLD;
-            ctx.lineWidth = 0.9 * this.unit / scale;
+            ctx.lineWidth = 1.0 * this.unit / scale;
             ctx.stroke(wd.land);
           }
           if (lv0.country) {
             ctx.strokeStyle = BORDER_ADMIN1;
-            ctx.lineWidth = 0.8 * this.unit / scale;
+            ctx.lineWidth = 0.9 * this.unit / scale;
             for (const c of wd.countries) {
               const [, b, , y2] = c.box;
               if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
@@ -3646,7 +3650,7 @@ private gridBreath(): number {
 
       if (lv.admin1) {
         ctx.strokeStyle = BORDER_ADMIN1;
-        ctx.lineWidth = 0.9 * this.unit / scale;
+        ctx.lineWidth = 0.85 * this.unit / scale;
         for (const p of o.provinces) ctx.stroke(p.path);
       }
 
@@ -3664,7 +3668,7 @@ private gridBreath(): number {
           });
           if (list.length) {
             ctx.strokeStyle = BORDER_ADMIN1;
-            ctx.lineWidth = 0.9 * this.unit / scale;
+            ctx.lineWidth = 0.85 * this.unit / scale;
             for (const c of list) ctx.stroke(c.path);
           }
         }
@@ -3701,11 +3705,13 @@ private gridBreath(): number {
 
       // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
       if (lv.country) {
+        // 中国海岸：白衬底 3.4→2.6、线 1.7→1.5（R4.2 收敛）——
+        // 强调靠颜色深浅，不靠粗细硬压；与外国海岸 1.0 在 1.0–1.5 汇合
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 3.4 * this.unit / scale;
+        ctx.lineWidth = 2.6 * this.unit / scale;
         ctx.stroke(o.country);
         ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.7 * this.unit / scale;
+        ctx.lineWidth = 1.5 * this.unit / scale;
         ctx.stroke(o.country);
       } else if (lv.admin1) {
         ctx.strokeStyle = "#a49b8b";
@@ -3827,12 +3833,17 @@ private gridBreath(): number {
         for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
         ctx.fill("evenodd");
         if (lv.continent) {
+          // 世界海岸也加白衬底（R4.3）：和中国同一套待遇，只是更细。
+          // fill 与两次 stroke 走同一条 path（现在就是），白衬底不会描到海里
+          ctx.strokeStyle = "rgba(255,255,255,0.85)";
+          ctx.lineWidth = 1.9 * this.unit;
+          ctx.stroke();
           ctx.strokeStyle = COAST_WORLD;
-          ctx.lineWidth = 0.9 * this.unit;
+          ctx.lineWidth = 1.0 * this.unit;
           ctx.stroke();
         }
         if (lv.country) {
-          ctx.lineWidth = 0.8 * this.unit;
+          ctx.lineWidth = 0.9 * this.unit;
           for (const c of wd.countries) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
             // 球缘淡出（R3.1 同款，国界层）：贴边的国界同样压成碎网格——
@@ -3869,7 +3880,7 @@ private gridBreath(): number {
     if (lv.admin1) {
       ctx.save();
       ctx.strokeStyle = BORDER_ADMIN1;
-      ctx.lineWidth = 0.9 * this.unit;
+      ctx.lineWidth = 0.85 * this.unit;
       ctx.lineJoin = "round";
       for (const p of o.provinces) {
         ctx.beginPath();
@@ -3892,7 +3903,7 @@ private gridBreath(): number {
         });
         if (list.length) {
           ctx.save();
-          ctx.lineWidth = 0.9 * this.unit;
+          ctx.lineWidth = 0.85 * this.unit;
           ctx.lineJoin = "round";
           for (const c of list) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
@@ -3937,10 +3948,10 @@ private gridBreath(): number {
       for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
       if (lv.country) {
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 3.4 * this.unit;
+        ctx.lineWidth = 2.6 * this.unit;
         ctx.stroke();
         ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.7 * this.unit;
+        ctx.lineWidth = 1.5 * this.unit;
       } else {
         ctx.strokeStyle = "#a49b8b";
         ctx.lineWidth = 1.1 * this.unit;
@@ -5086,8 +5097,11 @@ private gridBreath(): number {
     if (opts.year !== undefined) this.year = opts.year;
 
     const off = document.createElement("canvas");
-    off.width = Math.max(1, Math.round(mapW * 2));
-    off.height = Math.max(1, Math.round(mapH * 2));
+    // 图版倍率（R4.1）：原来固定 2 倍只当超采样，最后缩回 1× → 2263×1600 ≈ 194dpi，
+    // 对 A4 横版不够。现在倍率直接决定成品尺寸（2 → 4526×3200 ≈ 388dpi）
+    const S = clamp(st.plateScale ?? 2, 1, 3);
+    off.width = Math.max(1, Math.round(mapW * S));
+    off.height = Math.max(1, Math.round(mapH * S));
     const octx = off.getContext("2d");
     if (!octx) throw new Error("无法创建离屏画布");
 
@@ -5101,7 +5115,7 @@ private gridBreath(): number {
     this.ctx = octx;
     this.w = mapW;
     this.h = mapH;
-    this.dpr = 2;
+    this.dpr = S;
 
     // 图版取景：优先按「全部可见地点」的范围框，这样同一场景的每一张图版
     // 尺度完全一致，横排拼进设定集不会一张大一张小；一个点都没有才退回整张轮廓
@@ -5136,10 +5150,12 @@ private gridBreath(): number {
     this.invalidate();
 
     const plate = document.createElement("canvas");
-    plate.width = W;
-    plate.height = H;
+    plate.width = Math.round(W * S);
+    plate.height = Math.round(H * S);
     const p = plate.getContext("2d");
     if (!p) throw new Error("无法创建图版画布");
+    // 之后所有绘制照旧用 CSS px 坐标，由这一层缩放落到设备像素
+    p.scale(S, S);
 
     p.fillStyle = "#fbfaf6";
     p.fillRect(0, 0, W, H);

@@ -151,6 +151,8 @@ export interface FangyuSettings {
   plateLandscape: boolean;
   /** 图版：显示图例 */
   plateLegend: boolean;
+  /** 图版导出倍率（1–3）：2 = A4 横版 388dpi（默认）；3 ≈ 580dpi，内存约 100MB，谨慎用 */
+  plateScale: number;
   /** 按图层画图标（关闭则一律圆点） */
   markerIcons: boolean;
   /** 点画布空白处时关闭浮窗（Q2 拍板：默认不关——浮窗是工作台，开着方便对照画布） */
@@ -197,6 +199,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   layerComps: [],
   plateLandscape: false,
   plateLegend: true,
+  plateScale: 2,
   markerIcons: true,
   closeFlywinOnCanvasClick: false,
   activeScene: "",
