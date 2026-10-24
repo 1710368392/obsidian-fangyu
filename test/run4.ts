@@ -1,5 +1,6 @@
 // 第四组单测：经度环绕——跨 180° 无缝平移的数学基础（纯函数，不碰 DOM）
 import { wrapLng, deltaLng, visibleWorldCopies, lngBoxVisible, lngSpanOfRings } from "../src/geo/wrap";
+import { gcAngleDeg, gcPointAt } from "../src/geo/greatcircle";
 
 let pass = 0;
 let fail = 0;
@@ -120,6 +121,23 @@ ok(deltaLng(100, 100) === 0, "相同经度差为 0");
   // 空环
   const e = lngSpanOfRings([]);
   ok(e.centerLng === 0 && e.halfSpanLng === 0 && e.latMin === -90, "空环返回默认值");
+}
+
+// ---------- 大圆：角距与插值（R6.4） ----------
+{
+  ok(near(gcAngleDeg(0, 0, 0, 90), 90, 1e-6), "赤道上 90° 经差 = 90° 角距");
+  ok(near(gcAngleDeg(30, 110, 30, 110), 0, 1e-9), "同一点角距为 0");
+  // 西安 → 敦煌：约 12.8°（≈1420km），正是"长线走大圆"的典型距离
+  ok(near(gcAngleDeg(34.34, 108.94, 40.14, 94.66), 12.8, 0.5), "西安→敦煌约 12.8°");
+  const mid = gcPointAt(0, 0, 0, 90, 0.5);
+  ok(near(mid.lat, 0, 1e-6) && near(mid.lng, 45, 1e-6), "赤道上 0→90° 的中点是 45°E");
+  // 跨日界：170°E → 170°W 走短弧，中点在 180°（±180 都算对）
+  const am = gcPointAt(0, 170, 0, -170, 0.5);
+  ok(near(Math.abs(am.lng), 180, 1e-6) && near(am.lat, 0, 1e-6), "跨日界中点落在 ±180°");
+  const e0 = gcPointAt(34.34, 108.94, 40.14, 94.66, 0);
+  const e1 = gcPointAt(34.34, 108.94, 40.14, 94.66, 1);
+  ok(near(e0.lat, 34.34, 1e-6) && near(e0.lng, 108.94, 1e-6), "t=0 回到起点");
+  ok(near(e1.lat, 40.14, 1e-6) && near(e1.lng, 94.66, 1e-6), "t=1 到达终点");
 }
 
 console.log(`\n环绕几何：${pass} 项通过，${fail} 项失败`);

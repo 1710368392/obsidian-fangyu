@@ -4,6 +4,7 @@ import type { CameraKey } from "../scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, lngBoxVisible, visibleWorldCopies, wrapLng } from "../geo/wrap";
 import { gcj02ToWgs84 } from "../geo/gcj02";
+import { gcAngleDeg, gcPointAt } from "../geo/greatcircle";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
@@ -2980,6 +2981,36 @@ private gridBreath(): number {
   }
 
   /** 每段用二次贝塞尔弯一下，curve=0 就是直线 */
+  /** 路线折线（R6.4 / C3）：相邻两站球面角距 > 5° 走大圆——步长 ≤2° 逐点投影，
+   *  长线（西安→敦煌 1600km）贴着地表走，不再"浮在空中的直线"；
+   *  短程保持屏幕贝塞尔（`风格:` 那套曲度预设继续有效）。
+   *  `fallback` 是已经投影过的锚点（球模式已按可见性筛过站），
+   *  站数对不上时退回老算法，绝不画错。 */
+  private routePolyline(
+    stops: Array<{ gLat: number; gLng: number }>,
+    curve: number,
+    fallback: Array<{ x: number; y: number }>
+  ): Array<{ x: number; y: number }> {
+    if (stops.length < 2 || fallback.length !== stops.length) return this.curveRoute(fallback, curve);
+    const out: Array<{ x: number; y: number }> = [this.project(stops[0])];
+    for (let i = 1; i < stops.length; i++) {
+      const a = stops[i - 1];
+      const b = stops[i];
+      const ang = gcAngleDeg(a.gLat, a.gLng, b.gLat, b.gLng);
+      if (ang > 5) {
+        const n = Math.max(2, Math.ceil(ang / 2));
+        for (let k = 1; k <= n; k++) {
+          const q = gcPointAt(a.gLat, a.gLng, b.gLat, b.gLng, k / n);
+          out.push(this.project({ gLng: q.lng, gLat: q.lat }));
+        }
+      } else {
+        const seg = this.curveRoute([this.project(a), this.project(b)], curve);
+        for (let k = 1; k < seg.length; k++) out.push(seg[k]);
+      }
+    }
+    return out;
+  }
+
   private curveRoute(pts: Array<{ x: number; y: number }>, curve: number) {
     if (curve <= 0.01 || pts.length < 2) return pts;
     const out: Array<{ x: number; y: number }> = [pts[0]];
@@ -3067,7 +3098,7 @@ private gridBreath(): number {
       // （区域路线大多不跨 limb；跨了断线也比穿球画弦直观）
       if (this.globeActive) anchors = anchors.filter((a) => a.visible !== false);
       if (anchors.length < 2) continue;
-      const pts = this.curveRoute(anchors, r.curve);
+      const pts = this.routePolyline(r.stops, r.curve, anchors);
       const isActive = this.activeRoute === r.path;
       const isLegacy = !!this.routePlay && this.routePlay.path === r.path;
       const playing = isActive ? this.routeProgress(r, this.year) : isLegacy ? this.routePlay!.progress : 0;
@@ -3102,7 +3133,12 @@ private gridBreath(): number {
       strokePaths(clipPaths(pts));
       this.applyDash(ctx, r.dash);
       ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
-      ctx.strokeStyle = this.hexA(r.color, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
+      const lineAlpha = showProgress ? 0.22 : r.flow ? 0.62 : 0.68;
+      // R6.3：白色衬底先描一遍——压在密集省界上，线才不会断成虚虚线
+      ctx.strokeStyle = "rgba(255,255,255,0.75)";
+      ctx.lineWidth = r.width + 2.4;
+      ctx.stroke();
+      ctx.strokeStyle = this.hexA(r.color, lineAlpha);
       ctx.lineWidth = r.width;
       ctx.stroke();
 
@@ -3132,12 +3168,16 @@ private gridBreath(): number {
       ctx.setLineDash([]);
       const tail = pts[pts.length - 1];
       const before = pts[pts.length - 2] || pts[0];
+      // R6.2：箭头尺寸随线宽（原来写死 7，粗线细头看着像两根东西），
+      // 填充 alpha 与线一致
+      const headSize = 5 + r.width * 2.2;
+      const headColor = this.hexA(r.color, lineAlpha);
       if ((r.arrow === "end" || r.arrow === "both") && inDisk(tail)) {
-        this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), this.hexA(r.color, 0.95), 7);
+        this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), headColor, headSize);
       }
       if ((r.arrow === "both" || r.arrow === "start") && inDisk(pts[0])) {
         const second = pts[1] || tail;
-        this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), this.hexA(r.color, 0.95), 7);
+        this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), headColor, headSize);
       }
 
       ctx.restore();
@@ -4143,7 +4183,8 @@ private gridBreath(): number {
       // 层样式优先（方案 B P0：颜色从层取，缺省才按类型自动配色）
       color: desaturate(this.colorOfPlace(p), a.saturate),
       alpha,
-      scale: a.scale,
+      // R6.5：球面上标记缩一档——球缘处一个点不该看着像一座城
+      scale: a.scale * (this.globeActive ? 0.8 : 1),
       lift: a.lift,
       aura: a.aura,
       auraAlpha: a.auraAlpha,

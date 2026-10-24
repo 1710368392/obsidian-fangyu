@@ -177,6 +177,37 @@ function gcj02ToWgs84(lng, lat) {
   return [wLng, wLat];
 }
 
+// src/geo/greatcircle.ts
+var D = Math.PI / 180;
+function gcAngleDeg(aLat, aLng, bLat, bLng) {
+  const p1 = aLat * D;
+  const p2 = bLat * D;
+  const dl = (bLng - aLng) * D;
+  const c = Math.sin(p1) * Math.sin(p2) + Math.cos(p1) * Math.cos(p2) * Math.cos(dl);
+  return Math.acos(Math.max(-1, Math.min(1, c))) / D;
+}
+function gcPointAt(aLat, aLng, bLat, bLng, t) {
+  const p1 = aLat * D;
+  const l1 = aLng * D;
+  const p2 = bLat * D;
+  const l2 = bLng * D;
+  const x1 = Math.cos(p1) * Math.cos(l1);
+  const y1 = Math.cos(p1) * Math.sin(l1);
+  const z1 = Math.sin(p1);
+  const x2 = Math.cos(p2) * Math.cos(l2);
+  const y2 = Math.cos(p2) * Math.sin(l2);
+  const z2 = Math.sin(p2);
+  const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
+  const w = Math.acos(dot);
+  if (w < 1e-9) return { lat: aLat, lng: aLng };
+  const s1 = Math.sin((1 - t) * w) / Math.sin(w);
+  const s2 = Math.sin(t * w) / Math.sin(w);
+  const x = s1 * x1 + s2 * x2;
+  const y = s1 * y1 + s2 * y2;
+  const z = s1 * z1 + s2 * z2;
+  return { lat: Math.asin(Math.max(-1, Math.min(1, z))) / D, lng: Math.atan2(y, x) / D };
+}
+
 // src/map/tileLayer.ts
 var import_obsidian = require("obsidian");
 var AMAP_PROVIDER = (style) => ({
@@ -5370,6 +5401,31 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     return 0.84 + 0.16 * (0.5 + 0.5 * Math.sin(this.gridPhase * Math.PI / 180));
   }
   /** 每段用二次贝塞尔弯一下，curve=0 就是直线 */
+  /** 路线折线（R6.4 / C3）：相邻两站球面角距 > 5° 走大圆——步长 ≤2° 逐点投影，
+   *  长线（西安→敦煌 1600km）贴着地表走，不再"浮在空中的直线"；
+   *  短程保持屏幕贝塞尔（`风格:` 那套曲度预设继续有效）。
+   *  `fallback` 是已经投影过的锚点（球模式已按可见性筛过站），
+   *  站数对不上时退回老算法，绝不画错。 */
+  routePolyline(stops, curve, fallback) {
+    if (stops.length < 2 || fallback.length !== stops.length) return this.curveRoute(fallback, curve);
+    const out = [this.project(stops[0])];
+    for (let i = 1; i < stops.length; i++) {
+      const a = stops[i - 1];
+      const b = stops[i];
+      const ang = gcAngleDeg(a.gLat, a.gLng, b.gLat, b.gLng);
+      if (ang > 5) {
+        const n = Math.max(2, Math.ceil(ang / 2));
+        for (let k = 1; k <= n; k++) {
+          const q = gcPointAt(a.gLat, a.gLng, b.gLat, b.gLng, k / n);
+          out.push(this.project({ gLng: q.lng, gLat: q.lat }));
+        }
+      } else {
+        const seg = this.curveRoute([this.project(a), this.project(b)], curve);
+        for (let k = 1; k < seg.length; k++) out.push(seg[k]);
+      }
+    }
+    return out;
+  }
   curveRoute(pts, curve) {
     if (curve <= 0.01 || pts.length < 2) return pts;
     const out = [pts[0]];
@@ -5444,7 +5500,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       let anchors = r.stops.map((s) => this.project(s));
       if (this.globeActive) anchors = anchors.filter((a) => a.visible !== false);
       if (anchors.length < 2) continue;
-      const pts = this.curveRoute(anchors, r.curve);
+      const pts = this.routePolyline(r.stops, r.curve, anchors);
       const isActive = this.activeRoute === r.path;
       const isLegacy = !!this.routePlay && this.routePlay.path === r.path;
       const playing = isActive ? this.routeProgress(r, this.year) : isLegacy ? this.routePlay.progress : 0;
@@ -5466,7 +5522,11 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       strokePaths(clipPaths(pts));
       this.applyDash(ctx, r.dash);
       ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
-      ctx.strokeStyle = this.hexA(r.color, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
+      const lineAlpha = showProgress ? 0.22 : r.flow ? 0.62 : 0.68;
+      ctx.strokeStyle = "rgba(255,255,255,0.75)";
+      ctx.lineWidth = r.width + 2.4;
+      ctx.stroke();
+      ctx.strokeStyle = this.hexA(r.color, lineAlpha);
       ctx.lineWidth = r.width;
       ctx.stroke();
       if (showProgress && playing > 1e-3) {
@@ -5491,12 +5551,14 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       ctx.setLineDash([]);
       const tail = pts[pts.length - 1];
       const before = pts[pts.length - 2] || pts[0];
+      const headSize = 5 + r.width * 2.2;
+      const headColor = this.hexA(r.color, lineAlpha);
       if ((r.arrow === "end" || r.arrow === "both") && inDisk(tail)) {
-        this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), this.hexA(r.color, 0.95), 7);
+        this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), headColor, headSize);
       }
       if ((r.arrow === "both" || r.arrow === "start") && inDisk(pts[0])) {
         const second = pts[1] || tail;
-        this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), this.hexA(r.color, 0.95), 7);
+        this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), headColor, headSize);
       }
       ctx.restore();
     }
@@ -6320,7 +6382,8 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       // 层样式优先（方案 B P0：颜色从层取，缺省才按类型自动配色）
       color: desaturate(this.colorOfPlace(p), a.saturate),
       alpha,
-      scale: a.scale,
+      // R6.5：球面上标记缩一档——球缘处一个点不该看着像一座城
+      scale: a.scale * (this.globeActive ? 0.8 : 1),
       lift: a.lift,
       aura: a.aura,
       auraAlpha: a.auraAlpha,
