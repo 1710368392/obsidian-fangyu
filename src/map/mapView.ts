@@ -3592,9 +3592,13 @@ private gridBreath(): number {
     if (fc && fc !== "中国") {
       // 聚焦到外国：只画这个国家
       const c = this.world?.byName.get(fc);
-      const fc1 = lv.admin1 && this.worldAdmin1 ? this.worldAdmin1.byCountry.get(fc) : undefined;
+      // F2 LOD：聚焦时优先用该国 admin-1 的 10m 环做国土（填充 + 轮廓都细一档），
+      // 不再拿 110m 国家环凑合——数据没到位才退回 110m
+      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
+      const fc1 = this.worldAdmin1?.byCountry.get(fc);
+      const shell = fc1?.areas?.length ? fc1.path : c?.path;
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
-      if (c) {
+      if (c && shell) {
         for (const k of copies) {
           ctx.save();
           ctx.translate(ox + k * TILE * scale, oy);
@@ -3604,16 +3608,16 @@ private gridBreath(): number {
           // 关「国」= 不画最外层那圈线；两级全关 = 空白地图
           if (lv.country || lv.admin1) {
             ctx.fillStyle = LAND;
-            ctx.fill(c.path, "evenodd");
+            ctx.fill(shell, "evenodd");
             if (lv.country) {
               ctx.strokeStyle = COAST_CN;
               ctx.lineWidth = 1.6 * this.unit / scale;
-              ctx.stroke(c.path);
+              ctx.stroke(shell);
             }
           }
-          if (fc1) {
+          if (fc1 && lv.admin1) {
             ctx.save();
-            ctx.clip(c.path, "evenodd");
+            ctx.clip(shell, "evenodd");
             ctx.strokeStyle = "rgba(120,113,98,0.55)";
             ctx.lineWidth = 1.1 * this.unit / scale;
             ctx.stroke(fc1.path);
@@ -3871,30 +3875,34 @@ private gridBreath(): number {
     // 聚焦到外国：只画这个国家（球上没有「国界单独一份」的预烘焙，逐环保留）
     if (fc && fc !== "中国") {
       const c = this.world?.byName.get(fc);
-      const fc1 = lv.admin1 && this.worldAdmin1 ? this.worldAdmin1.byCountry.get(fc) : undefined;
-      if (c) {
+      // F2 LOD：聚焦时优先用该国 admin-1 的 10m 环（填充与轮廓都细一档），
+      // 数据没到位才退回 110m 国家环
+      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
+      const fc1 = this.worldAdmin1?.byCountry.get(fc);
+      const shell = fc1?.areas?.length ? fc1.rings : c?.rings;
+      if (c && shell) {
         ctx.save();
         ctx.lineJoin = "round";
         // 国土填充与最外那圈国界分开受开关管（用户 2026-10-24 的需求：法国最外层
-        // 那层直来直去的线想关掉）——关「国」= 不画这圈 110m 国界；
-        // 两级全关 = 空白地图只留底色（和不聚焦时同一套语义）
+        // 那层直来直去的线想关掉）——关「国」= 不画国界；两级全关 = 空白地图
         if (lv.country || lv.admin1) {
           ctx.fillStyle = LAND;
           ctx.beginPath();
-          for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+          for (const ring of shell) traceGlobeRing(ctx, ring, cam);
           ctx.fill("evenodd");
           if (lv.country) {
             ctx.strokeStyle = COAST_CN;
             ctx.lineWidth = 1.6 * this.unit;
+            // 只描外轮廓：内界随后由一级区那一遍用更轻的线盖上去
             ctx.stroke();
           }
         }
-        if (fc1) {
+        if (fc1 && lv.admin1) {
           // 一级区内界裁在国土里画：沿岸区的环就是海岸线，不裁的话国界上会
           // 有一圈完整的细线，「关国」也关不干净——裁掉外半圈，最多剩一道细影
           ctx.save();
           ctx.beginPath();
-          for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+          for (const ring of shell) traceGlobeRing(ctx, ring, cam);
           ctx.clip();
           ctx.beginPath();
           for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);

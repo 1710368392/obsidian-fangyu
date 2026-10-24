@@ -5833,7 +5833,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   }
   /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
   drawOutline(ctx) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e;
     ctx.fillStyle = SEA;
     ctx.fillRect(0, 0, this.w, this.h);
     const o = this.outline;
@@ -5905,9 +5905,11 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     }
     if (fc && fc !== "\u4E2D\u56FD") {
       const c = (_c = this.world) == null ? void 0 : _c.byName.get(fc);
-      const fc1 = lv.admin1 && this.worldAdmin1 ? this.worldAdmin1.byCountry.get(fc) : void 0;
+      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
+      const fc1 = (_d = this.worldAdmin1) == null ? void 0 : _d.byCountry.get(fc);
+      const shell = ((_e = fc1 == null ? void 0 : fc1.areas) == null ? void 0 : _e.length) ? fc1.path : c == null ? void 0 : c.path;
       if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
-      if (c) {
+      if (c && shell) {
         for (const k of copies) {
           ctx.save();
           ctx.translate(ox + k * TILE * scale, oy);
@@ -5915,16 +5917,16 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           ctx.lineJoin = "round";
           if (lv.country || lv.admin1) {
             ctx.fillStyle = LAND;
-            ctx.fill(c.path, "evenodd");
+            ctx.fill(shell, "evenodd");
             if (lv.country) {
               ctx.strokeStyle = COAST_CN;
               ctx.lineWidth = 1.6 * this.unit / scale;
-              ctx.stroke(c.path);
+              ctx.stroke(shell);
             }
           }
-          if (fc1) {
+          if (fc1 && lv.admin1) {
             ctx.save();
-            ctx.clip(c.path, "evenodd");
+            ctx.clip(shell, "evenodd");
             ctx.strokeStyle = "rgba(120,113,98,0.55)";
             ctx.lineWidth = 1.1 * this.unit / scale;
             ctx.stroke(fc1.path);
@@ -6090,7 +6092,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
    *  R = 256·2^z/2π，相机正下方的地面尺度与 Mercator 一致，第三期做
    *  球↔平面自动过渡时不需要在切换瞬间修正相机。 */
   drawGlobe(ctx) {
-    var _a, _b;
+    var _a, _b, _c, _d;
     const cam = this.globeCam();
     const o = this.outline;
     if (!o) {
@@ -6128,14 +6130,16 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     }
     if (fc && fc !== "\u4E2D\u56FD") {
       const c = (_b = this.world) == null ? void 0 : _b.byName.get(fc);
-      const fc1 = lv.admin1 && this.worldAdmin1 ? this.worldAdmin1.byCountry.get(fc) : void 0;
-      if (c) {
+      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
+      const fc1 = (_c = this.worldAdmin1) == null ? void 0 : _c.byCountry.get(fc);
+      const shell = ((_d = fc1 == null ? void 0 : fc1.areas) == null ? void 0 : _d.length) ? fc1.rings : c == null ? void 0 : c.rings;
+      if (c && shell) {
         ctx.save();
         ctx.lineJoin = "round";
         if (lv.country || lv.admin1) {
           ctx.fillStyle = LAND;
           ctx.beginPath();
-          for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+          for (const ring of shell) traceGlobeRing(ctx, ring, cam);
           ctx.fill("evenodd");
           if (lv.country) {
             ctx.strokeStyle = COAST_CN;
@@ -6143,10 +6147,10 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
             ctx.stroke();
           }
         }
-        if (fc1) {
+        if (fc1 && lv.admin1) {
           ctx.save();
           ctx.beginPath();
-          for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+          for (const ring of shell) traceGlobeRing(ctx, ring, cam);
           ctx.clip();
           ctx.beginPath();
           for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
