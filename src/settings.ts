@@ -149,6 +149,9 @@ export interface FangyuSettings {
       active?: string;
       /** 槽位脱离图标栏自由浮动（fx/fy = 浮动图标位置，浮窗贴其左缘） */
       floating?: boolean;
+      /** 钉住（2026-10-25 Ⅳ·Q-B）：不被「点别的图标」互斥关掉、不被「点画布空白」收走；
+       *  Esc / ✕ 显式关闭照常。多个钉住浮窗可同屏（PS 多面板的折中） */
+      pinned?: boolean;
       fx?: number;
       fy?: number;
       /** 浮窗宽度（左缘拖把手调，PS 式只往左扩）；缺省 264 */

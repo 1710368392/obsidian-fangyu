@@ -623,6 +623,12 @@ export class FangyuMapView extends ItemView {
         this.exitMapPick();
         return false;
       }
+      // Esc 二段式（Ⅳ·S4）：有选中元素时先只取消选择，再按才关浮窗——
+      // 否则「想取消选择却把浮窗也关了」。无选中时维持原语义（直接关）
+      if (this.selected) {
+        this.select(null);
+        return false;
+      }
       this.closeTopmostFlywin();
       return false;
     });
@@ -667,12 +673,12 @@ export class FangyuMapView extends ItemView {
     this.renderDock();
   }
 
-  /** 点画布空白处（设置开启时）：所有浮窗让位 */
+  /** 点画布空白处（设置开启时）：所有浮窗让位——钉住的除外 */
   private closeAllFlywins() {
     const s = this.plugin.settings.toolDock;
     let changed = false;
     for (const sl of s.slots) {
-      if (sl.open) {
+      if (sl.open && !sl.pinned) {
         sl.open = false;
         changed = true;
       }
@@ -1477,7 +1483,7 @@ export class FangyuMapView extends ItemView {
       }
       if (!slot.open) return;
       const win = document.createElement("div");
-      win.className = "fy-flywin" + (slot.floating ? " floating" : "");
+      win.className = "fy-flywin" + (slot.floating ? " floating" : "") + (slot.pinned ? " is-pinned" : "");
       // 只有本次开合 transition 涉及的槽放淡入（切标签/排序等重渲染不闪）
       if (this.flywinAnimSlot === i) win.classList.add("fy-flyin");
       win.dataset.slot = String(i);
@@ -1513,6 +1519,17 @@ export class FangyuMapView extends ItemView {
         };
         this.wireFlyTab(win, slot, tab, tid);
       }
+      const pin = tabs.createEl("button", {
+        cls: "fy-flypin" + (slot.pinned ? " is-on" : ""),
+        attr: { title: slot.pinned ? "已钉住：不被互斥/点空白关闭（点击解除）" : "钉住此浮窗：点别的图标、点画布空白都不收它" },
+      });
+      setIcon(pin, "pin");
+      pin.onclick = (ev) => {
+        ev.stopPropagation();
+        slot.pinned = !slot.pinned;
+        this.saveToolDock();
+        this.renderDock();
+      };
       const close = tabs.createSpan({ cls: "fy-flyclose", text: "✕" });
       close.title = "关闭浮窗（两种形态共享开/关状态）";
       close.onclick = () => {
@@ -2144,7 +2161,8 @@ export class FangyuMapView extends ItemView {
     const s = this.plugin.settings.toolDock;
     let closed = false;
     s.slots.forEach((sl, i) => {
-      if (sl.floating || !sl.open) return;
+      // 钉住的槽不被互斥关掉（Ⅳ·Q-B：钉住 = 抗自动关闭，显式 Esc/✕ 照常）
+      if (sl.floating || !sl.open || sl.pinned) return;
       sl.open = false;
       closed = true;
       this.dockOverlayEl.querySelectorAll(`.fy-flywin[data-slot="${i}"]`).forEach((n) => n.remove());
