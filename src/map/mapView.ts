@@ -4670,14 +4670,12 @@ private gridBreath(): number {
     if (country) {
       const c = this.world?.byName.get(country);
       if (c) {
-        // 跨 ±180° 的国家（俄罗斯、斐济）box 是 [-180, 180]，直接取两个角点
-        // 等于「从 -180 到 180」，镜头会被扔到全世界。这类改用圆周中心 ± 半宽。
-        const crossAntimeridian = c.box[2] - c.box[0] > 180;
-        return corners(
-          crossAntimeridian
-            ? [c.centerLng - c.halfSpanLng, c.box[1], c.centerLng + c.halfSpanLng, c.box[3]]
-            : c.box
-        );
+        // 一律用「主集群」：圆周中心 ± 半宽 + 主集群纬度范围。一个表示解两种坑——
+        // ① 跨 ±180° 的国家（俄罗斯、斐济）box 是 [-180,180]，取角点等于全世界；
+        // ② 有海外属地的国家（法国 = 本土 + 法属圭亚那，美国 = 本土 + 阿拉斯加）
+        //    盒子中心被拖到洋里——2026-10-24 实测聚焦法国，取景中心落在大西洋
+        //    (-22.5°E, 29.5°N)。主集群只认本土，中心/半宽/纬度全都对。
+        return corners([c.centerLng - c.halfSpanLng, c.latMin, c.centerLng + c.halfSpanLng, c.latMax]);
       }
       // 国界数据没到位，同样等
       return;

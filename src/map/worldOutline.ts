@@ -15,10 +15,13 @@ export interface WorldCountry {
   /** [minLng, minLat, maxLng, maxLat] —— 绘制时按视口裁剪。
    *  跨 ±180° 的国家这个盒子是 [-180, 180]，判「跨度」别用它，用 centerLng/halfSpanLng */
   box: [number, number, number, number];
-  /** 圆周中心经度（跨 ±180° 的国家也正确） */
+  /** 圆周中心经度（跨 ±180° 的国家也正确）——取自主集群，海外属地不参与 */
   centerLng: number;
-  /** 经度半宽（度）：中心到最远顶点的角距 */
+  /** 经度半宽（度）：中心到主集群最远顶点的角距 */
   halfSpanLng: number;
+  /** 主集群的纬度范围（聚焦取景的纵向边界；海外属地的纬度不算） */
+  latMin: number;
+  latMax: number;
   path: Path2D;
   /** GCJ-02 度坐标环（球模式用） */
   rings: number[][];
@@ -74,10 +77,13 @@ export interface WorldAdmin1Country {
    *  跨 ±180° 的国家（俄罗斯/美国/新西兰/斐济）这个盒子是 [-180, 180]，
    *  取最短差值会算成 0° 跨度 —— 判宽与取景一律改用 centerLng/halfSpanLng */
   box: [number, number, number, number];
-  /** 圆周中心经度（跨 ±180° 的国家也正确） */
+  /** 圆周中心经度（跨 ±180° 的国家也正确）——取自主集群，海外属地不参与 */
   centerLng: number;
-  /** 经度半宽（度）：中心到最远顶点的角距 */
+  /** 经度半宽（度）：中心到主集群最远顶点的角距 */
   halfSpanLng: number;
+  /** 主集群的纬度范围（聚焦取景的纵向边界；海外属地的纬度不算） */
+  latMin: number;
+  latMax: number;
   /** 该国的一级区清单（聚焦下拉用） */
   areas: WorldAdmin1Area[];
 }
@@ -146,15 +152,18 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
           });
         }
         if (!areas.length) continue;
-        // 跨 ±180° 的国家不能用 [minX, maxX] 算跨度（会得 [-180,180] → 最短差 0°）
-        const { centerLng, halfSpanLng } = lngSpanOfRings(rings);
+        // 跨 ±180° 的国家不能用 [minX, maxX] 算跨度（会得 [-180,180] → 最短差 0°）；
+        // 海外属地（法属圭亚那、阿拉斯加）不参与中心与半宽——见 wrap.ts 主集群
+        const span = lngSpanOfRings(rings);
         byCountry.set(c.n, {
           name: c.n,
           path: path2d,
           rings,
           box: [minX, minY, maxX, maxY],
-          centerLng,
-          halfSpanLng,
+          centerLng: span.centerLng,
+          halfSpanLng: span.halfSpanLng,
+          latMin: span.latMin,
+          latMax: span.latMax,
           areas,
         });
       }
@@ -217,12 +226,14 @@ export async function loadWorldOutline(app: App): Promise<WorldOutline | null> {
         const p = new Path2D();
         const rings: number[][] = [];
         buildRings(c.rings, p, rings);
-        const { centerLng, halfSpanLng } = lngSpanOfRings(rings);
+        const span = lngSpanOfRings(rings);
         countries.push({
           name: c.n,
           box: (c.b as [number, number, number, number]) ?? [-180, -90, 180, 90],
-          centerLng,
-          halfSpanLng,
+          centerLng: span.centerLng,
+          halfSpanLng: span.halfSpanLng,
+          latMin: span.latMin,
+          latMax: span.latMax,
           path: p,
           rings,
         });

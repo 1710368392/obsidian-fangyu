@@ -66,33 +66,60 @@ function visibleWorldCopies(v0, v1) {
   for (let k = Math.floor(v0 / TILE); k <= Math.floor(v1 / TILE); k++) out.push(k);
   return out;
 }
+var OVERSEAS_GAP = 15;
 function lngSpanOfRings(rings) {
-  const lngs = [];
+  const pts = [];
   for (const ring of rings) {
-    for (let i = 0; i < ring.length; i += 8) {
-      lngs.push((ring[i] % 360 + 360) % 360);
+    for (let i = 0; i < ring.length; i += 4) {
+      pts.push([(ring[i] % 360 + 360) % 360, ring[i + 1]]);
     }
   }
-  if (!lngs.length) return { centerLng: 0, halfSpanLng: 0 };
-  lngs.sort((a, b) => a - b);
-  let gap = lngs[0] + 360 - lngs[lngs.length - 1];
-  let gapMid = (lngs[lngs.length - 1] + lngs[0] + 360) / 2;
-  for (let i = 0; i + 1 < lngs.length; i++) {
-    const g = lngs[i + 1] - lngs[i];
+  if (!pts.length) return { centerLng: 0, halfSpanLng: 0, latMin: -90, latMax: 90 };
+  pts.sort((a, b) => a[0] - b[0]);
+  const n = pts.length;
+  let gap = pts[0][0] + 360 - pts[n - 1][0];
+  let gapAt = n - 1;
+  for (let i = 0; i + 1 < n; i++) {
+    const g = pts[i + 1][0] - pts[i][0];
     if (g > gap) {
       gap = g;
-      gapMid = (lngs[i] + lngs[i + 1]) / 2;
+      gapAt = i;
     }
   }
-  const centerLng = wrapLng(gapMid + 180);
+  const ordered = [];
+  for (let j = 0; j < n; j++) {
+    const idx = (gapAt + 1 + j) % n;
+    const p = pts[idx];
+    ordered.push(idx <= gapAt ? [p[0] + 360, p[1]] : [p[0], p[1]]);
+  }
+  let bestStart = 0;
+  let bestEnd = n - 1;
+  let bestCount = -1;
+  let start = 0;
+  for (let i = 1; i <= n; i++) {
+    const cut = i === n || ordered[i][0] - ordered[i - 1][0] > OVERSEAS_GAP;
+    if (cut) {
+      if (i - start > bestCount) {
+        bestCount = i - start;
+        bestStart = start;
+        bestEnd = i - 1;
+      }
+      start = i;
+    }
+  }
+  const lo = ordered[bestStart][0];
+  const hi = ordered[bestEnd][0];
+  const centerLng = wrapLng((lo + hi) / 2);
   let halfSpanLng = 0;
-  for (const ring of rings) {
-    for (let i = 0; i < ring.length; i += 2) {
-      const d = Math.abs(deltaLng(centerLng, ring[i]));
-      if (d > halfSpanLng) halfSpanLng = d;
-    }
+  let latMin = 90;
+  let latMax = -90;
+  for (let i = bestStart; i <= bestEnd; i++) {
+    const d = Math.abs(deltaLng(centerLng, ordered[i][0]));
+    if (d > halfSpanLng) halfSpanLng = d;
+    if (ordered[i][1] < latMin) latMin = ordered[i][1];
+    if (ordered[i][1] > latMax) latMax = ordered[i][1];
   }
-  return { centerLng, halfSpanLng };
+  return { centerLng, halfSpanLng, latMin, latMax };
 }
 function lngBoxVisible(centerLng, halfLng, box) {
   if (halfLng * 2 >= 360) return true;
@@ -1248,14 +1275,16 @@ async function loadWorldAdmin1(app) {
           });
         }
         if (!areas.length) continue;
-        const { centerLng, halfSpanLng } = lngSpanOfRings(rings);
+        const span = lngSpanOfRings(rings);
         byCountry.set(c.n, {
           name: c.n,
           path: path2d,
           rings,
           box: [minX, minY, maxX, maxY],
-          centerLng,
-          halfSpanLng,
+          centerLng: span.centerLng,
+          halfSpanLng: span.halfSpanLng,
+          latMin: span.latMin,
+          latMax: span.latMax,
           areas
         });
       }
@@ -1308,12 +1337,14 @@ async function loadWorldOutline(app) {
         const p = new Path2D();
         const rings = [];
         buildRings2(c.rings, p, rings);
-        const { centerLng, halfSpanLng } = lngSpanOfRings(rings);
+        const span = lngSpanOfRings(rings);
         countries.push({
           name: c.n,
           box: (_a = c.b) != null ? _a : [-180, -90, 180, 90],
-          centerLng,
-          halfSpanLng,
+          centerLng: span.centerLng,
+          halfSpanLng: span.halfSpanLng,
+          latMin: span.latMin,
+          latMax: span.latMax,
           path: p,
           rings
         });
@@ -6668,10 +6699,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     if (country) {
       const c = (_c = this.world) == null ? void 0 : _c.byName.get(country);
       if (c) {
-        const crossAntimeridian = c.box[2] - c.box[0] > 180;
-        return corners(
-          crossAntimeridian ? [c.centerLng - c.halfSpanLng, c.box[1], c.centerLng + c.halfSpanLng, c.box[3]] : c.box
-        );
+        return corners([c.centerLng - c.halfSpanLng, c.latMin, c.centerLng + c.halfSpanLng, c.latMax]);
       }
       return;
     }

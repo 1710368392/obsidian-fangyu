@@ -41,36 +41,90 @@ export function visibleWorldCopies(v0: number, v1: number): number[] {
  *
  *  半宽取「中心到最远顶点的角距」，宁可偏大（多画一帧只是性能，漏画是一片空白）。
  *  中心按步长 8 隔点采样够用；半宽遍历全部顶点，避免采样漏掉最远的那个角。 */
-export function lngSpanOfRings(
-  rings: number[][]
-): { centerLng: number; halfSpanLng: number } {
-  const lngs: number[] = [];
+/** 海外属地判定门槛：占用弧内相邻采样点经度差超过它，视为隔洋的两块地。
+ *  实测参照：法国本土↔法属圭亚那 46°、葡萄牙↔亚速尔 16° 要切；
+ *  印尼诸岛（<10°）、日本列岛（<10°）、新西兰两岛（经度重合）不能切。 */
+const OVERSEAS_GAP = 15;
+
+export interface LngSpan {
+  centerLng: number;
+  /** 经度半宽（度）：主集群中心到其最远顶点的角距 */
+  halfSpanLng: number;
+  /** 主集群的纬度范围（海外属地的纬度不参与——聚焦取景的纵向边界） */
+  latMin: number;
+  latMax: number;
+}
+
+/** 国家的经度主集群：圆周最大间隙定「占用弧」，弧内 > OVERSEAS_GAP 的空缺
+ *  切出海外属地，取点数最多的一簇算中心 / 半宽 / 纬度范围。
+ *
+ *  为什么不能只用整弧：法国（本土 + 法属圭亚那）、美国（本土 + 阿拉斯加）
+ *  的盒子中心会被海外省拖到洋里——2026-10-24 实测聚焦法国，取景中心落在
+ *  (-22.5°E, 29.5°N) 的大西洋里，就是这么来的。判宽同理：海外属不该让
+ *  本土「永远够宽」而把一级区画到球外。
+ *
+ *  单簇国家（绝大多数）与旧行为完全一致：中心 = 占用弧中点，半宽 = 全点最远角距。 */
+export function lngSpanOfRings(rings: number[][]): LngSpan {
+  // 采样：每 2 点取 1（切簇要看得细；加载时一次性成本，可接受）
+  const pts: Array<[number, number]> = [];
   for (const ring of rings) {
-    for (let i = 0; i < ring.length; i += 8) {
-      lngs.push(((ring[i] % 360) + 360) % 360);
+    for (let i = 0; i < ring.length; i += 4) {
+      pts.push([((ring[i] % 360) + 360) % 360, ring[i + 1]]);
     }
   }
-  if (!lngs.length) return { centerLng: 0, halfSpanLng: 0 };
-  lngs.sort((a, b) => a - b);
-  // 环绕空隙（末点 → 首点 + 360）先当最大，再跟内部空隙比
-  let gap = lngs[0] + 360 - lngs[lngs.length - 1];
-  let gapMid = (lngs[lngs.length - 1] + lngs[0] + 360) / 2;
-  for (let i = 0; i + 1 < lngs.length; i++) {
-    const g = lngs[i + 1] - lngs[i];
+  if (!pts.length) return { centerLng: 0, halfSpanLng: 0, latMin: -90, latMax: 90 };
+  pts.sort((a, b) => a[0] - b[0]);
+  const n = pts.length;
+
+  // ① 圆周最大间隙（含末→首的环绕空隙）= 国界外那片洋；占用弧从间隙后一站开始
+  let gap = pts[0][0] + 360 - pts[n - 1][0];
+  let gapAt = n - 1; // 该间隙在 sorted[gapAt] 与 sorted[gapAt+1] 之间
+  for (let i = 0; i + 1 < n; i++) {
+    const g = pts[i + 1][0] - pts[i][0];
     if (g > gap) {
       gap = g;
-      gapMid = (lngs[i] + lngs[i + 1]) / 2;
+      gapAt = i;
     }
   }
-  const centerLng = wrapLng(gapMid + 180);
+
+  // ② 从占用弧起点起把点排成一行（绕回起点的 +360，等价于整体平移坐标系）
+  const ordered: Array<[number, number]> = [];
+  for (let j = 0; j < n; j++) {
+    const idx = (gapAt + 1 + j) % n;
+    const p = pts[idx];
+    ordered.push(idx <= gapAt ? [p[0] + 360, p[1]] : [p[0], p[1]]);
+  }
+
+  // ③ 弧内空隙 > 门槛即切簇；取点数最多的一簇（点数 = 国土规模的代理）
+  let bestStart = 0;
+  let bestEnd = n - 1;
+  let bestCount = -1;
+  let start = 0;
+  for (let i = 1; i <= n; i++) {
+    const cut = i === n || ordered[i][0] - ordered[i - 1][0] > OVERSEAS_GAP;
+    if (cut) {
+      if (i - start > bestCount) {
+        bestCount = i - start;
+        bestStart = start;
+        bestEnd = i - 1;
+      }
+      start = i;
+    }
+  }
+
+  const lo = ordered[bestStart][0];
+  const hi = ordered[bestEnd][0];
+  const centerLng = wrapLng((lo + hi) / 2);
   let halfSpanLng = 0;
-  for (const ring of rings) {
-    for (let i = 0; i < ring.length; i += 2) {
-      const d = Math.abs(deltaLng(centerLng, ring[i]));
-      if (d > halfSpanLng) halfSpanLng = d;
-    }
+  let latMin = 90;
+  let latMax = -90;
+  for (let i = bestStart; i <= bestEnd; i++) {
+    const d = Math.abs(deltaLng(centerLng, ordered[i][0]));
+    if (d > halfSpanLng) halfSpanLng = d;
+    if (ordered[i][1] < latMin) latMin = ordered[i][1];
+    if (ordered[i][1] > latMax) latMax = ordered[i][1];
   }
-  return { centerLng, halfSpanLng };
+  return { centerLng, halfSpanLng, latMin, latMax };
 }
 
 /** 经纬度包围盒 [minLng, minLat, maxLng, maxLat] 是否落在以 centerLng 为中心、

@@ -1,12 +1,12 @@
 // 第四组单测：经度环绕——跨 180° 无缝平移的数学基础（纯函数，不碰 DOM）
-import { wrapLng, deltaLng, visibleWorldCopies, lngBoxVisible } from "../src/geo/wrap";
+import { wrapLng, deltaLng, visibleWorldCopies, lngBoxVisible, lngSpanOfRings } from "../src/geo/wrap";
 
 let pass = 0;
 let fail = 0;
 
 /** 浮点 epsilon 比较：经度运算允许 1e-9 度（约 0.1 微米）尾差 */
-function near(a: number, b: number): boolean {
-  return Math.abs(a - b) < 1e-9;
+function near(a: number, b: number, eps = 1e-9): boolean {
+  return Math.abs(a - b) < eps;
 }
 
 function ok(cond: boolean, msg: string) {
@@ -74,6 +74,52 @@ ok(deltaLng(100, 100) === 0, "相同经度差为 0");
   ok(lngBoxVisible(100, 30, russia), "俄罗斯跨 180°，中心 100° 时北部边境在视窗内");
   ok(lngBoxVisible(-150, 30, russia), "俄罗斯跨 180°，中心 -150° 时楚科奇在视窗内");
   ok(!lngBoxVisible(-30, 20, russia), "中心 -30° 时俄罗斯主体不可见（只余北欧）");
+}
+
+// ---------- lngSpanOfRings：主集群（海外属地不参与） ----------
+{
+  // 单簇国家：行为与旧实现一致（中心 = 占用弧中点，半宽 = 最远角距）
+  const cn = lngSpanOfRings([[110, 20, 120, 20, 120, 30, 110, 30]]);
+  ok(near(cn.centerLng, 115) && near(cn.halfSpanLng, 5), "单簇：中心/半宽即包围盒");
+  ok(cn.latMin === 20 && cn.latMax === 30, "单簇：纬度范围即包围盒");
+
+  // 跨日界单簇（斐济）：最大间隙是环绕空隙，行为不变
+  const fj = lngSpanOfRings([[177, -18, 179, -17, -179, -16, -178, -19]]);
+  ok(near(fj.centerLng, 179.5, 2) || near(fj.centerLng, -179.5, 2), `斐济跨日界单簇中心正确（${fj.centerLng.toFixed(1)}）`);
+
+  // 俄罗斯：密集单簇横跨日界，中心应落在本土（约 100°E），不被 360° 盒子坑
+  const rus: number[] = [];
+  for (let i = 0; i < 30; i++) rus.push(19 + i * 5.9, 41 + (i % 10) * 4); // 19°E → 190°E
+  const ru = lngSpanOfRings([rus]);
+  ok(near(ru.centerLng, 104.5, 15), `俄罗斯跨日界中心落在本土（${ru.centerLng.toFixed(1)}）`);
+  ok(near(ru.halfSpanLng, 82.6, 1), `俄罗斯半宽约 82.6°（${ru.halfSpanLng.toFixed(1)}；每 2 点抽样，东西端落在 184.2 而非 190.1）`);
+
+  // 法国：本土（0~10°E，20 个点）+ 法属圭亚那（-54~-51，4 个点，隔 46° 洋）
+  // 旧实现取整弧中心 = -22.5°E（大西洋）——聚焦法国取景落洋里就是这么来的
+  const metro: number[] = [];
+  for (let i = 0; i < 10; i++) metro.push(i - 0.5, 42 + i);
+  for (let i = 0; i < 10; i++) metro.push(i + 0.5, 51 - i);
+  const guiana = [-54, 2, -51, 2, -51, 5, -54, 5];
+  const fr = lngSpanOfRings([metro, guiana]);
+  ok(Math.abs(fr.centerLng) < 6, `法国中心落在本土（${fr.centerLng.toFixed(1)}°E，不是大西洋）`);
+  ok(fr.halfSpanLng < 8, `法国半宽只算本土（${fr.halfSpanLng.toFixed(1)}°，不是 32°）`);
+  ok(fr.latMin > 40 && fr.latMax <= 51, `法国纬度不含圭亚那（${fr.latMin.toFixed(0)}~${fr.latMax.toFixed(0)}）`);
+
+  // 美国：本土（-124~-67，20 个点）+ 阿拉斯加（-168~-141，4 个点，隔 17°）
+  const mainland: number[] = [];
+  for (let i = 0; i < 20; i++) mainland.push(-124 + i * 3, 25 + (i % 5));
+  const alaska = [-168, 55, -141, 55, -141, 71, -168, 71];
+  const us = lngSpanOfRings([mainland, alaska]);
+  ok(near(us.centerLng, -95.5, 6), `美国中心落在本土（${us.centerLng.toFixed(1)}）`);
+  ok(us.latMax <= 49, `美国纬度不含阿拉斯加（latMax=${us.latMax.toFixed(0)}）`);
+
+  // 日本列岛：本州+北海道间隙 < 10°，不能切（切了取景会只剩本州）
+  const jp = lngSpanOfRings([[138, 34, 140, 35, 142, 36, 140, 43, 145, 44]]);
+  ok(near(jp.centerLng, 141.5, 2), `日本列岛不切簇（center=${jp.centerLng.toFixed(1)}）`);
+
+  // 空环
+  const e = lngSpanOfRings([]);
+  ok(e.centerLng === 0 && e.halfSpanLng === 0 && e.latMin === -90, "空环返回默认值");
 }
 
 console.log(`\n环绕几何：${pass} 项通过，${fail} 项失败`);
