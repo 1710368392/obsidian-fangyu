@@ -1,0 +1,283 @@
+// 构建世界底图（离线、一次性）：NE 10m 的 land / admin_0_countries shapefile → data/world-outline.json
+//
+//  与旧版（110m）的区别：
+//   1) 输入 10m（点数是 110m 的几十倍），必须 RDP 简化 + 每环点数上限，否则体积与帧时都爆
+//   2) **输出每环的包围盒**（landBoxes）：10m 的陆地有一两千个环，逐帧全 trace 是 60~90ms；
+//      靠包围盒把视口外的环整条跳过，回到可接受区间
+//   3) format 升到 "fangyu-world/2"，带 precision=10——加载器据此关掉「110m 换 10m」的 LOD 补丁
+//
+//  用法：node tools/build-world10m.mjs <ne_10m_land.shp> <ne_10m_admin_0_countries.shp> <out.json> [eps]
+//
+//  参数取舍（和 build-admin1 同一个道理：eps/dec/maxPts 一起定）：
+//   - eps 0.01° ≈ 1.1km：10m 数据放到「国家尺度」仍能看出真海岸，再细体积翻倍
+//   - dec 3：两位小数（1.1km）比 eps 还粗，白浪费
+//   - maxPts 400：长海岸线不被抽成折线（旧的 120 是给 110m 粗数据定的）
+//
+//  shapefile 解析搬自 tools/build-admin1.mjs（那边注释更全：端序、DBF 按字节推进、
+//  UTF-8 解码这些坑）。两个脚本各自独立，改解析别只改一处。
+
+import fs from "node:fs";
+
+const [, , landPath, countriesPath, outPath, epsArg] = process.argv;
+if (!landPath || !countriesPath || !outPath) {
+  console.error("用法: node tools/build-world10m.mjs land.shp countries.shp out.json [eps]");
+  process.exit(1);
+}
+
+const EPS = Number(epsArg ?? 0.01);
+const DEC = 3;
+const MAX_PTS = 400;
+/** 包围盒面积下限（度²）：小于它的环（礁石/碎岛）连一像素都没有 */
+const MIN_BOX_AREA = 0.00002;
+
+const round = (n, d) => {
+  const m = 10 ** d;
+  return Math.round(n * m) / m;
+};
+
+/** 迭代式 RDP（同 build-admin1） */
+function rdp(points, eps) {
+  if (points.length < 3) return points;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+  const eps2 = eps * eps;
+  const stack = [[0, points.length - 1]];
+  while (stack.length) {
+    const [i, j] = stack.pop();
+    if (j <= i + 1) continue;
+    const [ax, ay] = points[i];
+    const [bx, by] = points[j];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let best = -1;
+    let bestD = 0;
+    for (let k = i + 1; k < j; k++) {
+      const [px, py] = points[k];
+      let d2;
+      if (len2 === 0) {
+        d2 = (px - ax) ** 2 + (py - ay) ** 2;
+      } else {
+        let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        const qx = ax + t * dx;
+        const qy = ay + t * dy;
+        d2 = (px - qx) ** 2 + (py - qy) ** 2;
+      }
+      if (d2 > bestD) {
+        bestD = d2;
+        best = k;
+      }
+    }
+    if (bestD > eps2) {
+      keep[best] = 1;
+      stack.push([i, best], [best, j]);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < points.length; i++) if (keep[i]) out.push(points[i]);
+  return out;
+}
+
+function thin(points, maxPts) {
+  if (points.length <= maxPts) return points;
+  const step = (points.length - 1) / (maxPts - 1);
+  const out = [];
+  for (let i = 0; i < maxPts; i++) out.push(points[Math.round(i * step)]);
+  out[out.length - 1] = points[points.length - 1];
+  return out;
+}
+
+/** 按 ±180° 把环切开（NE 10m 有整环横跨日界：不切的话填充会拉出一条横贯
+ *  半个地球的弦——实测黄海/渤海被俄罗斯那一环染成陆地）。
+ *  切开后的每一段交给 canvas 自动闭合：seam 落在日界线附近，肉眼看不到。 */
+function splitAntimeridian(ring) {
+  const out = [];
+  let cur = [ring[0]];
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1];
+    const b = ring[i];
+    if (Math.abs(b[0] - a[0]) > 180) {
+      const crossLng = b[0] < a[0] ? 180 : -180;
+      const bAdj = b[0] + (b[0] < a[0] ? 360 : -360);
+      const t = (crossLng - a[0]) / (bAdj - a[0]);
+      const lat = a[1] + (b[1] - a[1]) * t;
+      cur.push([crossLng, lat]);
+      if (cur.length >= 4) out.push(cur);
+      cur = [[-crossLng, lat], b];
+    } else {
+      cur.push(b);
+    }
+  }
+  if (cur.length >= 4) out.push(cur);
+  return out;
+}
+
+/** 环 → 扁平坐标 + 包围盒 */
+/** 环 → 若干扁平坐标段 + 各自的包围盒（跨日界的环会被切成多段） */
+function flatten(ring) {
+  // 切日界放在 RDP 之后：RDP 对「跨越 360°」的段本来就只会保端点，
+  // 先切会把插值点也交给 RDP，白白多切几次
+  const capped = thin(rdp(ring, EPS), MAX_PTS);
+  const parts = splitAntimeridian(capped);
+  const out = [];
+  for (const part of parts) {
+    const flat = [];
+    let minX = 999,
+      maxX = -999,
+      minY = 999,
+      maxY = -999;
+    for (const [lng, lat] of part) {
+      const x = round(lng, DEC);
+      const y = round(lat, DEC);
+      flat.push(x, y);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (flat.length < 8) continue;
+    if ((maxX - minX) * (maxY - minY) < MIN_BOX_AREA) continue;
+    out.push({ flat, box: [minX, minY, maxX, maxY] });
+  }
+  return out;
+}
+
+// ---------- shapefile 读取（搬自 build-admin1） ----------
+function readShapefile(file) {
+  const buf = fs.readFileSync(file);
+  if (buf.readInt32BE(0) !== 9994) throw new Error("不是 shapefile");
+  const shapeType = buf.readInt32LE(32);
+  if (shapeType !== 5 && shapeType !== 15 && shapeType !== 25) {
+    throw new Error(`暂不支持的 shapeType=${shapeType}`);
+  }
+  const records = readDbf(file.replace(/\.shp$/i, ".dbf"));
+  const features = [];
+  let off = 100;
+  while (off + 8 <= buf.length) {
+    const contentLen = buf.readInt32BE(off + 4) * 2;
+    const recStart = off + 8;
+    if (recStart + contentLen > buf.length) break;
+    const rings = parseRings(buf, recStart, shapeType);
+    if (rings.length) features.push({ rings });
+    off = recStart + contentLen;
+  }
+  return { features, records };
+}
+
+function parseRings(buf, off, shapeType) {
+  const numParts = buf.readInt32LE(off + 36);
+  const numPoints = buf.readInt32LE(off + 40);
+  if (numParts <= 0 || numPoints <= 0) return [];
+  const partsOff = off + 44;
+  const pointsOff = partsOff + numParts * 4;
+  const parts = [];
+  for (let i = 0; i < numParts; i++) parts.push(buf.readInt32LE(partsOff + i * 4));
+  parts.push(numPoints);
+  const stride = shapeType === 5 ? 16 : 32;
+  const rings = [];
+  for (let pi = 0; pi < parts.length - 1; pi++) {
+    const a = parts[pi];
+    const b = parts[pi + 1];
+    const ring = [];
+    for (let i = a; i < b; i++) {
+      const o = pointsOff + i * stride;
+      ring.push([buf.readDoubleLE(o), buf.readDoubleLE(o + 8)]);
+    }
+    if (ring.length >= 4) rings.push(ring);
+  }
+  return rings;
+}
+
+function readDbf(file) {
+  const buf = fs.readFileSync(file);
+  const numRecords = buf.readInt32LE(4);
+  const headerLength = buf.readInt16LE(8);
+  const recordLength = buf.readInt16LE(10);
+  const fields = [];
+  let p = 32;
+  while (buf[p] !== 0x0d && p < headerLength) {
+    const name = buf.toString("latin1", p, p + 11).replace(/\0.*$/, "");
+    const length = buf[p + 16];
+    fields.push({ name, length });
+    p += 32;
+  }
+  const want = ["NAME", "NAME_ZH", "ADMIN"];
+  const slot = new Int32Array(fields.length).fill(-1);
+  for (let fi = 0; fi < fields.length; fi++) {
+    const wi = want.indexOf(fields[fi].name);
+    if (wi >= 0) slot[fi] = wi;
+  }
+  const out = [];
+  for (let i = 0; i < numRecords; i++) {
+    const base = headerLength + i * recordLength;
+    const rec = {};
+    let off = base + 1;
+    for (let fi = 0; fi < fields.length; fi++) {
+      const f = fields[fi];
+      const bytes = buf.subarray(off, off + f.length);
+      off += f.length;
+      const wi = slot[fi];
+      if (wi < 0) continue;
+      rec[want[wi]] = bytes.toString("utf8").replace(/\0.*$/, "").trim();
+    }
+    out.push(rec);
+  }
+  return out;
+}
+
+// ---------- 主流程 ----------
+const landSrc = readShapefile(landPath);
+const land = [];
+const landBoxes = [];
+for (const f of landSrc.features) {
+  for (const ring of f.rings) {
+    for (const r of flatten(ring)) {
+      land.push(r.flat);
+      landBoxes.push(r.box);
+    }
+  }
+}
+
+const cSrc = readShapefile(countriesPath);
+const countries = [];
+for (let i = 0; i < cSrc.features.length; i++) {
+  const f = cSrc.features[i];
+  const rec = cSrc.records[i] || {};
+  const name = rec.NAME || "";
+  if (!name) continue;
+  const rings = [];
+  let minX = 999,
+    maxX = -999,
+    minY = 999,
+    maxY = -999;
+  for (const ring of f.rings) {
+    for (const r of flatten(ring)) {
+      rings.push(r.flat);
+      if (r.box[0] < minX) minX = r.box[0];
+      if (r.box[1] < minY) minY = r.box[1];
+      if (r.box[2] > maxX) maxX = r.box[2];
+      if (r.box[3] > maxY) maxY = r.box[3];
+    }
+  }
+  if (!rings.length) continue;
+  countries.push({ n: name, b: [minX, minY, maxX, maxY], rings });
+}
+
+const out = {
+  format: "fangyu-world/2",
+  source: `Natural Earth 10m land + admin_0_countries（RDP eps=${EPS} / dec=${DEC} / maxPts=${MAX_PTS}）`,
+  precision: 10,
+  land,
+  landBoxes,
+  countries,
+};
+
+fs.writeFileSync(outPath, JSON.stringify(out));
+
+const pts = (arr) => arr.reduce((n, r) => n + r.length / 2, 0);
+console.log(`land: ${land.length} 环 / ${pts(land)} 点`);
+console.log(`countries: ${countries.length} 国 / ${pts(countries.flatMap((c) => c.rings))} 点`);
+console.log(`→ ${outPath} (${(fs.statSync(outPath).size / 1024 / 1024).toFixed(2)}MB)`);

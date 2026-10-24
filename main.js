@@ -1282,8 +1282,8 @@ function drawSouthSeaInset(ctx, outline, w, h, style = INSET_LIGHT, align = "lef
 }
 
 // src/map/worldOutline.ts
-var cache2 = null;
-var loading2 = null;
+var caches = /* @__PURE__ */ new Map();
+var loadingBy = /* @__PURE__ */ new Map();
 function buildRings2(rings, path, out) {
   for (const ring of rings || []) {
     if (!Array.isArray(ring) || ring.length < 6) continue;
@@ -1404,13 +1404,16 @@ function admin1AreaPath(admin1, country, areaName) {
   }
   return { area, path: p };
 }
-async function loadWorldOutline(app) {
-  if (cache2) return cache2;
-  if (loading2) return loading2;
-  loading2 = (async () => {
-    var _a;
+async function loadWorldOutline(app, precision = 110) {
+  const hit = caches.get(precision);
+  if (hit) return hit;
+  const pending = loadingBy.get(precision);
+  if (pending) return pending;
+  const job = (async () => {
+    var _a, _b;
     try {
-      const path = `${app.vault.configDir}/plugins/fangyu/data/world-outline.json`;
+      const file = precision >= 10 ? "world-outline-10m.json" : "world-outline.json";
+      const path = `${app.vault.configDir}/plugins/fangyu/data/${file}`;
       const data = JSON.parse(await app.vault.adapter.read(path));
       const land = new Path2D();
       const landRings = [];
@@ -1434,22 +1437,31 @@ async function loadWorldOutline(app) {
       }
       const byName = /* @__PURE__ */ new Map();
       for (const c of countries) byName.set(c.name, c);
-      cache2 = { land, landRings, countries, byName };
-      return cache2;
+      const built = {
+        land,
+        landRings,
+        landBoxes: Array.isArray(data.landBoxes) ? data.landBoxes : [],
+        precision: (_b = data.precision) != null ? _b : precision,
+        countries,
+        byName
+      };
+      caches.set(precision, built);
+      return built;
     } catch (e) {
       console.error("[fangyu] \u4E16\u754C\u8FB9\u754C\u52A0\u8F7D\u5931\u8D25", e);
       return null;
     } finally {
-      loading2 = null;
+      loadingBy.delete(precision);
     }
   })();
-  return loading2;
+  loadingBy.set(precision, job);
+  return job;
 }
 
 // src/map/worldAdmin2.ts
 var DIR = "data/world-admin2";
 var index = null;
-var cache3 = /* @__PURE__ */ new Map();
+var cache2 = /* @__PURE__ */ new Map();
 function pluginDir(app) {
   return `${app.vault.configDir}/plugins/fangyu/${DIR}`;
 }
@@ -1466,7 +1478,7 @@ async function loadWorldAdmin2(app, country) {
   const idx = await readIndex(app);
   const iso = idx[country];
   if (!iso) return null;
-  const hit = cache3.get(iso);
+  const hit = cache2.get(iso);
   if (hit) return hit;
   try {
     const doc = JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/${iso}.json`));
@@ -1493,7 +1505,7 @@ async function loadWorldAdmin2(app, country) {
       units.push({ name: u.n, parent: u.p, box: u.b, rings: conv });
     }
     const w = { iso: doc.iso, country: doc.country, level: doc.level, path, rings, units };
-    cache3.set(iso, w);
+    cache2.set(iso, w);
     return w;
   } catch (e) {
     console.error("[fangyu] \u8BFB\u53D6\u5916\u56FD\u4E8C\u7EA7\u533A\u5931\u8D25", country, e);
@@ -1934,18 +1946,18 @@ var ICON_PATHS = {
   "mountains": "M254.88,195.92l-54.56-92.08A15.87,15.87,0,0,0,186.55,96h0a15.85,15.85,0,0,0-13.76,7.84l-15.64,26.39a4,4,0,0,0,0,4.07l26.8,45.47a8.13,8.13,0,0,1-1.89,10.55,8,8,0,0,1-11.8-2.26L101.79,71.88a16,16,0,0,0-27.58,0L1.11,195.94a8,8,0,0,0,1,9.52A8.23,8.23,0,0,0,8.23,208H247.77a8.29,8.29,0,0,0,6.09-2.55A8,8,0,0,0,254.88,195.92ZM64.43,120,88,80l23.57,40ZM140,52a24,24,0,1,1,24,24A24,24,0,0,1,140,52Z",
   "flag": "M232,56V176a8,8,0,0,1-2.76,6c-15.28,13.23-29.89,18-43.82,18-18.91,0-36.57-8.74-53-16.85C105.87,170,82.79,158.61,56,179.77V224a8,8,0,0,1-16,0V56a8,8,0,0,1,2.77-6h0c36-31.18,68.31-15.21,96.79-1.12C167,62.46,190.79,74.2,218.76,50A8,8,0,0,1,232,56Z"
 };
-var cache4 = /* @__PURE__ */ new Map();
+var cache3 = /* @__PURE__ */ new Map();
 function iconPath(name) {
   const d = ICON_PATHS[name];
   if (!d) return null;
-  let p = cache4.get(name);
+  let p = cache3.get(name);
   if (!p) {
     try {
       p = new Path2D(d);
     } catch (e) {
       return null;
     }
-    cache4.set(name, p);
+    cache3.set(name, p);
   }
   return p;
 }
@@ -5161,6 +5173,8 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     return s.x >= 0 && s.x <= this.w && s.y >= 0 && s.y <= this.h;
   }
   lodCountryNames(mode, centerLng, halfLng, pxPerDeg, onScreen) {
+    var _a, _b;
+    if (((_b = (_a = this.world) == null ? void 0 : _a.precision) != null ? _b : 110) >= 10) return /* @__PURE__ */ new Set();
     return new Set(this.lodCountries(mode, centerLng, halfLng, pxPerDeg, onScreen).map((c) => c.name));
   }
   refreshLayerIndex() {
@@ -6411,7 +6425,15 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         ctx.save();
         ctx.fillStyle = LAND;
         ctx.beginPath();
-        for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
+        if (wd.landBoxes.length === wd.landRings.length) {
+          for (let i = 0; i < wd.landRings.length; i++) {
+            const b = wd.landBoxes[i];
+            if (!globeBoxVisible(cam, b, (b[0] + b[2]) / 2)) continue;
+            traceGlobeRing(ctx, wd.landRings[i], cam);
+          }
+        } else {
+          for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
+        }
         ctx.fill("evenodd");
         if (lv.continent) {
           ctx.strokeStyle = "rgba(255,255,255,0.85)";
@@ -8626,10 +8648,10 @@ var PlaceIndex = class {
     for (const file of files) {
       const pack = packRootOf(file.path);
       if (pack && pack !== activePack) continue;
-      const cache6 = this.app.metadataCache.getFileCache(file);
-      const fm = cache6 == null ? void 0 : cache6.frontmatter;
+      const cache5 = this.app.metadataCache.getFileCache(file);
+      const fm = cache5 == null ? void 0 : cache5.frontmatter;
       if (!fm) continue;
-      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache6 == null ? void 0 : cache6.tags) ? cache6.tags.map((t) => t.tag.replace(/^#/, "")) : [];
+      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache5 == null ? void 0 : cache5.tags) ? cache5.tags.map((t) => t.tag.replace(/^#/, "")) : [];
       const crsRaw = String(pick(fm, ["\u5750\u6807\u7CFB", "crs", "coord_system"]) || "wgs84").toLowerCase();
       const isGcj = /gcj|火星|高德|腾讯|amap|tencent/.test(crsRaw);
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
@@ -9075,7 +9097,7 @@ var SUFFIXES = [
   "\u65D7",
   "\u76DF"
 ];
-var cache5 = null;
+var cache4 = null;
 var cacheApp = null;
 function buildGazetteerMap(obj) {
   const map = /* @__PURE__ */ new Map();
@@ -9093,12 +9115,12 @@ function buildGazetteerMap(obj) {
   return map;
 }
 async function loadGazetteer(app) {
-  if (cache5 && cacheApp === app) return cache5;
+  if (cache4 && cacheApp === app) return cache4;
   const path = `${app.vault.configDir}/plugins/fangyu/data/gazetteer.json`;
   const raw = await app.vault.adapter.read(path);
   const obj = JSON.parse(raw);
   const map = buildGazetteerMap(obj);
-  cache5 = map;
+  cache4 = map;
   cacheApp = app;
   return map;
 }

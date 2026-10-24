@@ -24,7 +24,7 @@ import {
 import { lineUnit } from "./units";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
-import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
+import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, dropWorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
 import { visibleAdmin1Countries } from "./admin1";
 import { countryZh } from "./countryNames";
@@ -2547,6 +2547,8 @@ export class FangyuMapView extends ItemView {
     pxPerDeg: number,
     onScreen: (c: WorldAdmin1Country) => boolean
   ): Set<string> {
+    // 底图已经是 10m（format fangyu-world/2）时不需要 LOD 补丁——110m 的帽子摘了
+    if ((this.world?.precision ?? 110) >= 10) return new Set();
     return new Set(this.lodCountries(mode, centerLng, halfLng, pxPerDeg, onScreen).map((c) => c.name));
   }
 
@@ -4040,7 +4042,17 @@ private gridBreath(): number {
         ctx.save();
         ctx.fillStyle = LAND;
         ctx.beginPath();
-        for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
+        // 10m 底图有 5000+ 环 / 7.9 万点，全 trace 一帧要 90ms 量级；
+        // 逐环包围盒把视口外的整条跳过（110m 只有 128 环，不需要这层）
+        if (wd.landBoxes.length === wd.landRings.length) {
+          for (let i = 0; i < wd.landRings.length; i++) {
+            const b = wd.landBoxes[i];
+            if (!globeBoxVisible(cam, b as [number, number, number, number], (b[0] + b[2]) / 2)) continue;
+            traceGlobeRing(ctx, wd.landRings[i], cam);
+          }
+        } else {
+          for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
+        }
         ctx.fill("evenodd");
         if (lv.continent) {
           // 世界海岸：和中国同一套「贴纸」待遇，细一档（R4.3 + 2026-10-24 加粗）
@@ -5479,6 +5491,12 @@ private gridBreath(): number {
     this.w = mapW;
     this.h = mapH;
     this.dpr = S;
+    // 图版换 10m 底图的开关先关着（2026-10-24）：10m 数据在球面填充上还有
+    // 黄海/渤海被染成陆地的 bug（怀疑 shp 解析在部分要素上读坏环，
+    // 110m 那份是从 GeoJSON 建的、没这问题）。等数据管线验证通过再打开：
+    //   const saveWorld = this.world;
+    //   const hiRes = await loadWorldOutline(this.app, 10);
+    //   if (hiRes) this.world = hiRes;
 
     // 图版取景：优先按「全部可见地点」的范围框，这样同一场景的每一张图版
     // 尺度完全一致，横排拼进设定集不会一张大一张小；一个点都没有才退回整张轮廓
@@ -5508,6 +5526,8 @@ private gridBreath(): number {
     this.w = saveW;
     this.h = saveH;
     this.dpr = saveDpr;
+    // this.world = saveWorld;   // 与上面的 10m 切换配套
+    // dropWorldOutline(10);
     this.center = saveCenter;
     this.zoom = saveZoom;
     this.invalidate();

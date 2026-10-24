@@ -32,6 +32,11 @@ export interface WorldOutline {
   land: Path2D;
   /** 陆地环的度坐标（球模式用） */
   landRings: number[][];
+  /** 每个陆地环的包围盒（与 landRings 同序）：10m 底图 5000+ 环，
+   *  逐帧全 trace 要 90ms 量级——靠它把视口外的环整条跳过 */
+  landBoxes: number[][];
+  /** 底图精度等级（110 / 10）：10m 时不再需要「110m 换 10m」的 LOD 补丁 */
+  precision: number;
   countries: WorldCountry[];
   /** 名字 → 国家（聚焦系统用） */
   byName: Map<string, WorldCountry>;
@@ -40,10 +45,20 @@ export interface WorldOutline {
 interface RawFile {
   land: number[][];
   countries: Array<{ n: string; b: number[]; rings: number[][] }>;
+  /** 10m 底图带：每环包围盒（与 land 同序） */
+  landBoxes?: number[][];
+  precision?: number;
 }
 
-let cache: WorldOutline | null = null;
-let loading: Promise<WorldOutline | null> | null = null;
+/** 导出完把高清底图从缓存里扔掉：10m 是 19 万点（JS 数组约 20–30MB），
+ *  常驻会让 GC 频繁抖动（实测帧时从 15ms 抖到 50–100ms） */
+export function dropWorldOutline(precision: number) {
+  caches.delete(precision);
+}
+
+/** 按精度分槽缓存：110m 给屏幕（逐帧 trace 吃得消），10m 给图版导出（一次性静态） */
+const caches = new Map<number, WorldOutline>();
+const loadingBy = new Map<number, Promise<WorldOutline | null>>();
 
 function buildRings(rings: number[][], path: Path2D, out?: number[][]) {
   for (const ring of rings || []) {
@@ -246,13 +261,16 @@ export function admin1AreaPath(
   return { area, path: p };
 }
 
-export async function loadWorldOutline(app: App): Promise<WorldOutline | null> {
-  if (cache) return cache;
-  if (loading) return loading;
+export async function loadWorldOutline(app: App, precision = 110): Promise<WorldOutline | null> {
+  const hit = caches.get(precision);
+  if (hit) return hit;
+  const pending = loadingBy.get(precision);
+  if (pending) return pending;
 
-  loading = (async () => {
+  const job = (async () => {
     try {
-      const path = `${app.vault.configDir}/plugins/fangyu/data/world-outline.json`;
+      const file = precision >= 10 ? "world-outline-10m.json" : "world-outline.json";
+      const path = `${app.vault.configDir}/plugins/fangyu/data/${file}`;
       const data = JSON.parse(await app.vault.adapter.read(path)) as RawFile;
 
       const land = new Path2D();
@@ -278,15 +296,24 @@ export async function loadWorldOutline(app: App): Promise<WorldOutline | null> {
       }
       const byName = new Map<string, WorldCountry>();
       for (const c of countries) byName.set(c.name, c);
-      cache = { land, landRings, countries, byName };
-      return cache;
+      const built: WorldOutline = {
+        land,
+        landRings,
+        landBoxes: Array.isArray(data.landBoxes) ? data.landBoxes : [],
+        precision: data.precision ?? precision,
+        countries,
+        byName,
+      };
+      caches.set(precision, built);
+      return built;
     } catch (e) {
       console.error("[fangyu] 世界边界加载失败", e);
       return null;
     } finally {
-      loading = null;
+      loadingBy.delete(precision);
     }
   })();
 
-  return loading;
+  loadingBy.set(precision, job);
+  return job;
 }
