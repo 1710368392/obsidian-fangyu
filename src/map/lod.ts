@@ -1,0 +1,66 @@
+/** 分层渲染（LOD）统一门槛 —— 中国与外国用同一套哲学。
+ *
+ *  设计原则（2026-10-24 定，对齐中国原有的分层设计）：
+ *    ① **层级开关决定「画哪几类」**（洲/国/省/市/县），用户可关；
+ *    ② **屏幕尺寸决定「这一类里画到多细」**（宽不过门槛的单元直接不画），不用再叠一层开关；
+ *    ③ **缩放决定「这一级值不值得出现」**（市 5.5、县 7、10m 轮廓 4.5），
+ *       避免在看不见细节的尺度上白烧像素；
+ *    ④ **注记比线条更保守**（线条画了至少是纹理，字挤在一起就没法读）。
+ *
+ *  所有门槛的单位都是「投影到屏幕后的 CSS 像素」，与中国那套省名分层、
+ *  MIN_COUNTRY_PX 判宽是同一个尺子。
+ */
+
+/** 外国：国家窄于这么多像素，不画它的一级区内部界（画了也是一团糊）。
+ *  原来是 90，世界全景下够格的太少，欧亚非腹地一片空白；降到 60 后中等国家也长出来。 */
+export const MIN_COUNTRY_PX = 60;
+
+/** 外国：国家宽于这么多像素时，国土轮廓从 110m 环换成 10m 抽稀环。
+ *  比 MIN_COUNTRY_PX（60）严得多——实测 60px 时 z4.6 一屏十几个国家全换上，
+ *  帧时 16→37ms。150px 只放行「真的看得出海岸糙不糙」的那几个。 */
+export const LOD_COUNTRY_PX = 150;
+
+/** LOD 每帧最多 trace 多少点（按国家屏幕宽度从大到小累计）：点数预算的硬闸。
+ *  实测 1 万点 ≈ +3ms；按「国家个数」限不住——俄罗斯一国就 1.2 万点，
+ *  6 国上限下它一家就把预算吃光，真正在画面中央的日本反而挤不进来。 */
+export const LOD_POINT_BUDGET = 12000;
+
+/** 低于这个缩放不启用 10m 轮廓。
+ *  为什么是 5.2：z4.6 那一档视野跨 106°，一屏有十几个国家「在画面里」，
+ *  10m 环的点数预算被边缘国家吃光（实测 16.6→22.6ms），真正该细的反而挤不进来。
+ *  z≥5.2 视野只跨 30–50°，候选 1–3 个，预算自然够；z<5.2 时 110m 的差别不到几像素。 */
+export const ZOOM_LOD = 5.2;
+
+/** 中国：省窄于这么多像素，不画它的市/县界（球面县界暂无数据，平面用）。 */
+export const MIN_PROVINCE_PX = 90;
+
+/** 中国省名注记：省在画面上小于这么多像素就不标（overlay.ts 沿用） */
+export const MIN_LABEL_PX = 18;
+
+/** 外国一级区注记：一级区窄于这么多像素不标（比省名松——外国区名本来就少，多标些无妨） */
+export const MIN_FOREIGN_LABEL_PX = 45;
+
+/** 环抽稀：按「离上一个保留点 ≥ eps 度（欧氏，经纬度近似）」保留顶点。
+ *  用于把 10m 国界环压到约 1/3 点数（世界层逐帧 trace 的预算）。
+ *  保首点与末点，闭合环不变形。 */
+export function decimateRing(ring: number[], eps = 0.02): number[] {
+  if (ring.length <= 4) return ring;
+  const e2 = eps * eps;
+  const out: number[] = [ring[0], ring[1]];
+  let lx = ring[0];
+  let ly = ring[1];
+  for (let i = 2; i + 1 < ring.length; i += 2) {
+    const dx = ring[i] - lx;
+    const dy = ring[i + 1] - ly;
+    if (dx * dx + dy * dy >= e2) {
+      out.push(ring[i], ring[i + 1]);
+      lx = ring[i];
+      ly = ring[i + 1];
+    }
+  }
+  const last = ring.length - 2;
+  if (out[out.length - 2] !== ring[last] || out[out.length - 1] !== ring[last + 1]) {
+    out.push(ring[last], ring[last + 1]);
+  }
+  return out;
+}

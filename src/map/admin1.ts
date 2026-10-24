@@ -11,16 +11,9 @@ import { lngBoxVisible } from "../geo/wrap";
 import { globeRadius } from "./globe";
 import { WorldAdmin1, WorldAdmin1Country } from "./worldOutline";
 
-/** 一个国家在画面上至少这么宽（px）才画它的内部界。
- *
- *  全球 200+ 国、4000+ 个一级区全画出来是灾难（画面糊成一团，还拖帧）。
- *  定这个门槛是为了「省界随镜头自己长出来」：
- *  世界全景时只有俄罗斯/美国/巴西这种大国够格；放大到欧洲，轮到法国、德国。
- *  太小的国家画出来只是糊，不如不画。
- *
- *  原来是 90：世界全景下够格的太少，欧亚非腹地一片空白，看着像「没数据」。
- *  降到 60 让中等国家也长出来（画面仍是疏朗的，只是不再大片留白）。 */
-export const MIN_COUNTRY_PX = 60;
+/** 判宽门槛统一放在 lod.ts（中国与外国共用一套尺子），这里转出以保持旧引用可用 */
+export { MIN_COUNTRY_PX } from "./lod";
+import { MIN_COUNTRY_PX } from "./lod";
 
 /** 挑出「值得画一级区界」的国家。
  *
@@ -35,10 +28,12 @@ export function visibleAdmin1Countries(
     halfLng: number;
     zoom: number;
     pxPerDeg?: number;
-  }
+  },
+  /** 判宽门槛（缺省 MIN_COUNTRY_PX；LOD 用更大的值收窄名单） */
+  minPx = MIN_COUNTRY_PX
 ): WorldAdmin1Country[] {
   if (!admin1) return [];
-  const out: WorldAdmin1Country[] = [];
+  const out: Array<{ c: WorldAdmin1Country; w: number }> = [];
   for (const c of admin1.countries) {
     const [, by0, , by1] = c.box;
     // 国家在画面上是否可见（经度用最短差值，跨日界线的国家不误裁）
@@ -55,7 +50,9 @@ export function visibleAdmin1Countries(
       const midLat = (by0 + by1) / 2;
       wpx = ((spanLng * Math.PI) / 180) * R * Math.cos((midLat * Math.PI) / 180);
     }
-    if (wpx >= MIN_COUNTRY_PX) out.push(c);
+    if (wpx >= minPx) out.push({ c, w: wpx });
   }
-  return out;
+  // 按屏幕宽度从大到小：LOD 取前几个时先顾最显眼的
+  out.sort((a, b) => b.w - a.w);
+  return out.map((x) => x.c);
 }

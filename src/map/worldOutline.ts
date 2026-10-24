@@ -9,6 +9,7 @@ import { App } from "obsidian";
 import { wgs84ToGcj02 } from "../geo/gcj02";
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
 import { lngSpanOfRings } from "../geo/wrap";
+import { decimateRing } from "./lod";
 
 export interface WorldCountry {
   name: string;
@@ -86,6 +87,12 @@ export interface WorldAdmin1Country {
   latMax: number;
   /** 该国的一级区清单（聚焦下拉用） */
   areas: WorldAdmin1Area[];
+  /** 10m 环的抽稀版（0.02° ≈ 2.2km）：世界层 LOD 用，点数约为全量的 1/3 */
+  midRings: number[][];
+  /** 抽稀版的 Path2D（平面模式直接 stroke，不用逐帧建路径） */
+  midPath: Path2D;
+  /** 抽稀后的总点数：世界层 LOD 的预算用（最宽的国家先上，点数吃满就停） */
+  midPts: number;
 }
 
 export interface WorldAdmin1Area {
@@ -175,6 +182,14 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
         // 跨 ±180° 的国家不能用 [minX, maxX] 算跨度（会得 [-180,180] → 最短差 0°）；
         // 海外属地（法属圭亚那、阿拉斯加）不参与中心与半宽——见 wrap.ts 主集群
         const span = lngSpanOfRings(rings);
+        // 10m 环抽稀一份给世界层 LOD 用（聚焦时用全量，世界层用抽稀）
+        const midRings: number[][] = [];
+        const midPath = new Path2D();
+        buildRings(
+          rings.map((r) => decimateRing(r)),
+          midPath,
+          midRings
+        );
         byCountry.set(c.n, {
           name: c.n,
           path: path2d,
@@ -185,6 +200,9 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
           latMin: span.latMin,
           latMax: span.latMax,
           areas,
+          midRings,
+          midPath,
+          midPts: midRings.reduce((n, r) => n + r.length / 2, 0),
         });
       }
 

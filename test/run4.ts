@@ -1,6 +1,7 @@
 // 第四组单测：经度环绕——跨 180° 无缝平移的数学基础（纯函数，不碰 DOM）
 import { wrapLng, deltaLng, visibleWorldCopies, lngBoxVisible, lngSpanOfRings } from "../src/geo/wrap";
 import { gcAngleDeg, gcPointAt } from "../src/geo/greatcircle";
+import { decimateRing } from "../src/map/lod";
 
 let pass = 0;
 let fail = 0;
@@ -138,6 +139,23 @@ ok(deltaLng(100, 100) === 0, "相同经度差为 0");
   const e1 = gcPointAt(34.34, 108.94, 40.14, 94.66, 1);
   ok(near(e0.lat, 34.34, 1e-6) && near(e0.lng, 108.94, 1e-6), "t=0 回到起点");
   ok(near(e1.lat, 40.14, 1e-6) && near(e1.lng, 94.66, 1e-6), "t=1 到达终点");
+}
+
+// ---------- 环抽稀（F2 LOD） ----------
+{
+  ok(decimateRing([0, 0, 1, 1]).length === 4, "点数太少时原样返回");
+  // 密集点（步长 0.001°）→ 抽稀到只剩首末（eps=0.02°）
+  const dense: number[] = [];
+  for (let i = 0; i < 100; i++) dense.push(i * 0.001, 0);
+  const d1 = decimateRing(dense, 0.02);
+  ok(d1.length / 2 <= 8, `密集点被抽稀（100 点 → ${d1.length / 2} 点）`);
+  ok(d1[0] === 0 && d1[d1.length - 2] === 99 * 0.001, "首末点保留");
+  // 拐角（长边）必须保留：eps 小于边长
+  const corner = [0, 0, 1, 0, 1, 1];
+  const d2 = decimateRing(corner, 0.02);
+  ok(d2.length === 6, "拐角三角原样保留（三边都 > eps）");
+  // eps=0 全保留
+  ok(decimateRing(dense, 0).length === dense.length, "eps=0 时一个点都不丢");
 }
 
 console.log(`\n环绕几何：${pass} 项通过，${fail} 项失败`);

@@ -1049,6 +1049,34 @@ function reorderAutoLayers(layers, statsNames) {
   return changed;
 }
 
+// src/map/lod.ts
+var MIN_COUNTRY_PX = 60;
+var LOD_COUNTRY_PX = 150;
+var LOD_POINT_BUDGET = 12e3;
+var ZOOM_LOD = 5.2;
+var MIN_PROVINCE_PX = 90;
+function decimateRing(ring, eps = 0.02) {
+  if (ring.length <= 4) return ring;
+  const e2 = eps * eps;
+  const out = [ring[0], ring[1]];
+  let lx = ring[0];
+  let ly = ring[1];
+  for (let i = 2; i + 1 < ring.length; i += 2) {
+    const dx = ring[i] - lx;
+    const dy = ring[i + 1] - ly;
+    if (dx * dx + dy * dy >= e2) {
+      out.push(ring[i], ring[i + 1]);
+      lx = ring[i];
+      ly = ring[i + 1];
+    }
+  }
+  const last = ring.length - 2;
+  if (out[out.length - 2] !== ring[last] || out[out.length - 1] !== ring[last + 1]) {
+    out.push(ring[last], ring[last + 1]);
+  }
+  return out;
+}
+
 // src/map/palette.ts
 var PAPER = "#eeece7";
 var SEA = "#d6e3ee";
@@ -1320,6 +1348,13 @@ async function loadWorldAdmin1(app) {
         }
         if (!areas.length) continue;
         const span = lngSpanOfRings(rings);
+        const midRings = [];
+        const midPath = new Path2D();
+        buildRings2(
+          rings.map((r) => decimateRing(r)),
+          midPath,
+          midRings
+        );
         byCountry.set(c.n, {
           name: c.n,
           path: path2d,
@@ -1329,7 +1364,10 @@ async function loadWorldAdmin1(app) {
           halfSpanLng: span.halfSpanLng,
           latMin: span.latMin,
           latMax: span.latMax,
-          areas
+          areas,
+          midRings,
+          midPath,
+          midPts: midRings.reduce((n, r) => n + r.length / 2, 0)
         });
       }
       const countries = [...byCountry.values()].sort((a, b) => a.name.localeCompare(b.name, "en"));
@@ -1408,8 +1446,7 @@ async function loadWorldOutline(app) {
 }
 
 // src/map/admin1.ts
-var MIN_COUNTRY_PX = 60;
-function visibleAdmin1Countries(admin1, mode, view) {
+function visibleAdmin1Countries(admin1, mode, view, minPx = MIN_COUNTRY_PX) {
   var _a;
   if (!admin1) return [];
   const out = [];
@@ -1425,9 +1462,10 @@ function visibleAdmin1Countries(admin1, mode, view) {
       const midLat = (by0 + by1) / 2;
       wpx = spanLng * Math.PI / 180 * R * Math.cos(midLat * Math.PI / 180);
     }
-    if (wpx >= MIN_COUNTRY_PX) out.push(c);
+    if (wpx >= minPx) out.push({ c, w: wpx });
   }
-  return out;
+  out.sort((a, b) => b.w - a.w);
+  return out.map((x) => x.c);
 }
 
 // src/map/countryNames.ts
@@ -3080,6 +3118,8 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.lastLabelInfo = { provinces: 0, foreign: 0 };
     /** R5.2 拖拽降级：旋转球体期间只画陆地/国界/标记，松手补一帧全量 */
     this.rotating = false;
+    /** 诊断：最近一帧的 LOD 名单（截图 JSON 的 lod 字段） */
+    this.lastLodInfo = [];
     /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
     this.mergedProvincePath = null;
     this.mergedProvinceSrc = null;
@@ -4987,6 +5027,36 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.resolveLayers();
     if (added.length || reordered) void this.plugin.saveSettings();
   }
+  /** F2 世界层 LOD 名单：够宽（≥ LOD_COUNTRY_PX=150px）且可见的外国，
+   *  按屏幕宽度取前 MAX_LOD_COUNTRIES 个（点数预算的硬闸）。低于 ZOOM_LOD 不启用。 */
+  lodCountries(mode, centerLng, halfLng, pxPerDeg, onScreen) {
+    if (this.zoom < ZOOM_LOD || !this.worldAdmin1 || this.rotating) return [];
+    const out = [];
+    let budget = LOD_POINT_BUDGET;
+    for (const c of visibleAdmin1Countries(
+      this.worldAdmin1,
+      mode,
+      { centerLng, halfLng, zoom: this.zoom, pxPerDeg },
+      LOD_COUNTRY_PX
+    )) {
+      if (!onScreen(c)) continue;
+      if (c.midPts > budget) continue;
+      budget -= c.midPts;
+      out.push(c);
+    }
+    this.lastLodInfo = out.map((c) => ({ n: c.name, pts: c.midPts }));
+    return out;
+  }
+  /** 国家中心是否真的落在视口里（LOD 预算按「最显眼」排序，不能被半个盒子在
+   *  正面半球的国家骗到——阿拉斯加、澳洲、南极的盒子都"可见"，但人不在画面里）。 */
+  centerOnScreen(lng, lat) {
+    const s = this.project({ gLng: lng, gLat: lat });
+    if (s.visible === false) return false;
+    return s.x >= 0 && s.x <= this.w && s.y >= 0 && s.y <= this.h;
+  }
+  lodCountryNames(mode, centerLng, halfLng, pxPerDeg, onScreen) {
+    return new Set(this.lodCountries(mode, centerLng, halfLng, pxPerDeg, onScreen).map((c) => c.name));
+  }
   refreshLayerIndex() {
     this.layerById.clear();
     for (const l of this.plugin.settings.layers) this.layerById.set(l.id, l);
@@ -5987,11 +6057,25 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           if (lv0.country) {
             ctx.strokeStyle = BORDER_ADMIN1;
             ctx.lineWidth = 0.9 * this.unit / scale;
+            const lodList = this.lodCountries(
+              "flat",
+              this.center.lng,
+              halfLng,
+              pxPerDeg,
+              (c) => this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)
+            );
+            const lodNames = new Set(lodList.map((c) => c.name));
             for (const c of wd.countries) {
+              if (lodNames.has(c.name)) continue;
               const [, b, , y2] = c.box;
               if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
               if (y2 < minLat || b > maxLat) continue;
               ctx.stroke(c.path);
+            }
+            for (const c of lodList) {
+              ctx.fillStyle = LAND;
+              ctx.fill(c.midPath, "evenodd");
+              ctx.stroke(c.midPath);
             }
           }
           ctx.restore();
@@ -6056,6 +6140,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
             const [, b, , y2] = pr.box;
             if (!lngBoxVisible(this.center.lng, halfLng3, pr.box)) continue;
             if (y2 < minLat3 || b > maxLat3) continue;
+            if ((pr.box[2] - pr.box[0]) * pxPerDeg < MIN_PROVINCE_PX) continue;
             ctx.stroke(pr.path);
           }
         }
@@ -6184,13 +6269,40 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         }
         if (lv.country) {
           ctx.lineWidth = 0.9 * this.unit;
-          const buckets = limbBuckets(wd.countries, cam);
+          const lodNames = this.lodCountryNames(
+            "globe",
+            cam.lng,
+            90,
+            0,
+            (c) => this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)
+          );
+          const buckets = limbBuckets(
+            wd.countries.filter((c) => !lodNames.has(c.name)),
+            cam
+          );
           for (let i = 1; i < buckets.length; i++) {
             if (!buckets[i].length) continue;
             ctx.strokeStyle = admin1Border(0.55 * i / 5);
             ctx.beginPath();
             for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
+          }
+          if (lodNames.size && this.worldAdmin1) {
+            for (const c of this.worldAdmin1.countries) {
+              if (!lodNames.has(c.name)) continue;
+              const midLat = (c.latMin + c.latMax) / 2;
+              const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
+              const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
+              if (fade <= 0.02) continue;
+              ctx.fillStyle = LAND;
+              ctx.beginPath();
+              for (const ring of c.midRings) traceGlobeRing(ctx, ring, cam);
+              ctx.fill("evenodd");
+              if (fade > 0.6 && lv.country) {
+                ctx.strokeStyle = admin1Border(0.55 * fade);
+                ctx.stroke();
+              }
+            }
           }
         }
         ctx.restore();
@@ -7607,6 +7719,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       markers: this.lastMarkerInfo,
       labels: { ...this.lastLabelInfo },
       drawMs: Math.round(this.lastDrawMs * 10) / 10,
+      lod: this.lastLodInfo,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
       routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
       preview: this.selected ? {

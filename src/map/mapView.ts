@@ -9,6 +9,7 @@ import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
 import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { ensureTypeLayers, reorderAutoLayers, resolveLayerOf } from "./layers";
+import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_PROVINCE_PX, ZOOM_LOD } from "./lod";
 import {
   BORDER_ADMIN1,
   BORDER_ADMIN2,
@@ -23,7 +24,7 @@ import {
 import { lineUnit } from "./units";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
-import { WorldAdmin1, WorldAdmin1Area, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
+import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { visibleAdmin1Countries } from "./admin1";
 import { countryZh } from "./countryNames";
 import {
@@ -352,6 +353,8 @@ export class FangyuMapView extends ItemView {
   private lastLabelInfo = { provinces: 0, foreign: 0 };
   /** R5.2 拖拽降级：旋转球体期间只画陆地/国界/标记，松手补一帧全量 */
   private rotating = false;
+  /** 诊断：最近一帧的 LOD 名单（截图 JSON 的 lod 字段） */
+  private lastLodInfo: Array<{ n: string; pts: number }> = [];
   /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
   private mergedProvincePath: Path2D | null = null;
   private mergedProvinceSrc: Outline | null = null;
@@ -2500,6 +2503,53 @@ export class FangyuMapView extends ItemView {
     if (added.length || reordered) void this.plugin.saveSettings();
   }
 
+  /** F2 世界层 LOD 名单：够宽（≥ LOD_COUNTRY_PX=150px）且可见的外国，
+   *  按屏幕宽度取前 MAX_LOD_COUNTRIES 个（点数预算的硬闸）。低于 ZOOM_LOD 不启用。 */
+  private lodCountries(
+    mode: "flat" | "globe",
+    centerLng: number,
+    halfLng: number,
+    pxPerDeg: number,
+    onScreen: (c: WorldAdmin1Country) => boolean
+  ): WorldAdmin1Country[] {
+    if (this.zoom < ZOOM_LOD || !this.worldAdmin1 || this.rotating) return [];
+    const out: WorldAdmin1Country[] = [];
+    let budget = LOD_POINT_BUDGET;
+    for (const c of visibleAdmin1Countries(
+      this.worldAdmin1,
+      mode,
+      { centerLng, halfLng, zoom: this.zoom, pxPerDeg },
+      LOD_COUNTRY_PX
+    )) {
+      // 「经度窗口可见」不等于「在屏幕上」——不筛的话美国/澳洲/南极会按宽度
+      // 排在前面，把点数预算吃光，真正在画面中央的日本反而挤不进来
+      if (!onScreen(c)) continue;
+      if (c.midPts > budget) continue;
+      budget -= c.midPts;
+      out.push(c);
+    }
+    this.lastLodInfo = out.map((c) => ({ n: c.name, pts: c.midPts }));
+    return out;
+  }
+
+  /** 国家中心是否真的落在视口里（LOD 预算按「最显眼」排序，不能被半个盒子在
+   *  正面半球的国家骗到——阿拉斯加、澳洲、南极的盒子都"可见"，但人不在画面里）。 */
+  private centerOnScreen(lng: number, lat: number): boolean {
+    const s = this.project({ gLng: lng, gLat: lat });
+    if (s.visible === false) return false;
+    return s.x >= 0 && s.x <= this.w && s.y >= 0 && s.y <= this.h;
+  }
+
+  private lodCountryNames(
+    mode: "flat" | "globe",
+    centerLng: number,
+    halfLng: number,
+    pxPerDeg: number,
+    onScreen: (c: WorldAdmin1Country) => boolean
+  ): Set<string> {
+    return new Set(this.lodCountries(mode, centerLng, halfLng, pxPerDeg, onScreen).map((c) => c.name));
+  }
+
   private refreshLayerIndex() {
     this.layerById.clear();
     for (const l of this.plugin.settings.layers) this.layerById.set(l.id, l);
@@ -3701,11 +3751,22 @@ private gridBreath(): number {
           if (lv0.country) {
             ctx.strokeStyle = BORDER_ADMIN1;
             ctx.lineWidth = 0.9 * this.unit / scale;
+            // F2 世界层 LOD（平面）：够宽的国家换 10m 抽稀 Path2D（现成的，几乎免费）
+            const lodList = this.lodCountries("flat", this.center.lng, halfLng, pxPerDeg, (c) =>
+              this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)
+            );
+            const lodNames = new Set(lodList.map((c) => c.name));
             for (const c of wd.countries) {
+              if (lodNames.has(c.name)) continue;
               const [, b, , y2] = c.box;
               if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
               if (y2 < minLat || b > maxLat) continue;
               ctx.stroke(c.path);
+            }
+            for (const c of lodList) {
+              ctx.fillStyle = LAND;
+              ctx.fill(c.midPath, "evenodd");
+              ctx.stroke(c.midPath);
             }
           }
           ctx.restore();
@@ -3782,6 +3843,8 @@ private gridBreath(): number {
             const [, b, , y2] = pr.box;
             if (!lngBoxVisible(this.center.lng, halfLng3, pr.box)) continue;
             if (y2 < minLat3 || b > maxLat3) continue;
+            // 分层（对齐外国判宽那套）：省在画面上窄于 MIN_PROVINCE_PX，县界画了也是一团糊
+            if ((pr.box[2] - pr.box[0]) * pxPerDeg < MIN_PROVINCE_PX) continue;
             ctx.stroke(pr.path);
           }
         }
@@ -3942,15 +4005,42 @@ private gridBreath(): number {
         }
         if (lv.country) {
           ctx.lineWidth = 0.9 * this.unit;
-          // 球缘淡出（R3.1，国界层）+ 合并描边（R5.1）：176 国 → ≤5 次 stroke。
-          // 沿海岸仍由洲层的 COAST_WORLD 描着，球边不会失去轮廓
-          const buckets = limbBuckets(wd.countries, cam);
+          // F2 世界层 LOD：够宽的国家改用 10m 抽稀环（见下方补丁），110m 那遍跳过它们
+          const lodNames = this.lodCountryNames("globe", cam.lng, 90, 0, (c) =>
+            this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)
+          );
+          // 球缘淡出（R3.1，国界层）+ 合并描边（R5.1）：176 国 → ≤5 次 stroke
+          const buckets = limbBuckets(
+            wd.countries.filter((c) => !lodNames.has(c.name)),
+            cam
+          );
           for (let i = 1; i < buckets.length; i++) {
             if (!buckets[i].length) continue;
             ctx.strokeStyle = admin1Border((0.55 * i) / 5);
             ctx.beginPath();
             for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
+          }
+          // 10m 补丁：填充盖住 110m 海岸线，再描真实轮廓（球缘淡出档位同 110m 那套）
+          if (lodNames.size && this.worldAdmin1) {
+            for (const c of this.worldAdmin1.countries) {
+              if (!lodNames.has(c.name)) continue;
+              const midLat = (c.latMin + c.latMax) / 2;
+              const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
+              const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
+              if (fade <= 0.02) continue;
+              ctx.fillStyle = LAND;
+              ctx.beginPath();
+              for (const ring of c.midRings) traceGlobeRing(ctx, ring, cam);
+              ctx.fill("evenodd");
+              // 只补填充、不再描边：同一批 10m 环「省」层已经在描（内部界那一遍），
+              // 再描一遍等于把同样的点数 trace 两次——实测那是 8~11ms 的大头。
+              // 海岸线由省层的环照样画着，国界那圈重的这国就省了（关「国」时也不突兀）
+              if (fade > 0.6 && lv.country) {
+                ctx.strokeStyle = admin1Border(0.55 * fade);
+                ctx.stroke();
+              }
+            }
           }
         }
         ctx.restore();
@@ -5632,6 +5722,7 @@ private gridBreath(): number {
       markers: this.lastMarkerInfo,
       labels: { ...this.lastLabelInfo },
       drawMs: Math.round(this.lastDrawMs * 10) / 10,
+      lod: this.lastLodInfo,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
       routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
       preview: this.selected
