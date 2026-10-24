@@ -2123,7 +2123,7 @@ var SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
 var MUNICIPALITY = /* @__PURE__ */ new Set(["\u5317\u4EAC", "\u5929\u6D25", "\u4E0A\u6D77", "\u91CD\u5E86", "\u9999\u6E2F", "\u6FB3\u95E8", "\u53F0\u6E7E"]);
 var MICRO_SKIP = /* @__PURE__ */ new Set(["\u9999\u6E2F", "\u6FB3\u95E8"]);
 function drawForeignLabels(ctx, f, areas, opts = {}) {
-  var _a, _b, _c;
+  var _a, _b, _c, _d;
   if (!areas.length) return;
   const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
   const dim = (_a = opts.dim) != null ? _a : 1;
@@ -2131,11 +2131,11 @@ function drawForeignLabels(ctx, f, areas, opts = {}) {
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const placed = [];
-  for (const m of (_b = opts.markers) != null ? _b : []) {
+  const placed = (_b = opts.placed) != null ? _b : [];
+  for (const m of (_c = opts.markers) != null ? _c : []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
-    const rr = clamp(4.4 + 2.2 * ((_c = m.weight) != null ? _c : 1), 4.4, 12) + 2;
+    const rr = clamp(4.4 + 2.2 * ((_d = m.weight) != null ? _d : 1), 4.4, 12) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
   let drawn = 0;
@@ -2215,7 +2215,7 @@ function zoomFadeIn(zoom) {
   return t * t * (3 - 2 * t);
 }
 function drawProvinceLabels(ctx, f, provinces, opts = {}) {
-  var _a, _b, _c, _d;
+  var _a, _b, _c, _d, _e;
   if (!provinces.length) return 0;
   const pxPerDeg = 256 * Math.pow(2, f.zoom) / 360;
   const dim = (_a = opts.dim) != null ? _a : 1;
@@ -2225,11 +2225,11 @@ function drawProvinceLabels(ctx, f, provinces, opts = {}) {
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const placed = [];
-  for (const m of (_c = opts.markers) != null ? _c : []) {
+  const placed = (_c = opts.placed) != null ? _c : [];
+  for (const m of (_d = opts.markers) != null ? _d : []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
-    const rr = clamp(4.4 + 2.2 * ((_d = m.weight) != null ? _d : 1), 4.4, 12) + 2;
+    const rr = clamp(4.4 + 2.2 * ((_e = m.weight) != null ? _e : 1), 4.4, 12) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
   const sorted = provinces.filter((p) => !p.skipLabel && !MICRO_SKIP.has(p.short)).map((p) => ({ p, tier: labelTier(p) })).sort((a, b) => a.tier - b.tier || b.p.weight - a.p.weight);
@@ -3162,7 +3162,6 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.mapWrap = body.createDiv({ cls: "fy-map-wrap" });
     this.canvas = this.mapWrap.createEl("canvas", { cls: "fy-canvas" });
     this.hudEl = this.mapWrap.createDiv({ cls: "fy-hud" });
-    this.emptyEl = this.mapWrap.createDiv({ cls: "fy-empty" });
     this.buildTimeBar();
     this.dividerEl = body.createDiv({ cls: "fy-dock-divider" });
     this.dividerEl.style.display = "none";
@@ -4893,17 +4892,6 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.assignColors();
     this.renderLayers();
     const places = this.visiblePlaces();
-    this.emptyEl.toggleClass("is-visible", places.length === 0);
-    if (places.length === 0) {
-      this.emptyEl.empty();
-      this.emptyEl.createEl("div", { cls: "fy-empty-title", text: "\u8FD8\u6CA1\u6709\u5E26\u5750\u6807\u7684\u7B14\u8BB0" });
-      const pre = this.emptyEl.createEl("pre", { cls: "fy-empty-code" });
-      pre.setText("---\n\u7C7B\u578B: \u5730\u70B9\n\u5750\u6807: 30.9046, 111.2758\n\u56FE\u5C42: \u6587\u5316\u573A\u9986\n\u5B58\u5728: 2015..\n---");
-      this.emptyEl.createEl("div", {
-        cls: "fy-empty-tip",
-        text: "\u5728\u4EFB\u610F\u7B14\u8BB0\u7684 frontmatter \u91CC\u52A0\u300C\u5750\u6807\u300D\uFF0C\u4FDD\u5B58\u540E\u81EA\u52A8\u4E0A\u56FE\u3002"
-      });
-    }
     if (!this.didFit && places.length > 0) {
       this.didFit = true;
       this.fitDefaultView();

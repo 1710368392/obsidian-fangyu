@@ -171,7 +171,6 @@ export class FangyuMapView extends ItemView {
   private layersEl!: HTMLElement;
   private previewEl!: HTMLElement;
   private hudEl!: HTMLElement;
-  private emptyEl!: HTMLElement;
 
   /** PS 式面板 dock：图标栏 + 面板堆栈 */
   /** 顶部状态栏（纯状态显示：视图 / 年份 / 开关 / 选中元素） */
@@ -390,7 +389,7 @@ export class FangyuMapView extends ItemView {
     this.mapWrap = body.createDiv({ cls: "fy-map-wrap" });
     this.canvas = this.mapWrap.createEl("canvas", { cls: "fy-canvas" });
     this.hudEl = this.mapWrap.createDiv({ cls: "fy-hud" });
-    this.emptyEl = this.mapWrap.createDiv({ cls: "fy-empty" });
+
     this.buildTimeBar();
 
     // 右侧工具坞：分隔条 + 可展开面板 + 图标仓库（悬浮工具条浮在画布上）
@@ -2331,18 +2330,10 @@ export class FangyuMapView extends ItemView {
     this.emphasisCache.clear();
     this.assignColors();
     this.renderLayers();
+    // 空状态卡片已移除（用户 2026-10-24）：visiblePlaces()===0 只代表「当前世界/
+    // 图层过滤后没点」——关卡全隐、场景为空都会走到这里，弹「还没有带坐标的笔记」
+    // 是误判；真正没数据时状态栏的计数已经说明问题
     const places = this.visiblePlaces();
-    this.emptyEl.toggleClass("is-visible", places.length === 0);
-    if (places.length === 0) {
-      this.emptyEl.empty();
-      this.emptyEl.createEl("div", { cls: "fy-empty-title", text: "还没有带坐标的笔记" });
-      const pre = this.emptyEl.createEl("pre", { cls: "fy-empty-code" });
-      pre.setText("---\n类型: 地点\n坐标: 30.9046, 111.2758\n图层: 文化场馆\n存在: 2015..\n---");
-      this.emptyEl.createEl("div", {
-        cls: "fy-empty-tip",
-        text: "在任意笔记的 frontmatter 里加「坐标」，保存后自动上图。",
-      });
-    }
     if (!this.didFit && places.length > 0) {
       this.didFit = true;
       this.fitDefaultView();
