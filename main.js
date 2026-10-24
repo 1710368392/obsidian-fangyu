@@ -5174,7 +5174,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   }
   lodCountryNames(mode, centerLng, halfLng, pxPerDeg, onScreen) {
     var _a, _b;
-    if (((_b = (_a = this.world) == null ? void 0 : _a.precision) != null ? _b : 110) >= 10) return /* @__PURE__ */ new Set();
+    if (((_b = (_a = this.world) == null ? void 0 : _a.precision) != null ? _b : 110) <= 10) return /* @__PURE__ */ new Set();
     return new Set(this.lodCountries(mode, centerLng, halfLng, pxPerDeg, onScreen).map((c) => c.name));
   }
   refreshLayerIndex() {

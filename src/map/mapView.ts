@@ -2547,8 +2547,9 @@ export class FangyuMapView extends ItemView {
     pxPerDeg: number,
     onScreen: (c: WorldAdmin1Country) => boolean
   ): Set<string> {
-    // 底图已经是 10m（format fangyu-world/2）时不需要 LOD 补丁——110m 的帽子摘了
-    if ((this.world?.precision ?? 110) >= 10) return new Set();
+    // 底图已经是 10m（precision ≤ 10）时不需要 LOD 补丁——110m 的帽子摘了。
+    // 注意是「≤」：110m 底图 precision=110，写成 >= 会把 LOD 永久关掉（踩过）
+    if ((this.world?.precision ?? 110) <= 10) return new Set();
     return new Set(this.lodCountries(mode, centerLng, halfLng, pxPerDeg, onScreen).map((c) => c.name));
   }
 
