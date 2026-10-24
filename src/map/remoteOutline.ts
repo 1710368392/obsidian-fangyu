@@ -50,17 +50,20 @@ function flatRings(geom: any): number[][] {
   return out;
 }
 
-function addRings(path: Path2D, rings: number[][]) {
+function addRings(path: Path2D, rings: number[][], out?: number[][]) {
   for (const ring of rings) {
     if (ring.length < 8) continue;
+    const conv: number[] = [];
     for (let i = 0; i < ring.length; i += 2) {
       const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      conv.push(lng, lat);
       const x = lngToWorldX(lng, 0);
       const y = latToWorldY(lat, 0);
       if (i === 0) path.moveTo(x, y);
       else path.lineTo(x, y);
     }
     path.closePath();
+    if (out) out.push(conv);
   }
 }
 
@@ -151,6 +154,8 @@ export interface Admin3Province {
   name: string;
   box: [number, number, number, number];
   path: Path2D;
+  /** GCJ-02 度坐标环：球面模式逐顶点投影用（平面模式走 Path2D，不用它） */
+  rings: number[][];
 }
 
 /**
@@ -232,8 +237,9 @@ export async function fetchChinaAdmin3(
     const result: Admin3Province[] = [];
     for (const pr of provData) {
       const path = new Path2D();
-      addRings(path, pr.rings);
-      result.push({ name: pr.n, box: pr.b, path });
+      const grings: number[][] = [];
+      addRings(path, pr.rings, grings);
+      result.push({ name: pr.n, box: pr.b, path, rings: grings });
     }
     return result;
   } catch (e) {
@@ -257,8 +263,9 @@ export async function readAdmin3Cache(app: App): Promise<Admin3Province[] | null
     const out: Admin3Province[] = [];
     for (const pr of data.provinces || []) {
       const path = new Path2D();
-      addRings(path, pr.rings);
-      out.push({ name: pr.n, box: pr.b, path });
+      const grings: number[][] = [];
+      addRings(path, pr.rings, grings);
+      out.push({ name: pr.n, box: pr.b, path, rings: grings });
     }
     return out.length ? out : null;
   } catch {

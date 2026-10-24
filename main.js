@@ -1689,17 +1689,20 @@ function flatRings(geom) {
   else if (geom.type === "MultiPolygon") geom.coordinates.forEach((poly) => poly.forEach(push));
   return out;
 }
-function addRings(path, rings) {
+function addRings(path, rings, out) {
   for (const ring of rings) {
     if (ring.length < 8) continue;
+    const conv = [];
     for (let i = 0; i < ring.length; i += 2) {
       const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      conv.push(lng, lat);
       const x = lngToWorldX(lng, 0);
       const y = latToWorldY(lat, 0);
       if (i === 0) path.moveTo(x, y);
       else path.lineTo(x, y);
     }
     path.closePath();
+    if (out) out.push(conv);
   }
 }
 async function fetchJson(url) {
@@ -1833,8 +1836,9 @@ async function fetchChinaAdmin3(app, onProgress) {
     const result = [];
     for (const pr of provData) {
       const path = new Path2D();
-      addRings(path, pr.rings);
-      result.push({ name: pr.n, box: pr.b, path });
+      const grings = [];
+      addRings(path, pr.rings, grings);
+      result.push({ name: pr.n, box: pr.b, path, rings: grings });
     }
     return result;
   } catch (e) {
@@ -1853,8 +1857,9 @@ async function readAdmin3Cache(app) {
     const out = [];
     for (const pr of data.provinces || []) {
       const path = new Path2D();
-      addRings(path, pr.rings);
-      out.push({ name: pr.n, box: pr.b, path });
+      const grings = [];
+      addRings(path, pr.rings, grings);
+      out.push({ name: pr.n, box: pr.b, path, rings: grings });
     }
     return out.length ? out : null;
   } catch (e) {
@@ -6432,6 +6437,27 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         ctx.lineJoin = "round";
         ctx.beginPath();
         for (const ring of this.admin2.rings) traceGlobeRing(ctx, ring, cam);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    if (lv.admin3 && this.zoom >= 7 && !this.rotating) {
+      if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
+      if (this.admin3) {
+        ctx.save();
+        ctx.strokeStyle = admin1Border(0.22);
+        ctx.lineWidth = 0.5 * this.unit;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        const R = globeRadius(this.zoom);
+        for (const pr of this.admin3) {
+          if (!globeBoxVisible(cam, pr.box, (pr.box[0] + pr.box[2]) / 2)) continue;
+          const midLat = (pr.box[1] + pr.box[3]) / 2;
+          const wpx = (pr.box[2] - pr.box[0]) * Math.PI / 180 * R * Math.cos(midLat * Math.PI / 180);
+          if (wpx < MIN_PROVINCE_PX) continue;
+          if (!this.centerOnScreen((pr.box[0] + pr.box[2]) / 2, midLat)) continue;
+          for (const ring of pr.rings) traceGlobeRing(ctx, ring, cam);
+        }
         ctx.stroke();
         ctx.restore();
       }

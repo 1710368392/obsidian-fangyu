@@ -4140,6 +4140,33 @@ private gridBreath(): number {
       }
     }
 
+    // 县界（球面，⑥）：与平面同一缩放门槛；逐省按屏幕宽度分层——省窄于
+    // MIN_PROVINCE_PX 时县界画了也是一团糊。数据在按需缓存里就有坐标环，
+    // 2026-10-24 起 Admin3Province 保留 rings，球面才画得了（原先只有 Path2D）
+    if (lv.admin3 && this.zoom >= 7 && !this.rotating) {
+      if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
+      if (this.admin3) {
+        ctx.save();
+        ctx.strokeStyle = admin1Border(0.22);
+        ctx.lineWidth = 0.5 * this.unit;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        const R = globeRadius(this.zoom);
+        for (const pr of this.admin3) {
+          if (!globeBoxVisible(cam, pr.box, (pr.box[0] + pr.box[2]) / 2)) continue;
+          const midLat = (pr.box[1] + pr.box[3]) / 2;
+          const wpx = (((pr.box[2] - pr.box[0]) * Math.PI) / 180) * R * Math.cos((midLat * Math.PI) / 180);
+          if (wpx < MIN_PROVINCE_PX) continue;
+          // 省中心不在屏上就不 trace：大片省（内蒙/新疆）的 bbox 很容易「碰巧可见」，
+          // 一 trace 就是几万个县界顶点（实测 z7.2 全开 136ms，加这条后大幅回落）
+          if (!this.centerOnScreen((pr.box[0] + pr.box[2]) / 2, midLat)) continue;
+          for (const ring of pr.rings) traceGlobeRing(ctx, ring, cam);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // 海岸线：开「国」加粗，只开「省」细描（陆地不悬空）；全关不画
     if (lv.country || lv.admin1) {
       ctx.save();
