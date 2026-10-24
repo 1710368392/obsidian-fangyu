@@ -2909,6 +2909,19 @@ function smoothstep(edge0, edge1, x) {
 }
 var LIMB_FADE_IN = 45;
 var LIMB_FADE_OUT = 75;
+function limbBuckets(countries, cam) {
+  const out = [[], [], [], [], [], []];
+  for (const c of countries) {
+    if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
+    const midLat = (c.latMin + c.latMax) / 2;
+    const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
+    const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
+    const bi = Math.round(fade * 5);
+    if (bi <= 0) continue;
+    out[bi].push(...c.rings);
+  }
+  return out;
+}
 var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -3034,6 +3047,11 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     };
     /** 每帧实际画出的注记数（R2 验收指标：省名数量不许回退） */
     this.lastLabelInfo = { provinces: 0, foreign: 0 };
+    /** R5.2 拖拽降级：旋转球体期间只画陆地/国界/标记，松手补一帧全量 */
+    this.rotating = false;
+    /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
+    this.mergedProvincePath = null;
+    this.mergedProvinceSrc = null;
     this.bubbles = [];
     this.lastFit = null;
     this.interactions = 0;
@@ -3043,6 +3061,8 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.flowPhase = 0;
     /** 被隐藏的路线（按 path） */
     this.hiddenRoutes = /* @__PURE__ */ new Set();
+    /** 帧时（R5 仪表）：draw() 的耗时，进截图 JSON 的 drawMs */
+    this.lastDrawMs = 0;
     /** 逐个浏览：飞到下一个地点并选中 */
     this.cursor = -1;
     this.plugin = plugin;
@@ -5592,6 +5612,14 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.updateStatus(true);
   }
   draw() {
+    const t0 = performance.now();
+    try {
+      this.drawCore();
+    } finally {
+      this.lastDrawMs = performance.now() - t0;
+    }
+  }
+  drawCore() {
     const ctx = this.ctx;
     if (!ctx || this.w === 0) return;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -5926,7 +5954,13 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       if (lv.admin1) {
         ctx.strokeStyle = BORDER_ADMIN1;
         ctx.lineWidth = 0.85 * this.unit / scale;
-        for (const p of o.provinces) ctx.stroke(p.path);
+        if (this.mergedProvinceSrc !== o) {
+          const mp = new Path2D();
+          for (const p of o.provinces) mp.addPath(p.path);
+          this.mergedProvincePath = mp;
+          this.mergedProvinceSrc = o;
+        }
+        ctx.stroke(this.mergedProvincePath);
       }
       if (lv.admin1 && !fc && this.zoom <= 12) {
         if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
@@ -5945,7 +5979,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           }
         }
       }
-      if (lv.admin3 && this.zoom >= 7) {
+      if (lv.admin3 && this.zoom >= 7 && !this.rotating) {
         if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
         if (this.admin3) {
           const halfLng3 = this.w / 2 / pxPerDeg;
@@ -6084,15 +6118,12 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         }
         if (lv.country) {
           ctx.lineWidth = 0.9 * this.unit;
-          for (const c of wd.countries) {
-            if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
-            const midLat = (c.latMin + c.latMax) / 2;
-            const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
-            const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
-            if (fade <= 0.02) continue;
-            ctx.strokeStyle = admin1Border(0.55 * fade);
+          const buckets = limbBuckets(wd.countries, cam);
+          for (let i = 1; i < buckets.length; i++) {
+            if (!buckets[i].length) continue;
+            ctx.strokeStyle = admin1Border(0.55 * i / 5);
             ctx.beginPath();
-            for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+            for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
           }
         }
@@ -6108,19 +6139,19 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       ctx.restore();
     }
     if (this.gridFade > 4e-3) globeGraticule(ctx, cam, this.gridFade, 0.4, this.gridBreath(), this.unit);
-    if (lv.admin1) {
+    if (lv.admin1 && !this.rotating) {
       ctx.save();
       ctx.strokeStyle = BORDER_ADMIN1;
       ctx.lineWidth = 0.85 * this.unit;
       ctx.lineJoin = "round";
+      ctx.beginPath();
       for (const p of o.provinces) {
-        ctx.beginPath();
         for (const ring of p.rings) traceGlobeRing(ctx, ring, cam);
-        ctx.stroke();
       }
+      ctx.stroke();
       ctx.restore();
     }
-    if (lv.admin1 && !fc) {
+    if (lv.admin1 && !fc && !this.rotating) {
       if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
       if (this.worldAdmin1) {
         const list = visibleAdmin1Countries(this.worldAdmin1, "globe", {
@@ -6132,22 +6163,19 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           ctx.save();
           ctx.lineWidth = 0.85 * this.unit;
           ctx.lineJoin = "round";
-          for (const c of list) {
-            if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
-            const midLat = (c.latMin + c.latMax) / 2;
-            const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
-            const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
-            if (fade <= 0.02) continue;
-            ctx.strokeStyle = admin1Border(0.55 * fade);
+          const buckets = limbBuckets(list, cam);
+          for (let i = 1; i < buckets.length; i++) {
+            if (!buckets[i].length) continue;
+            ctx.strokeStyle = admin1Border(0.55 * i / 5);
             ctx.beginPath();
-            for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+            for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
           }
           ctx.restore();
         }
       }
     }
-    if (lv.admin2 && this.zoom >= 5.5) {
+    if (lv.admin2 && this.zoom >= 5.5 && !this.rotating) {
       if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
       if (this.admin2) {
         ctx.save();
@@ -6186,7 +6214,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, this.w, this.h);
     }
-    if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (lv.admin1 && this.plugin.settings.outlineLabels && !this.rotating) this.drawProvinceLabels(ctx);
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
   /** 每 10° 一条，极淡 */
@@ -6461,6 +6489,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       if (this.globeActive) {
         const c2 = rotateCamera(this.center, dx, dy, globeRadius(this.zoom));
         this.center = { lng: c2.lng, lat: c2.lat };
+        this.rotating = true;
         this.invalidate();
         return;
       }
@@ -6474,6 +6503,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     const end = (ev) => {
       if (!this.dragging) return;
       this.dragging = false;
+      this.rotating = false;
       c.removeClass("is-dragging");
       try {
         c.releasePointerCapture(ev.pointerId);
@@ -6490,6 +6520,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       this.draggingPlace = null;
       this.dragCoord = null;
       if (!this.moved) this.handleClick(ev);
+      this.invalidate();
     };
     c.addEventListener("pointerup", end);
     c.addEventListener("pointercancel", end);
@@ -7508,6 +7539,7 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
       labels: { ...this.lastLabelInfo },
+      drawMs: Math.round(this.lastDrawMs * 10) / 10,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
       routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
       preview: this.selected ? {

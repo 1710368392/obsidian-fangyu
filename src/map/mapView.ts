@@ -131,6 +131,32 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 const LIMB_FADE_IN = 45;
 const LIMB_FADE_OUT = 75;
 
+/** R3.1 球缘淡出 + R5.1 合并描边：按「国家中心与视线中心夹角」把国家分 5 档，
+ *  返回每档的国家环（0 档 = 全隐，留空）。同档合并成一次 stroke——国界 176 国、
+ *  外国一级区 71 国，各自从上百次降到 ≤5 次。档差 0.11 alpha，看不出跳变。 */
+function limbBuckets(
+  countries: Array<{
+    box: [number, number, number, number];
+    centerLng: number;
+    latMin: number;
+    latMax: number;
+    rings: number[][];
+  }>,
+  cam: GlobeCam
+): number[][][] {
+  const out: number[][][] = [[], [], [], [], [], []];
+  for (const c of countries) {
+    if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
+    const midLat = (c.latMin + c.latMax) / 2;
+    const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
+    const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
+    const bi = Math.round(fade * 5);
+    if (bi <= 0) continue;
+    out[bi].push(...c.rings);
+  }
+  return out;
+}
+
 export class FangyuMapView extends ItemView {
   plugin: FangyuPlugin;
 
@@ -323,6 +349,11 @@ export class FangyuMapView extends ItemView {
   };
   /** 每帧实际画出的注记数（R2 验收指标：省名数量不许回退） */
   private lastLabelInfo = { provinces: 0, foreign: 0 };
+  /** R5.2 拖拽降级：旋转球体期间只画陆地/国界/标记，松手补一帧全量 */
+  private rotating = false;
+  /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
+  private mergedProvincePath: Path2D | null = null;
+  private mergedProvinceSrc: Outline | null = null;
   private bubbles: Array<{ x: number; y: number; r: number; key: string; places: Place[] }> = [];
   private lastFit: any = null;
   private interactions = 0;
@@ -3243,7 +3274,19 @@ private gridBreath(): number {
     this.updateStatus(true);
   }
 
+  /** 帧时（R5 仪表）：draw() 的耗时，进截图 JSON 的 drawMs */
+  private lastDrawMs = 0;
+
   private draw() {
+    const t0 = performance.now();
+    try {
+      this.drawCore();
+    } finally {
+      this.lastDrawMs = performance.now() - t0;
+    }
+  }
+
+  private drawCore() {
     const ctx = this.ctx;
     if (!ctx || this.w === 0) return;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -3651,7 +3694,14 @@ private gridBreath(): number {
       if (lv.admin1) {
         ctx.strokeStyle = BORDER_ADMIN1;
         ctx.lineWidth = 0.85 * this.unit / scale;
-        for (const p of o.provinces) ctx.stroke(p.path);
+        // R5.1：合并成一条 Path2D（34 → 1 次 stroke），按 outline 对象缓存
+        if (this.mergedProvinceSrc !== o) {
+          const mp = new Path2D();
+          for (const p of o.provinces) mp.addPath(p.path);
+          this.mergedProvincePath = mp;
+          this.mergedProvinceSrc = o;
+        }
+        ctx.stroke(this.mergedProvincePath!);
       }
 
       // 外国一级区界：不用手动聚焦——一国在画面上够大就自动画。
@@ -3675,7 +3725,7 @@ private gridBreath(): number {
       }
 
       // 县级：按省分块 + 视口裁剪，只画看得见的省
-      if (lv.admin3 && this.zoom >= 7) {
+      if (lv.admin3 && this.zoom >= 7 && !this.rotating) {
         if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
         if (this.admin3) {
           const halfLng3 = this.w / 2 / pxPerDeg;
@@ -3844,18 +3894,14 @@ private gridBreath(): number {
         }
         if (lv.country) {
           ctx.lineWidth = 0.9 * this.unit;
-          for (const c of wd.countries) {
-            if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
-            // 球缘淡出（R3.1 同款，国界层）：贴边的国界同样压成碎网格——
-            // 实测只淡一级区不够，欧洲那团灰的主体是国界；海岸线仍由
-            // 洲层的 COAST_WORLD 描着，球边不会失去轮廓
-            const midLat = (c.latMin + c.latMax) / 2;
-            const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
-            const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
-            if (fade <= 0.02) continue;
-            ctx.strokeStyle = admin1Border(0.55 * fade);
+          // 球缘淡出（R3.1，国界层）+ 合并描边（R5.1）：176 国 → ≤5 次 stroke。
+          // 沿海岸仍由洲层的 COAST_WORLD 描着，球边不会失去轮廓
+          const buckets = limbBuckets(wd.countries, cam);
+          for (let i = 1; i < buckets.length; i++) {
+            if (!buckets[i].length) continue;
+            ctx.strokeStyle = admin1Border((0.55 * i) / 5);
             ctx.beginPath();
-            for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+            for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
           }
         }
@@ -3876,23 +3922,24 @@ private gridBreath(): number {
     // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰
     if (this.gridFade > 0.004) globeGraticule(ctx, cam, this.gridFade, 0.4, this.gridBreath(), this.unit);
 
-    // 省界
-    if (lv.admin1) {
+    // 省界（R5.2 拖拽中先不画：松手一帧内补回全量）
+    if (lv.admin1 && !this.rotating) {
       ctx.save();
       ctx.strokeStyle = BORDER_ADMIN1;
       ctx.lineWidth = 0.85 * this.unit;
       ctx.lineJoin = "round";
+      // R5.1：34 个省的环进同一条 path，一次 stroke
+      ctx.beginPath();
       for (const p of o.provinces) {
-        ctx.beginPath();
         for (const ring of p.rings) traceGlobeRing(ctx, ring, cam);
-        ctx.stroke();
       }
+      ctx.stroke();
       ctx.restore();
     }
 
     // 外国一级区界：与平面同一套门槛——一国在球面上够宽才画它的内部界。
     // 球面用投影后的横向跨度算：R·cos(lat)·Δλ 就是那一段经度在屏幕上的弧长。
-    if (lv.admin1 && !fc) {
+    if (lv.admin1 && !fc && !this.rotating) {
       if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
       if (this.worldAdmin1) {
         // 球面上任一时刻最多看到 ±90° 经度
@@ -3905,19 +3952,13 @@ private gridBreath(): number {
           ctx.save();
           ctx.lineWidth = 0.85 * this.unit;
           ctx.lineJoin = "round";
-          for (const c of list) {
-            if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
-            // 球缘淡出（R3.1）：国家中心离视线中心越远，地表越侧对镜头，
-            // 内部界压成碎网格（欧洲贴边时像格子布）。82° 全隐、56° 以内全显，
-            // 中间平滑——海岸线与陆地轮廓不动，球边仍看得出是哪块大陆。
-            // 角度用 globeProject 的 z（= 中心夹角余弦），不另推公式
-            const midLat = (c.latMin + c.latMax) / 2;
-            const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
-            const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
-            if (fade <= 0.02) continue;
-            ctx.strokeStyle = admin1Border(0.55 * fade);
+          // 球缘淡出（R3.1）+ 合并描边（R5.1）：71 国 → ≤5 次 stroke
+          const buckets = limbBuckets(list, cam);
+          for (let i = 1; i < buckets.length; i++) {
+            if (!buckets[i].length) continue;
+            ctx.strokeStyle = admin1Border((0.55 * i) / 5);
             ctx.beginPath();
-            for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
+            for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
           }
           ctx.restore();
@@ -3926,7 +3967,7 @@ private gridBreath(): number {
     }
 
     // 市界：与平面同一缩放门槛（5.5），球面深层缩放也不再缺界
-    if (lv.admin2 && this.zoom >= 5.5) {
+    if (lv.admin2 && this.zoom >= 5.5 && !this.rotating) {
       if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
       if (this.admin2) {
         ctx.save();
@@ -3972,7 +4013,7 @@ private gridBreath(): number {
       ctx.fillRect(0, 0, this.w, this.h);
     }
 
-    if (lv.admin1 && this.plugin.settings.outlineLabels) this.drawProvinceLabels(ctx);
+    if (lv.admin1 && this.plugin.settings.outlineLabels && !this.rotating) this.drawProvinceLabels(ctx);
 
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
@@ -4309,6 +4350,7 @@ private gridBreath(): number {
         // 球模式拖拽 = 旋转相机（内容跟手，和平面拖拽同一手感）
         const c = rotateCamera(this.center, dx, dy, globeRadius(this.zoom));
         this.center = { lng: c.lng, lat: c.lat };
+        this.rotating = true; // R5.2：拖拽降级，松手补全量
         this.invalidate();
         return;
       }
@@ -4325,6 +4367,7 @@ private gridBreath(): number {
     const end = (ev: PointerEvent) => {
       if (!this.dragging) return;
       this.dragging = false;
+      this.rotating = false; // R5.2：松手那一帧就把一级区/省界/省名补回来
       c.removeClass("is-dragging");
       try {
         c.releasePointerCapture(ev.pointerId);
@@ -4344,6 +4387,9 @@ private gridBreath(): number {
       this.draggingPlace = null;
       this.dragCoord = null;
       if (!this.moved) this.handleClick(ev);
+      // R5.2：松手必重绘一帧——否则画布停在降级帧上，一级区/省界/省名要等
+      // 下一次交互才补回来
+      this.invalidate();
     };
     c.addEventListener("pointerup", end);
     c.addEventListener("pointercancel", end);
@@ -5536,6 +5582,7 @@ private gridBreath(): number {
       tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
       markers: this.lastMarkerInfo,
       labels: { ...this.lastLabelInfo },
+      drawMs: Math.round(this.lastDrawMs * 10) / 10,
       groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
       routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
       preview: this.selected
