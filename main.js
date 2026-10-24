@@ -6048,15 +6048,15 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           ctx.fill(wd.land, "evenodd");
           if (lv0.continent) {
             ctx.strokeStyle = "rgba(255,255,255,0.85)";
-            ctx.lineWidth = 1.9 * this.unit / scale;
+            ctx.lineWidth = 2.1 * this.unit / scale;
             ctx.stroke(wd.land);
             ctx.strokeStyle = COAST_WORLD;
-            ctx.lineWidth = 1 * this.unit / scale;
+            ctx.lineWidth = 1.2 * this.unit / scale;
             ctx.stroke(wd.land);
           }
           if (lv0.country) {
-            ctx.strokeStyle = BORDER_ADMIN1;
-            ctx.lineWidth = 0.9 * this.unit / scale;
+            ctx.strokeStyle = admin1Border(0.7);
+            ctx.lineWidth = 1.3 * this.unit / scale;
             const lodList = this.lodCountries(
               "flat",
               this.center.lng,
@@ -6070,12 +6070,24 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
               const [, b, , y2] = c.box;
               if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
               if (y2 < minLat || b > maxLat) continue;
+              ctx.strokeStyle = "rgba(255,255,255,0.8)";
+              ctx.lineWidth = 1.9 * this.unit / scale;
+              ctx.stroke(c.path);
+              ctx.strokeStyle = BORDER_ADMIN1;
+              ctx.lineWidth = 1.3 * this.unit / scale;
               ctx.stroke(c.path);
             }
             for (const c of lodList) {
               ctx.fillStyle = LAND;
               ctx.fill(c.midPath, "evenodd");
-              ctx.stroke(c.midPath);
+              if (lv0.country) {
+                ctx.strokeStyle = "rgba(255,255,255,0.8)";
+                ctx.lineWidth = 1.9 * this.unit / scale;
+                ctx.stroke(c.midPath);
+                ctx.strokeStyle = admin1Border(0.7);
+                ctx.lineWidth = 1.3 * this.unit / scale;
+                ctx.stroke(c.midPath);
+              }
             }
           }
           ctx.restore();
@@ -6261,10 +6273,10 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         ctx.fill("evenodd");
         if (lv.continent) {
           ctx.strokeStyle = "rgba(255,255,255,0.85)";
-          ctx.lineWidth = 1.9 * this.unit;
+          ctx.lineWidth = 2.1 * this.unit;
           ctx.stroke();
           ctx.strokeStyle = COAST_WORLD;
-          ctx.lineWidth = 1 * this.unit;
+          ctx.lineWidth = 1.2 * this.unit;
           ctx.stroke();
         }
         if (lv.country) {
@@ -6282,9 +6294,13 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           );
           for (let i = 1; i < buckets.length; i++) {
             if (!buckets[i].length) continue;
-            ctx.strokeStyle = admin1Border(0.55 * i / 5);
             ctx.beginPath();
             for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
+            ctx.strokeStyle = "rgba(255,255,255,0.8)";
+            ctx.lineWidth = 1.9 * this.unit;
+            ctx.stroke();
+            ctx.strokeStyle = admin1Border(0.7 * i / 5);
+            ctx.lineWidth = 1.3 * this.unit;
             ctx.stroke();
           }
           if (lodNames.size && this.worldAdmin1) {
@@ -6298,8 +6314,12 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
               ctx.beginPath();
               for (const ring of c.midRings) traceGlobeRing(ctx, ring, cam);
               ctx.fill("evenodd");
-              if (fade > 0.6 && lv.country) {
-                ctx.strokeStyle = admin1Border(0.55 * fade);
+              if (lv.country) {
+                ctx.strokeStyle = "rgba(255,255,255,0.8)";
+                ctx.lineWidth = 1.9 * this.unit;
+                ctx.stroke();
+                ctx.strokeStyle = admin1Border(0.7 * fade);
+                ctx.lineWidth = 1.3 * this.unit;
                 ctx.stroke();
               }
             }

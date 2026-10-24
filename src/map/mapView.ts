@@ -3740,17 +3740,17 @@ private gridBreath(): number {
           ctx.fill(wd.land, "evenodd");
 
           if (lv0.continent) {
-            // 世界海岸白衬底（R4.3，同球面）
+            // 世界海岸白衬底 + 加粗（同球面）
             ctx.strokeStyle = "rgba(255,255,255,0.85)";
-            ctx.lineWidth = 1.9 * this.unit / scale;
+            ctx.lineWidth = 2.1 * this.unit / scale;
             ctx.stroke(wd.land);
             ctx.strokeStyle = COAST_WORLD;
-            ctx.lineWidth = 1.0 * this.unit / scale;
+            ctx.lineWidth = 1.2 * this.unit / scale;
             ctx.stroke(wd.land);
           }
           if (lv0.country) {
-            ctx.strokeStyle = BORDER_ADMIN1;
-            ctx.lineWidth = 0.9 * this.unit / scale;
+            ctx.strokeStyle = admin1Border(0.7);
+            ctx.lineWidth = 1.3 * this.unit / scale;
             // F2 世界层 LOD（平面）：够宽的国家换 10m 抽稀 Path2D（现成的，几乎免费）
             const lodList = this.lodCountries("flat", this.center.lng, halfLng, pxPerDeg, (c) =>
               this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)
@@ -3761,12 +3761,24 @@ private gridBreath(): number {
               const [, b, , y2] = c.box;
               if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
               if (y2 < minLat || b > maxLat) continue;
+              ctx.strokeStyle = "rgba(255,255,255,0.8)";
+              ctx.lineWidth = 1.9 * this.unit / scale;
+              ctx.stroke(c.path);
+              ctx.strokeStyle = BORDER_ADMIN1;
+              ctx.lineWidth = 1.3 * this.unit / scale;
               ctx.stroke(c.path);
             }
             for (const c of lodList) {
               ctx.fillStyle = LAND;
               ctx.fill(c.midPath, "evenodd");
-              ctx.stroke(c.midPath);
+              if (lv0.country) {
+                ctx.strokeStyle = "rgba(255,255,255,0.8)";
+                ctx.lineWidth = 1.9 * this.unit / scale;
+                ctx.stroke(c.midPath);
+                ctx.strokeStyle = admin1Border(0.7);
+                ctx.lineWidth = 1.3 * this.unit / scale;
+                ctx.stroke(c.midPath);
+              }
             }
           }
           ctx.restore();
@@ -3994,13 +4006,12 @@ private gridBreath(): number {
         for (const ring of wd.landRings) traceGlobeRing(ctx, ring, cam);
         ctx.fill("evenodd");
         if (lv.continent) {
-          // 世界海岸也加白衬底（R4.3）：和中国同一套待遇，只是更细。
-          // fill 与两次 stroke 走同一条 path（现在就是），白衬底不会描到海里
+          // 世界海岸：和中国同一套「贴纸」待遇，细一档（R4.3 + 2026-10-24 加粗）
           ctx.strokeStyle = "rgba(255,255,255,0.85)";
-          ctx.lineWidth = 1.9 * this.unit;
+          ctx.lineWidth = 2.1 * this.unit;
           ctx.stroke();
           ctx.strokeStyle = COAST_WORLD;
-          ctx.lineWidth = 1.0 * this.unit;
+          ctx.lineWidth = 1.2 * this.unit;
           ctx.stroke();
         }
         if (lv.country) {
@@ -4016,9 +4027,14 @@ private gridBreath(): number {
           );
           for (let i = 1; i < buckets.length; i++) {
             if (!buckets[i].length) continue;
-            ctx.strokeStyle = admin1Border((0.55 * i) / 5);
             ctx.beginPath();
             for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
+            // 白衬底（和中国同一套「贴纸」做法，细一档）：压在经纬网/外国内部界上不发虚
+            ctx.strokeStyle = "rgba(255,255,255,0.8)";
+            ctx.lineWidth = 1.9 * this.unit;
+            ctx.stroke();
+            ctx.strokeStyle = admin1Border((0.7 * i) / 5);
+            ctx.lineWidth = 1.3 * this.unit;
             ctx.stroke();
           }
           // 10m 补丁：填充盖住 110m 海岸线，再描真实轮廓（球缘淡出档位同 110m 那套）
@@ -4033,11 +4049,14 @@ private gridBreath(): number {
               ctx.beginPath();
               for (const ring of c.midRings) traceGlobeRing(ctx, ring, cam);
               ctx.fill("evenodd");
-              // 只补填充、不再描边：同一批 10m 环「省」层已经在描（内部界那一遍），
-              // 再描一遍等于把同样的点数 trace 两次——实测那是 8~11ms 的大头。
-              // 海岸线由省层的环照样画着，国界那圈重的这国就省了（关「国」时也不突兀）
-              if (fade > 0.6 && lv.country) {
-                ctx.strokeStyle = admin1Border(0.55 * fade);
+              // 轮廓：在同一条 path 上描（不重复 trace）。这里是 110m 那遍跳过 LOD 国家
+              // 之后的替代品——不加这段，LOD 国家的国界就只剩省层那条细线，「全覆盖」断档
+              if (lv.country) {
+                ctx.strokeStyle = "rgba(255,255,255,0.8)";
+                ctx.lineWidth = 1.9 * this.unit;
+                ctx.stroke();
+                ctx.strokeStyle = admin1Border(0.7 * fade);
+                ctx.lineWidth = 1.3 * this.unit;
                 ctx.stroke();
               }
             }
