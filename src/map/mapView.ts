@@ -25,6 +25,7 @@ import { lineUnit } from "./units";
 import { loadOutline, Outline } from "./outline";
 import { drawSouthSeaInset } from "./inset";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
+import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
 import { visibleAdmin1Countries } from "./admin1";
 import { countryZh } from "./countryNames";
 import {
@@ -358,6 +359,10 @@ export class FangyuMapView extends ItemView {
   private lastLodInfo: Array<{ n: string; pts: number }> = [];
   /** 注记共享占位表：国名 → 中国省名 → 外国一级区名，后来的避开先来的 */
   private labelPlaced: Array<[number, number, number, number]> = [];
+  /** 外国二级区（admin-2）：聚焦某国时按需读盘，只缓存最近用到的国家 */
+  private worldAdmin2: WorldAdmin2 | null = null;
+  private worldAdmin2For = "";
+  private worldAdmin2Loading = false;
   /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
   private mergedProvincePath: Path2D | null = null;
   private mergedProvinceSrc: Outline | null = null;
@@ -3669,6 +3674,19 @@ private gridBreath(): number {
             ctx.stroke(fc1.path);
             ctx.restore();
           }
+          // 外国二级区：平面走合并 Path2D，一次 stroke
+          if (lv.admin2 && this.zoom >= 5.5) {
+            this.ensureWorldAdmin2(fc);
+            const a2 = this.worldAdmin2For === fc ? this.worldAdmin2 : null;
+            if (a2) {
+              ctx.save();
+              ctx.clip(shell, "evenodd");
+              ctx.strokeStyle = BORDER_ADMIN2;
+              ctx.lineWidth = 0.6 * this.unit / scale;
+              ctx.stroke(a2.path);
+              ctx.restore();
+            }
+          }
           ctx.restore();
         }
         // 外国一级区中文注记（F5）：屏幕空间，copies 循环外画一次；
@@ -3986,6 +4004,23 @@ private gridBreath(): number {
           ctx.stroke();
           ctx.restore();
         }
+        // 外国二级区（admin-2）：与中国「市」同一套门槛（z≥5.5）与样式
+        if (lv.admin2 && this.zoom >= 5.5) {
+          this.ensureWorldAdmin2(fc);
+          const a2 = this.worldAdmin2For === fc ? this.worldAdmin2 : null;
+          if (a2) {
+            ctx.save();
+            ctx.beginPath();
+            for (const ring of shell) traceGlobeRing(ctx, ring, cam);
+            ctx.clip();
+            ctx.beginPath();
+            for (const ring of a2.rings) traceGlobeRing(ctx, ring, cam);
+            ctx.strokeStyle = BORDER_ADMIN2;
+            ctx.lineWidth = 0.6 * this.unit;
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
         ctx.restore();
         // 注记：国名（只标聚焦的这国——邻居的陆地没画，名字会飘在空处）→ 一级区名
         if (this.plugin.settings.outlineLabels) {
@@ -4273,6 +4308,21 @@ private gridBreath(): number {
       markers: this.visiblePlaces(),
       placed: this.labelPlaced,
       minPx: MIN_COUNTRY_LABEL_PX,
+    });
+  }
+
+  /** 外国二级区：聚焦某国时按需读盘（随插件包分发，不联网），到位后重绘一帧 */
+  private ensureWorldAdmin2(country: string) {
+    if (this.worldAdmin2For === country && (this.worldAdmin2 || this.worldAdmin2Loading)) return;
+    if (this.worldAdmin2Loading) return;
+    this.worldAdmin2For = country;
+    this.worldAdmin2 = null;
+    this.worldAdmin2Loading = true;
+    void loadWorldAdmin2(this.app, country).then((w) => {
+      this.worldAdmin2Loading = false;
+      if (this.worldAdmin2For !== country) return; // 期间又换了国家，丢弃
+      this.worldAdmin2 = w;
+      if (w) this.invalidate();
     });
   }
 

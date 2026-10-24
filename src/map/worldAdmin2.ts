@@ -1,0 +1,104 @@
+/** 外国二级行政区（admin-2）：按国一份、随插件包分发、用到才读盘。
+ *
+ *  为什么不做「按需下载」：2026-10-24 在 Obsidian 运行时实测（requestUrl 探针），
+ *  geoBoundaries / GADM / 连 jsDelivr 全部 `ERR_CONNECTION_CLOSED`，只有阿里云
+ *  DataV 可达——而 DataV 只有中国行政区划。所以外国二级区改为离线转换：
+ *  `tools/build-admin2.py` 把 GADM 的 gadm41_XXX_N.json.zip（或 geoBoundaries
+ *  的 GeoJSON）压成 `data/world-admin2/<ISO>.json`，插件只读盘、不联网。
+ *
+ *  层级提示：GADM 的 N 与我们的「一级区」不总对齐——法国 N=2 恰好等于已有的
+ *  department（NE 的 admin-1），要更细得用 N=3。建库时用 --level 记录来源层级。
+ */
+
+import { App } from "obsidian";
+import { wgs84ToGcj02 } from "../geo/gcj02";
+import { latToWorldY, lngToWorldX } from "../geo/mercator";
+
+export interface Admin2Unit {
+  name: string;
+  parent: string;
+  box: [number, number, number, number];
+  /** GCJ-02 度坐标环（与 world-admin1 同坐标系：球面逐顶点投影、平面走 path） */
+  rings: number[][];
+}
+
+export interface WorldAdmin2 {
+  iso: string;
+  country: string;
+  /** 数据来源层级（GADM 的 level 号，仅诊断用） */
+  level: number;
+  /** 合并路径（平面模式一次 stroke） */
+  path: Path2D;
+  /** 合并环（球面模式逐顶点 trace） */
+  rings: number[][];
+  units: Admin2Unit[];
+}
+
+const DIR = "data/world-admin2";
+let index: Record<string, string> | null = null;
+const cache = new Map<string, WorldAdmin2>();
+
+function pluginDir(app: App): string {
+  return `${app.vault.configDir}/plugins/fangyu/${DIR}`;
+}
+
+async function readIndex(app: App): Promise<Record<string, string>> {
+  if (index) return index;
+  try {
+    index = JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/index.json`)) as Record<string, string>;
+  } catch {
+    index = {};
+  }
+  return index;
+}
+
+/** 有没有这个国家的二级区数据（面板/日志用，不读大文件） */
+export async function hasWorldAdmin2(app: App, country: string): Promise<boolean> {
+  const idx = await readIndex(app);
+  return !!idx[country];
+}
+
+/** 按国名（NE 的英文名，如 France）读二级区；没有数据返回 null */
+export async function loadWorldAdmin2(app: App, country: string): Promise<WorldAdmin2 | null> {
+  const idx = await readIndex(app);
+  const iso = idx[country];
+  if (!iso) return null;
+  const hit = cache.get(iso);
+  if (hit) return hit;
+  try {
+    const doc = JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/${iso}.json`)) as {
+      iso: string;
+      country: string;
+      level: number;
+      units?: Array<{ n: string; p: string; b: [number, number, number, number]; rings: number[][] }>;
+    };
+    const path = new Path2D();
+    const rings: number[][] = [];
+    const units: Admin2Unit[] = [];
+    for (const u of doc.units || []) {
+      const conv: number[][] = [];
+      for (const ring of u.rings || []) {
+        const out: number[] = [];
+        for (let i = 0; i + 1 < ring.length; i += 2) {
+          const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+          out.push(lng, lat);
+          const x = lngToWorldX(lng, 0);
+          const y = latToWorldY(lat, 0);
+          if (i === 0) path.moveTo(x, y);
+          else path.lineTo(x, y);
+        }
+        if (out.length < 8) continue;
+        path.closePath();
+        conv.push(out);
+        rings.push(out);
+      }
+      units.push({ name: u.n, parent: u.p, box: u.b, rings: conv });
+    }
+    const w: WorldAdmin2 = { iso: doc.iso, country: doc.country, level: doc.level, path, rings, units };
+    cache.set(iso, w);
+    return w;
+  } catch (e) {
+    console.error("[fangyu] 读取外国二级区失败", country, e);
+    return null;
+  }
+}

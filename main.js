@@ -1446,6 +1446,61 @@ async function loadWorldOutline(app) {
   return loading2;
 }
 
+// src/map/worldAdmin2.ts
+var DIR = "data/world-admin2";
+var index = null;
+var cache3 = /* @__PURE__ */ new Map();
+function pluginDir(app) {
+  return `${app.vault.configDir}/plugins/fangyu/${DIR}`;
+}
+async function readIndex(app) {
+  if (index) return index;
+  try {
+    index = JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/index.json`));
+  } catch (e) {
+    index = {};
+  }
+  return index;
+}
+async function loadWorldAdmin2(app, country) {
+  const idx = await readIndex(app);
+  const iso = idx[country];
+  if (!iso) return null;
+  const hit = cache3.get(iso);
+  if (hit) return hit;
+  try {
+    const doc = JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/${iso}.json`));
+    const path = new Path2D();
+    const rings = [];
+    const units = [];
+    for (const u of doc.units || []) {
+      const conv = [];
+      for (const ring of u.rings || []) {
+        const out = [];
+        for (let i = 0; i + 1 < ring.length; i += 2) {
+          const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+          out.push(lng, lat);
+          const x = lngToWorldX(lng, 0);
+          const y = latToWorldY(lat, 0);
+          if (i === 0) path.moveTo(x, y);
+          else path.lineTo(x, y);
+        }
+        if (out.length < 8) continue;
+        path.closePath();
+        conv.push(out);
+        rings.push(out);
+      }
+      units.push({ name: u.n, parent: u.p, box: u.b, rings: conv });
+    }
+    const w = { iso: doc.iso, country: doc.country, level: doc.level, path, rings, units };
+    cache3.set(iso, w);
+    return w;
+  } catch (e) {
+    console.error("[fangyu] \u8BFB\u53D6\u5916\u56FD\u4E8C\u7EA7\u533A\u5931\u8D25", country, e);
+    return null;
+  }
+}
+
 // src/map/admin1.ts
 function visibleAdmin1Countries(admin1, mode, view, minPx = MIN_COUNTRY_PX) {
   var _a;
@@ -1879,18 +1934,18 @@ var ICON_PATHS = {
   "mountains": "M254.88,195.92l-54.56-92.08A15.87,15.87,0,0,0,186.55,96h0a15.85,15.85,0,0,0-13.76,7.84l-15.64,26.39a4,4,0,0,0,0,4.07l26.8,45.47a8.13,8.13,0,0,1-1.89,10.55,8,8,0,0,1-11.8-2.26L101.79,71.88a16,16,0,0,0-27.58,0L1.11,195.94a8,8,0,0,0,1,9.52A8.23,8.23,0,0,0,8.23,208H247.77a8.29,8.29,0,0,0,6.09-2.55A8,8,0,0,0,254.88,195.92ZM64.43,120,88,80l23.57,40ZM140,52a24,24,0,1,1,24,24A24,24,0,0,1,140,52Z",
   "flag": "M232,56V176a8,8,0,0,1-2.76,6c-15.28,13.23-29.89,18-43.82,18-18.91,0-36.57-8.74-53-16.85C105.87,170,82.79,158.61,56,179.77V224a8,8,0,0,1-16,0V56a8,8,0,0,1,2.77-6h0c36-31.18,68.31-15.21,96.79-1.12C167,62.46,190.79,74.2,218.76,50A8,8,0,0,1,232,56Z"
 };
-var cache3 = /* @__PURE__ */ new Map();
+var cache4 = /* @__PURE__ */ new Map();
 function iconPath(name) {
   const d = ICON_PATHS[name];
   if (!d) return null;
-  let p = cache3.get(name);
+  let p = cache4.get(name);
   if (!p) {
     try {
       p = new Path2D(d);
     } catch (e) {
       return null;
     }
-    cache3.set(name, p);
+    cache4.set(name, p);
   }
   return p;
 }
@@ -3179,6 +3234,10 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
     this.lastLodInfo = [];
     /** 注记共享占位表：国名 → 中国省名 → 外国一级区名，后来的避开先来的 */
     this.labelPlaced = [];
+    /** 外国二级区（admin-2）：聚焦某国时按需读盘，只缓存最近用到的国家 */
+    this.worldAdmin2 = null;
+    this.worldAdmin2For = "";
+    this.worldAdmin2Loading = false;
     /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
     this.mergedProvincePath = null;
     this.mergedProvinceSrc = null;
@@ -6050,6 +6109,18 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
             ctx.stroke(fc1.path);
             ctx.restore();
           }
+          if (lv.admin2 && this.zoom >= 5.5) {
+            this.ensureWorldAdmin2(fc);
+            const a2 = this.worldAdmin2For === fc ? this.worldAdmin2 : null;
+            if (a2) {
+              ctx.save();
+              ctx.clip(shell, "evenodd");
+              ctx.strokeStyle = BORDER_ADMIN2;
+              ctx.lineWidth = 0.6 * this.unit / scale;
+              ctx.stroke(a2.path);
+              ctx.restore();
+            }
+          }
           ctx.restore();
         }
         if (fc1 && this.plugin.settings.outlineLabels) this.drawForeignLabels(ctx, fc1.areas);
@@ -6308,6 +6379,22 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           ctx.stroke();
           ctx.restore();
         }
+        if (lv.admin2 && this.zoom >= 5.5) {
+          this.ensureWorldAdmin2(fc);
+          const a2 = this.worldAdmin2For === fc ? this.worldAdmin2 : null;
+          if (a2) {
+            ctx.save();
+            ctx.beginPath();
+            for (const ring of shell) traceGlobeRing(ctx, ring, cam);
+            ctx.clip();
+            ctx.beginPath();
+            for (const ring of a2.rings) traceGlobeRing(ctx, ring, cam);
+            ctx.strokeStyle = BORDER_ADMIN2;
+            ctx.lineWidth = 0.6 * this.unit;
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
         ctx.restore();
         if (this.plugin.settings.outlineLabels) {
           this.drawCountryLabels(ctx, countryZh(fc));
@@ -6557,6 +6644,20 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
       markers: this.visiblePlaces(),
       placed: this.labelPlaced,
       minPx: MIN_COUNTRY_LABEL_PX
+    });
+  }
+  /** 外国二级区：聚焦某国时按需读盘（随插件包分发，不联网），到位后重绘一帧 */
+  ensureWorldAdmin2(country) {
+    if (this.worldAdmin2For === country && (this.worldAdmin2 || this.worldAdmin2Loading)) return;
+    if (this.worldAdmin2Loading) return;
+    this.worldAdmin2For = country;
+    this.worldAdmin2 = null;
+    this.worldAdmin2Loading = true;
+    void loadWorldAdmin2(this.app, country).then((w) => {
+      this.worldAdmin2Loading = false;
+      if (this.worldAdmin2For !== country) return;
+      this.worldAdmin2 = w;
+      if (w) this.invalidate();
     });
   }
   /** 外国一级区中文注记（F5）：聚焦某国时画全部；世界视图画够宽国家的（新增） */
@@ -8525,10 +8626,10 @@ var PlaceIndex = class {
     for (const file of files) {
       const pack = packRootOf(file.path);
       if (pack && pack !== activePack) continue;
-      const cache5 = this.app.metadataCache.getFileCache(file);
-      const fm = cache5 == null ? void 0 : cache5.frontmatter;
+      const cache6 = this.app.metadataCache.getFileCache(file);
+      const fm = cache6 == null ? void 0 : cache6.frontmatter;
       if (!fm) continue;
-      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache5 == null ? void 0 : cache5.tags) ? cache5.tags.map((t) => t.tag.replace(/^#/, "")) : [];
+      const tags = Array.isArray(fm.tags) ? fm.tags.map((t) => String(t)) : fm.tag ? [String(fm.tag)] : Array.isArray(cache6 == null ? void 0 : cache6.tags) ? cache6.tags.map((t) => t.tag.replace(/^#/, "")) : [];
       const crsRaw = String(pick(fm, ["\u5750\u6807\u7CFB", "crs", "coord_system"]) || "wgs84").toLowerCase();
       const isGcj = /gcj|火星|高德|腾讯|amap|tencent/.test(crsRaw);
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
@@ -8974,7 +9075,7 @@ var SUFFIXES = [
   "\u65D7",
   "\u76DF"
 ];
-var cache4 = null;
+var cache5 = null;
 var cacheApp = null;
 function buildGazetteerMap(obj) {
   const map = /* @__PURE__ */ new Map();
@@ -8992,12 +9093,12 @@ function buildGazetteerMap(obj) {
   return map;
 }
 async function loadGazetteer(app) {
-  if (cache4 && cacheApp === app) return cache4;
+  if (cache5 && cacheApp === app) return cache5;
   const path = `${app.vault.configDir}/plugins/fangyu/data/gazetteer.json`;
   const raw = await app.vault.adapter.read(path);
   const obj = JSON.parse(raw);
   const map = buildGazetteerMap(obj);
-  cache4 = map;
+  cache5 = map;
   cacheApp = app;
   return map;
 }
