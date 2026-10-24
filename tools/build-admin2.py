@@ -100,8 +100,12 @@ def main():
     country = ""
     for f in feats:
         p = f.get("properties") or {}
-        name = p.get("NAME_2") or p.get("NAME_1") or p.get("shapeName") or p.get("name") or ""
-        parent = p.get("NAME_1") or ""
+        # GADM 的名字字段跟着层级走：level N 用 NAME_N。取「最深的非空 NAME_k」，
+        # 上一层那个当 parent——这样同一个脚本能吃任意 level
+        names = [p.get(f"NAME_{k}") for k in (1, 2, 3, 4)]
+        names = [x for x in names if x]
+        name = names[-1] if names else (p.get("shapeName") or p.get("name") or "")
+        parent = names[-2] if len(names) >= 2 else ""
         iso = iso or (p.get("GID_0") or p.get("shapeISO") or "")
         country = country or (p.get("COUNTRY") or p.get("shapeGroup") or "")
         rings = []
