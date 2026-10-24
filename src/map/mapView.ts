@@ -118,6 +118,18 @@ function hashId(s: string): number {
 /** 图层栈（方案 B）：空集合，留给 index.visible 的历史签名 */
 const NO_HIDDEN: Set<string> = new Set();
 const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+/** smoothstep：edge0 > edge1 时是反向区间 */
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** 球缘淡出的两道角（度）：≤45° 全显、≥75° 全隐。
+ *  原计划写 56/82——按「欧洲正好贴在 82°」设计；实测相机在 111°E 时欧洲大头在
+ *  71–77°，82° 才隐等于几乎没隐（欧洲区暗像素只降 12%）。45/75 让肩部（欧洲、
+ *  中东边缘）干净收掉，而印度 30.6°、东南亚 24°、日本 22° 仍全显。 */
+const LIMB_FADE_IN = 45;
+const LIMB_FADE_OUT = 75;
 
 export class FangyuMapView extends ItemView {
   plugin: FangyuPlugin;
@@ -3820,10 +3832,17 @@ private gridBreath(): number {
           ctx.stroke();
         }
         if (lv.country) {
-          ctx.strokeStyle = BORDER_ADMIN1;
           ctx.lineWidth = 0.8 * this.unit;
           for (const c of wd.countries) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
+            // 球缘淡出（R3.1 同款，国界层）：贴边的国界同样压成碎网格——
+            // 实测只淡一级区不够，欧洲那团灰的主体是国界；海岸线仍由
+            // 洲层的 COAST_WORLD 描着，球边不会失去轮廓
+            const midLat = (c.latMin + c.latMax) / 2;
+            const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
+            const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
+            if (fade <= 0.02) continue;
+            ctx.strokeStyle = admin1Border(0.55 * fade);
             ctx.beginPath();
             for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
@@ -3873,11 +3892,19 @@ private gridBreath(): number {
         });
         if (list.length) {
           ctx.save();
-          ctx.strokeStyle = BORDER_ADMIN1;
           ctx.lineWidth = 0.9 * this.unit;
           ctx.lineJoin = "round";
           for (const c of list) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
+            // 球缘淡出（R3.1）：国家中心离视线中心越远，地表越侧对镜头，
+            // 内部界压成碎网格（欧洲贴边时像格子布）。82° 全隐、56° 以内全显，
+            // 中间平滑——海岸线与陆地轮廓不动，球边仍看得出是哪块大陆。
+            // 角度用 globeProject 的 z（= 中心夹角余弦），不另推公式
+            const midLat = (c.latMin + c.latMax) / 2;
+            const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
+            const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
+            if (fade <= 0.02) continue;
+            ctx.strokeStyle = admin1Border(0.55 * fade);
             ctx.beginPath();
             for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();

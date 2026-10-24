@@ -2902,6 +2902,12 @@ function hashId(s) {
 }
 var NO_HIDDEN = /* @__PURE__ */ new Set();
 var uid = (prefix) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+var LIMB_FADE_IN = 45;
+var LIMB_FADE_OUT = 75;
 var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -6070,10 +6076,14 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
           ctx.stroke();
         }
         if (lv.country) {
-          ctx.strokeStyle = BORDER_ADMIN1;
           ctx.lineWidth = 0.8 * this.unit;
           for (const c of wd.countries) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
+            const midLat = (c.latMin + c.latMax) / 2;
+            const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
+            const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
+            if (fade <= 0.02) continue;
+            ctx.strokeStyle = admin1Border(0.55 * fade);
             ctx.beginPath();
             for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
@@ -6113,11 +6123,15 @@ var _FangyuMapView = class _FangyuMapView extends import_obsidian5.ItemView {
         });
         if (list.length) {
           ctx.save();
-          ctx.strokeStyle = BORDER_ADMIN1;
           ctx.lineWidth = 0.9 * this.unit;
           ctx.lineJoin = "round";
           for (const c of list) {
             if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
+            const midLat = (c.latMin + c.latMax) / 2;
+            const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
+            const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
+            if (fade <= 0.02) continue;
+            ctx.strokeStyle = admin1Border(0.55 * fade);
             ctx.beginPath();
             for (const ring of c.rings) traceGlobeRing(ctx, ring, cam);
             ctx.stroke();
