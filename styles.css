@@ -43,6 +43,12 @@
   color: #1c5d8f !important;
 }
 
+/* 当前幕 chip（分镜引擎）：主题色，一眼看到「导演切到第几幕」 */
+.fy-chip-act {
+  color: var(--interactive-accent);
+  font-weight: 600;
+}
+
 .fy-chip-dim {
   opacity: 0.65;
 }

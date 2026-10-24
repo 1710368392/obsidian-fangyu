@@ -34,7 +34,7 @@ import { drawSouthSeaInset } from "./inset";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, dropWorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
 import { visibleAdmin1Countries } from "./admin1";
-import { countryZh } from "./countryNames";
+import { countryNe, countryZh } from "./countryNames";
 import {
   Admin2Data,
   Admin3Province,
@@ -427,6 +427,11 @@ export class FangyuMapView extends ItemView {
   private cameraFollow = true;
   /** 当前正在播放的「有日期路线」；它借用统一播放头，不再单开 rAF */
   private activeRoute: string | null = null;
+  /** 分镜（2026-10-25）：当前激活的幕。播放/拖动年份进入某幕年代区间 = 自动切幕 */
+  private activeAct: Act | null = null;
+  /** 切幕入场记录：at = 触发时刻，fx = 特效名，layers = 本轮新出现的层 id。
+   *  drawMarkers 消费（批次③）；时长按 fx 定（见 ENTER_DUR） */
+  private actEnter: { at: number; fx: string; layers: Set<string> } | null = null;
   /** inPoint/outPoint 是否由路线播放设置，停止时归还 */
   private routeInOut = false;
 
@@ -1241,6 +1246,7 @@ export class FangyuMapView extends ItemView {
     chip(`视图：${s.basemapMode === "outline" ? "简图" : "在线"} · ${globe}`);
     if (scopeTxt) chip(scopeTxt);
     chip(this.year == null ? "全部年代" : formatYear(this.year));
+    if (this.activeAct) chip(`幕：${this.activeAct.name}`, "fy-chip-act");
     chip(`${count} 个地点`);
     if (s.globeGraticule) chip("经纬网 开");
     if (s.provinceLabelTiers) chip("省名 开");
@@ -2796,7 +2802,13 @@ export class FangyuMapView extends ItemView {
 
   refresh() {
     fyDiag.refresh++;
-    trace("refresh");
+    trace("refresh", "", 5); // 带栈：抓「谁在 refresh」（2026-10-25 applyAct 后必现一次，定位触发者）
+    // 幕表随场景走：换场景/重建索引后旧激活幕可能已不存在——按 name+from+to
+    // 还能在幕表里找到就保留（索引重建不该把进行中的演出状态打掉），找不到才重置
+    const acts = this.plugin.index.tempo?.acts ?? [];
+    if (this.activeAct && !acts.some((a) => a.name === this.activeAct!.name && a.from === this.activeAct!.from && a.to === this.activeAct!.to)) {
+      this.activeAct = null;
+    }
     // 轨道面板：索引重建后时间域/层内容都可能变了（首次加载时它先于索引渲染成空态）
     this.refreshTracks();
     // 图层栈：索引/层结构变了才重算「点→层」归属（每次 refresh 都算会白烧 CPU）。
@@ -8224,7 +8236,70 @@ private gridBreath(): number {
     if (y != null && this.player) this.player.seek(y, true);
     if (y != null) this.applyCamera(y);
     if (this.timeRange && y != null) this.timeRange.value = String(y);
+    // 分镜：镜头关键帧之后再切幕——幕的取景是“这一幕的机位”，覆盖运镜采样
+    this.syncAct(y);
     this.syncTimeBar();
+    this.invalidate();
+  }
+
+  // ---------- 分镜引擎（2026-10-25 批次②）：播放/拖动进幕区间 = 自动切幕 ----------
+
+  /** 找 y 落在哪一幕（区间可重叠，取列表中最后一个 = 后写的优先）。
+   *  与当前幕相同 / 无激活幕 / y 为空 = 不动。 */
+  private syncAct(y: number | null) {
+    const acts = this.plugin.index.tempo?.acts ?? [];
+    if (!acts.length || y == null) return;
+    let act: Act | null = null;
+    for (const a of acts) if (y >= a.from && y < a.to) act = a;
+    if (!act || act === this.activeAct) return;
+    this.activeAct = act;
+    this.applyAct(act);
+  }
+
+  /** 幕的层字段 → 层 id（层名优先、id 兜底，运行时映射）。
+   *  全没匹配返回 null = 不接管显隐——手滑写错层名会把地图清空，那不如不动 */
+  private resolveActLayers(act: Act): string[] | null {
+    if (!act.layers?.length) return null;
+    const s = this.plugin.settings;
+    const ids: string[] = [];
+    for (const x of act.layers) {
+      const hit = s.layers.find((l) => l.name === x || l.id === x);
+      if (hit) ids.push(hit.id);
+    }
+    return ids.length ? ids : null;
+  }
+
+  /** 聚焦意图原文 → {country: NE名, admin1}。`中国/湖北省` / `法国` / `法国/巴黎`；空 = 不聚焦 */
+  private resolveActFocus(text: string): { country: string; admin1: string } {
+    const t = text.trim();
+    if (!t) return { country: "", admin1: "" };
+    const [c, a] = t.split(/[\/／]/).map((x) => x.trim());
+    if (!c) return { country: "", admin1: "" };
+    return { country: c === "中国" ? "中国" : countryNe(c), admin1: a ?? "" };
+  }
+
+  /** 切幕：层显隐切换（新出现的层记进入场）→ 聚焦 → 镜头缓动到幕取景。
+   *  用户 2026-10-25 拍板：拖动滑杆跨幕也切幕、也拽镜头——幕边界即导演接管。 */
+  private applyAct(act: Act) {
+    const s = this.plugin.settings;
+    const ids = this.resolveActLayers(act);
+    if (ids) {
+      const before = new Set(s.layers.filter((l) => !l.hidden).map((l) => l.id));
+      for (const l of s.layers) l.hidden = !ids.includes(l.id);
+      const entered = ids.filter((id) => !before.has(id));
+      if (entered.length) {
+        this.actEnter = { at: performance.now(), fx: act.enter ?? "fade", layers: new Set(entered) };
+      }
+    }
+    if (act.focusText !== undefined) s.focus = this.resolveActFocus(act.focusText);
+    trace("applyAct", `${act.name} enter=${act.enter ?? "-"}`);
+    // 保存 → 视图刷新链（saveSettings → refreshViews → refresh → fitToFocus）会重取景，
+    // **在它之后**再落镜头，幕的取景才是最终权威（2026-10-25 实测：顺序反了
+    // 会被刷新链的取景覆盖，幕写的缩放根本落不了地）
+    void this.plugin.saveSettings();
+    this.renderLayers();
+    this.updateStatus();
+    if (act.view) this.animateTo({ lng: act.view.lng, lat: act.view.lat }, act.view.zoom, 420);
     this.invalidate();
   }
 

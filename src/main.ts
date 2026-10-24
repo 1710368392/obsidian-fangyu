@@ -19,7 +19,7 @@ export default class FangyuPlugin extends Plugin {
   history: EditHistory;
 
   async onload() {
-    initDiagTrace(`${this.app.vault.configDir}/plugins/fangyu`);
+    initDiagTrace(this.app, `${this.app.vault.configDir}/plugins/fangyu`);
     await this.loadSettings();
     this.index = new PlaceIndex(this.app);
     this.history = new EditHistory(this.app);
@@ -45,6 +45,13 @@ export default class FangyuPlugin extends Plugin {
           activeLeafType: (this.app.workspace.activeLeaf as any)?.view?.getViewType?.() ?? null,
           documentHidden: document.hidden,
           fyDiag: d ? { ...d } : null,
+          // 分镜引擎状态（排查「幕为什么不切」）
+          act: {
+            active: (view as unknown as { activeAct?: { name: string } | null })?.activeAct?.name ?? null,
+            actCount: this.index.tempo?.acts?.length ?? 0,
+            tempoSource: this.index.tempoSource,
+            acts: (this.index.tempo?.acts ?? []).map((a) => ({ name: a.name, from: a.from, to: a.to, layers: a.layers?.length ?? 0, hasView: !!a.view, enter: a.enter ?? null })),
+          },
           // 坞与复合的状态快照（排查「设置读了吗」类问题）
           dock: {
             mode: st.toolDock.mode,
@@ -60,6 +67,53 @@ export default class FangyuPlugin extends Plugin {
           `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
           JSON.stringify(snap)
         );
+      },
+    });
+
+    // 诊断命令：分镜引擎回归——seek 每幕中点年，记录「该幕是否激活 + 聚焦 + 相机」。
+    // 用法：库里有带 `幕:` 的场景笔记时，REST 触发本命令后读 diag.json 的 actTest 段。
+    this.addCommand({
+      id: "diag-act-test",
+      name: "诊断：分镜引擎回归（seek 每幕中点年）",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new Notice("方舆：地图视图创建失败");
+          return;
+        }
+        const acts = view.plugin.index.tempo?.acts ?? [];
+        if (!acts.length) {
+          new Notice("方舆：当前场景没有幕——先在场景笔记写 `幕:`");
+          return;
+        }
+        const v = view as unknown as {
+          setYear: (y: number | null) => void;
+          activeAct: { name: string } | null;
+          zoom: number;
+          center: { lng: number; lat: number };
+        };
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        const steps: Array<Record<string, unknown>> = [];
+        for (const a of acts) {
+          const y = Math.floor((a.from + a.to) / 2);
+          v.setYear(y);
+          await sleep(700); // 等 animateTo 落定（420ms）+ 余量
+          steps.push({
+            want: a.name,
+            year: y,
+            hit: v.activeAct?.name ?? null,
+            focus: JSON.stringify(view.plugin.settings.focus),
+            zoom: Number(v.zoom.toFixed(2)),
+            center: [Number(v.center.lng.toFixed(1)), Number(v.center.lat.toFixed(1))],
+          });
+        }
+        v.setYear(null);
+        await sleep(300);
+        await this.app.vault.adapter.write(
+          `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
+          JSON.stringify({ t: Date.now(), actTest: steps, actCount: acts.length })
+        );
+        new Notice(`方舆：分镜回归完成（${steps.length} 幕）→ diag.json`);
       },
     });
 
