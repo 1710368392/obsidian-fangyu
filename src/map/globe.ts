@@ -208,56 +208,45 @@ function ringContainsPoint(ring: number[], lng: number, lat: number): boolean {
 
 /**
  * 把一度坐标环画到球面上。ring = [lng, lat, ...] 扁平数组。
- * 先过一遍无三角函数的包围盒粗筛（整环在背面且张角小 → 跳过）。
+ * 先过包围盒粗筛（整环在背面且张角小 → 跳过；盒子烘焙在 packed 里，不再逐帧扫环）。
  * 可见区域的边界 = 多边形的正面边 + 球缘弧线（隐藏段）：陆地躲在球后，
  * 边界就沿地平圆走。弧线方向用「弧中点反投影回球面、落在环内」判定——
  * 质心那种模糊启发式会把远侧环的碎屑闭合成横跨球面的垃圾多边形。
  * 整环一笔连续画出（内部不再 beginPath：路径由调用方开，多环才能累积
  * 进同一个 fill/stroke），fill 与 stroke 都正确。
+ *
+ * R5.3（2026-10-25）：环首次绘制时烘成单位球向量（WeakMap 按环身份缓存），
+ * 投影从每顶点 6 次三角降到 6 乘 2 加——原逐顶点三角实现整体退役。
+ * 环结构不动（rings: number[][] 原样保留）：ringContainsPoint 的经度解卷绕
+ * 和 limbArc 都还要在度环上跑。
  */
 export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], cam: GlobeCam) {
-  const n = ring.length / 2;
+  const packed = packedRing(ring);
+  const n = packed.n;
   if (n < 2) return;
-  let minLng = 180;
-  let maxLng = -180;
-  let minLat = 90;
-  let maxLat = -90;
-  for (let i = 0; i < n; i++) {
-    const lng = ring[i * 2];
-    const lat = ring[i * 2 + 1];
-    if (lng < minLng) minLng = lng;
-    if (lng > maxLng) maxLng = lng;
-    if (lat < minLat) minLat = lat;
-    if (lat > maxLat) maxLat = lat;
-  }
-  if (!globeBoxVisible(cam, [minLng, minLat, maxLng, maxLat])) return;
+  if (!globeBoxVisible(cam, packed.box)) return;
 
-  // 投影全部顶点（末尾补一个起点，处理闭合边）
-  const pts: GlobePoint[] = new Array(n + 1);
-  // 极点顶点（|lat|=90，南极数据沿 180° 经线「下到极点再回来」闭合并覆盖极冠）。
-  // 极点处经度无意义：(180,-90) 与 (-180,-90) 是同一个球面点。经过极点的边
-  // 在球面上要么退化（极点→极点）、要么是与自己重叠的经线弧——画出来就是
-  // 极点附近一根多余的直线（2026-10-24 用户截图）。跳过它们：路径两端
-  // (180,lat)→(-180,lat) 投影重合，填充不变，描边少掉这条假边。
-  const isPole: boolean[] = new Array(n);
+  const b = globeBasis(cam);
+  const vec = packed.vec;
+  const pts = scratchFor(n + 1);
+  const pole = packed.pole;
   for (let i = 0; i <= n; i++) {
-    const j = i % n;
-    pts[i] = globeProject(ring[j * 2], ring[j * 2 + 1], cam);
-    isPole[j] = Math.abs(ring[j * 2 + 1]) >= 89.9;
+    const j = (i % n) * 3;
+    projectUnit(vec[j], vec[j + 1], vec[j + 2], b, pts, i * 3);
   }
   // 从第一个正面顶点起走：保证每条背面段都有配对的出口角
   let start = -1;
   for (let i = 0; i < n; i++) {
-    if (pts[i].visible) {
+    if (pts[i * 3 + 2] > 0) {
       start = i;
       break;
     }
   }
   if (start < 0) return; // 整环背面
 
-  const ccx = cam.w / 2;
-  const ccy = cam.h / 2;
-  const R = globeRadius(cam.zoom);
+  const ccx = b.cx;
+  const ccy = b.cy;
+  const R = b.R;
   const TWO_PI = Math.PI * 2;
 
   /** 出口角 → 入口角的球缘弧线采样点。
@@ -277,7 +266,7 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
       const sx = ccx + R * 0.999 * Math.cos(ang);
       const sy = ccy + R * 0.999 * Math.sin(ang);
       const p = globeUnproject(sx, sy, cam);
-      return p ? ringContainsPoint(ring, p.lng, p.lat) : false;
+      return p ? ringContainsPoint(packed.ring, p.lng, p.lat) : false;
     };
     const inShort = insideAt(shortCw ? a0 + cw / 2 : a0 - ccw / 2);
     const inLong = insideAt(shortCw ? a0 - ccw / 2 : a0 + cw / 2);
@@ -308,25 +297,33 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
   let outAngle = 0;
   for (let k = 0; k < n; k++) {
     const i = (start + k) % n;
-    const a = pts[i];
-    const b = pts[i + 1];
-    // 极点参与的边不画（见上方 isPole 注释）：跳过后 (180,lat)→(-180,lat)
-    // 两端投影重合，路径天然连续
-    if (isPole[i] || isPole[(i + 1) % n]) continue;
-    if (a.visible && b.visible) {
+    const j = i * 3;
+    // 极点参与的边不画：极点处经度无意义，(180,lat)→(-180,lat) 两端投影
+    // 重合，路径天然连续；不跳过的话极冠闭合沿经线画出一根假边（2026-10-24 截图）
+    if (pole && (pole[i] || pole[(i + 1) % n])) continue;
+    const j2 = ((i + 1) % n) * 3;
+    const ax = pts[j];
+    const ay = pts[j + 1];
+    const az = pts[j + 2];
+    const bx = pts[j2];
+    const by = pts[j2 + 1];
+    const bz = pts[j2 + 2];
+    const aVis = az > 0;
+    const bVis = bz > 0;
+    if (aVis && bVis) {
       if (!started) {
-        ctx.moveTo(a.x, a.y);
+        ctx.moveTo(ax, ay);
         started = true;
       }
-      ctx.lineTo(b.x, b.y);
-    } else if (a.visible !== b.visible) {
+      ctx.lineTo(bx, by);
+    } else if (aVis !== bVis) {
       // 一边正面一边背面：按 z 插值求地平线切点（屏幕坐标线性插值）
-      const t = a.z / (a.z - b.z);
-      const hx = a.x + (b.x - a.x) * t;
-      const hy = a.y + (b.y - a.y) * t;
-      if (a.visible) {
+      const t = az / (az - bz);
+      const hx = ax + (bx - ax) * t;
+      const hy = ay + (by - ay) * t;
+      if (aVis) {
         if (!started) {
-          ctx.moveTo(a.x, a.y);
+          ctx.moveTo(ax, ay);
           started = true;
         }
         ctx.lineTo(hx, hy);
@@ -337,12 +334,126 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
           ctx.lineTo(px, py);
         }
         ctx.lineTo(hx, hy);
-        ctx.lineTo(b.x, b.y);
+        ctx.lineTo(bx, by);
         started = true;
       }
     }
     // 两端都在背面：不可见，跳过
   }
+}
+
+// ---------- R5.3 预烘焙单位球向量（2026-10-25） ----------
+//
+// 原实现每帧对每个顶点算 6 次三角函数（globeProject 里的 sinLa/cosLa/sinLo/
+// cosLo/sinLat0/cosLat0），10m 底图一次 draw 要投影十几万个点，投影就占 12ms+。
+// 烘成单位球向量后投影只剩乘加，相机三角每环只算 4 次。Float32 存向量：
+// R=5215（z7）时位置误差 <0.001px，肉眼不可见。
+
+/** 相机基：sin/cos 每环只算一次，顶点循环里只剩乘加 */
+export interface GlobeBasis {
+  /** sin/cos(cam.lng) */
+  s0: number;
+  c0: number;
+  /** sin/cos(cam.lat) */
+  sp: number;
+  cp: number;
+  /** 画布中心 + 球半径（预乘，投影结果直接是屏幕坐标） */
+  cx: number;
+  cy: number;
+  R: number;
+}
+
+export function globeBasis(cam: GlobeCam): GlobeBasis {
+  return {
+    s0: Math.sin(cam.lng * D2R),
+    c0: Math.cos(cam.lng * D2R),
+    sp: Math.sin(cam.lat * D2R),
+    cp: Math.cos(cam.lat * D2R),
+    cx: cam.w / 2,
+    cy: cam.h / 2,
+    R: globeRadius(cam.zoom),
+  };
+}
+
+/** 烘焙后的环：单位球向量 + 度包围盒 + 极点标记 + 原环引用 */
+export interface PackedRing {
+  /** 单位球向量，3 floats/顶点：[cos(lat)cos(lng), cos(lat)sin(lng), sin(lat)] */
+  vec: Float32Array;
+  /** 度包围盒 [minLng, minLat, maxLng, maxLat]——原实现每帧重扫一遍，现在白送 */
+  box: [number, number, number, number];
+  /** 顶点数 */
+  n: number;
+  /** 极点顶点标记（|lat|≥89.9，与原实现同阈值）；绝大多数环为 null（无极点） */
+  pole: Uint8Array | null;
+  /** 原度环：ringContainsPoint（limb 弧方向判定）还要在度上跑 */
+  ring: number[];
+}
+
+/** 环身份 → 烘焙缓存。环是加载产物（buildRings 生成后不再改动），身份稳定；
+ *  dropWorldOutline 扔掉数据缓存时这里跟着 GC，不用手动清理 */
+const packedCache = new WeakMap<number[], PackedRing>();
+
+/** 度环 → 单位球向量。首次绘制时算一次（4 三角/顶点），之后每帧零三角 */
+export function packedRing(ring: number[]): PackedRing {
+  const hit = packedCache.get(ring);
+  if (hit) return hit;
+  const n = ring.length >> 1;
+  const vec = new Float32Array(n * 3);
+  const box: [number, number, number, number] = [180, 90, -180, -90];
+  let hasPole = false;
+  for (let i = 0; i < n; i++) {
+    const lng = ring[i * 2];
+    const lat = ring[i * 2 + 1];
+    const la = lat * D2R;
+    const cp = Math.cos(la);
+    vec[i * 3] = cp * Math.cos(lng * D2R);
+    vec[i * 3 + 1] = cp * Math.sin(lng * D2R);
+    vec[i * 3 + 2] = Math.sin(la);
+    if (lng < box[0]) box[0] = lng;
+    if (lng > box[2]) box[2] = lng;
+    if (lat < box[1]) box[1] = lat;
+    if (lat > box[3]) box[3] = lat;
+    if (lat >= 89.9 || lat <= -89.9) hasPole = true;
+  }
+  let pole: Uint8Array | null = null;
+  if (hasPole) {
+    pole = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const lat = ring[i * 2 + 1];
+      if (lat >= 89.9 || lat <= -89.9) pole[i] = 1;
+    }
+  }
+  const packed: PackedRing = { vec, box, n, pole, ring };
+  packedCache.set(ring, packed);
+  return packed;
+}
+
+/** 单位球向量 → 屏幕坐标，写入 out[k..k+2] = [x, y, z]。纯乘加，无三角无分配。
+ *  与 globeProject 数学等价：经度差不用显式 wrap——sin/cos 对 360° 周期天然
+ *  收敛，跨日界线的点自动落在近侧（与 globeProject 的 lo 取模等价）。 */
+export function projectUnit(
+  vx: number,
+  vy: number,
+  vz: number,
+  b: GlobeBasis,
+  out: Float64Array,
+  k: number
+) {
+  const xp = b.c0 * vy - b.s0 * vx; // = cos(lat)·sin(lng−lng0)
+  const z1 = b.c0 * vx + b.s0 * vy; // = cos(lat)·cos(lng−lng0)
+  const yp = b.cp * vz - b.sp * z1;
+  out[k] = b.cx + b.R * xp;
+  out[k + 1] = b.cy - b.R * yp;
+  out[k + 2] = b.cp * z1 + b.sp * vz; // 相机系 z（>0 正面可见）
+}
+
+// 每帧复用的投影暂存（[x,y,z] × (n+1) 顶点）：原实现每环 new n+1 个 GlobePoint
+// 对象，10m 底图一帧几万个短命对象，GC 抖动是帧时毛刺的另一半
+let projScratch = new Float64Array(0);
+function scratchFor(n1: number): Float64Array {
+  const need = n1 * 3;
+  if (projScratch.length < need) projScratch = new Float64Array(need * 2);
+  return projScratch;
 }
 
 /** 按固定步长采样一条经纬度线并描上线（过 limb 自然断开；经纬网用） */

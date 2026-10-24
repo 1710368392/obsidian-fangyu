@@ -125,12 +125,69 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
+    // 诊断命令：帧时基准——几个典型机位各连画 30 帧，记录 avg/p50/max 毫秒。
+    // R5.3 预烘焙的性能验收入口：改造前后各跑一遍对比（REST 触发，读 diag.json 的 bench 段）。
+    this.addCommand({
+      id: "diag-frame-bench",
+      name: "诊断：帧时基准（典型机位 × 30 帧）",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new Notice("方舆：地图视图创建失败");
+          return;
+        }
+        const v = view as unknown as {
+          center: { lng: number; lat: number };
+          zoom: number;
+          draw: () => void;
+          invalidate: () => void;
+          world: { precision: number } | null;
+        };
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        const scenes = [
+          { name: "世界球-z4.6-中国", lng: 105, lat: 35, zoom: 4.6 },
+          { name: "世界球-z6.0-日本", lng: 138, lat: 37, zoom: 6.0 },
+          { name: "世界球-z5.2-西欧", lng: 10, lat: 50, zoom: 5.2 },
+          { name: "世界球-z6.4-西欧", lng: 5, lat: 46, zoom: 6.4 },
+        ];
+        const out: Array<Record<string, unknown>> = [];
+        for (const sc of scenes) {
+          v.center = { lng: sc.lng, lat: sc.lat };
+          v.zoom = sc.zoom;
+          v.invalidate();
+          v.draw();
+          await sleep(900); // 等 10m 底图异步加载落地（z≥4.8 触发）+ 首帧烘焙
+          v.draw(); // 数据到位后的第一帧（可能含一次性 pack 成本，不计入）
+          await sleep(50);
+          const N = 30;
+          const t: number[] = [];
+          for (let i = 0; i < N; i++) {
+            const t0 = performance.now();
+            v.draw();
+            t.push(performance.now() - t0);
+          }
+          t.sort((a, b) => a - b);
+          out.push({
+            ...sc,
+            precision: v.world?.precision ?? null,
+            avg: +(t.reduce((a, b) => a + b, 0) / N).toFixed(2),
+            p50: +t[Math.floor(N / 2)].toFixed(2),
+            max: +t[N - 1].toFixed(2),
+          });
+        }
+        await this.app.vault.adapter.write(
+          `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
+          JSON.stringify({ t: Date.now(), bench: out })
+        );
+        new Notice("方舆：帧时基准完成 → diag.json");
+      },
+    });
+
     this.addCommand({
       id: "open-map",
       name: "打开地图",
       callback: () => void this.activateView(),
     });
-
     this.addCommand({
       id: "rebuild-index",
       name: "重建地点索引",
@@ -144,8 +201,12 @@ export default class FangyuPlugin extends Plugin {
       id: "export-screenshot",
       name: "导出当前地图截图",
       callback: async () => {
+        // REST 触发时命令可能静默挂起：每步落一行进度，卡在哪一步一目了然
         const log = (m: string) =>
-          this.app.vault.adapter.write(`${this.app.vault.configDir}/plugins/fangyu/last-error.txt`, m);
+          this.app.vault.adapter
+            .append(`${this.app.vault.configDir}/plugins/fangyu/last-error.txt`, `${new Date().toISOString()} ${m}\n`)
+            .catch(() => {});
+        await log("export-screenshot 开始");
         try {
           const view = await this.ensureView();
           if (!view) {
@@ -153,7 +214,9 @@ export default class FangyuPlugin extends Plugin {
             new Notice("方舆：地图视图创建失败");
             return;
           }
+          await log("ensureView 完成，调 exportSnapshot");
           const p = await view.exportSnapshot();
+          await log(`exportSnapshot 完成 → ${p}`);
           new Notice("方舆：已导出 " + p);
         } catch (e: any) {
           await log("EX " + (e?.stack || e));

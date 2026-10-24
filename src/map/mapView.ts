@@ -16,7 +16,7 @@ import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { TimeTracks, TrackLayer, fmtInterval } from "../ui/timeTracks";
 import { DockLayer, LayerComp, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { resolveLayerOf } from "./layers";
-import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, MIN_PROVINCE_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, ZOOM_LOD } from "./lod";
+import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, MIN_PROVINCE_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, WORLD_LOD_MAX_ZOOM, ZOOM_LOD } from "./lod";
 import {
   BORDER_ADMIN1,
   BORDER_ADMIN2,
@@ -4483,6 +4483,16 @@ export class FangyuMapView extends ItemView {
     return base.filter((p) => !this.layerOf(p)?.hidden);
   }
 
+  /** 陆地环档位：z≥WORLD_LOD_MAX_ZOOM 用全量 10m，以下用屏幕档（landLod）。
+   *  球面（drawGlobe）与平面（拼 Path2D）共用同一选择——球↔平面过渡（6.5）
+   *  两侧精度必须一致，不然过渡瞬间海岸线会「啪」地变一下。 */
+  private landTier(wd: WorldOutline): { rings: number[][]; boxes: number[][] } {
+    const hasLod = wd.landLodRings.length === wd.landLodBoxes.length && wd.landLodRings.length > 0;
+    return hasLod && this.zoom < WORLD_LOD_MAX_ZOOM
+      ? { rings: wd.landLodRings, boxes: wd.landLodBoxes }
+      : { rings: wd.landRings, boxes: wd.landBoxes };
+  }
+
   /** 调试用：图层匹配报告（控制台 `__fangyuLayerReport()`） */
   layerReport() {
     const rows = [...this.plugin.settings.layers]
@@ -6118,11 +6128,9 @@ private gridBreath(): number {
         const minLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs, 0);
 
         // 陆地不再整份 Path2D 每帧 fill（10m 全份 ~12 万点，光走路径就不够快）：
-        // 用「屏幕档」环按视口现场拼一条（可见环只有几千点），所有拷贝共用同一
-        // 条 path——拷贝差异只是 ctx 平移，几何是同一份世界坐标
-        const lod = wd.landLodRings.length === wd.landLodBoxes.length && wd.landLodRings.length > 0;
-        const landRings = lod ? wd.landLodRings : wd.landRings;
-        const landBoxes = lod ? wd.landLodBoxes : wd.landBoxes;
+        // 用档位环按视口现场拼一条（可见环只有几千点），所有拷贝共用同一条
+        // path——拷贝差异只是 ctx 平移，几何是同一份世界坐标
+        const { rings: landRings, boxes: landBoxes } = this.landTier(wd);
         const frameLand = new Path2D();
         if (landBoxes.length === landRings.length) {
           const pxPerDegEq = (256 * Math.pow(2, this.zoom)) / 360;
@@ -6457,9 +6465,7 @@ private gridBreath(): number {
         // 陆地环用「屏幕档」（10m 数据带 RDP 0.035 的 landLod，视口内点数少 40–60%），
         // 逐环包围盒先判「在盘面上」再判「在视口内」，视口外/背面的整条跳过；
         // 屏幕上不足 1.5px 的碎岛环也跳（10m 有几千个这样的礁岛，z5 画了看不见）
-        const lod = wd.landLodRings.length === wd.landLodBoxes.length && wd.landLodRings.length > 0;
-        const landRings = lod ? wd.landLodRings : wd.landRings;
-        const landBoxes = lod ? wd.landLodBoxes : wd.landBoxes;
+        const { rings: landRings, boxes: landBoxes } = this.landTier(wd);
         if (landBoxes.length === landRings.length) {
           const pxPerDegEq = (256 * Math.pow(2, this.zoom)) / 360;
           for (let i = 0; i < landRings.length; i++) {
