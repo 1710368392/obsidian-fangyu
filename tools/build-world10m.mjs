@@ -26,7 +26,19 @@ if (!landPath || !countriesPath || !outPath) {
 
 const EPS = Number(epsArg ?? 0.01);
 const DEC = 3;
+/** 每环点数预算：按「弧长 / 步长」给，不再一刀切。
+ *
+ *  旧版一刀切 400 点，欧亚非大环（RDP 后 2.8 万点、海岸弧长几百度的世界最长
+ *  海岸线）被压成平均 3° 一段的折线——渤海、辽东湾、朝鲜东岸、鞑靼海峡全是
+ *  跨海的直线弦，海被染成陆地（2026-10-24 用户截图实锤，就是屏幕上那三处）。
+ *  按弧长给预算后，环越大预算越多，凹湾的湾壁按固定地理间距保点。 */
 const MAX_PTS = 400;
+/** 相邻保留点的最大弧长间距（度）。0.05° ≈ 5.5km：z7 的世界层上限下
+ *  弦高不到 2px，肉眼是平滑曲线。 */
+const MAX_STEP_DEG = 0.05;
+/** 单环点数硬上限：防意外巨环把体积顶爆。按 0.05° 步长，地球上最长的
+ *  欧亚非海岸环也就 8k 点左右，正常数据碰不到这个帽。 */
+const HARD_CAP = 8000;
 /** 包围盒面积下限（度²）：小于它的环（礁石/碎岛）连一像素都没有 */
 const MIN_BOX_AREA = 0.00002;
 
@@ -34,6 +46,11 @@ const round = (n, d) => {
   const m = 10 ** d;
   return Math.round(n * m) / m;
 };
+
+/** 屏幕档（landLod）的 RDP 误差：0.035° ≈ z7 世界层上限下的 2px，肉眼平滑。
+ *  逐帧 trace 用这一档（视口内点数比全量少 40–60%，北大西洋群岛最坏 5.5 万→2.2 万）；
+ *  全量（land）只服务图版导出与聚焦取景。 */
+const LOD_EPS = 0.035;
 
 /** 迭代式 RDP（同 build-admin1） */
 function rdp(points, eps) {
@@ -113,13 +130,23 @@ function thin(points, maxPts) {
 
 /** 按 ±180° 把环切开（NE 10m 有整环横跨日界：不切的话填充会拉出一条横贯
  *  半个地球的弦——实测黄海/渤海被俄罗斯那一环染成陆地）。
- *  切开后的每一段交给 canvas 自动闭合：seam 落在日界线附近，肉眼看不到。 */
+ *  切开后的每一段交给 canvas 自动闭合：seam 落在日界线附近，肉眼看不到。
+ *
+ *  **极点边不切**：南极环从海岸走到 (180,-90) 再沿 (-180,-90) 出来——
+ *  这条「极点→极点」的边在球面上是同一个像素（经度在极点无意义），切开反而
+ *  逼两个半环各用一条「极点→威德尔海海岸」的直线弦闭合，图上画出横穿南极的
+ *  直线（2026-10-24 用户截图）。110m 数据从不切这条边，一直渲染正常。 */
 function splitAntimeridian(ring) {
   const out = [];
   let cur = [ring[0]];
   for (let i = 1; i < ring.length; i++) {
     const a = ring[i - 1];
     const b = ring[i];
+    // 极点顶点的经度无意义：极点边（两端都贴极点）不构成日界线穿越
+    if (Math.abs(a[1]) >= 89.9 && Math.abs(b[1]) >= 89.9) {
+      cur.push(b);
+      continue;
+    }
     if (Math.abs(b[0] - a[0]) > 180) {
       const crossLng = b[0] < a[0] ? 180 : -180;
       const bAdj = b[0] + (b[0] < a[0] ? 360 : -360);
@@ -136,12 +163,25 @@ function splitAntimeridian(ring) {
   return out;
 }
 
+/** 环的总弧长（度，经纬度平面近似——抽稀预算用，足够准） */
+function arcLen(points) {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    total += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  }
+  return total;
+}
+
 /** 环 → 扁平坐标 + 包围盒 */
 /** 环 → 若干扁平坐标段 + 各自的包围盒（跨日界的环会被切成多段） */
 function flatten(ring) {
   // 切日界放在 RDP 之后：RDP 对「跨越 360°」的段本来就只会保端点，
   // 先切会把插值点也交给 RDP，白白多切几次
-  const capped = thin(rdp(ring, EPS), MAX_PTS);
+  const simplified = rdp(ring, EPS);
+  // 点数预算随弧长走：小环维持 400 的下限（RDP 输出本来就少，多数碰不到），
+  // 大环按 0.05° 一步给预算，只有意外巨环才会顶到 HARD_CAP
+  const cap = Math.min(HARD_CAP, Math.max(MAX_PTS, Math.ceil(arcLen(simplified) / MAX_STEP_DEG)));
+  const capped = thin(simplified, cap);
   const parts = splitAntimeridian(capped);
   const out = [];
   for (const part of parts) {
@@ -262,6 +302,32 @@ for (const f of landSrc.features) {
   }
 }
 
+// 屏幕档：对最终 land 环再跑一遍 RDP（误差有界 0.035°），供视图逐帧 trace。
+// RDP 不分裂环：landLod 与 land 环数相同、一一对应，包围盒重算（只会缩小）。
+const landLod = [];
+const landLodBoxes = [];
+for (const flat of land) {
+  const pairs = [];
+  for (let i = 0; i < flat.length; i += 2) pairs.push([flat[i], flat[i + 1]]);
+  const s = rdp(pairs, LOD_EPS);
+  let minX = 999,
+    maxX = -999,
+    minY = 999,
+    maxY = -999;
+  const out = [];
+  for (const [lng, lat] of s) {
+    const x = round(lng, DEC);
+    const y = round(lat, DEC);
+    out.push(x, y);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  landLod.push(out);
+  landLodBoxes.push([minX, minY, maxX, maxY]);
+}
+
 const cSrc = readShapefile(countriesPath);
 const countries = [];
 for (let i = 0; i < cSrc.features.length; i++) {
@@ -289,10 +355,12 @@ for (let i = 0; i < cSrc.features.length; i++) {
 
 const out = {
   format: "fangyu-world/2",
-  source: `Natural Earth 10m land + admin_0_countries（RDP eps=${EPS} / dec=${DEC} / maxPts=${MAX_PTS}）`,
+  source: `Natural Earth 10m land + admin_0_countries（RDP eps=${EPS} / dec=${DEC} / maxPts=按弧长 ${MAX_STEP_DEG}°/点 + 屏幕档 RDP ${LOD_EPS}°）`,
   precision: 10,
   land,
   landBoxes,
+  landLod,
+  landLodBoxes,
   countries,
 };
 

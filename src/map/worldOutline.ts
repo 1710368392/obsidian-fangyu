@@ -26,6 +26,9 @@ export interface WorldCountry {
   path: Path2D;
   /** GCJ-02 度坐标环（球模式用） */
   rings: number[][];
+  /** 每个环的包围盒（与 rings 同序）：俄罗斯一国 1.2 万点，人只看到远东时
+   *  其余环的 trace 全是白烧——靠它把视口外的环整条跳过 */
+  ringBoxes: number[][];
 }
 
 export interface WorldOutline {
@@ -35,6 +38,11 @@ export interface WorldOutline {
   /** 每个陆地环的包围盒（与 landRings 同序）：10m 底图 5000+ 环，
    *  逐帧全 trace 要 90ms 量级——靠它把视口外的环整条跳过 */
   landBoxes: number[][];
+  /** 陆地「屏幕档」：RDP 0.035° 再简化的一版（与 landRings 同环数同序）。
+   *  逐帧 trace 用它（视口内点数少 40–60%），全量留给图版导出与聚焦取景。
+   *  旧格式数据没有这一档时为空数组，调用方回退到 landRings。 */
+  landLodRings: number[][];
+  landLodBoxes: number[][];
   /** 底图精度等级（110 / 10）：10m 时不再需要「110m 换 10m」的 LOD 补丁 */
   precision: number;
   countries: WorldCountry[];
@@ -47,6 +55,9 @@ interface RawFile {
   countries: Array<{ n: string; b: number[]; rings: number[][] }>;
   /** 10m 底图带：每环包围盒（与 land 同序） */
   landBoxes?: number[][];
+  /** 10m 底图带：屏幕档环与包围盒（与 land 同序） */
+  landLod?: number[][];
+  landLodBoxes?: number[][];
   precision?: number;
 }
 
@@ -60,21 +71,40 @@ export function dropWorldOutline(precision: number) {
 const caches = new Map<number, WorldOutline>();
 const loadingBy = new Map<number, Promise<WorldOutline | null>>();
 
-function buildRings(rings: number[][], path: Path2D, out?: number[][]) {
+function buildRings(rings: number[][], path: Path2D | null, out?: number[][]) {
   for (const ring of rings || []) {
     if (!Array.isArray(ring) || ring.length < 6) continue;
     const conv: number[] = [];
     for (let i = 0; i < ring.length; i += 2) {
       const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
       conv.push(lng, lat);
-      const x = lngToWorldX(lng, 0);
-      const y = latToWorldY(lat, 0);
-      if (i === 0) path.moveTo(x, y);
-      else path.lineTo(x, y);
+      if (path) {
+        const x = lngToWorldX(lng, 0);
+        // 平面 Mercator 在 ±90° 是 ±Infinity（南极环有真正的 -90 顶点），
+        // 钳到 89.9° 让路径落在画布外一点点而不是无穷远
+        const y = latToWorldY(Math.max(-89.9, Math.min(89.9, lat)), 0);
+        if (i === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
+      }
     }
-    path.closePath();
+    if (path) path.closePath();
     if (out) out.push(conv);
   }
+}
+
+/** 环（扁平 [lng,lat,...]）的包围盒 */
+function ringBox(ring: number[]): [number, number, number, number] {
+  let minX = 999,
+    minY = 999,
+    maxX = -999,
+    maxY = -999;
+  for (let i = 0; i + 1 < ring.length; i += 2) {
+    if (ring[i] < minX) minX = ring[i];
+    if (ring[i] > maxX) maxX = ring[i];
+    if (ring[i + 1] < minY) minY = ring[i + 1];
+    if (ring[i + 1] > maxY) maxY = ring[i + 1];
+  }
+  return [minX, minY, maxX, maxY];
 }
 
 /** 外国一级行政区：一个国家一条合并路径
@@ -108,6 +138,8 @@ export interface WorldAdmin1Country {
   midPath: Path2D;
   /** 抽稀后的总点数：世界层 LOD 的预算用（最宽的国家先上，点数吃满就停） */
   midPts: number;
+  /** 全量环的包围盒（与 rings 同序）：球面描边按视口逐环裁剪用 */
+  ringBoxes: number[][];
 }
 
 export interface WorldAdmin1Area {
@@ -153,6 +185,11 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
 
       const byCountry = new Map<string, WorldAdmin1Country>();
       for (const c of data.countries || []) {
+        // 南极排除：NE admin1 的南极是「整块大陆一个单元」，环里有跨 347° 经度的
+        // 闭合边（扇形沿 -84° 纬线收口），球面上一画就是横穿地图的直线弦
+        // （2026-10-24 用户截图）。它不承载任何有用信息——「南极洲」的名字由
+        // 国家层出——和上面剔中国是同一个道理。
+        if (c.n === "Antarctica") continue;
         const path2d = new Path2D();
         const rings: number[][] = [];
         const areas: WorldAdmin1Area[] = [];
@@ -218,6 +255,7 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
           midRings,
           midPath,
           midPts: midRings.reduce((n, r) => n + r.length / 2, 0),
+          ringBoxes: rings.map(ringBox),
         });
       }
 
@@ -261,6 +299,10 @@ export function admin1AreaPath(
   return { area, path: p };
 }
 
+/** 加载失败的报错只打一次：syncWorldPrecision 每帧都会调 loadWorldOutline，
+ *  文件缺失时无冷却的 console.error 会把 DevTools 和控制台缓冲刷爆 */
+let loadFailWarned = new Set<number>();
+
 export async function loadWorldOutline(app: App, precision = 110): Promise<WorldOutline | null> {
   const hit = caches.get(precision);
   if (hit) return hit;
@@ -275,7 +317,19 @@ export async function loadWorldOutline(app: App, precision = 110): Promise<World
 
       const land = new Path2D();
       const landRings: number[][] = [];
-      buildRings(data.land || [], land, landRings);
+      // 环与包围盒成对过滤（buildRings 丢 <3 点的退化环，boxes 不跟着丢会错位）
+      const landInput: number[][] = [];
+      const landInputBoxes: number[][] = [];
+      const landSrc = data.land || [];
+      const landBoxesSrc = Array.isArray(data.landBoxes) ? data.landBoxes : [];
+      for (let i = 0; i < landSrc.length; i++) {
+        const ring = landSrc[i];
+        if (!Array.isArray(ring) || ring.length < 6) continue;
+        landInput.push(ring);
+        landInputBoxes.push(landBoxesSrc[i] ?? ringBox(ring));
+      }
+      buildRings(landInput, land, landRings);
+      const landBoxesOut = landInputBoxes;
 
       const countries: WorldCountry[] = [];
       for (const c of data.countries || []) {
@@ -292,14 +346,33 @@ export async function loadWorldOutline(app: App, precision = 110): Promise<World
           latMax: span.latMax,
           path: p,
           rings,
+          ringBoxes: rings.map(ringBox),
         });
       }
       const byName = new Map<string, WorldCountry>();
       for (const c of countries) byName.set(c.name, c);
+      // 屏幕档：与 land 同环数同序；旧格式没有就退回全量（调用方按长度判断）。
+      // 环和包围盒必须成对过滤——buildRings 会丢 <3 点的退化环，只 push 环不
+      // push 盒会让两边错位，length 永远不相等，LOD 档被静默关闭
+      // （2026-10-24 实测：landLod 4425 vs boxes 5311，屏幕档全程失效）
+      const landLodRings: number[][] = [];
+      const landLodBoxes: number[][] = [];
+      if (data.landLod && data.landLodBoxes && data.landLod.length === data.landLodBoxes.length) {
+        const lodRings: number[][] = [];
+        for (let i = 0; i < data.landLod.length; i++) {
+          const ring = data.landLod[i];
+          if (!Array.isArray(ring) || ring.length < 6) continue;
+          lodRings.push(ring);
+          landLodBoxes.push(data.landLodBoxes[i]);
+        }
+        buildRings(lodRings, null, landLodRings);
+      }
       const built: WorldOutline = {
         land,
         landRings,
-        landBoxes: Array.isArray(data.landBoxes) ? data.landBoxes : [],
+        landBoxes: landBoxesOut,
+        landLodRings,
+        landLodBoxes,
         precision: data.precision ?? precision,
         countries,
         byName,
@@ -307,7 +380,10 @@ export async function loadWorldOutline(app: App, precision = 110): Promise<World
       caches.set(precision, built);
       return built;
     } catch (e) {
-      console.error("[fangyu] 世界边界加载失败", e);
+      if (!loadFailWarned.has(precision)) {
+        loadFailWarned.add(precision);
+        console.error("[fangyu] 世界边界加载失败", precision, e);
+      }
       return null;
     } finally {
       loadingBy.delete(precision);

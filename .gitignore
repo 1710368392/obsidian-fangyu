@@ -7,3 +7,8 @@ test/out*.mjs
 verify/
 mockups/
 /*.png
+tools/ne-data/
+# 构建产物：esbuild 生成，部署靠 npm run deploy，不进 git
+main.js
+# 归档包：verify-*.zip（A/B 证据）、ne-10m-source-*.zip（NE 源数据）
+*.zip

@@ -23,6 +23,8 @@ export interface MarkerDraw {
   weight: number;
   /** 图标路径；太小或没配就不画图标，退回实心形状 */
   icon?: Path2D | null;
+  /** 图标的 viewBox 宽（内置 256，导入的 SVG 常见 24）。缺省按 256 处理 */
+  iconVb?: number;
   /** 层样式：形状（默认圆） */
   shape?: "circle" | "square" | "diamond" | "triangle";
   /** 层样式：半径直接覆盖（px） */
@@ -130,8 +132,10 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
     }
 
     const size = discR * 1.2;
-    const k = size / ICON_VIEWBOX;
-    const half = ICON_VIEWBOX / 2;
+    // 自定义图标的 viewBox 可能不是 256：按它自己的坐标系缩放，否则会画到天上去
+    const vb = m.iconVb && m.iconVb > 0 ? m.iconVb : ICON_VIEWBOX;
+    const k = size / vb;
+    const half = vb / 2;
     ctx.save();
     ctx.translate(m.x, cy);
     ctx.scale(k, k);

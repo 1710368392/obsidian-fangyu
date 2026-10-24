@@ -12,10 +12,11 @@ import type { PlaceFx, PlaceKeyframe, RawCameraKey, TempoData } from "./types";
 const FX_KEYS = ["动效", "动画", "fx", "anim", "animation"];
 const KEYFRAME_KEYS = ["关键帧", "keyframes", "frames"];
 const TEMPO_KEYS = ["节奏", "tempo", "pacing"];
+const ACT_KEYS = ["幕", "幕次", "acts", "chapters"];
 const CAMERA_KEYS = ["镜头", "camera", "cameras", "运镜"];
 const SCENE_TYPE_KEYS = ["类型", "type", "kind"];
 
-export { FX_KEYS, KEYFRAME_KEYS, TEMPO_KEYS, CAMERA_KEYS, SCENE_TYPE_KEYS };
+export { FX_KEYS, KEYFRAME_KEYS, TEMPO_KEYS, ACT_KEYS, CAMERA_KEYS, SCENE_TYPE_KEYS };
 
 const FX_FIELD: Record<string, string> = {
   原语: "prim",
@@ -110,7 +111,7 @@ export function parseKeyframes(v: any): PlaceKeyframe[] | undefined {
 
 export function parseTempo(v: any): TempoData | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
-  const data: TempoData = { rate: 6, segments: [], holds: [] };
+  const data: TempoData = { rate: 6, segments: [], holds: [], acts: [] };
   let any = false;
   const asYear = (x: any): number | undefined => (typeof x === "number" ? x : parseYearToken(String(x)) ?? numOr(x));
 
@@ -163,7 +164,42 @@ export function parseTempo(v: any): TempoData | undefined {
           any = true;
         }
       }
+      continue;
     }
+
+    // 幕：名称 / 起 / 止 / 色调
+    if (nk === "幕" || nk === "幕次" || nk === "acts" || nk === "chapters") {
+      if (!Array.isArray(val)) continue;
+      for (const raw of val) {
+        if (!raw || typeof raw !== "object") continue;
+        let name = "";
+        let from: number | undefined;
+        let to: number | undefined;
+        let tone = "";
+        for (const [sk, sv] of Object.entries(raw as Record<string, any>)) {
+          const snk = normKey(sk);
+          if (snk === "名称" || snk === "name" || snk === "标题") name = toStr(sv);
+          else if (snk === "起" || snk === "始" || snk === "from" || snk === "start") from = asYear(sv);
+          else if (snk === "止" || snk === "终" || snk === "至" || snk === "to" || snk === "end") to = asYear(sv);
+          else if (snk === "色调" || snk === "色" || snk === "tone" || snk === "color") tone = toStr(sv);
+        }
+        if (name && from !== undefined && to !== undefined && to > from) {
+          data.acts.push({ name, from, to, tone: tone || undefined });
+          any = true;
+        }
+      }
+    }
+  }
+
+  // 写了幕但没写分段：用幕的起止生成分段（同一速率），别让用户抄两遍
+  if (data.acts.length && !data.segments.length) {
+    data.segments = data.acts.map((a) => ({ from: a.from, to: a.to, rate: data.rate }));
+    any = true;
+  }
+  // 写了幕但没写停顿：每幕结束停一拍（1.2 秒）
+  if (data.acts.length && !data.holds.length) {
+    data.holds = data.acts.map((a) => ({ year: a.to, seconds: 1.2 }));
+    any = true;
   }
   return any ? data : undefined;
 }

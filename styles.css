@@ -347,6 +347,41 @@
   border-radius: 10px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 浮窗拉伸把手（PS 式：右缘贴栏、上缘贴按钮，只能往左/往下拖） */
+.fy-rsz {
+  position: absolute;
+  z-index: 5;
+  user-select: none;
+}
+.fy-rsz:hover,
+.fy-rsz.on {
+  background: rgba(59, 130, 246, 0.25);
+}
+.fy-rsz-w {
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 6px;
+  cursor: ew-resize;
+}
+.fy-rsz-s {
+  bottom: 0;
+  left: 14px;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.fy-rsz-sw {
+  left: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  border-bottom-left-radius: 10px;
 }
 
 /* 浮窗淡入：只有开合 transition 才放（切标签/排序等全量重渲染不闪，
@@ -529,12 +564,17 @@
   font-size: 12px;
   max-height: 62vh;
   overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* ---------- 展开模式：文字面板堆叠 ---------- */
+/* 面板列：面板被手动拖高时可以溢出，允许滚动看到下面被挤走的面板标题 */
 .fy-dockbody {
   position: relative;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 6px;
 }
 
@@ -1176,7 +1216,13 @@
 }
 
 .fy-route-meta {
-  flex: 0 0 auto;
+  /* 分节后行内多了缩进，摘要必须能让位：太长的截断，别把名字挤没 */
+  flex: 0 1 auto;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
   font-size: 10px;
   opacity: 0.5;
 }
@@ -1876,7 +1922,13 @@
 }
 
 .fy-route-meta {
-  flex: 0 0 auto;
+  /* 分节后行内多了缩进，摘要必须能让位：太长的截断，别把名字挤没 */
+  flex: 0 1 auto;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
   font-size: 10px;
   opacity: 0.5;
 }
@@ -1897,3 +1949,1478 @@
   opacity: 0.42;
 }
 
+
+/* ===== PS 式图层面板（2026-10-24）：底部工具条 / 选中态 / 未收纳 / 成员徽标 ===== */
+/* 选中态按 PS：填充高亮 + 左缘 2px 色条，不用整圈描边（整圈在 260px 的
+   窄面板里太抢眼，且与 hover 撞在一起分不出「选中」和「划过」） */
+.fy-layer-row.is-sel {
+  background: color-mix(in srgb, var(--interactive-accent) 13%, transparent);
+  outline: none;
+  border-radius: 5px;
+  position: relative;
+}
+.fy-layer-row.is-sel::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--interactive-accent);
+}
+.fy-layer-row.is-unowned {
+  border-top: 1px dashed var(--background-modifier-border);
+  margin-top: 3px;
+  padding-top: 3px;
+}
+/* 未收纳行的名字要对齐到上面的层名（眼睛 20 + 缩略图 17 + 两个 5px gap），
+   否则它看起来像另一套列表 */
+.fy-layer-row.is-unowned .fy-layer-main {
+  padding-left: 23px;
+}
+.fy-layer-row.is-unowned .fy-layer-name,
+.fy-layer-row.is-unowned .fy-layer-count {
+  opacity: 0.6;
+}
+.fy-layer-members {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.fy-layer-bar {
+  display: flex;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.fy-layer-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  justify-content: center;
+  padding: 4px 6px;
+  font-size: 11px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  cursor: pointer;
+}
+.fy-layer-bar-btn:hover {
+  background: var(--background-modifier-hover);
+}
+.fy-layer-bar-btn.is-disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.fy-btn-mini {
+  font-size: 10px;
+  padding: 1px 6px;
+}
+.fy-layer-role {
+  font-size: 10px;
+  color: var(--text-on-accent);
+  background: var(--interactive-accent);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+/* ===== 引入标点 / 新建路线 / 小输入弹窗 ===== */
+.fy-pick .fy-pick-title,
+.fy-nroute .fy-pick-title,
+.fy-tinyprompt .fy-pick-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.fy-pick-input {
+  flex: 1;
+  min-width: 120px;
+}
+.fy-pick-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 4px 0;
+}
+.fy-pick-list {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+}
+.fy-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.fy-pick-row:hover {
+  background: var(--background-modifier-hover);
+}
+.fy-pick-name {
+  flex: 0 0 auto;
+}
+.fy-pick-path {
+  flex: 1;
+  font-size: 10px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-pick-empty {
+  padding: 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.fy-pick-btns {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.fy-nroute .fy-optrow {
+  margin: 4px 0;
+}
+.fy-nroute-stops-title {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 8px;
+}
+.fy-nroute-stops {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 4px 0;
+}
+.fy-nroute-stop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+}
+.fy-nroute-idx {
+  width: 16px;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+.fy-nroute-name {
+  flex: 1;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ===== 地图点选提示条（选位置 / 点选建线） ===== */
+.fy-pickbar {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  background: var(--background-secondary);
+  border: 1px solid var(--interactive-accent);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+.fy-pickbar-n {
+  font-weight: 700;
+  color: var(--interactive-accent);
+}
+.workspace-leaf-content[data-type="fangyu-map-view"] .is-picking {
+  cursor: crosshair !important;
+}
+
+/* ===== 路线面板新建入口 ===== */
+.fy-route-add {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+/* ===== 时间轴轨道面板（方案 C） ===== */
+.fy-tracks {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 220px;
+  background: var(--background-secondary);
+  border-top: 1px solid var(--background-modifier-border);
+  display: flex;
+  flex-direction: column;
+  z-index: 20;
+}
+.fy-tracks.is-hidden { display: none; }
+.fy-tracks-resize {
+  position: absolute; top: -4px; left: 0; right: 0; height: 8px;
+  cursor: ns-resize; z-index: 2;
+}
+.fy-tracks-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-bottom: 1px solid var(--background-modifier-border);
+  font-size: 12px;
+}
+.fy-tracks-title { font-weight: 600; }
+.fy-tracks-range { color: var(--text-muted); }
+.fy-tracks-body { flex: 1; display: flex; min-height: 0; }
+.fy-trk-heads {
+  width: 200px; flex: 0 0 auto; overflow-y: auto;
+  border-right: 1px solid var(--background-modifier-border);
+  font-size: 12px;
+  scrollbar-width: thin;
+}
+.fy-trk-right { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+.fy-trk-years {
+  height: 18px; position: relative; flex: 0 0 auto;
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: 10px; color: var(--text-muted);
+}
+.fy-trk-years span { position: absolute; transform: translateX(2px); top: 2px; }
+.fy-trk-lanes { flex: 1; overflow-y: auto; position: relative; scrollbar-width: thin; }
+.fy-trk-head {
+  display: flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 8px; border-bottom: 1px solid var(--background-modifier-border);
+}
+.fy-trk-head.is-group { font-weight: 500; cursor: pointer; }
+.fy-trk-head.is-group:hover { background: var(--background-modifier-hover); }
+.fy-trk-head.is-item { padding-left: 26px; color: var(--text-muted); }
+.fy-trk-head.is-off .fy-trk-name, .fy-trk-head.is-off .fy-dot { opacity: .4; }
+.fy-trk-caret { width: 12px; color: var(--text-muted); cursor: pointer; }
+.fy-trk-eye { cursor: pointer; font-size: 11px; }
+.fy-trk-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-trk-n { font-size: 10px; color: var(--text-faint); }
+.fy-trk-lane { position: relative; border-bottom: 1px solid var(--background-modifier-border); }
+.fy-trk-bar {
+  position: absolute; top: 4px; height: 18px; border-radius: 5px;
+  font-size: 10px; color: #fff; display: flex; align-items: center;
+  padding: 0 8px; white-space: nowrap; overflow: hidden;
+  cursor: grab; opacity: .92;
+}
+.fy-trk-bar.is-route { background: var(--fy-route-blue, #5b7d8c); }
+.fy-trk-bar.is-dragging { opacity: 1; cursor: grabbing; }
+.fy-trk-handle {
+  position: absolute; top: 0; bottom: 0; width: 7px;
+  background: rgba(255,255,255,.55); cursor: ew-resize;
+}
+.fy-trk-handle-start { left: 0; border-radius: 5px 0 0 5px; }
+.fy-trk-handle-end { right: 0; border-radius: 0 5px 5px 0; }
+.fy-trk-playhead {
+  position: absolute; top: 0; bottom: 0; width: 2px;
+  background: var(--text-error, #c65b4e); pointer-events: none; z-index: 3;
+}
+.fy-trk-undated { font-size: 10px; color: var(--text-faint); position: absolute; left: 8px; top: 6px; cursor: pointer; }
+.fy-tracks-empty { padding: 16px; text-align: center; color: var(--text-muted); font-size: 12px; }
+
+/* ===== 图层：智能层徽标 / 内容展开 ===== */
+.fy-layer-smart { font-size: 10px; }
+.fy-layer-caret { width: 12px; color: var(--text-muted); cursor: pointer; font-size: 10px; }
+.fy-layer-content {
+  border-top: 1px dashed var(--background-modifier-border);
+  padding: 2px 0 4px 26px;
+}
+.fy-layer-item {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; padding: 2px 4px; border-radius: 4px; cursor: pointer;
+  color: var(--text-muted);
+}
+.fy-layer-item:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.fy-layer-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-layer-item-more { color: var(--text-faint); cursor: default; }
+
+/* 时间条上的轨道开关 */
+.fy-time-tracks.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
+}
+
+/* 图层名行内编辑（PS 式新建即改名） */
+.fy-layer-name-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 1px 4px;
+  border: 1px solid var(--interactive-accent);
+  border-radius: 4px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  height: 20px;
+}
+
+/* ---------- 图层面板（方案 A · PS 对标）----------
+   三段结构：顶部属性条（角色 + 不透明度，占 PS 混合模式的位置）/
+   可滚层列表 / 底部图标条（fx / 新建 / 引入 / 人物 / 删除）。
+   只有中间滚，上下两条钉住——PS 的不透明度条永不随列表滚走。 */
+
+.fy-toolbody[data-tool="layers"],
+.fy-flybody[data-tool="layers"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+/* 顶部两块（PS 的排列）：① 搜索/筛选行 ② 混合模式+不透明度行 */
+.fy-layers-top {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary-alt);
+}
+
+.fy-layers-search {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+}
+
+.fy-layers-search-ico {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+
+.fy-layers-search-ico svg {
+  width: 12px;
+  height: 12px;
+}
+
+.fy-layers-filter {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  padding: 1px 2px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+}
+
+.fy-layers-filter:focus {
+  border: none;
+  box-shadow: none;
+  outline: none;
+}
+
+.fy-layers-filter::placeholder {
+  color: var(--text-faint);
+}
+
+.fy-layers-blend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+}
+
+.fy-layers-nomatch {
+  padding: 8px 4px;
+}
+
+.fy-layers-role {
+  flex: 0 0 auto;
+  width: 64px;
+  font-size: 11px;
+  padding: 1px 2px;
+  border-radius: 4px;
+}
+
+.fy-layers-op {
+  flex: 1 1 auto;
+  min-width: 40px;
+  height: 14px;
+  accent-color: var(--interactive-accent);
+  cursor: pointer;
+}
+
+.fy-layers-role:disabled,
+.fy-layers-op:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.fy-layers-opval {
+  flex: 0 0 32px;
+  text-align: right;
+  font-size: 10px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.fy-layers {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 5px 8px;
+}
+
+/* 行内缩略图（PS 式）：小方块里画这层真实的形状 + 颜色 + 大小 */
+.fy-layer-thumb {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fy-layer-thumb-g {
+  display: block;
+}
+
+.fy-shape-g.is-circle {
+  border-radius: 50%;
+}
+.fy-shape-g.is-square {
+  border-radius: 1.5px;
+}
+.fy-shape-g.is-diamond {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.fy-shape-g.is-triangle {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.fy-layer-row.is-off .fy-layer-thumb {
+  opacity: 0.4;
+}
+
+/* 底部图标条（PS 的 fx / 新建 / 删除 那一排） */
+.fy-layer-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-top: 0;
+  padding: 4px 6px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.fy-layer-bar-sp {
+  flex: 1 1 auto;
+}
+
+.fy-layer-bar-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.fy-layer-bar-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.fy-layer-bar-btn.is-disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.fy-layer-bar-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---------- 属性面板（图层样式的家）---------- */
+.fy-props-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.fy-props-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-props-row {
+  justify-content: flex-start;
+  padding: 3px 2px;
+}
+
+.fy-props-label {
+  flex: 0 0 34px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.fy-props-seg {
+  display: flex;
+  gap: 3px;
+}
+
+.fy-props-shape {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.fy-props-shape:hover {
+  background: var(--background-modifier-hover);
+}
+
+.fy-props-shape.is-on {
+  border-color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+  color: var(--interactive-accent);
+}
+
+.fy-props-shape-g {
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+}
+
+.fy-props-sw {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.fy-props-color {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.fy-props-color.is-on {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.fy-props-auto {
+  height: 15px;
+  padding: 0 5px;
+  font-size: 9px;
+  line-height: 15px;
+  border-radius: 3px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.fy-props-auto.is-on {
+  border-color: var(--interactive-accent);
+  color: var(--interactive-accent);
+}
+
+.fy-props-range {
+  flex: 1 1 auto;
+  min-width: 40px;
+  height: 14px;
+  accent-color: var(--interactive-accent);
+  cursor: pointer;
+}
+
+.fy-props-val {
+  flex: 0 0 30px;
+  text-align: right;
+  font-size: 10px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 「只看此层」按钮平时收起：PS 的独显是 Alt 点眼睛，不在行上常驻一个按钮。
+   行里只留 眼睛 / 缩略图 / 名字 / 计数 / 展开箭头 五格（hover 才露独显） */
+.fy-layer-row .fy-solo {
+  opacity: 0;
+}
+.fy-layer-row:hover .fy-solo,
+.fy-layer-row.is-sel .fy-solo {
+  opacity: 0.75;
+}
+.fy-layer-row .fy-solo.is-active {
+  opacity: 1;
+}
+
+/* ---------- 右键标点：「添加到…」的层候选浮层 ----------
+   复用 Obsidian .menu 的原生外观，只是位置由我们算（贴在菜单右侧） */
+.menu.fy-layer-flyout {
+  position: fixed;
+  z-index: var(--layer-menu, 60);
+  min-width: 170px;
+  max-width: 240px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.fy-layer-flyout .menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fy-fly-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.fy-fly-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-fly-cur {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.fy-fly-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--background-modifier-border);
+}
+
+/* 收起态的浮窗同理：空图层板不该缩成一条（PS 的图层面板有最小高度） */
+.fy-flybody[data-tool="layers"] {
+  min-height: 150px;
+}
+.fy-flybody[data-tool="props"] {
+  min-height: 140px;
+}
+
+/* 浮窗下缘：无缝命中区。平时完全不可见（没有条、没有抓手），
+   鼠标压上去只给 1px 的提示线 + ns-resize 光标——PS 的面板边界就是这个手感 */
+.fy-rsz-s {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  background: transparent;
+}
+.fy-rsz-s:hover,
+.fy-rsz-s.on {
+  background: transparent;
+}
+.fy-rsz-s::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--interactive-accent);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+.fy-rsz-s:hover::after,
+.fy-rsz-s.on::after {
+  opacity: 0.55;
+}
+
+/* 展开态面板之间的高度把手：同样给一条可见抓手（原来只有 hover 变色） */
+.fy-exresize {
+  position: relative;
+}
+.fy-exresize::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  width: 26px;
+  height: 2px;
+  margin-left: -13px;
+  border-radius: 2px;
+  background: var(--background-modifier-border-hover);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+.fy-expanel:hover .fy-exresize::after {
+  opacity: 1;
+}
+
+
+
+/* 浮窗内容体的高度来源修正：
+   .fy-flybody 原来是 flex:1（= flex-basis:0%），在「高度 auto 的纵向 flex 容器」里
+   flex-basis 会盖掉 height —— 于是 body.style.height = N 写了等于没写，面板永远等于内容高，
+   看起来就是「把手点得到、但拖不动，高度被图层数卡住」。
+   改成 flex:0 0 auto：height 说了算；不写 height 时仍由内容撑开。 */
+.fy-flybody {
+  flex: 0 0 auto;
+}
+
+/* 行右的锁按钮（PS 同款位置）：解锁时只在悬停出现，锁上后常显 */
+.fy-layer-lockbtn {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fy-layer-lockbtn svg {
+  width: 11px;
+  height: 11px;
+}
+
+.fy-layer-row:hover .fy-layer-lockbtn,
+.fy-layer-row.is-sel .fy-layer-lockbtn {
+  opacity: 0.75;
+}
+
+.fy-layer-lockbtn.is-on {
+  opacity: 1;
+  color: var(--interactive-accent);
+}
+
+/* 底部图标条：PS 是居中一排（这里 5 个：fx / 新建 / 引入 / 建人物 / 删除） */
+.fy-layer-bar {
+  justify-content: center;
+  gap: 3px;
+}
+
+.fy-layer-bar-btn:last-child {
+  margin-left: 6px;
+}
+
+/* 拖拽排序（PS L1）：拖起的行变淡，落点画一条 2px 插入线 */
+.fy-layer-row.is-dragging {
+  opacity: 0.45;
+}
+.fy-layer-row.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--interactive-accent);
+}
+.fy-layer-row.is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--interactive-accent);
+}
+
+/* 「角色」标签：给混合模式槽一个名字，否则只有一个「事件」看不出这行在干嘛 */
+.fy-layers-lbl {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.fy-layers-role {
+  width: 58px;
+}
+
+/* ---------- 标点预览卡（frontmatter `预览:`）----------
+   贴在标记上方的一张方框：标题 + 层级/年代 + 笔记开头。
+   pointer-events:none —— 它只是看，不能挡住底下的拖拽和点击 */
+.fy-mcard {
+  position: absolute;
+  z-index: 12;
+  width: 232px;
+  padding: 7px 10px 8px;
+  border-radius: 8px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  pointer-events: none;
+  color: var(--text-normal);
+}
+
+.fy-mcard.is-hidden {
+  display: none;
+}
+
+.fy-mcard-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-mcard-meta {
+  display: flex;
+  gap: 8px;
+  margin: 1px 0 4px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.fy-mcard-body {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  max-height: 3.4em;
+  overflow: hidden;
+}
+
+/* ---------- 新建地点弹窗的新表单 ---------- */
+.fy-form-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.fy-form-label {
+  flex: 0 0 84px;
+  padding-top: 4px;
+  font-size: 13px;
+  color: var(--text-normal);
+}
+
+.fy-form-ctrl {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fy-form-desc {
+  width: 100%;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+.fy-form-select,
+.fy-form-year,
+.fy-form-ctrl input[type="text"] {
+  font-size: 12.5px;
+  height: 28px;
+}
+
+.fy-form-select {
+  flex: 0 0 auto;
+  min-width: 130px;
+}
+
+.fy-form-year {
+  width: 96px;
+}
+
+.fy-form-tilde {
+  color: var(--text-faint);
+}
+
+.fy-form-hier input[type="text"] {
+  width: 118px;
+}
+
+.fy-form-add {
+  font-size: 12px;
+  height: 28px;
+}
+
+.fy-form-new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fy-form-new input {
+  width: 130px;
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.fy-form-ok {
+  height: 28px;
+}
+
+.fy-form-seg {
+  display: flex;
+  gap: 4px;
+}
+
+.fy-form-chip {
+  font-size: 12px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.fy-form-chip.is-on {
+  border-color: var(--interactive-accent);
+  color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+}
+
+.fy-icon-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fy-icon-tile {
+  width: 52px;
+  height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.fy-icon-tile:hover {
+  background: var(--background-modifier-hover);
+}
+
+.fy-icon-tile.is-on {
+  border-color: var(--interactive-accent);
+  color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+}
+
+.fy-icon-tile-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.fy-icon-tile-none {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.fy-icon-tile-lbl {
+  font-size: 10px;
+}
+
+/* ---------- 新建地点：名称 / 图层选择器 ---------- */
+.fy-form-name {
+  width: 260px;
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.fy-lsel {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.fy-lsel-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 150px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 5px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.fy-lsel-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.fy-lsel-caret {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.fy-lsel-cur {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-lsel-pop {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 180px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+/* 顶部常驻的新建入口：和普通条目拉开（强调色 + 上边框） */
+.fy-lsel-new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  margin-bottom: 4px;
+  border: none;
+  border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: 5px 5px 0 0;
+  background: transparent;
+  color: var(--interactive-accent);
+  box-shadow: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.fy-lsel-new:hover {
+  background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+}
+
+.fy-lsel-plus {
+  font-size: 13px;
+}
+
+.fy-lsel-item {
+  display: block;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-normal);
+  box-shadow: none;
+  cursor: pointer;
+  text-align: left;
+  line-height: 26px;
+}
+
+.fy-lsel-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.fy-lsel-item.is-on {
+  color: var(--interactive-accent);
+}
+
+.fy-lsel-input {
+  width: 150px;
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.fy-lsel-btn.is-hidden {
+  display: none;
+}
+
+/* 图标格里的「＋ 新建」 */
+.fy-icon-tile.is-add {
+  border-style: dashed;
+  color: var(--text-faint);
+}
+
+.fy-iconlib {
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* ---------- 新建图标弹窗 ---------- */
+.fy-icon-src {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+
+.fy-icon-ta {
+  width: 100%;
+  min-height: 96px;
+  font-family: var(--font-monospace), monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.fy-icon-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fy-icon-filebtn {
+  font-size: 12px;
+  padding: 4px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.fy-icon-filebtn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.fy-icon-file-name {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.fy-icon-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.fy-icon-preview-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+}
+
+.fy-icon-preview-box.is-empty {
+  color: var(--text-faint);
+}
+
+.fy-icon-preview-svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* 选图标小窗：说明文字与网格之间留一口气 */
+.fy-iconpick .fy-form-desc {
+  margin-bottom: 8px;
+}
+
+/* ---------- 路线面板：按分组分节 ---------- */
+.fy-route-sec {
+  margin-bottom: 4px;
+}
+
+.fy-route-grp {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 4px 2px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.fy-route-grp:hover {
+  background: var(--background-modifier-hover);
+}
+
+.fy-route-grp .cav {
+  width: 9px;
+  font-size: 9px;
+  color: var(--text-faint);
+}
+
+.fy-route-grp .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+
+.fy-route-grp .nm {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.fy-route-grp .ct {
+  font-size: 9.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.fy-route-grp .eye {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.fy-route-sec .fy-route-row {
+  padding-left: 13px;
+}
+
+/* 组内拖排序：拖起的行变淡，落点画插入线 */
+.fy-route-row.is-dragging {
+  opacity: 0.45;
+}
+
+.fy-route-row.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--interactive-accent);
+}
+
+.fy-route-row.is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--interactive-accent);
+}
+
+/* ---------- 属性面板 · 路线模式 ---------- */
+.fy-route-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+
+.fy-props-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 150px;
+  height: 24px;
+  font-size: 11.5px;
+}
+
+.fy-props-ro {
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+/* 站点清单：拖动改顺序 */
+.fy-props-sec {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--background-modifier-border);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.fy-stop-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 1px 2px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--text-normal);
+  cursor: grab;
+}
+
+.fy-stop-row:hover {
+  background: var(--background-modifier-hover);
+}
+
+.fy-stop-grip {
+  color: var(--text-faint);
+  font-size: 9px;
+  letter-spacing: -1px;
+}
+
+.fy-stop-i {
+  flex: 0 0 14px;
+  font-size: 9.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.fy-stop-n {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-stop-d {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  color: var(--text-faint);
+}
+
+.fy-stop-row.is-dragging {
+  opacity: 0.45;
+}
+
+.fy-stop-row.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--interactive-accent);
+}
+
+.fy-stop-row.is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--interactive-accent);
+}
+
+/* 路线行选中态（与分组行同一套语言） */
+.fy-route-row.is-sel {
+  background: color-mix(in srgb, var(--interactive-accent) 13%, transparent);
+}
+
+/* 共享选中：路线面板里「当前分组」的分节高亮，和分组面板的行呼应 */
+.fy-route-grp.is-focus {
+  background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+}
+.fy-route-grp.is-focus .nm {
+  color: var(--interactive-accent);
+}
+
+/* 轨道面板：共享选中的高亮（组头 / 区间条） */
+.fy-trk-head.is-sel {
+  background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
+  border-radius: 5px;
+}
+.fy-trk-head.is-sel .fy-trk-name {
+  color: var(--interactive-accent);
+}
+.fy-trk-bar.is-sel {
+  outline: 1.5px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+.fy-trk-undated.is-sel {
+  color: var(--interactive-accent);
+}
+
+/* 属性面板 · 路线模式：交战摘要（只读） */
+.fy-eng-line {
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  padding: 1px 0;
+}
+
+/* ---------- 幕字幕条（场景笔记 `节奏.幕:`）---------- */
+.fy-actbar {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 5px 14px 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--background-primary) 84%, transparent);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  z-index: 25;
+  white-space: nowrap;
+  overflow: hidden;
+  animation: fyActIn 0.28s ease;
+}
+
+.fy-actbar.is-hidden {
+  display: none;
+}
+
+/* 轨道面板开着时，字幕条抬到它上面（别被 220px 的轨道吞掉） */
+.fy-tracks:not(.is-hidden) ~ .fy-actbar,
+.fy-map-wrap:has(.fy-tracks:not(.is-hidden)) .fy-actbar {
+  bottom: 232px;
+}
+
+@keyframes fyActIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.fy-actbar-no,
+.fy-actbar-span,
+.fy-actbar-year {
+  flex: 0 0 auto;
+}
+
+.fy-actbar-no {
+  font-size: 9.5px;
+  color: var(--text-faint);
+  letter-spacing: 0.08em;
+}
+
+.fy-actbar-name {
+  /* 窄地图上要让位：名称自己省略，别把整条挤出去 */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-normal);
+}
+
+.fy-actbar-span {
+  font-size: 10px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.fy-actbar-year {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--interactive-accent);
+  font-variant-numeric: tabular-nums;
+}

@@ -63,6 +63,19 @@ export interface DockLayer {
   locked: boolean;
   /** 迁移自动生成的层（自愈重排只动这些；用户手排/自建后清掉） */
   auto?: boolean;
+  /** 显式成员（笔记 path 列表，PS 式「把对象放进这层」）。
+   *  与 filter 并存：命中规则 或 在成员表里都算本层。
+   *  自建层默认无 filter，纯靠它收纳——「人物」「战役」这类层由用户自建，
+   *  不再按笔记类型自动长出来（2026-10-24 用户要求空面板起步）。 */
+  members?: string[];
+  /** 本组挂靠的路线随播放头生长（原来只有隐藏的 role:trace 能做到，UI 撤掉后就没入口了） */
+  routeTrace?: boolean;
+  /** @deprecated 四值演出角色。**UI 已撤**（2026-10-24 用户：这个控件没啥用）。
+   *  字段保留只为兼容已经设过它的旧档：
+   *  - event：本层没写 `动效:` 的点仍按 flash 爆闪
+   *  - trace：挂靠本层的路线仍随播放头生长
+   *  新数据不再产生，改动行为请直接写笔记的 `动效:`。 */
+  role?: "stage" | "event" | "trace" | "note";
 }
 
 export interface DockLayerGroup {
@@ -85,6 +98,10 @@ export interface LayerComp {
 }
 
 export interface FangyuSettings {
+  /** 用户图标库（导入的 SVG）：新建地点/图层面板里可选，渲染走同一个注册表 */
+  customIcons?: import("./map/icons").CustomIcon[];
+  /** 路线在组内的显示顺序：值大 = 更靠上 = 后画（压住下面的）。缺省按索引顺序 */
+  routeOrder?: Record<string, number>;
   /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
   basemapMode: "outline" | "online";
   tileStyle: string;
@@ -95,6 +112,8 @@ export interface FangyuSettings {
   newNoteFolder: string;
   /** 新建地点的默认图层 */
   defaultLayer: string;
+  /** 时间轴轨道面板（方案 C）开关 */
+  showTracks?: boolean;
   /** 自定义世界（手绘图 / 扫描图） */
   worlds: WorldDef[];
   /** 简图：省名标注 */
@@ -132,6 +151,10 @@ export interface FangyuSettings {
       floating?: boolean;
       fx?: number;
       fy?: number;
+      /** 浮窗宽度（左缘拖把手调，PS 式只往左扩）；缺省 264 */
+      flyW?: number;
+      /** 浮窗内容高度（下缘拖把手调）；缺省自适应（max-height 兜底） */
+      flyH?: number;
     }>;
     /** 展开模式面板区宽度（可拖分隔条调节，上限跟随窗口） */
     panelW: number;
@@ -162,6 +185,8 @@ export interface FangyuSettings {
 }
 
 export const DEFAULT_SETTINGS: FangyuSettings = {
+  customIcons: [],
+  routeOrder: {},
   basemapMode: "outline",
   tileStyle: "8",
   center: { lng: 105, lat: 35 },
@@ -185,6 +210,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
     // 图层+路线 / 历史 / 底图+预览 / 取景+经纬网+省名+聚焦 / 详细度
     slots: [
       { tools: ["layers", "routes"] },
+      { tools: ["props"], open: false },
       { tools: ["history"] },
       { tools: ["basemap", "preview"] },
       { tools: ["view", "grid", "labels", "focus"] },
@@ -372,7 +398,7 @@ export class FangyuSettingTab extends PluginSettingTab {
     containerEl.createEl("h3", { text: "标记" });
 
     new Setting(containerEl)
-      .setName("按图层显示图标")
+      .setName("按分组显示图标")
       .setDesc("院校画校舍、古迹画柱廊、餐馆画餐具……太小的地方仍用圆点。想强制某个地点用图标，在笔记里写「图标: school」。")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
@@ -400,7 +426,7 @@ export class FangyuSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("显示图例")
-      .setDesc("图版下方列出图层的颜色与名称。")
+      .setDesc("图版下方列出分组的颜色与名称。")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.plateLegend).onChange(async (v) => {
           this.plugin.settings.plateLegend = v;
@@ -436,8 +462,8 @@ export class FangyuSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("默认图层")
-      .setDesc("新建地点时预选的图层，可填任意名字（不存在会自动成为新图层）。")
+      .setName("默认分组")
+      .setDesc("新建地点时预选的分组，可填任意名字（不存在会自动成为新分组）。")
       .addText((t) =>
         t
           .setPlaceholder("场景参考")
@@ -490,7 +516,7 @@ export class FangyuSettingTab extends PluginSettingTab {
     const st = this.plugin.index?.stats;
     info.setText(
       st
-        ? `当前索引：${st.total} 个地点 · ${st.layers.length} 个图层 · 耗时 ${st.lastBuildMs}ms`
+        ? `当前索引：${st.total} 个地点 · ${st.layers.length} 个分组 · 耗时 ${st.lastBuildMs}ms`
         : "索引尚未建立"
     );
   }

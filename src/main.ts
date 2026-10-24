@@ -1,3 +1,4 @@
+import { initDiagTrace } from "./util/diagTrace";
 import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, rewriteCoord, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { PlaceIndex } from "./index/placeIndex";
@@ -9,6 +10,7 @@ import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
 import type { GlobeViewMode } from "./map/globe";
+import { setCustomIcons } from "./map/icons";
 import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
 
 export default class FangyuPlugin extends Plugin {
@@ -17,6 +19,7 @@ export default class FangyuPlugin extends Plugin {
   history: EditHistory;
 
   async onload() {
+    initDiagTrace(`${this.app.vault.configDir}/plugins/fangyu`);
     await this.loadSettings();
     this.index = new PlaceIndex(this.app);
     this.history = new EditHistory(this.app);
@@ -24,6 +27,30 @@ export default class FangyuPlugin extends Plugin {
     this.registerView(VIEW_TYPE_FANGYU_MAP, (leaf: WorkspaceLeaf) => new FangyuMapView(leaf, this));
 
     this.addRibbonIcon("map", "打开方舆地图", () => void this.activateView());
+
+    // 诊断命令：把地图视图的渲染计数器写成 diag.json（卡死排查用）。
+    // 主线程被卡死时这个命令不会被执行 → REST API 调它超时本身就是卡死的客观证据。
+    this.addCommand({
+      id: "diag-dump",
+      name: "诊断：导出渲染计数器",
+      callback: async () => {
+        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
+        const view = leaves[0]?.view;
+        const d = (window as any).__fyDiag;
+        const snap = {
+          t: Date.now(),
+          hasMapLeaf: leaves.length > 0,
+          mapLeafActive: !!leaves[0] && this.app.workspace.activeLeaf === leaves[0],
+          activeLeafType: (this.app.workspace.activeLeaf as any)?.view?.getViewType?.() ?? null,
+          documentHidden: document.hidden,
+          fyDiag: d ? { ...d } : null,
+        };
+        await this.app.vault.adapter.write(
+          `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
+          JSON.stringify(snap)
+        );
+      },
+    });
 
     this.addCommand({
       id: "open-map",
@@ -36,7 +63,7 @@ export default class FangyuPlugin extends Plugin {
       name: "重建地点索引",
       callback: async () => {
         const st = await this.rebuildIndex();
-        new Notice(`方舆：${st.total} 个地点，${st.layers.length} 个图层，${st.lastBuildMs}ms`);
+        new Notice(`方舆：${st.total} 个地点，${st.layers.length} 个分组，${st.lastBuildMs}ms`);
       },
     });
 
@@ -685,6 +712,8 @@ export default class FangyuPlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    // 自定义图标进渲染注册表（Path2D 缓存按它清）
+    setCustomIcons(this.settings.customIcons);
     // 旧版本的层级键名（province/city/county）迁移到中性名（admin1/2/3）
     const lv: any = this.settings.outlineLevels || {};
     if ("province" in lv || "city" in lv || "county" in lv) {

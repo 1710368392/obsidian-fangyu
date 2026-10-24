@@ -54,7 +54,10 @@ function layer(over: Partial<DockLayer> & { id: string }): DockLayer {
 
 {
   const p = place({});
-  ok(layerMatches({}, p), "空 filter 匹配全部");
+  ok(!layerMatches({}, p), "空 filter 不匹配任何点（新建层必须是空的）");
+  // 空层要收点只能靠成员表（右键「添加到…」/引入标点走的就是这条路）
+  ok(layerMatches({}, p, [p.path]), "成员表命中：空规则层靠收纳收点");
+  ok(!layerMatches({}, p, ["别处的笔记.md"]), "成员表里没有就不算");
   ok(layerMatches({ type: "都邑" }, p), "type 命中");
   ok(!layerMatches({ type: "战役" }, p), "type 不命中");
   ok(layerMatches({ tag: "三国" }, p), "tag 命中");
@@ -69,15 +72,18 @@ function layer(over: Partial<DockLayer> & { id: string }): DockLayer {
 
 {
   const p = place({});
-  const all = layer({ id: "all", order: 1, filter: {} });
+  // 兜底层靠成员表收点（空 filter 已经不再匹配全部）
+  const all = layer({ id: "all", order: 1, filter: {}, members: [p.path] });
   const type = layer({ id: "ty", order: 5, filter: { type: "都邑" } });
   ok(resolveLayerOf([all, type], p)?.id === "ty", "order 大的层赢（上层优先）");
   ok(resolveLayerOf([type, all], p)?.id === "ty", "与数组顺序无关，只认 order");
   ok(resolveLayerOf([layer({ id: "x", order: 9, filter: { type: "战役" } }), all], p)?.id === "all", "高 order 不命中时退到下一个");
   ok(resolveLayerOf([layer({ id: "x", order: 9, filter: { type: "战役" } })], p) === null, "谁都不命中返回 null");
+  // 空层（新建图层）在栈顶也不能抢点：这是 2026-10-24「新建图层 59 点」那个 bug
+  ok(resolveLayerOf([layer({ id: "empty", order: 99, filter: {} }), type], p)?.id === "ty", "空层在栈顶也不抢别人的人");
   // order 相同：按数组序取第一个（稳定、可复现）
-  const a = layer({ id: "a", order: 3, filter: {} });
-  const b = layer({ id: "b", order: 3, filter: {} });
+  const a = layer({ id: "a", order: 3, filter: { tag: "三国" } });
+  const b = layer({ id: "b", order: 3, filter: { tag: "三国" } });
   ok(resolveLayerOf([a, b], p)?.id === "a", "order 打平取数组序第一个（可复现）");
 }
 
@@ -107,7 +113,7 @@ function layer(over: Partial<DockLayer> & { id: string }): DockLayer {
   ok(add2.length === 1 && ls2.length === 2, "只补缺的");
   ok(ls2[1].order > 10 && ls2[1].filter.type === "战役", "新类型补到栈顶");
 
-  // 用户自建的「全部」层（空 filter）不算类型的专属层——类型仍要补
+  // 用户自建的空层（无规则）不算类型的专属层——类型仍要补
   const ls3: DockLayer[] = [layer({ id: "all", order: 99, filter: {} })];
   const add3 = ensureTypeLayers(ls3, ["都邑"], () => "n");
   ok(add3.length === 1 && ls3.length === 2, "空 filter 层不挡住类型补层");

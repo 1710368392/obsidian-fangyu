@@ -138,6 +138,11 @@ export function lngBoxVisible(
   box: [number, number, number, number]
 ): boolean {
   if (halfLng * 2 >= 360) return true;
+  // 宽盒（跨度 ≥180°，欧亚大陆主环这类）永远保守判可见：shortest-delta 逻辑
+  // 对它必然算错——盒子包住大半圈经度，中心明明在盒内，两端的最短差却把它
+  // 判到「远处」直接裁掉，大陆填充整层消失（2026-10-24 z6.8 平面模式外国
+  // 渲染失效的根因）。宽环只有几根，多画无妨。
+  if (box[2] - box[0] >= 180) return true;
   const d0 = deltaLng(centerLng, box[0]);
   const d1 = deltaLng(centerLng, box[2]);
   const a0 = Math.abs(d0);

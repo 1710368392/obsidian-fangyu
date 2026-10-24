@@ -11,8 +11,15 @@
 import type { DockLayer } from "../settings";
 import type { Place } from "../index/placeIndex";
 
-/** 层是否匹配这个点：filter 内各条件是 AND；全空 = 匹配全部。 */
-export function layerMatches(f: DockLayer["filter"], p: Place): boolean {
+/** 层是否匹配这个点：filter 内各条件是 AND；**没有规则 = 空层，谁也不收**。
+ *  显式成员表（members）与规则并存：在表里就算本层（PS 式收纳）。
+ *
+ *  2026-10-24 修：早先写的是「空 filter 匹配全部」，于是新建的空层（filter: {}）
+ *  一放到栈顶就把全库的点全抢走（用户实测：新建图层 3 直接 59 点）。
+ *  空规则现在只表示「没有筛选条件」，内容只能来自成员表——新建层永远是空的。 */
+export function layerMatches(f: DockLayer["filter"], p: Place, members?: string[]): boolean {
+  if (members?.length && members.includes(p.path)) return true;
+  if (!f.type && !f.tag && !f.dir) return false;
   if (f.type && p.layer !== f.type) return false;
   if (f.tag && !(p.tags || []).includes(f.tag)) return false;
   if (f.dir && !p.path.startsWith(f.dir)) return false;
@@ -26,7 +33,7 @@ export function resolveLayerOf(layers: DockLayer[], p: Place): DockLayer | null 
   let best: DockLayer | null = null;
   for (const l of layers) {
     if (!best || l.order > best.order) {
-      if (layerMatches(l.filter, p)) best = l;
+      if (layerMatches(l.filter, p, l.members)) best = l;
     }
   }
   return best;

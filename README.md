@@ -11,9 +11,10 @@
 | 能力 | 说明 |
 |---|---|
 | 双底图 | **简图**（默认）：只有国界省界，无道路无注记，**完全离线**；**地图**：高德在线瓦片，用于核对具体位置 |
+| 底图精度换档 | 图版导出自动用 10m 世界底图（海岸/岛屿按真实形状）；屏幕侧低缩放用轻量 110m，数据就绪后可换 10m（切换带滞回防抖） |
 | 坐标上图 | frontmatter 写 `坐标: 30.9046, 111.2758` |
 | 一条笔记多地点 | `地点:` 列表，每项独立成点 |
-| 图层 | `图层:` 决定颜色，可勾选显隐 |
+| 分组 | `分组:` 决定颜色与显隐（旧字段 `图层:` 兼容） |
 | 层级聚合 | 缩放自动在「国家 / 省 / 市」三档聚合，气泡带地名，点击钻取 |
 | 时间轴 | `存在:` 区间，拖到某年，当年不存在的点变灰留痕 |
 | 动画播放 | 统一播放头驱动出现/消失/脉冲；`节奏:` 可调分段速度与停顿 |
@@ -32,10 +33,10 @@
 
 ## 安装
 
-1. 把 `main.js`、`manifest.json`、`styles.css`、`data/` 一起放进
-   `<你的库>/.obsidian/plugins/fangyu/`
-2. Obsidian 设置 → 第三方插件 → 关闭安全模式 → 启用「方舆」
-3. 左侧边栏点地图图标，或命令面板搜「方舆」
+`main.js` 是构建产物、不在 git 里，两种装法：
+
+1. **自己有这个库**：`npm install && npm run deploy`（打包 + 同步 `main.js`/`styles.css`/`data/` 到 `D:/Obsidian/one`，可用 `FANGYU_VAULT` 覆盖目标库），然后在 Obsidian 里启用插件
+2. **拿到仓库源码**：`npm install && npm run build`，把 `main.js`、`manifest.json`、`styles.css`、`data/` 一起放进 `<你的库>/.obsidian/plugins/fangyu/`
 
 > `data/gazetteer.json`（约 1.2MB，3.6 万条中国地名）是批量坐标化的数据源，**必须一起拷过去**，否则「AI：批量识别地名并写坐标」不可用。
 
@@ -50,7 +51,7 @@
 类型: 地点
 坐标: 30.9046, 111.2758      # 纬度, 经度；也接受 [30.9,111.2] / {lat,lng} / 全角逗号
 坐标系: wgs84                 # 默认 wgs84；从高德/腾讯网页抄的坐标写 gcj02
-图层: 文化场馆                # 决定颜色，任意名字
+分组: 文化场馆                # 决定颜色/形状，任意名字（旧写法 `图层:` 仍认）
 层级: 中国/湖北/宜昌/秭归     # 斜杠分段，驱动聚合
 存在: 1900..                  # 1900.. / 2019..2024 / 1406 / -221..1912 / 1937-08..1937-11
 ---
@@ -141,57 +142,64 @@
 
 ## 架构
 
+模块全貌与行数见 Obsidian 库 `工作区/方舆/02-架构.md`（权威，随代码更新）。骨架：
+
 ```
 src/
-  main.ts               插件入口、命令、批量坐标化流程
-  settings.ts           设置与「自定义世界」管理
-  geo/mercator.ts       Web Mercator 正反算、缓动
-  geo/year.ts           年份/月份解析与显示（YYYY-MM、小数年、区间）
-  geo/gcj02.ts          WGS-84 ↔ GCJ-02（反向迭代 3 次）
-  index/placeIndex.ts   frontmatter 解析、容错、增量重建、节奏/镜头收集
-  anim/timeMap.ts       播放秒 ↔ 世界年（分段速度、停顿）
-  anim/player.ts        统一播放头（入点/出点、降级）
-  anim/track.ts         关键帧轨道：出现/消失/脉冲、属性混合
-  anim/ease.ts          缓动函数表
-  map/tileLayer.ts      瓦片：requestUrl → Blob → ImageBitmap，LRU + 并发限流
-  map/mapView.ts        视图：渲染、交互、图层、聚合、时间轴、动画、截图
-  ai/gazetteer.ts       离线地名库加载与别名展开
-  ai/extract.ts         最长优先滑窗匹配、坐标写入
+  main.ts               插件入口、命令、批量坐标化流程、fangyu:diag-dump 诊断命令
+  settings.ts           设置与「自定义世界」管理、toolDock/layerOrder 持久化
+  index/placeIndex.ts   frontmatter 解析、容错、增量重建、节奏/镜头收集、scope 过滤
+  scene/                场景数据（类型/scope/elect）、YAML 解析
+  anim/                 timeMap（播放秒↔世界年）/ player（统一播放头）/ track（关键帧轨道）/ ease / frames
+  geo/                  mercator / year / gcj02 / wrap（经度环绕+主集群）/ polyline / coord
+  map/                  mapView（视图全包：渲染+交互+UI+导出编排）
+                       globe（球面投影）/ worldOutline（NE 110m/10m 双精度缓存）/ worldAdmin2（GADM 按国）
+                       outline / overlay（注记）/ marker / tileLayer / camera / lod / layers / units / palette
+                       inset（南海小图）/ admin1（判宽）/ countryNames（国名对齐）/ icons / remoteOutline（按需下载）
+  pack/                 地图包（.fangyu/）导出导入
+  export/               png（字节+指纹）/ plate（A4 版式）；编排在 mapView
+  ui/                   newPlace / newRoute / newIcon / iconPicker / pickPlaces / batchCoord / sceneSwitch / timeTracks
   edit/history.ts       撤销/重做栈
-  ui/                   新建地点弹窗、批量确认弹窗
-data/gazetteer.json     3.6 万条中国地名（源自 Wikidata）
+  util/                 color / str / diagTrace（卡死排查：同步写 diag-trace.log）
+data/                   中国轮廓 460KB · 世界 110m 271KB · 世界 10m 5.5MB · 外国一级区 3.5MB · 地名库 1.2MB
 ```
 
 ## 开发
 
 ```bash
 npm install
-npm run build      # 打包到 main.js
-npm run deploy     # 打包 + 部署到库（含 data/）
-npm test           # 逻辑单测（坐标回写 + 地名匹配 + 动画/时间域解析）
+npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）
+npm run build       # 打包到 main.js
+npm run deploy      # 打包 + 部署到库（含 data/ 全量）
+npm test            # 逻辑单测（坐标回写 + 地名匹配 + 动画/时间域解析）
 ```
 
-默认部署目标 `D:/Obsidian/one`，可用环境变量覆盖：
+默认部署目标 `D:/Obsidian/one`，可用环境变量覆盖：`FANGYU_VAULT="D:/别的库" npm run deploy`
 
-```bash
-FANGYU_VAULT="D:/别的库" npm run deploy
-```
+**验证与排查工具**：
+
+- `crop_png.py`：按 1:1 裁截图局部再读图（读图工具会缩图导致误判）
+- `tools/freeze-probe*.{mjs,sh,ps1}` + `fangyu:diag-dump` 命令：卡死排查三件套（同步写盘的 diag-trace.log 能留住死亡现场）
+- `make_sanguo.py`：生成三国演示数据（184 黄巾 → 280 归晋），可重复运行
+- `tools/archive/`：历史补丁脚本与 NE 源数据包（`ne-10m-source-2026-10-24.zip`，重建数据管线用）
 
 ## 已知限制
 
 - 拖拽改坐标只支持 `坐标` 字段和 `地点` 列表的字符串项，不支持对象形式
 - 撤销只覆盖坐标修改，不覆盖新建/删除笔记
 - 时间轴只能选单年，没有「区间选择」或手工入点/出点
-- 逐帧导出（PNG 序列 / WebM）还没做（动画三期）
 - 镜头跟随只在 `镜头:` 覆盖的年份区间内生效，超出后不再接管
 - 关键帧只覆盖样式，不能改位置或路线行进曲线
 - 自定义世界：底图按正方形铺，非正方形会拉伸；不支持配准（旋转/仿射）
 - 历史地图只能用自己的扫描件，没有内置历史边界（CHGIS 需学术授权）
 - 逆地理编码（坐标 → 层级）未做，需要地图服务商 key
+- 屏幕侧世界底图仍是 110m（逐帧 trace 10m 要 56–62ms，等预烘焙方案）；图版导出已用 10m
 
 ## 数据与合规
 
-- 简图轮廓：阿里 DataV.GeoAtlas（`100000_full.json`），只做坐标简化与坐标系转换，不重绘边界
+- 简图中国轮廓：阿里 DataV.GeoAtlas（`100000_full.json`），只做坐标简化与坐标系转换，不重绘边界
+- 简图世界轮廓：Natural Earth——110m 轻量档 `tools/build-world.mjs`，10m 高清档 `tools/build-world10m.mjs`（图版用，按弧长抽稀保形状）
+- 外国一级区：NE 10m admin-1（244 国 / 4388 区，含中文名），`tools/build-admin1.mjs` 构建；外国二级区：GADM 手动下载，`tools/build-admin2.py` 转制
 - 在线底图：高德栅格瓦片（`webrd0x.is.autonavi.com`），不含 key
 - 地名库：Wikidata（CC0），经 QLever 端点抓取后过滤
 - 示例图片：Wikimedia Commons，CC BY-SA 4.0 / CC BY 3.0，来源记录在对应笔记的 `来源` 字段

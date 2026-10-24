@@ -20,7 +20,7 @@ import {
   parseTempo,
 } from "../scene/parse";
 import { electPreferred, pickScene } from "../scene/elect";
-import type { PlaceFx, PlaceKeyframe, TempoData, CameraKey, RawCameraKey } from "../scene/types";
+import type { Engagement, EngagementSide, PlaceFx, PlaceKeyframe, TempoData, CameraKey, RawCameraKey } from "../scene/types";
 
 export interface Place {
   /** 唯一 id：同一篇笔记可能有多个地点 */
@@ -51,6 +51,10 @@ export interface Place {
   py?: number;
   /** 图标名（frontmatter 覆盖），空则按图层推导 */
   icon?: string;
+  /** 标点预览：hover 悬停显示 / always 选中后常显；缺省不预览 */
+  preview?: "hover" | "always";
+  /** 预览从哪一级缩放起显示（国/省/市） */
+  previewTier?: "国" | "省" | "市";
   /** 重要度：手动 权重 > 内链数 + 体量 */
   weight: number;
   /** 记下坐标来自哪个字段，便于拖拽后精确回写 */
@@ -65,7 +69,7 @@ const COORD_KEYS = ["坐标", "经纬度", "coordinates", "coordinate", "locatio
 const WORLD_KEYS = ["世界", "world"];
 const POS_KEYS = ["位置", "position", "pos"];
 const PLACES_KEYS = ["地点", "多处", "places", "locations", "sites"];
-const LAYER_KEYS = ["图层", "类别", "layer", "category"];
+const LAYER_KEYS = ["分组", "group", "图层", "类别", "layer", "category"];
 const HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
 const EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
 const PLATE_KEYS = ["图版", "plates", "plateYears"];
@@ -120,7 +124,8 @@ export interface FangyuRoute {
   path: string;
   title: string;
   name: string;
-  color: string;
+  /** 显式写的颜色；没写时渲染端按「挂靠图层色 → 风格预设色」取 */
+  color?: string;
   stops: RouteStop[];
   /** 有几站没解析到 */
   missing: number;
@@ -137,6 +142,10 @@ export interface FangyuRoute {
   /** 存在区间（年）：有了它，路线才跟着播放头生长 */
   start: number | null;
   end: number | null;
+  /** 交战演出（`交战:`）：军队推进 + 会战冲击 + 败方消散 */
+  engagements?: Engagement[];
+  /** 挂靠的图层名（`挂靠:`）：路线的显隐/颜色默认跟随那个图层 */
+  layer?: string;
 }
 
 export interface PlaceEntry {
@@ -225,8 +234,9 @@ const ROUTE_GROUP_COLOR: Record<string, string> = {
   人文: "#7d6b8c", // 紫：人口与文化流动
   关系: "#6d8c6b", // 灰绿：非实体的关联
 };
-/** 未知风格按「行进」兜底（与 preset 的兜底一致） */
-function routeColorOf(style: string): string {
+/** 未知风格按「行进」兜底（与 preset 的兜底一致）。
+ *  渲染端也要用（路线色 = 显式色 → 挂靠图层色 → 风格色），导出。 */
+export function routeColorOf(style: string): string {
   return ROUTE_GROUP_COLOR[ROUTE_STYLE_GROUP[style] ?? "行进"];
 }
 
@@ -272,7 +282,51 @@ export const ROUTE_PRESETS: Record<string, RoutePreset> = {
   影响: { curve: 0.42, dash: "dashed", arrow: "none", flow: 0, width: 1.2, desc: "影响所及，无箭头" },
 };
 const ROUTE_NAME_KEYS = ["路线", "route"];
-const STOPS_KEYS = ["途经", "stops", "路线点", "站点"];
+const STOPS_KEYS = ["停靠", "途经", "stops", "路线点", "站点"];
+/** 路线挂靠图层：写了它，路线的颜色/显隐默认跟随那个图层 */
+const ROUTE_LAYER_KEYS = ["挂靠", "分组", "group", "图层", "layer"];
+
+/** `交战:` 解析。一个列表项 = 一场交战，多方用 `;` 分隔，每方四段：
+ *    名称 | 站名 > 站名 | 起年..止年 | 胜/败/和
+ *  站名支持内联坐标 `站名@lat,lng`（解析阶段再换成真实坐标）。
+ *  返回的 side.path 还是字符串，坐标在 resolveRoutes 里按名字索引解析。 */
+function parseEngagements(v: any): Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }> {
+  const list = Array.isArray(v) ? v : v == null || v === "" ? [] : [v];
+  const numOrNull = (x: string | undefined): number | null => {
+    const m = /-?\d+(?:\.\d+)?/.exec((x || "").trim());
+    return m ? parseFloat(m[0]) : null;
+  };
+  const outcome = (x: string | undefined): EngagementSide["outcome"] => {
+    const t = (x || "").trim();
+    if (/败|输|lose/i.test(t)) return "lose";
+    if (/胜|win/i.test(t)) return "win";
+    if (/和|平|draw/i.test(t)) return "draw";
+    return undefined;
+  };
+  const out: Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }> = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const sides: Array<Omit<EngagementSide, "path"> & { path: string[] }> = [];
+    for (const seg of item.split(";")) {
+      const parts = seg.split("|").map((x) => x.trim());
+      if (parts.length < 3) continue;
+      const name = parts[0] || "？";
+      const path = parts[1].split(/>|→|->/).map((x) => x.trim()).filter(Boolean);
+      const a = numOrNull((parts[2] || "").split("..")[0]);
+      const b = numOrNull((parts[2] || "").split("..")[1]);
+      if (!path.length || a == null) continue;
+      const kind: EngagementSide["kind"] = /骑|cavalry|horse/i.test(parts[4] || "")
+        ? "cavalry"
+        : /水|舟|navy|ship/i.test(parts[4] || "")
+          ? "navy"
+          : "infantry";
+      sides.push({ name, path, start: a, end: b ?? a, outcome: outcome(parts[3]), kind });
+    }
+    if (!sides.length) continue;
+    out.push({ sides, clash: Math.max(...sides.map((s) => Math.max(s.end, s.start))) });
+  }
+  return out;
+}
 
 export class PlaceIndex {
   places: Place[] = [];
@@ -319,6 +373,8 @@ export class PlaceIndex {
     }
     let curWeight = 1;
     let curIcon = "";
+    let curPreview: "hover" | "always" | undefined;
+    let curPreviewTier: "国" | "省" | "市" | undefined;
     const rawRoutes: Array<{
       path: string;
       title: string;
@@ -331,8 +387,10 @@ export class PlaceIndex {
       flow?: number;
       width?: number;
       color?: string;
+      layer?: string;
       start?: number | null;
       end?: number | null;
+      engagements?: Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }>;
     }> = [];
     let skipped = 0;
     const tempoCandidates: Array<{ tempo: TempoData; source: string; mtime: number; scene: boolean }> = [];
@@ -437,6 +495,11 @@ export class PlaceIndex {
         curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
       }
       curIcon = toStr(pick(fm, ["图标", "icon"]));
+      // 预览：`预览: 悬停|常显`；`预览层级: 国|省|市`
+      const pvRaw = toStr(pick(fm, ["预览", "preview"]));
+      curPreview = /常显|always/i.test(pvRaw) ? "always" : /悬停|hover/i.test(pvRaw) ? "hover" : undefined;
+      const pvTier = toStr(pick(fm, ["预览层级", "previewTier"])).trim();
+      curPreviewTier = pvTier === "国" || pvTier === "省" || pvTier === "市" ? (pvTier as "国" | "省" | "市") : undefined;
 
       // 路线笔记：一条路线 = 一篇笔记
       const routeName = toStr(pick(fm, ROUTE_NAME_KEYS));
@@ -464,8 +527,10 @@ export class PlaceIndex {
           flow: flowNum(pick(fm, ["流动", "flow"])),
           width: num(pick(fm, ["线宽", "width"])),
           color: toStr(pick(fm, ["路线颜色", "颜色", "color"])) || undefined,
+          layer: toStr(pick(fm, ROUTE_LAYER_KEYS)) || undefined,
           start: baseIv.start,
           end: baseIv.end,
+          engagements: parseEngagements(pick(fm, ["交战", "engagement"])),
         });
       }
 
@@ -497,6 +562,8 @@ export class PlaceIndex {
           mtime: file.stat.mtime,
           weight: curWeight,
           icon: curIcon || undefined,
+          preview: curPreview,
+          previewTier: curPreviewTier,
           fx,
           keys: kfs,
           source: src || { key: "坐标", field: "coord", index: -1 },
@@ -533,6 +600,8 @@ export class PlaceIndex {
             py,
             weight: curWeight,
             icon: curIcon || undefined,
+            preview: curPreview,
+            previewTier: curPreviewTier,
             fx,
             keys: kfs,
             source: { key: "位置", field: "coord", index: -1 },
@@ -663,17 +732,65 @@ function deriveLayer(tags: string[]): string | null {
   return null;
 }
 
-function parseStop(raw: any): { name: string; date?: string; note?: string } | null {
-  if (typeof raw === "string") {
-    const parts = raw.split("|").map((x) => x.trim());
+/** 停靠站：名字或 [[笔记引用]]，`|` 后可带日期/备注/内联坐标 */
+export interface ParsedStop {
+  name: string;
+  date?: string;
+  note?: string;
+  /** `[[笔记]]` / `[[笔记#地点]]` / `[[笔记|别名]]` 引用——精确解析，不走模糊匹配 */
+  ref?: { target: string; sub?: string; alias?: string };
+  /** 内联坐标站（`名字 | 30.1, 111.2`）：不查索引，直接落点（地图上点空白处连线用） */
+  coord?: [number, number];
+}
+
+/** 解析 `[[...]]` 引用体：路径/名、#子地点、|别名 */
+function parseWikiRef(body: string): { target: string; sub?: string; alias?: string } | null {
+  const m = body.match(/^(.+?)(?:#(.+?))?(?:\|(.+))?$/);
+  if (!m || !m[1]) return null;
+  return { target: m[1].trim(), sub: m[2]?.trim() || undefined, alias: m[3]?.trim() || undefined };
+}
+
+function parseStop(raw: any): ParsedStop | null {
+  // 字符串：`[[引用]]` | `名字`，第二段日期，第三段备注。
+  // 引用是明确意图：解析失败按缺站报告，绝不做「名字像就算了」的模糊兜底
+  const parseStr = (s0: string): ParsedStop | null => {
+    // wikilink 先整体提出：`[[江陵|别名]]` 的 `|` 是引用语法，不能当分段符拆
+    const whole = s0.trim().match(/^\[\[(.+?)\]\](?:\s*\|\s*(.*))?$/);
+    if (whole) {
+      const ref = parseWikiRef(whole[1]);
+      if (!ref) return null;
+      const rest = (whole[2] || "").split("|").map((x) => x.trim()).filter(Boolean);
+      return { name: ref.alias || ref.sub || ref.target.split("/").pop() || ref.target, ref, date: rest[0] || undefined, note: rest[1] || undefined };
+    }
+    const parts = s0.split("|").map((x) => x.trim());
     if (!parts[0]) return null;
+    // 第二段是「数字, 数字」→ 内联坐标站（不查索引）；否则按日期/备注
+    const cm = parts[1]?.match(/^(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
+    if (cm) return { name: parts[0], coord: [Number(cm[1]), Number(cm[2])], note: parts[2] || undefined };
     return { name: parts[0], date: parts[1] || undefined, note: parts[2] || undefined };
-  }
+  };
+  if (typeof raw === "string") return parseStr(raw);
   if (raw && typeof raw === "object") {
-    const name = toStr(raw.名称 ?? raw.name ?? raw.地点);
-    if (!name) return null;
+    // 对象形式：链接/引用 是 wikilink；名称/地点 也可以是 wikilink（顺手兼容）
+    const linkRaw = raw.链接 ?? raw.link ?? raw.引用 ?? raw.ref ?? raw.名称 ?? raw.name ?? raw.地点;
+    const link = typeof linkRaw === "string" ? linkRaw.trim() : "";
+    if (!link) return null;
+    const parsed = parseStr(link);
+    if (!parsed) return null;
+    if (parsed.ref) {
+      return {
+        ...parsed,
+        date: toStr(raw.日期 ?? raw.date) || parsed.date,
+        note: toStr(raw.备注 ?? raw.note) || parsed.note,
+      };
+    }
+    const coordRaw = toStr(raw.坐标 ?? raw.coord);
+    const cm = coordRaw.match(/^(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
+    if (cm) {
+      return { name: link, coord: [Number(cm[1]), Number(cm[2])], date: toStr(raw.日期 ?? raw.date) || undefined, note: toStr(raw.备注 ?? raw.note) || undefined };
+    }
     return {
-      name,
+      name: link,
       date: toStr(raw.日期 ?? raw.date) || undefined,
       note: toStr(raw.备注 ?? raw.note) || undefined,
     };
@@ -681,8 +798,15 @@ function parseStop(raw: any): { name: string; date?: string; note?: string } | n
   return null;
 }
 
-/** 把「途经」里的名字解析到已有地点上 */
-function resolveRoutes(
+/** 把「停靠/途经」里的名字解析到已有地点上（导出供单测：test/run7.ts）。
+ *
+ *  两种停靠写法，两种解析策略：
+ *  - `[[笔记]]` 引用：精确解析（完整路径 / 文件名 / 去「01-」前缀名 / `#子地点`），
+ *    解析不到按缺站报告——引用的意义就是「绑定那篇笔记」，模糊兜底会把错误
+ *    静默掉（改名/删笔记后路线还在画，但画的是别的城市）。
+ *    引用站的时刻：逐站日期 > 笔记的存在区间起点（站「在该地存在的年代」入线）。
+ *  - 裸名字：照旧精确名 → 去括号 → 子串兜底（宽松，向后兼容）。 */
+export function resolveRoutes(
   raws: Array<{
     path: string;
     title: string;
@@ -690,10 +814,13 @@ function resolveRoutes(
     stops: any[];
     start?: number | null;
     end?: number | null;
+    engagements?: Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }>;
   }>,
   places: Place[]
 ): FangyuRoute[] {
   const byName = new Map<string, Place>();
+  const byPath = new Map<string, Place[]>();
+  const byBase = new Map<string, Place[]>();
   for (const p of places) {
     if (p.label && !byName.has(p.label)) byName.set(p.label, p);
     if (!byName.has(p.title)) byName.set(p.title, p);
@@ -702,7 +829,29 @@ function resolveRoutes(
     // 「01-北京大学」也要能用「北京大学」引用
     const bare = base.replace(/^\d+[-_.、\s]*/, "").trim();
     if (bare && !byName.has(bare)) byName.set(bare, p);
+    // 引用解析用的两个索引：完整路径 / 文件名（一笔记多地点 → 多条，#子地点用）
+    const noExt = p.path.replace(/\.md$/, "");
+    if (!byPath.has(noExt)) byPath.set(noExt, []);
+    byPath.get(noExt)!.push(p);
+    for (const key of [base, bare]) {
+      if (!key) continue;
+      if (!byBase.has(key)) byBase.set(key, []);
+      if (!byBase.get(key)!.includes(p)) byBase.get(key)!.push(p);
+    }
   }
+
+  /** `[[target]]` / `[[target#sub]]` → Place。精确匹配，失败返回 null */
+  const resolveRef = (target: string, sub?: string): Place | null => {
+    const candidates =
+      byPath.get(target) ??
+      byBase.get(target) ??
+      byBase.get(target.replace(/^\d+[-_.、\s]*/, "").trim()) ??
+      null;
+    if (!candidates || !candidates.length) return null;
+    if (sub) return candidates.find((p) => p.label === sub) ?? null;
+    // 一篇多地点的笔记不带 #子地点：取权重最高那条（主地点）
+    return candidates.reduce((a, b) => (b.weight > a.weight ? b : a));
+  };
 
   const out: FangyuRoute[] = [];
   raws.forEach((r, i) => {
@@ -714,30 +863,61 @@ function resolveRoutes(
         missing++;
         continue;
       }
-      const bare = st.name.replace(/[（(].*?[)）]/g, "").trim();
-      let hit = byName.get(st.name) || byName.get(bare);
-      if (!hit) {
-        // 兜底：站名是某个地点名的一部分（「秭归」→「秭归北坨隧道」），取最短的那个
-        let best: Place | null = null;
-        let bestLen = Infinity;
-        for (const p of places) {
-          for (const cand of [p.label, p.title]) {
-            if (cand && cand.length > st.name.length && cand.includes(st.name) && cand.length < bestLen) {
-              best = p;
-              bestLen = cand.length;
-            }
-          }
-        }
-        hit = best || undefined;
-      }
-      if (!hit) {
-        missing++;
+      // 内联坐标站：没有笔记，直接落点（WGS-84 输入，同 Place 一致转 GCJ）
+      if (st.coord) {
+        const [gLng, gLat] = wgs84ToGcj02(st.coord[1], st.coord[0]);
+        stops.push({
+          name: st.name,
+          date: st.date,
+          year: st.date ? parseYearToken(st.date, false) : null,
+          note: st.note,
+          lat: st.coord[0],
+          lng: st.coord[1],
+          gLat,
+          gLng,
+        });
         continue;
       }
+      let hit: Place | undefined;
+      if (st.ref) {
+        hit = resolveRef(st.ref.target, st.ref.sub) ?? undefined;
+        if (!hit) {
+          missing++;
+          continue;
+        }
+      } else {
+        const bare = st.name.replace(/[（(].*?[)）]/g, "").trim();
+        hit = byName.get(st.name) || byName.get(bare);
+        if (!hit) {
+          // 兜底：站名是某个地点名的一部分（「秭归」→「秭归北坨隧道」），取最短的那个
+          let best: Place | null = null;
+          let bestLen = Infinity;
+          for (const p of places) {
+            for (const cand of [p.label, p.title]) {
+              if (cand && cand.length > st.name.length && cand.includes(st.name) && cand.length < bestLen) {
+                best = p;
+                bestLen = cand.length;
+              }
+            }
+          }
+          hit = best || undefined;
+        }
+        if (!hit) {
+          missing++;
+          continue;
+        }
+      }
+      // 引用站没写逐站日期时继承笔记的存在起点：路线时间能从笔记推导，
+      // 不必每站手抄日期（显式日期仍然优先）
+      const fallbackYear = st.ref && !st.date ? hit.start : null;
       stops.push({
         name: st.name,
         date: st.date,
-        year: st.date ? parseYearToken(st.date, false) : null,
+        year: st.date
+          ? parseYearToken(st.date, false)
+          : fallbackYear != null && isFinite(fallbackYear)
+            ? fallbackYear
+            : null,
         note: st.note,
         lat: hit.lat,
         lng: hit.lng,
@@ -746,7 +926,8 @@ function resolveRoutes(
         placeId: hit.id,
       });
     }
-    if (stops.length >= 2) {
+    // 有 ≥2 站才画线；但**只写 `交战:` 的路线也要保留**——它的意义全在演出上
+    if (stops.length >= 2 || ((r as any).engagements?.length ?? 0) > 0) {
       const style = toStr((r as any).style) || "行军";
       const preset = ROUTE_PRESETS[style] || ROUTE_PRESETS["行军"];
       // 路线时间：笔记自己的「存在」优先；否则用首末站日期。
@@ -757,11 +938,53 @@ function resolveRoutes(
       let start = r.start ?? derivedStart;
       let end = r.end ?? derivedEnd;
       if (start != null && (end == null || end <= start)) end = start + Math.max(1, stops.length - 1);
+      // 交战：把每方的站名解析成坐标（站名支持 `站名@lat,lng` 内联）
+      const engagements: Engagement[] = [];
+      for (const eng of (r as any).engagements ?? []) {
+        const sides: EngagementSide[] = [];
+        for (const side of eng.sides ?? []) {
+          const path: EngagementSide["path"] = [];
+          for (const stn of side.path ?? []) {
+            const inline = /^(.*?)@\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)$/.exec(stn);
+            if (inline) {
+              const la = parseFloat(inline[2]);
+              const lo = parseFloat(inline[3]);
+              const [gLng, gLat] = wgs84ToGcj02(lo, la);
+              path.push({ name: inline[1] || stn, lat: la, lng: lo, gLat, gLng });
+              continue;
+            }
+            const bare = stn.replace(/[（(].*?[)）]/g, "").trim();
+            // 与「途经」同一套匹配：精确 → 去括号 → 站名是某个地点名的一部分（取最短的那个）。
+            // 不然「官渡」配不上「官渡之战」，整方军队会被静默丢掉
+            let hit = byName.get(stn) || byName.get(bare);
+            if (!hit) {
+              let best: Place | null = null;
+              let bestLen = Infinity;
+              for (const p of places) {
+                for (const cand of [p.label, p.title]) {
+                  if (cand && cand.length > stn.length && cand.includes(stn) && cand.length < bestLen) {
+                    best = p;
+                    bestLen = cand.length;
+                  }
+                }
+              }
+              hit = best || undefined;
+            }
+            if (hit) path.push({ name: hit.label || stn, lat: hit.lat, lng: hit.lng, gLat: hit.gLat, gLng: hit.gLng });
+          }
+          if (path.length) sides.push({ ...side, path });
+        }
+        if (sides.length) {
+          engagements.push({ sides, clash: Math.max(...sides.map((s) => Math.max(s.end, s.start))) });
+        }
+      }
+
       out.push({
         path: r.path,
         title: r.title,
         name: r.name,
-        color: toStr((r as any).color) || routeColorOf(style),
+        color: toStr((r as any).color) || undefined,
+        engagements: engagements.length ? engagements : undefined,
         stops,
         missing,
         style,
@@ -772,6 +995,7 @@ function resolveRoutes(
         width: (r as any).width ?? preset.width,
         start,
         end,
+        layer: toStr((r as any).layer) || undefined,
       });
     }
   });

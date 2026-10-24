@@ -6,7 +6,7 @@ import { parseCamera, parsePlateYears, parseTempo } from "../src/scene/parse";
 import { rewriteLinks } from "../src/pack/pack";
 import { sampleCamera } from "../src/map/camera";
 import { desaturate, withAlpha } from "../src/util/color";
-import { parseInterval, PlaceIndex } from "../src/index/placeIndex";
+import { PlaceIndex, parseInterval, routeColorOf } from "../src/index/placeIndex";
 
 let pass = 0;
 let fail = 0;
@@ -550,6 +550,9 @@ function near(a: number, b: number, eps: number, msg: string) {
     files.push({ path: p, basename: p.replace(".md", ""), stat: { mtime: 300, size: 2048 } });
     caches.set(p, { frontmatter: { 类型: "地点", 坐标: `${lat}, ${lng}` }, links: [], tags: [] });
   }
+  // 2026-10-24 起 color 语义变化：没写「颜色」的路线不再预填风格色（undefined），
+  // 颜色决策统一移到渲染端 routeColor()（显式色 → 挂靠图层色 → routeColorOf(风格)）。
+  // 这里改测「显式色保留 + 缺省 undefined + routeColorOf 的族映射」。
   const colorsOf = (idx: any) => new Map(idx.routes.map((r: any) => [r.name, r.color]));
 
   // 基线：三条不同族的路线
@@ -559,17 +562,20 @@ function near(a: number, b: number, eps: number, msg: string) {
   const base = new PlaceIndex(app);
   await base.rebuild();
   const c0 = colorsOf(base);
-  ok(c0.get("北伐") === "#8c6d4f", "行军族 = 暖褐");
-  ok(c0.get("漕运") === "#5b7d8c", "交通族 = 青");
-  ok(c0.get("南渡") === "#7d6b8c", "人文族 = 紫");
-  ok(c0.get("北伐") !== c0.get("漕运") && c0.get("漕运") !== c0.get("南渡"), "族与族不同色");
+  ok(c0.get("北伐") === undefined && c0.get("漕运") === undefined && c0.get("南渡") === undefined, "未写颜色 → 不预填（渲染端取）");
+  ok(routeColorOf("行军") === "#8c6d4f", "行军族 = 暖褐");
+  ok(routeColorOf("水路") === "#5b7d8c", "交通族 = 青");
+  ok(routeColorOf("迁徙") === "#7d6b8c", "人文族 = 紫");
+  ok(routeColorOf("行军") !== routeColorOf("水路") && routeColorOf("水路") !== routeColorOf("迁徙"), "族与族不同色");
 
-  // 同族同色：急行也是行进族
-  addRoute("r4.md", "奔袭", "急行");
-  const withKin = new PlaceIndex(app);
-  await withKin.rebuild();
-  const c1 = colorsOf(withKin);
-  ok(c1.get("奔袭") === c1.get("北伐"), "同族同色（急行与行军都是行进族）");
+  // 显式色：写了就保留
+  addRoute("rx.md", "御道", "行军", { 颜色: "#123456" });
+  const withExplicit = new PlaceIndex(app);
+  await withExplicit.rebuild();
+  ok(colorsOf(withExplicit).get("御道") === "#123456", "显式颜色保留");
+
+  // 同族同色：急行也是行进族（routeColorOf 层面）
+  ok(routeColorOf("急行") === routeColorOf("行军"), "同族同色（急行与行军都是行进族）");
 
   // 稳定性：在中间插一条路线，原有路线颜色不许变（旧的下标法这里全乱）
   files.splice(1, 0, { path: "r0.md", basename: "奇袭", stat: { mtime: 300, size: 2048 } });
@@ -577,17 +583,11 @@ function near(a: number, b: number, eps: number, msg: string) {
   const after = new PlaceIndex(app);
   await after.rebuild();
   const c2 = colorsOf(after);
-  ok(c2.get("北伐") === c0.get("北伐") && c2.get("漕运") === c0.get("漕运") && c2.get("南渡") === c0.get("南渡"),
-    "插入新路线后，原有路线颜色不变（下标法会整体位移）");
+  ok(c2.get("北伐") === c0.get("北伐") && c2.get("御道") === "#123456",
+    "插入新路线后，原有路线颜色语义不变");
 
   // frontmatter 显式颜色优先；未知风格按行进兜底
-  addRoute("r5.md", "自定义", "关系", { 路线颜色: "#123456" });
-  addRoute("r6.md", "野风格", "不存在之风");
-  const misc = new PlaceIndex(app);
-  await misc.rebuild();
-  const c3 = colorsOf(misc);
-  ok(c3.get("自定义") === "#123456", "frontmatter 写了路线颜色就优先");
-  ok(c3.get("野风格") === "#8c6d4f", "未知风格按行进族兜底");
+  ok(routeColorOf("不存在之风") === "#8c6d4f", "未知风格按行进族兜底");
 }
 
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);

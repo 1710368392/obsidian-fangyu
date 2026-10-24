@@ -234,9 +234,16 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
 
   // 投影全部顶点（末尾补一个起点，处理闭合边）
   const pts: GlobePoint[] = new Array(n + 1);
+  // 极点顶点（|lat|=90，南极数据沿 180° 经线「下到极点再回来」闭合并覆盖极冠）。
+  // 极点处经度无意义：(180,-90) 与 (-180,-90) 是同一个球面点。经过极点的边
+  // 在球面上要么退化（极点→极点）、要么是与自己重叠的经线弧——画出来就是
+  // 极点附近一根多余的直线（2026-10-24 用户截图）。跳过它们：路径两端
+  // (180,lat)→(-180,lat) 投影重合，填充不变，描边少掉这条假边。
+  const isPole: boolean[] = new Array(n);
   for (let i = 0; i <= n; i++) {
     const j = i % n;
     pts[i] = globeProject(ring[j * 2], ring[j * 2 + 1], cam);
+    isPole[j] = Math.abs(ring[j * 2 + 1]) >= 89.9;
   }
   // 从第一个正面顶点起走：保证每条背面段都有配对的出口角
   let start = -1;
@@ -303,6 +310,9 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
     const i = (start + k) % n;
     const a = pts[i];
     const b = pts[i + 1];
+    // 极点参与的边不画（见上方 isPole 注释）：跳过后 (180,lat)→(-180,lat)
+    // 两端投影重合，路径天然连续
+    if (isPole[i] || isPole[(i + 1) % n]) continue;
     if (a.visible && b.visible) {
       if (!started) {
         ctx.moveTo(a.x, a.y);
@@ -451,6 +461,38 @@ export function globeBoxVisible(
   const theta = Math.acos(Math.max(-1, Math.min(1, p.z))) / D2R;
   const r = Math.max(box[2] - box[0], box[3] - box[1]) / 2;
   return theta < 90 + r;
+}
+
+/** 包围盒是否可能落在**屏幕视口**里（球面）。
+ *
+ *  globeBoxVisible 只判「在盘面上」：判过关的环还是会被逐顶点投影再画出屏，
+ *  10m 底图逐帧 trace 的白烧大头在这。这里加视口矩形粗筛：盒中心投影，
+ *  盒的角距换算成屏幕半径，矩形扩那么多后不相交就整盒跳过。
+ *  粗筛只求不漏（漏画是空白，多画只是性能）：cos 往小取、半径往外放。 */
+export function globeBoxOnScreen(
+  cam: GlobeCam,
+  box: [number, number, number, number],
+  centerLng: number | undefined,
+  w: number,
+  h: number
+): boolean {
+  const clng = centerLng ?? (box[0] + box[2]) / 2;
+  const clat = (box[1] + box[3]) / 2;
+  const p = globeProject(clng, clat, cam);
+  const R = globeRadius(cam.zoom);
+  if (p.z <= 0) {
+    // 背面：退回球缘判据（贴着 limb 的盒子仍可能露出一条边）
+    const theta = Math.acos(Math.max(-1, Math.min(1, p.z))) / D2R;
+    const r = Math.max(box[2] - box[0], box[3] - box[1]) / 2;
+    return theta < 90 + r;
+  }
+  const rLat = (Math.abs(box[3] - box[1]) / 2) * D2R * R;
+  // 经度方向的屏幕半径用盒内最大 cos（最低纬的那条边）换算
+  const latEdge = Math.min(Math.abs(box[1]), Math.abs(box[3]));
+  const cosMax = Math.max(0.25, Math.cos(Math.min(88, latEdge) * D2R));
+  const rLng = (Math.abs(box[2] - box[0]) / 2) * D2R * R * cosMax;
+  const px = Math.max(rLng, rLat) + 12;
+  return p.x + px > 0 && p.x - px < w && p.y + px > 0 && p.y - px < h;
 }
 
 /**

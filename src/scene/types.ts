@@ -39,11 +39,22 @@ export interface PlaceKeyframe {
 }
 
 /** 场景级节奏：分段速度 + 停顿。只认一篇「场景主控」笔记，避免顺序不确定。 */
+/** 一幕：把「节奏 / 镜头 / 停顿」收敛成一个章节概念 */
+export interface Act {
+  name: string;
+  from: number;
+  to: number;
+  /** 这一幕的纸色（hex）；相邻幕之间渐变，用来给年代上色 */
+  tone?: string;
+}
+
 export interface TempoData {
   /** 基础速度：年/秒 */
   rate: number;
   segments: { from: number; to: number; rate: number }[];
   holds: { year: number; seconds: number }[];
+  /** 幕（`幕:`）：有它就没必要再手抄 `分段` */
+  acts: Act[];
 }
 
 /** 场景级镜头：某一年看向哪里、缩放多少。 */
@@ -70,4 +81,25 @@ export interface RawCamera {
   keys: RawCameraKey[];
   source: string;
   mtime: number;
+}
+
+/** 交战演出的一方：一支军队沿路径推进，最后与另一方在某处会战 */
+export interface EngagementSide {
+  name: string;
+  /** 途经站（已解析成坐标） */
+  path: Array<{ name: string; lat: number; lng: number; gLat: number; gLng: number }>;
+  /** 出发年（世界年，小数 = 月份） */
+  start: number;
+  /** 抵达年 */
+  end: number;
+  outcome?: "win" | "lose" | "draw";
+  /** 兵种：骑（速度线 + 拉长兵点）/ 步（默认）/ 水（尾迹虚线） */
+  kind?: "cavalry" | "infantry" | "navy";
+}
+
+/** 一场交战：多方在同一处会战（`交战:` 的一个列表项） */
+export interface Engagement {
+  sides: EngagementSide[];
+  /** 命中年：默认取各方抵达年的最大者 */
+  clash: number;
 }

@@ -36,6 +36,16 @@ if (!inPath || !outPath) {
 const EPS = 0.02;
 const DEC = 3;
 const MAX_PTS = 120;
+/** 每环点数预算按「弧长 / 步长」给，不再一刀切 120。
+ *
+ *  一刀切 120 饿死了大行政区：努纳武特源环 3700 点、东北格陵兰国家公园 5029 点，
+ *  120 点预算连海岸都摊不平，勘定边界段（国家公园沿 71°N→44°W 的直线边）
+ *  被整段吞掉，画出偏移真实边界 1.6°（约 180km）的直线弦（2026-10-24 用户
+ *  截图「好多地方都有直线」的 admin1 部分）。0.05° 步长与 build-world10m
+ *  同一档：z7 世界层上限下弦高约 2px。 */
+const MAX_STEP_DEG = 0.05;
+/** 单环点数硬上限：防意外巨环顶爆体积 */
+const HARD_CAP = 4000;
 /** 包围盒面积下限（度²）——太小的环（小岛、飞地）在图上看不见 */
 const MIN_BOX_AREA = 0.0006;
 
@@ -43,6 +53,15 @@ const round = (n, d) => {
   const m = 10 ** d;
   return Math.round(n * m) / m;
 };
+
+/** 环的总弧长（度，经纬度平面近似——抽稀预算用，足够准） */
+function arcLen(points) {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    total += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  }
+  return total;
+}
 
 /** 迭代式 Ramer-Douglas-Peucker：把折线简化到容差 eps(度) 内 */
 function rdp(points, eps) {
@@ -317,6 +336,10 @@ for (let i = 0; i < features.length; i++) {
   country = ADMIN_ALIAS[country] ?? country;
   // 中国用 DataV 省界（更准），这里剔掉避免两套线叠在一起
   if (country === "China") continue;
+  // 南极剔掉：NE admin1 的南极是「整块大陆一个单元」，闭合边从 171°E 跨 347°
+  // 经度到 176°W（扇形沿 -84° 纬线收口），球面上一画就是横穿地图的直线弦
+  // （2026-10-24 用户截图）。它不承载有用信息，「南极洲」名字由国家层出。
+  if (country === "Antarctica") continue;
   // NE 用「XXX+00?」「XXX+99?」这类占位码标记未命名飞地（ATA+99? 之类），
   // 真正的判据是「有没有名字」而不是码长什么样：
   // 加沙（GAZ+00?）与约旦河西岸（WEB+00?）同样带占位码，却是有名字的真实行政区，
@@ -327,7 +350,9 @@ for (let i = 0; i < features.length; i++) {
 
   const simplified = rawRings.map((ring) => {
     const s = rdp(ring, EPS);
-    return thin(s, MAX_PTS);
+    // 预算随弧长走：小环维持 120 下限，大环按 0.05° 一步给预算
+    const cap = Math.min(HARD_CAP, Math.max(MAX_PTS, Math.ceil(arcLen(s) / MAX_STEP_DEG)));
+    return thin(s, cap);
   });
   const rings = ringsOf(simplified);
   if (!rings.length) continue;
