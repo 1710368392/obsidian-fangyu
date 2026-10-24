@@ -39,13 +39,26 @@ export interface PlaceKeyframe {
 }
 
 /** 场景级节奏：分段速度 + 停顿。只认一篇「场景主控」笔记，避免顺序不确定。 */
-/** 一幕：把「节奏 / 镜头 / 停顿」收敛成一个章节概念 */
+/** 一幕：把「节奏 / 镜头 / 停顿」收敛成一个章节概念。
+ *
+ *  2026-10-25 升级为完整分镜语法（原为纯纸色分段）：加 层/聚焦/取景/入场，
+ *  播放头进入 [起,止) = 自动切幕（层显隐切换 + 入场特效 + 镜头缓动到取景）。 */
 export interface Act {
   name: string;
   from: number;
   to: number;
   /** 这一幕的纸色（hex）；相邻幕之间渐变，用来给年代上色 */
   tone?: string;
+  /** 分镜：这一幕上场的层。**层名优先、id 兜底**——存原文（层改名不失效，
+   *  运行时用当前 settings.layers 匹配；旧幕没这字段 = 不接管显隐） */
+  layers?: string[];
+  /** 聚焦意图原文（`中国/湖北省` 或 `法国` 或 `法国/巴黎`）；空 = 不聚焦。
+   *  存原文同理——运行时解析成 {country: NE名, admin1}（"中国"特判） */
+  focusText?: string;
+  /** 取景：中心（lat,lng）+ 缩放。没有 = 这幕不接管镜头 */
+  view?: { lat: number; lng: number; zoom: number };
+  /** 入场特效：fade（淡入上浮）/ grow（炸开）/ flyin（飞入）/ slide（沿路线滑入） */
+  enter?: "fade" | "grow" | "flyin" | "slide";
 }
 
 export interface TempoData {

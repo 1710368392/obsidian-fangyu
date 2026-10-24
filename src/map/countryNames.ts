@@ -283,3 +283,17 @@ const COUNTRY_ZH: Record<string, string> = {
 export function countryZh(name: string): string {
   return COUNTRY_ZH[name] ?? name;
 }
+
+/** 中文名 → 国家英文名（NE 名）；没有对照的回落原文。
+ *  分镜 `聚焦: 法国/巴黎` 运行时解析用（聚焦下拉存的是 NE 名）。 */
+export function countryNe(zh: string): string {
+  if (!neByZh) {
+    neByZh = new Map<string, string>();
+    for (const [ne, zhName] of Object.entries(COUNTRY_ZH)) {
+      if (!neByZh.has(zhName)) neByZh.set(zhName, ne);
+    }
+  }
+  return neByZh.get(zh) ?? zh;
+}
+
+let neByZh: Map<string, string> | null = null;

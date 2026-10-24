@@ -7,7 +7,7 @@ import type { AnimProps } from "../anim/track";
 import { parseCoord } from "../geo/coord";
 import { parseYearToken } from "../geo/year";
 import { normKey, numOr, toStr } from "../util/str";
-import type { PlaceFx, PlaceKeyframe, RawCameraKey, TempoData } from "./types";
+import type { Act, PlaceFx, PlaceKeyframe, RawCameraKey, TempoData } from "./types";
 
 const FX_KEYS = ["动效", "动画", "fx", "anim", "animation"];
 const KEYFRAME_KEYS = ["关键帧", "keyframes", "frames"];
@@ -167,24 +167,73 @@ export function parseTempo(v: any): TempoData | undefined {
       continue;
     }
 
-    // 幕：名称 / 起 / 止 / 色调
+    // 幕：名称 / 起 / 止 / 色调 / 层 / 聚焦 / 取景 / 入场（2026-10-25 分镜语法）
     if (nk === "幕" || nk === "幕次" || nk === "acts" || nk === "chapters") {
       if (!Array.isArray(val)) continue;
+      const ENTERS = ["fade", "grow", "flyin", "slide"];
       for (const raw of val) {
         if (!raw || typeof raw !== "object") continue;
         let name = "";
         let from: number | undefined;
         let to: number | undefined;
         let tone = "";
+        let layers: string[] | undefined;
+        let focusText = "";
+        let view: { lat: number; lng: number; zoom: number } | undefined;
+        let enter = "";
         for (const [sk, sv] of Object.entries(raw as Record<string, any>)) {
           const snk = normKey(sk);
           if (snk === "名称" || snk === "name" || snk === "标题") name = toStr(sv);
           else if (snk === "起" || snk === "始" || snk === "from" || snk === "start") from = asYear(sv);
           else if (snk === "止" || snk === "终" || snk === "至" || snk === "to" || snk === "end") to = asYear(sv);
           else if (snk === "色调" || snk === "色" || snk === "tone" || snk === "color") tone = toStr(sv);
+          else if (snk === "层" || snk === "图层" || snk === "layers") {
+            // 层名优先 id 兜底：收字符串（单层）或数组；原文存，运行时映射
+            if (Array.isArray(sv)) layers = sv.map((x) => toStr(x)).filter(Boolean);
+            else {
+              const one = toStr(sv);
+              if (one) layers = one.split(/[,，;；]/).map((x) => x.trim()).filter(Boolean);
+            }
+          } else if (snk === "聚焦" || snk === "focus") focusText = toStr(sv);
+          else if (snk === "取景" || snk === "view" || snk === "机位") {
+            // 两种写法：`34.5, 112.5, 6.2`（lat,lng,zoom）或 `{中心: lat,lng; 缩放: 6.2}`
+            if (sv && typeof sv === "object" && !Array.isArray(sv)) {
+              let vLat: number | undefined;
+              let vLng: number | undefined;
+              let vZoom: number | undefined;
+              for (const [vk, vv] of Object.entries(sv as Record<string, any>)) {
+                const vnk = normKey(vk);
+                if (vnk === "中心" || vnk === "center") {
+                  const c = parseCoord(vv);
+                  if (c) {
+                    vLat = c[0];
+                    vLng = c[1];
+                  }
+                } else if (vnk === "缩放" || vnk === "zoom") vZoom = numOr(vv);
+              }
+              if (vLat !== undefined && vLng !== undefined && vZoom !== undefined) {
+                view = { lat: vLat, lng: vLng, zoom: vZoom };
+              }
+            } else {
+              const m = String(sv).match(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/);
+              if (m) view = { lat: Number(m[1]), lng: Number(m[2]), zoom: Number(m[3]) };
+            }
+          } else if (snk === "入场" || snk === "enter" || snk === "特效") {
+            const e = toStr(sv).toLowerCase();
+            if (ENTERS.includes(e)) enter = e;
+          }
         }
         if (name && from !== undefined && to !== undefined && to > from) {
-          data.acts.push({ name, from, to, tone: tone || undefined });
+          data.acts.push({
+            name,
+            from,
+            to,
+            tone: tone || undefined,
+            layers: layers?.length ? layers : undefined,
+            focusText: focusText || undefined,
+            view,
+            enter: (enter || undefined) as Act["enter"],
+          });
           any = true;
         }
       }

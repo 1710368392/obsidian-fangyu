@@ -86,5 +86,51 @@ const eq = (name: string, got: any, want: any) => {
   ok("字符串年份", t.acts.length === 1 && t.acts[0].from === 184 && t.acts[0].to === 200);
 }
 
+// 7) 分镜语法（2026-10-25）：层/聚焦/取景/入场
+{
+  const t = parseTempo({
+    幕: [
+      {
+        名称: "赤壁之战",
+        起: 208,
+        止: 210,
+        色调: "#a9bcd2",
+        层: ["三国战事", "L_sanguo_town"],
+        聚焦: "中国/湖北省",
+        取景: "30.0, 112.0, 6.2",
+        入场: "grow",
+      },
+      {
+        名称: "对象式取景",
+        起: 210,
+        止: 220,
+        层: "都邑",
+        取景: { 中心: "34.5, 112.5", 缩放: 5 },
+        入场: "flyin",
+        聚焦: "法国",
+      },
+    ],
+  })!;
+  const a = t.acts[0];
+  const b = t.acts[1];
+  ok("分镜幕数", t.acts.length === 2);
+  ok("层数组（层名优先）", a.layers!.length === 2 && a.layers![0] === "三国战事" && a.layers![1] === "L_sanguo_town");
+  ok("层单字符串拆数组", b.layers!.length === 1 && b.layers![0] === "都邑");
+  ok("聚焦原文保留", a.focusText === "中国/湖北省" && b.focusText === "法国");
+  eq("字符串取景", a.view, { lat: 30, lng: 112, zoom: 6.2 });
+  eq("对象式取景", b.view, { lat: 34.5, lng: 112.5, zoom: 5 });
+  ok("入场枚举", a.enter === "grow" && b.enter === "flyin");
+  ok("老字段不丢", a.tone === "#a9bcd2");
+}
+
+// 8) 非法入场名忽略、空层不落字段
+{
+  const t = parseTempo({
+    幕: [{ 名称: "甲", 起: 1, 止: 2, 入场: "爆炸", 层: [] }],
+  })!;
+  ok("非法入场忽略", t.acts[0].enter === undefined);
+  ok("空层不落字段", t.acts[0].layers === undefined);
+}
+
 console.log(`幕（acts）解析：${pass} 项通过，${fail} 项失败`);
 if (fail > 0) process.exit(1);
