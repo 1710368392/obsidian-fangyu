@@ -1,10 +1,14 @@
-// 分镜演出层（anim/enter.ts）：四词表入场姿势 + 窗口判断（批次③）
+// 分镜演出层（anim/enter.ts）：四词表入场 + 出场姿势 + 窗口判断（批次③/④）
 import {
   ENTER_DUR,
   ENTER_STAGGER,
+  EXIT_DUR,
+  EXIT_TOTAL,
   enterPose,
+  exitPose,
   enterStagger,
   poseLive,
+  exitPoseLive,
   withPose,
 } from "../src/anim/enter";
 import { NEUTRAL } from "../src/anim/track";
@@ -37,6 +41,7 @@ const stag = enterStagger("a");
   ok("fade 窗口 = 时长 + 错峰", poseLive({ at, fx: "fade" }, at + ENTER_DUR.fade + ENTER_STAGGER - 1));
   ok("fade 窗口刚好过后失效", !poseLive({ at, fx: "fade" }, at + ENTER_DUR.fade + ENTER_STAGGER));
   ok("空记录不活", !poseLive(null, at));
+  ok("出场窗口", exitPoseLive({ at }, at + EXIT_TOTAL - 1) && !exitPoseLive({ at }, at + EXIT_TOTAL));
 }
 
 // 2) fade：淡入上浮——透明度单调升、lift 从负回零、无水平位移
@@ -96,7 +101,18 @@ const stag = enterStagger("a");
   ok("错峰确实散开", new Set(ids.map(enterStagger)).size > 1);
 }
 
-// 6) withPose：乘透明度/缩放、加 lift、光环取强（不叠加成两败俱伤）
+// 6) 出场：淡出下沉、窗口后 null
+{
+  const p0 = exitPose({ at: 0 }, stag, "a")!; // u = 0
+  const half = exitPose({ at: 0 }, stag + Math.round(EXIT_DUR / 2), "a")!;
+  const end = exitPose({ at: 0 }, stag + EXIT_DUR - 1, "a")!;
+  ok("出场起点满强度", p0.opacity === 1 && p0.lift === 0);
+  ok("出场单调淡出", p0.opacity > half.opacity && half.opacity > end.opacity && end.opacity < 0.01);
+  ok("出场下沉（lift ≥ 0）", end.lift > p0.lift && half.lift >= 0);
+  ok("出场结束 null", exitPose({ at: 0 }, stag + EXIT_DUR, "a") === null);
+}
+
+// 7) withPose：乘透明度/缩放、加 lift、光环取强（不叠加成两败俱伤）
 {
   const base = { ...NEUTRAL };
   const pose = { u: 0.5, opacity: 0.5, scale: 1.2, lift: -10, dx: 0, aura: 2.5, auraAlpha: 0.4 };

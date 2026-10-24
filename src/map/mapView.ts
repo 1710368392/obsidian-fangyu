@@ -103,7 +103,7 @@ import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "../export/png";
 import { PLATE_SERIF, plateFileName, plateLayout, safeFileName, stampNow } from "../export/plate";
 import { Player } from "../anim/player";
 import { EaseName } from "../anim/ease";
-import { EnterFx, EnterPose, enterPose, poseLive, withPose } from "../anim/enter";
+import { EnterFx, EnterPose, enterPose, exitPose, poseLive, exitPoseLive, withPose, EXIT_TOTAL } from "../anim/enter";
 import {
   AnimProps,
   CompiledTrack,
@@ -433,7 +433,9 @@ export class FangyuMapView extends ItemView {
   /** 切幕入场记录：at = 触发时刻，fx = 特效名，layers = 本轮新出现的层 id（批次③）。
    *  drawPoint 消费，时长按 fx 定（见 ENTER_DUR）；导出与降级不录不演 */
   private actEnter: { at: number; fx: EnterFx; layers: Set<string> } | null = null;
-  /** 演出 rAF 句柄：入场窗口内自驱重绘，结束自停 */
+  /** 切幕出场记录（批次④）：本轮被收掉的层 id——先淡出下沉，窗口过了才真隐藏 */
+  private actExit: { at: number; layers: Set<string> } | null = null;
+  /** 演出 rAF 句柄：入场/出场窗口内自驱重绘，结束自停 */
   private actFxRaf = 0;
   /** inPoint/outPoint 是否由路线播放设置，停止时归还 */
   private routeInOut = false;
@@ -4466,9 +4468,19 @@ export class FangyuMapView extends ItemView {
     return this.layerOf(p)?.alpha ?? 1;
   }
 
-  /** 当前可见的点：世界过滤之后再按图层隐藏过滤 */
+  /** 当前可见的点：世界过滤之后再按图层隐藏过滤。
+   *  出场窗口内（④）刚被收掉的层豁免——那些点还要在画上淡出下沉；
+   *  导出（图版/帧序列）不豁免，幕的显隐在导出里是瞬时的 */
   private visiblePlaces(): Place[] {
-    return this.plugin.index.visible(NO_HIDDEN).filter((p) => !this.layerOf(p)?.hidden);
+    const base = this.plugin.index.visible(NO_HIDDEN);
+    const exit = this.actExit;
+    if (exit && !this.stillExport && !this.exportingFrames && performance.now() - exit.at < EXIT_TOTAL) {
+      return base.filter((p) => {
+        const l = this.layerOf(p);
+        return !l?.hidden || exit.layers.has(l.id);
+      });
+    }
+    return base.filter((p) => !this.layerOf(p)?.hidden);
   }
 
   /** 调试用：图层匹配报告（控制台 `__fangyuLayerReport()`） */
@@ -6816,6 +6828,7 @@ private gridBreath(): number {
     // 演出记录过期即清（播放/拖动驱动的帧也要走这里，不能只靠自驱 rAF）
     const nowMs = performance.now();
     if (this.actEnter && !poseLive(this.actEnter, nowMs)) this.actEnter = null;
+    if (this.actExit && !exitPoseLive(this.actExit, nowMs)) this.actExit = null;
     const places = this.visiblePlaces();
     this.lastMarkerInfo = {
       mode: places.length ? "idle" : "empty",
@@ -6848,7 +6861,7 @@ private gridBreath(): number {
   }
 
   /** 取该地点在当前 playhead 下的动画属性：presence（透明度/缩放）与 emphasis（光环）混合，
-   *  再乘上分镜演出姿势（③入场，墙钟驱动，与播放头无关） */
+   *  再乘上分镜演出姿势（③入场/④出场，墙钟驱动，与播放头无关） */
   private propsFor(p: Place, pose: EnterPose | null = null): AnimProps {
     if (this.stillExport) return NEUTRAL; // 图版是全强度静态渲染
     const out = this.propsA;
@@ -6869,12 +6882,13 @@ private gridBreath(): number {
     return withPose(blend(out, pres, emph), pose);
   }
 
-  /** p 当前的演出姿势：所在层在入场窗口内则给出姿势，否则 null */
+  /** p 当前的演出姿势：所在层在入场/出场窗口内则给出姿势，否则 null */
   private actFxPoseFor(p: Place): EnterPose | null {
     if (this.player?.degraded) return null;
     const id = this.layerOf(p)?.id;
     if (!id) return null;
     if (this.actEnter?.layers.has(id)) return enterPose(this.actEnter, performance.now(), p.id);
+    if (this.actExit?.layers.has(id)) return exitPose(this.actExit, performance.now(), p.id);
     return null;
   }
 
@@ -6891,7 +6905,7 @@ private gridBreath(): number {
     const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
     const dragged = isDragging ? this.project({ gLng: this.dragCoord!.lng, gLat: this.dragCoord!.lat }) : null;
     if (isDragging && (!dragged || dragged.visible === false)) return; // 拖到球背面：松手再处理
-    // 分镜演出（③入场）：水平位移（slide）直接改屏幕坐标，其余走 props 通道
+    // 分镜演出（③入场/④出场）：水平位移（slide）直接改屏幕坐标，其余走 props 通道
     const pose = this.actFxPoseFor(p);
     let pos = dragged ?? s;
     if (pose?.dx) pos = { ...pos, x: pos.x + pose.dx };
@@ -8264,7 +8278,7 @@ private gridBreath(): number {
 
   // ---------- 分镜引擎（2026-10-25 批次②）：播放/拖动进幕区间 = 自动切幕 ----------
 
-  /** 演出驱动（③）：入场窗口内每帧重绘，结束自停。
+  /** 演出驱动（③/④）：入场/出场窗口内每帧重绘，结束自停。
    *  失活即停——后台 leaf 的 rAF 不许同步重绘（2026-10-25 卡死根因）；
    *  恢复激活后的下一次 invalidate 会重估姿势，不用补帧 */
   private driveActFx() {
@@ -8274,7 +8288,8 @@ private gridBreath(): number {
       if (!this.isViewActive()) return;
       const now = performance.now();
       if (this.actEnter && !poseLive(this.actEnter, now)) this.actEnter = null;
-      const live = poseLive(this.actEnter, now);
+      if (this.actExit && !exitPoseLive(this.actExit, now)) this.actExit = null;
+      const live = poseLive(this.actEnter, now) || exitPoseLive(this.actExit, now);
       this.invalidate();
       if (live) this.actFxRaf = requestAnimationFrame(step);
     };
@@ -8329,7 +8344,13 @@ private gridBreath(): number {
       if (entered.length && liveFx) {
         this.actEnter = { at: performance.now(), fx: act.enter ?? "fade", layers: new Set(entered) };
       }
-      if (entered.length && liveFx) this.driveActFx();
+      // ④ 退场：这轮被收掉的层——hidden 已落，但出场窗口内 visiblePlaces 豁免，
+      // 让它们在画上淡出下沉，窗口过了才真的不画
+      const exited = [...before].filter((id) => !ids.includes(id));
+      if (exited.length && liveFx) {
+        this.actExit = { at: performance.now(), layers: new Set(exited) };
+      }
+      if (liveFx && (entered.length || exited.length)) this.driveActFx();
     }
     if (act.focusText !== undefined) s.focus = this.resolveActFocus(act.focusText);
     trace("applyAct", `${act.name} enter=${act.enter ?? "-"}`);

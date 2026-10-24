@@ -55,6 +55,10 @@ export default class FangyuPlugin extends Plugin {
               const e = (view as unknown as { actEnter?: { at: number; fx: string; layers: Set<string> } | null }).actEnter;
               return e ? { fx: e.fx, layers: [...e.layers], ms: Math.round(performance.now() - e.at) } : null;
             })(),
+            actExit: (() => {
+              const e = (view as unknown as { actExit?: { at: number; layers: Set<string> } | null }).actExit;
+              return e ? { layers: [...e.layers], ms: Math.round(performance.now() - e.at) } : null;
+            })(),
           },
           // 坞与复合的状态快照（排查「设置读了吗」类问题）
           dock: {

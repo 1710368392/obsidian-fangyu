@@ -1,5 +1,5 @@
 /**
- * 分镜演出层（批次③）：切幕时的实时入场特效。
+ * 分镜演出层（批次③入场 / ④出场）：切幕时的实时特效。
  *
  * 与 track.ts 的世界年轨道是两套时间轴：切幕发生在「时刻」（播放或拖动跨过幕
  * 边界的那一瞬），演出跟着墙钟走，与播放头无关——所以按 ms 计算，调用方传
@@ -15,7 +15,7 @@ import type { AnimProps } from "./track";
 
 export type EnterFx = "fade" | "grow" | "flyin" | "slide";
 
-/** 各入场的时长（毫秒） */
+/** 各入场的时长（毫秒）。退场统一短一拍——退场别拖泥带水 */
 export const ENTER_DUR: Record<EnterFx, number> = {
   fade: 520,
   grow: 640,
@@ -23,8 +23,14 @@ export const ENTER_DUR: Record<EnterFx, number> = {
   slide: 700,
 };
 
+/** 出场固定走「淡出下沉」，幕语法只定义入场，出场是引擎的礼貌 */
+export const EXIT_DUR = 460;
+
 /** 同批错峰上限（毫秒）：同一幕上场的点按 id 稳定散开，不齐刷刷 */
 export const ENTER_STAGGER = 150;
+
+/** 出场全程上限（含错峰）：visiblePlaces 的隐藏豁免窗口用 */
+export const EXIT_TOTAL = EXIT_DUR + ENTER_STAGGER;
 
 /** 演出姿势：叠加到轨道采样结果上的增量 */
 export interface EnterPose {
@@ -102,6 +108,25 @@ export function enterPose(spec: EnterSpec, t: number, id: string): EnterPose | n
 export function poseLive(spec: EnterSpec | null | undefined, t: number): boolean {
   if (!spec) return false;
   return t - spec.at < (ENTER_DUR[spec.fx] ?? ENTER_DUR.fade) + ENTER_STAGGER;
+}
+
+/** 出场记录：只有触发时刻，姿势固定 */
+export interface ExitSpec {
+  at: number;
+}
+
+/** 出场姿势：淡出 + 缩一点 + 下沉。返回 null = 已结束 */
+export function exitPose(spec: ExitSpec, t: number, id: string): EnterPose | null {
+  const raw = (t - spec.at - enterStagger(id)) / EXIT_DUR;
+  if (raw >= 1) return null;
+  const u = clamp(raw, 0, 1);
+  const e = ease("inOut", u);
+  return { u, opacity: 1 - e, scale: 1 - 0.15 * e, lift: 14 * e, dx: 0, aura: 0, auraAlpha: 0 };
+}
+
+/** 出场窗口是否还活着 */
+export function exitPoseLive(spec: ExitSpec | null | undefined, t: number): boolean {
+  return !!spec && t - spec.at < EXIT_TOTAL;
 }
 
 /** 演出姿势乘到轨道采样结果上：opacity/scale 相乘、lift 相加、光环取强（与 blend 同哲学）。
