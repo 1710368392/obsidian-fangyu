@@ -4,7 +4,7 @@ import type { FangyuRoute, Place } from "../index/placeIndex";
 import type { DockLayer } from "../settings";
 import { clamp, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, wrapLng } from "../geo/wrap";
-import { constrainToAxis, AXIS_DEADZONE, type ConstrainAxis } from "../geo/axis";
+import { angleLabel, constrainToRay, AXIS_DEADZONE, type RayAngle } from "../geo/axis";
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { globeRadius, rotateCamera } from "./globe";
 import { formatSpan } from "../geo/year";
@@ -104,8 +104,8 @@ export class Interaction {
    *  两者差着一个「抓取偏移」（图钉图形画在针尖上方，抓头部时天然差几十像素），
    *  用错基准会让标记一按 Shift 就先跳一下。 */
   private markerStartScreen: ScreenPoint | null = null;
-  /** 本次拖拽已锁定的轴（带滞回，见 geo/axis.ts）；松手或松开 Shift 即清空 */
-  private dragAxis: ConstrainAxis = null;
+  /** 本次拖拽已锁定的射线角度（弧度，8 向之一）；松手或松开 Shift 即清空 */
+  private dragAngle: RayAngle = null;
 
   constructor(private host: InteractionHost) {}
 
@@ -140,7 +140,7 @@ export class Interaction {
       // 拖拽基准：按下点用来算位移方向，标点原位用来定约束线
       this.pressScreen = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
       this.markerStartScreen = hit ? this.host.project({ gLng: hit.gLng, gLat: hit.gLat }) : null;
-      this.dragAxis = null;
+      this.dragAngle = null;
       c.setPointerCapture(ev.pointerId);
       c.addClass("is-dragging");
     });
@@ -182,36 +182,38 @@ export class Interaction {
         const press = this.pressScreen;
         let tx = mx;
         let ty = my;
-        let axis: ConstrainAxis = null;
+        let angle: RayAngle = null;
 
         if (m && press) {
           const dx = mx - press.x;
           const dy = my - press.y;
           if (ev.shiftKey) {
-            // constrainToAxis 的 origin 传 (0,0)：这时它返回的就是「约束后的位移」
-            const r = constrainToAxis({ x: 0, y: 0 }, { x: dx, y: dy }, this.dragAxis, AXIS_DEADZONE);
-            this.dragAxis = r.axis;
-            axis = r.axis;
+            // constrainToRay 的 origin 传 (0,0)：这时它返回的就是「约束后的位移」。
+            // 射线从**标点原位**出发，角度吸附 8 向后本次拖拽内不再变——
+            // 想换方向就松开 Shift 重按，而不是拖到一半被硬切过去。
+            const r = constrainToRay({ x: 0, y: 0 }, { x: dx, y: dy }, this.dragAngle, AXIS_DEADZONE);
+            this.dragAngle = r.angle;
+            angle = r.angle;
             tx = m.x + r.x;
             ty = m.y + r.y;
           } else {
-            this.dragAxis = null; // 松开 Shift = 立刻回到自由拖，再按下重新判
+            this.dragAngle = null; // 松开 Shift = 立刻回到自由拖，再按下重新定向
             tx = m.x + dx;
             ty = m.y + dy;
           }
         }
 
         let p = this.host.unproject(tx, ty);
-        if (!p && axis) {
+        if (!p && angle !== null) {
           // 约束后的点落到球面外（贴着球缘拖的时候会发生）：
-          // 退回自由拖，绝不能让标记冻在原地——那正是「卡住不动」的来源
+          // 退回自由拖，绝不能让标记冻在原地
           p = this.host.unproject(mx, my);
-          axis = null;
-          this.dragAxis = null;
+          angle = null;
+          this.dragAngle = null;
         }
         if (!p) return; // 连自由点都在球外：没有地理意义，忽略这一帧
         this.host.dragCoord = { lat: p.lat, lng: p.lng };
-        const lock = axis ? ` · ⇧ 锁${axis === "h" ? "水平" : "垂直"}` : "";
+        const lock = angle !== null ? ` · ⇧ ${angleLabel(angle)}` : "";
         this.host.hudEl.setText(`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}${lock} · 松手写回笔记`);
         this.host.invalidate();
         return;
@@ -238,7 +240,7 @@ export class Interaction {
     const end = (ev: PointerEvent) => {
       this.pressScreen = null; // 拖拽基准只对本次有效，松手即失效
       this.markerStartScreen = null;
-      this.dragAxis = null;
+      this.dragAngle = null;
       // 连线草稿收线：松手在另一个标记上 → 新建路线（两站已引用填好）
       if (this.host.routeSketch) {
         const rect = c.getBoundingClientRect();

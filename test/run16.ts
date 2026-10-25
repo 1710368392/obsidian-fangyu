@@ -1,5 +1,5 @@
-// 主轴约束（C 手感层 M2/M5）：Shift 拖标记锁水平/垂直，轴带滞回不抽搐
-import { AXIS_DEADZONE, AXIS_HYSTERESIS, constrainToAxis } from "../src/geo/axis";
+// 拖拽直线约束（C 手感层）：Shift = 沿 8 向射线走直线，抓取偏移不变
+import { AXIS_DEADZONE, angleLabel, constrainToRay, snapTo8 } from "../src/geo/axis";
 
 let pass = 0;
 let fail = 0;
@@ -10,122 +10,125 @@ const ok = (name: string, cond: boolean) => {
     console.error(`  ✗ ${name}`);
   }
 };
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+const DEG = Math.PI / 180;
 
-const O = { x: 100, y: 100 };
+const O = { x: 0, y: 0 }; // origin=(0,0) 时返回值就是「约束后的位移」
 
-// 1) 纯水平：y 归位到起点，横坐标跟手
+// 1) 纯水平：一点不偏
 {
-  const r = constrainToAxis(O, { x: 250, y: 100 });
-  ok("纯水平锁 h", r.axis === "h");
-  ok("水平时 y 归位", r.y === 100);
-  ok("水平时 x 跟手", r.x === 250);
+  const r = constrainToRay(O, { x: 100, y: 0 });
+  ok("右拖 → 0°", r.angle !== null && near(r.angle, 0));
+  ok("右拖 y 归零", near(r.y, 0) && near(r.x, 100));
 }
 
-// 2) 纯垂直：x 归位
+// 2) 纯垂直
 {
-  const r = constrainToAxis(O, { x: 100, y: 260 });
-  ok("纯垂直锁 v", r.axis === "v");
-  ok("垂直时 x 归位", r.x === 100);
-  ok("垂直时 y 跟手", r.y === 260);
+  const r = constrainToRay(O, { x: 0, y: 100 });
+  ok("下拖 → 90°", r.angle !== null && near(r.angle, 90 * DEG));
+  ok("下拖 x 归零", near(r.x, 0) && near(r.y, 100));
 }
 
-// 3) 45°：首判取水平（>= 约定，和 PS 的手感一致：先横后竖）
+// 3) 右下 42° → 吸附到 45°，投影长度按 (100,90) 在 45° 上算 = 190·cos45 = 134.35，分量各 95
 {
-  const r = constrainToAxis(O, { x: 150, y: 150 });
-  ok("45° 首判为 h", r.axis === "h");
+  const r = constrainToRay(O, { x: 100, y: 90 });
+  ok("右下 → 45°", r.angle !== null && near(r.angle, 45 * DEG));
+  ok("45° 投影两端相等", near(r.x, r.y));
+  ok("45° 投影分量 = 95", near(r.x, 95));
 }
 
-// 4) 略偏垂直（60 vs 50）：首判就是 v，不锁错
+// 4) 定向后锁死：已经 0° 了，鼠标往上偏也不再改角度（这就是「拖到一半不会被硬切」）
 {
-  const r = constrainToAxis(O, { x: 150, y: 160 });
-  ok("略偏垂直首判为 v", r.axis === "v");
+  const r = constrainToRay(O, { x: 100, y: 50 }, 0);
+  ok("已锁 0° 不变", r.angle !== null && near(r.angle, 0));
+  ok("已锁 0° 时 y 仍归零", near(r.y, 0) && near(r.x, 100));
 }
 
-// 5) 滞回：已锁 h，纵向只大 1.4 倍 → 不换轴（避免 45° 附近来回抖）
+// 5) 沿射线往回拖：角度不变，标记原路返回（可以拖到起点另一侧）
 {
-  const r = constrainToAxis(O, { x: 150, y: 170 }, "h");
-  ok("滞回内保持 h", r.axis === "h");
-  ok("滞回内 y 仍归位", r.y === 100);
+  const r = constrainToRay(O, { x: -50, y: 20 }, 0);
+  ok("回拖保持 0°", r.angle !== null && near(r.angle, 0));
+  ok("回拖到负方向", near(r.x, -50) && near(r.y, 0));
 }
 
-// 6) 滞回：已锁 h，纵向大 1.6 倍 → 允许换到 v
+// 6) 死区：还没定向且位移很小 → 不约束，标记跟手
 {
-  const r = constrainToAxis(O, { x: 150, y: 180 }, "h");
-  ok("超滞回换到 v", r.axis === "v");
-  ok("换轴后 x 归位", r.x === 100);
+  const r = constrainToRay(O, { x: 2, y: 2 }, null, AXIS_DEADZONE);
+  ok("死区内不锁方向", r.angle === null);
+  ok("死区内坐标原样", near(r.x, 2) && near(r.y, 2));
 }
 
-// 7) 反向同样成立：已锁 v，横向 1.6 倍 → 换 h
+// 7) 已定向后回到死区：不松手就不该「自由飘」
 {
-  const r = constrainToAxis(O, { x: 180, y: 150 }, "v");
-  ok("v→h 换轴", r.axis === "h");
+  const r = constrainToRay(O, { x: 2, y: 1 }, 0, AXIS_DEADZONE);
+  ok("已定向时死区不生效", r.angle !== null && near(r.angle, 0));
+  ok("已定向时仍吸附在射线上", near(r.y, 0));
 }
 
-// 8) 零位移：轴有值但坐标不动（不能把点瞬间弹飞）
+// 8) 恰好越过死区就定向
 {
-  const r = constrainToAxis(O, { x: 100, y: 100 });
-  ok("零位移不动", r.x === 100 && r.y === 100);
-  ok("零位移仍给轴", r.axis === "h");
+  const r = constrainToRay(O, { x: 6, y: 0 }, null, AXIS_DEADZONE);
+  ok("越过死区即定向", r.angle !== null && near(r.angle, 0));
 }
 
-// 9) 负方向（往左上拖）：轴判定只看绝对值
+// 9) 8 向的边界：22.5° 之前算水平，之后算 45°
 {
-  const r = constrainToAxis(O, { x: 0, y: 95 });
-  ok("负方向水平锁 h", r.axis === "h" && r.y === 100 && r.x === 0);
+  ok("21.8° → 水平", near(snapTo8(100, 40), 0));
+  ok("31° → 45°", near(snapTo8(100, 60), 45 * DEG));
+  ok("67.5°+ → 90°", near(snapTo8(40, 100), 90 * DEG));
 }
 
-// 10) 滞回阈值本身是 1.5（防有人改常量忘了同步文档）
-ok("滞回阈值 = 1.5", AXIS_HYSTERESIS === 1.5);
+// 10) 8 个方向全覆盖
+{
+  const cases: Array<[number, number, number]> = [
+    [1, 0, 0],
+    [1, 1, 45],
+    [0, 1, 90],
+    [-1, 1, 135],
+    [-1, 0, 180],
+    [-1, -1, 225],
+    [0, -1, 270],
+    [1, -1, 315],
+  ];
+  let allOk = true;
+  for (const [dx, dy, deg] of cases) {
+    const a = ((snapTo8(dx, dy) / DEG) % 360 + 360) % 360;
+    if (!near(a, deg)) {
+      allOk = false;
+      console.error(`    ${dx},${dy} 期望 ${deg}° 实得 ${a}°`);
+    }
+  }
+  ok("8 向全部正确", allOk);
+}
 
-// 11) 起手死区：位移还很小的时候不锁轴，标记必须老实跟手
+// 11) 角度的人话标签
 {
-  const r = constrainToAxis(O, { x: 102, y: 102 }, null, 5);
-  ok("死区内不锁轴", r.axis === null);
-  ok("死区内坐标跟手", r.x === 102 && r.y === 102);
-}
-{
-  // 死区外正常锁：横向 10px 已明显大于死区
-  const r = constrainToAxis(O, { x: 110, y: 102 }, null, 5);
-  ok("出死区后锁 h", r.axis === "h" && r.y === 100);
-}
-{
-  // 已经锁过轴就不再走死区：否则把鼠标拉回起点附近会突然自由飘一下
-  const r = constrainToAxis(O, { x: 102, y: 102 }, "h", 5);
-  ok("已锁轴的回到死区仍保持 h", r.axis === "h" && r.y === 100);
-}
-{
-  // 死区阈值是 5
-  ok("死区阈值 = 5", AXIS_DEADZONE === 5);
+  ok("0° 是水平", angleLabel(0) === "水平");
+  ok("180° 也是水平", angleLabel(180 * DEG) === "水平");
+  ok("90° 是垂直", angleLabel(90 * DEG) === "垂直");
+  ok("270° 也是垂直", angleLabel(270 * DEG) === "垂直");
+  ok("45° 显示为 45°", angleLabel(45 * DEG) === "45°");
+  ok("135° 显示为 135°", angleLabel(135 * DEG) === "135°");
 }
 
-// 12) 真正的直线移动：目标 = 标点原位 + 约束后的位移（抓取偏移全程不变）。
-//     2026-10-26 用户实测纠正：之前把「鼠标起点」当约束线，标记一按 Shift 就先跳到
-//     那条十字线上，且只能贴着十字线滑——不是直线移动。
+// 12) 真正的直线移动：标记位置 = 原位 + 约束位移，抓取偏移不变
 {
-  const marker = { x: 300, y: 200 }; // 标点原位（图钉针尖）
+  const marker = { x: 300, y: 200 }; // 标点原位（针尖）
   const press = { x: 310, y: 226 }; // 鼠标按在钉头上，比针尖低 26px
-  const mouse = { x: 410, y: 250 }; // 往右下拖
+  const mouse = { x: 410, y: 250 };
   const dx = mouse.x - press.x;
-  const dy = mouse.y - press.y; // (100, 24) → 横向占优，锁 h
-  const r = constrainToAxis({ x: 0, y: 0 }, { x: dx, y: dy }, null, 5);
-  ok("横向位移占优锁 h", r.axis === "h");
-  ok("锁 h 时标记停在原位那一行（不是鼠标那一行）", marker.y + r.y === marker.y);
-  ok("锁 h 时横坐标 = 原位 + 位移", marker.x + r.x === 400);
+  const dy = mouse.y - press.y; // (100,24) → 12.7°，吸附到 0°
+  const r = constrainToRay(O, { x: dx, y: dy }, null, AXIS_DEADZONE);
+  ok("小角度吸附到水平", r.angle !== null && near(r.angle, 0));
+  ok("标记停在原位那一行", near(marker.y + r.y, marker.y));
+  ok("横坐标 = 原位 + 位移", near(marker.x + r.x, 400));
 }
 {
   // 起手 0 位移：目标必须等于原位（按下那一刻不能跳）
   const marker = { x: 300, y: 200 };
-  const r = constrainToAxis({ x: 0, y: 0 }, { x: 0, y: 0 }, null, 5);
-  ok("起手不跳", marker.x + r.x === marker.x && marker.y + r.y === marker.y);
-}
-{
-  // 垂直同理：x 停在原位那一列
-  const marker = { x: 300, y: 200 };
-  const r = constrainToAxis({ x: 0, y: 0 }, { x: 10, y: 90 }, null, 5);
-  ok("纵向占优锁 v", r.axis === "v");
-  ok("锁 v 时标记停在原位那一列", marker.x + r.x === marker.x);
-  ok("锁 v 时纵坐标跟手", marker.y + r.y === 290);
+  const r = constrainToRay(O, { x: 0, y: 0 }, null, AXIS_DEADZONE);
+  ok("起手不跳", near(marker.x + r.x, marker.x) && near(marker.y + r.y, marker.y));
 }
 
-console.log(`主轴约束（axis）：${pass} 项通过，${fail} 项失败`);
+console.log(`拖拽直线约束（ray）：${pass} 项通过，${fail} 项失败`);
 if (fail) process.exit(1);

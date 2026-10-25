@@ -1,71 +1,82 @@
 /**
- * 屏幕坐标主轴约束（M2/M5 · 手感层）。
+ * 拖拽的直线约束（M2/M5 · 手感层）。
  *
- * 拖标记时按住 Shift，把位移锁到水平或垂直主轴——PS / Figma 里的老习惯：
- * 想把一个点挪到正东边，不希望手一抖偏出半度。
+ * **模型：从标点原位出发的一条射线。**
+ * 拖拽时标记位置 = 标点原位 + 鼠标位移；按 Shift 把位移投影到一条射线上，
+ * 射线角度吸附到 45° 的整数倍（8 向）。抓取偏移全程不变，按下那一刻标记不动。
  *
- * 两个设计取舍（都是被手感逼出来的）：
- *  1. **基准用「标点中心的屏幕坐标」**，不用鼠标按下点。手指常压在图钉边缘，
- *     拿边缘当基准，一按 Shift 点会先跳一下。
- *  2. **轴带滞回**（1.5×）：没有滞回时，位移在 45° 附近抖动会让轴每帧来回切，
- *     拖起来像抽筋。已锁水平后，纵向要明显更大（1.5 倍）才允许切到垂直。
- *     这也让「拖到一半按下 Shift」立刻有稳定结果，而不是先猜一下方向。
+ * 走过的两个坑（都在 2026-10-26 被用户实测打回）：
+ *  1. 约束线绑在**标点中心的投影**上 → 位移里混进图钉高度差，方向判反；
+ *  2. 改成绑**鼠标按下点** → 等于在按下处造了个十字路口，标记只能贴那条线滑，
+ *     而且它的原位跟那条线不重合，一按 Shift 先跳过去。用户原话：
+ *     「只允许图标接下来的位置出现在这个十字路口的位置上，而不是真正的直线移动」。
+ *
+ * 所以现在是「射线」而不是「两根轴」：任何方向都能走直线，不只是横和竖。
  *
  * 纯函数，不碰 DOM —— 便于单测（test/run16.ts）。
  */
 
-export type ConstrainAxis = "h" | "v" | null;
+/** 射线角度（弧度）；null = 还没定向（死区内或未按 Shift） */
+export type RayAngle = number | null;
 
-export interface AxisConstraint {
+export interface RayConstraint {
   x: number;
   y: number;
-  /** 锁定到的轴：h 水平 / v 垂直 */
-  axis: ConstrainAxis;
+  /** 本次锁定的射线角度；null 表示这一帧没有约束（目标点原样返回） */
+  angle: RayAngle;
 }
 
-/** 换轴的门槛倍数：纵向位移要超过横向 1.5 倍才从水平切到垂直（反之亦然） */
-export const AXIS_HYSTERESIS = 1.5;
+/** 起手死区默认值（像素）。小于它不锁方向，标记老实跟手。 */
+export const AXIS_DEADZONE = 5;
+
+/** 8 向：45° = π/4 */
+const STEP = Math.PI / 4;
+
+/** 把位移方向吸附到最近的 45° 整数倍（8 向） */
+export function snapTo8(dx: number, dy: number): number {
+  return Math.round(Math.atan2(dy, dx) / STEP) * STEP;
+}
+
+/** 角度转人能读的字：水平 / 垂直 / 45° / 135° … */
+export function angleLabel(angle: number): string {
+  const deg = (((angle * 180) / Math.PI) % 360 + 360) % 360;
+  if (Math.abs(deg) < 0.01 || Math.abs(deg - 180) < 0.01) return "水平";
+  if (Math.abs(deg - 90) < 0.01 || Math.abs(deg - 270) < 0.01) return "垂直";
+  return `${Math.round(deg)}°`;
+}
 
 /**
- * 把 target 相对 origin 的位移约束到主轴。
- * @param origin 拖拽起点（**鼠标按下的位置**，不是标点中心——图钉图形在针尖上方，
- *               拿标点中心当基准，一按住就带着几十像素的垂直偏移，轴会判反）
+ * 把 target 相对 origin 的位移投影到 8 向射线上。
+ *
+ * @param origin 拖拽起点的屏幕坐标（插件里传标点原位）
  * @param target 当前鼠标位置
- * @param prev   上一次锁定的轴；传 null 表示首次判定
- * @param deadzone 起手死区（像素）：首次判定时位移小于它就不锁轴，
- *                 直接返回 target 原样。手抖 1–2px 就把轴锁死，后面要拖很远才能改，
- *                 手感会变成「卡住 → 猛一下跳过去」。
+ * @param prevAngle 本次拖拽已锁定的角度；null = 首次判定
+ * @param deadzone 起手死区：首次判定时位移小于它就不锁方向（避免手抖 2px 就把角度定死）
+ *
+ * 一旦定向，本次拖拽内**不再改角度**——想换方向就松开 Shift 重按。
+ * 这条比「实时跟随鼠标方向」更好用：斜着拖到 45° 附近时不会左右乱跳。
  */
-export function constrainToAxis(
+export function constrainToRay(
   origin: { x: number; y: number },
   target: { x: number; y: number },
-  prev: ConstrainAxis = null,
+  prevAngle: RayAngle = null,
   deadzone = 0
-): AxisConstraint {
+): RayConstraint {
   const dx = target.x - origin.x;
   const dy = target.y - origin.y;
-  const ax = Math.abs(dx);
-  const ay = Math.abs(dy);
 
-  // 死区只在「还没定过轴」时生效：已经锁了轴就别松，
+  // 死区只在「还没定向」时生效：已经锁了射线就别松，
   // 否则把鼠标拉回起点附近会让标记重新自由飘一下。
-  if (prev === null && deadzone > 0 && ax < deadzone && ay < deadzone) {
-    return { x: target.x, y: target.y, axis: null };
+  if (prevAngle === null && deadzone > 0 && Math.hypot(dx, dy) < deadzone) {
+    return { x: target.x, y: target.y, angle: null };
   }
 
-  let axis: ConstrainAxis;
-  if (prev === "h") {
-    axis = ay > ax * AXIS_HYSTERESIS ? "v" : "h";
-  } else if (prev === "v") {
-    axis = ax > ay * AXIS_HYSTERESIS ? "h" : "v";
-  } else {
-    axis = ax >= ay ? "h" : "v";
-  }
-
-  return axis === "h"
-    ? { x: target.x, y: origin.y, axis: "h" }
-    : { x: origin.x, y: target.y, axis: "v" };
+  const angle = prevAngle ?? snapTo8(dx, dy);
+  // 投影到射线上：只保留沿射线的分量，垂直分量丢掉 → 标记严格走在一条直线上
+  const proj = dx * Math.cos(angle) + dy * Math.sin(angle);
+  return {
+    x: origin.x + proj * Math.cos(angle),
+    y: origin.y + proj * Math.sin(angle),
+    angle,
+  };
 }
-
-/** 起手死区默认值（像素）。小于它不锁轴，标记老老实实跟手。 */
-export const AXIS_DEADZONE = 5;
