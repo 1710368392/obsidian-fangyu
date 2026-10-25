@@ -51,3 +51,28 @@ export function plateFileName(title: string, year: number | null): string {
 export function stampNow(): string {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 }
+
+/**
+ * 图版比例尺长度：取 1 / 2 / 5 × 10ⁿ 公里，长度落在版心的 40% 附近。
+ *
+ * 屏幕上那份比例尺（map/overlay.ts）直接把 110px 当目标，因为屏幕是「看」的；
+ * 图版是「印」的——同一张 A4 上，尺寸必须按版心重算，而且不能长到压住地图内容。
+ * 纯计算，便于单测（test/run17.ts）。
+ *
+ * @param kmPerPx 每像素代表多少公里（按中心纬度做余弦修正后的值）
+ * @param maxPx   这条比例尺最长能占多少像素（一般是版心宽度的 40%）
+ * @returns 取整后的公里数与其像素长度；数值不合理时返回 null（宁可不画，也不画个假的）
+ */
+export function niceScaleKm(kmPerPx: number, maxPx: number): { km: number; px: number } | null {
+  if (!isFinite(kmPerPx) || kmPerPx <= 0 || !isFinite(maxPx) || maxPx <= 0) return null;
+  const targetKm = maxPx * 0.42 * kmPerPx;
+  if (!isFinite(targetKm) || targetKm <= 0) return null;
+  const pow = Math.pow(10, Math.floor(Math.log10(targetKm)));
+  const n = targetKm / pow;
+  const nice = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
+  const km = nice * pow;
+  const px = km / kmPerPx;
+  // 短于 30px 说明公里档位跳得比版心还小，读不出来；长过版心就是算错了
+  if (!isFinite(px) || px < 30 || px > maxPx) return null;
+  return { km, px };
+}

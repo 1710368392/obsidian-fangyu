@@ -11,10 +11,20 @@ import type { TileLayer } from "../map/tileLayer";
 import type { MarkerInfo } from "../map/render/marks";
 import type { LayerPanel } from "../ui/layerPanel";
 import { clamp } from "../geo/mercator";
+import { globeRadius } from "../map/globe";
 import { formatSpan } from "../geo/year";
 import { countryZh } from "../map/countryNames";
 import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "./png";
-import { PLATE_SERIF, plateFileName, plateLayout, safeFileName, stampNow } from "./plate";
+import { PLATE_SERIF, niceScaleKm, plateFileName, plateLayout, safeFileName, stampNow } from "./plate";
+import {
+  PLATE_INSET,
+  drawLegend,
+  drawPlateNorth,
+  drawPlateScaleBar,
+  layoutLegend,
+  plateGfxFont,
+  scaleBarMaxPx,
+} from "./plateGfx";
 import type FangyuPlugin from "../main";
 
 export interface ExportBubble {
@@ -249,11 +259,26 @@ export class Exporters {
       this.host.fitToPlaces(vis, false);
     }
 
+    // 屏幕那条比例尺会被一并画进离屏画布——落到图版上只有几个像素高，是条读不出的
+    // 「假刻度」（2026-10-26 之前一直在印）。图版会在下面按版心重画一条，这里先关掉。
+    const savedScaleBar = this.host.plugin.settings.outlineScaleBar;
+    this.host.plugin.settings.outlineScaleBar = false;
     this.host.renderingPlate = true;
     this.host.stillExport = true;
-    this.host.draw();
-    this.host.stillExport = false;
-    this.host.renderingPlate = false;
+    let plateZoom = this.host.zoom;
+    let plateCenterLat = this.host.center.lat;
+    let plateGlobe = this.host.globeActive;
+    try {
+      this.host.draw();
+      // 图版态的相机与投影：比例尺要按「这一张图」的尺度算，不能用屏幕的
+      plateZoom = this.host.zoom;
+      plateCenterLat = this.host.center.lat;
+      plateGlobe = this.host.globeActive;
+    } finally {
+      this.host.stillExport = false;
+      this.host.renderingPlate = false;
+      this.host.plugin.settings.outlineScaleBar = savedScaleBar;
+    }
     this.host.ctx = saveCtx;
     this.host.w = saveW;
     this.host.h = saveH;
@@ -287,6 +312,31 @@ export class Exporters {
     p.lineWidth = 1.5;
     p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
 
+    // 「地图的身份证」：比例尺 + 指北针，印在图内右下 / 右上。
+    // 球面与平面是两套尺度公式：
+    //  · 平面/墨卡托：每像素公里 = 111.32·cos(纬度) / (256·2^z/360)
+    //  · 球面正交：球心处 1px = 6371 / R 公里（R = 球半径像素，见 globe.globeRadius）
+    {
+      const kmPerPx = plateGlobe
+        ? 6371 / globeRadius(plateZoom)
+        : (111.32 * Math.cos((plateCenterLat * Math.PI) / 180)) / ((256 * Math.pow(2, plateZoom)) / 360);
+      const nice = niceScaleKm(kmPerPx, scaleBarMaxPx(mapW));
+      if (nice) {
+        drawPlateScaleBar(p, {
+          right: mapX + mapW - PLATE_INSET,
+          bottom: mapY + mapH - PLATE_INSET,
+          km: nice.km,
+          px: nice.px,
+          font: plateGfxFont(PLATE_SERIF),
+        });
+      }
+    }
+    drawPlateNorth(p, {
+      cx: mapX + mapW - PLATE_INSET - 16,
+      cy: mapY + PLATE_INSET + 22,
+      font: plateGfxFont(PLATE_SERIF, 17),
+    });
+
     const serif = PLATE_SERIF;
     // 标题链：用户指定 > 图片世界 > 聚焦对象（国/省）> 中国
     const focusName = focus.country
@@ -313,21 +363,17 @@ export class Exporters {
     p.fillText("方舆 制", W - M, M + 62);
 
     if (st.plateLegend) {
+      // 图例改多行（原来一行放不下就直接 break，读者会以为图层只有前几个）。
+      // 最多两行，剩下的折成「等 N 项」——页脚 200px 只够两行 + 出处那一行。
       const ly = mapY + mapH + 58;
-      p.textAlign = "left";
-      p.font = `20px ${serif}`;
-      let lx = M;
-      for (const [name, color] of this.host.layerColors) {
-        const tw = p.measureText(name).width;
-        if (lx + 22 + tw > W - M) break;
-        p.fillStyle = color;
-        p.beginPath();
-        p.arc(lx + 7, ly - 7, 7, 0, Math.PI * 2);
-        p.fill();
-        p.fillStyle = "#5f5a50";
-        p.fillText(name, lx + 22, ly);
-        lx += 22 + tw + 34;
-      }
+      const font = `20px ${serif}`;
+      p.font = font; // 先设字体，后面 measureText 才是真实宽度
+      const lay = layoutLegend(
+        [...this.host.layerColors].map(([name, color]) => ({ name, color })),
+        (s) => p.measureText(s).width,
+        { x: M, y: ly, width: W - M * 2, lineHeight: 34, maxLines: 2 }
+      );
+      drawLegend(p, lay, font, W - M);
     }
 
     p.textAlign = "left";
