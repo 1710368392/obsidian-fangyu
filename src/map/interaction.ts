@@ -4,7 +4,7 @@ import type { FangyuRoute, Place } from "../index/placeIndex";
 import type { DockLayer } from "../settings";
 import { clamp, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, wrapLng } from "../geo/wrap";
-import { constrainToAxis, type ConstrainAxis } from "../geo/axis";
+import { constrainToAxis, AXIS_DEADZONE, type ConstrainAxis } from "../geo/axis";
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { globeRadius, rotateCamera } from "./globe";
 import { formatSpan } from "../geo/year";
@@ -97,9 +97,11 @@ export class Interaction {
   private pinned = false;
   /** 逐个浏览游标 */
   private cursor = -1;
-  /** 拖标记的起点屏幕坐标（M2：Shift 约束的主轴基准）。
-   *  用「标记中心」而不是「按下点」——手指可能压在图钉边缘，用边缘做基准会拖歪。 */
-  private dragOriginScreen: ScreenPoint | null = null;
+  /** 鼠标按下的位置（M2：Shift 约束的主轴基准）。
+   *  **必须是按下点，不能是标点中心的投影**——图钉图形画在针尖上方，
+   *  两者天然差几十像素的垂直偏移，拿中心当基准会让轴一开始就判反：
+   *  想横向拖却锁了垂直，标记先卡住、等位移拉开再猛跳过去。 */
+  private pressScreen: ScreenPoint | null = null;
   /** 本次拖拽已锁定的轴（带滞回，见 geo/axis.ts）；松手或松开 Shift 即清空 */
   private dragAxis: ConstrainAxis = null;
 
@@ -133,7 +135,9 @@ export class Interaction {
       this.host.dragMode = hit ? "place" : "pan";
       this.host.draggingPlace = hit;
       this.host.dragCoord = hit ? { lat: hit.gLat, lng: hit.gLng } : null;
-      this.dragOriginScreen = hit ? this.host.project({ gLng: hit.gLng, gLat: hit.gLat }) : null;
+      // 约束基准 = 鼠标按下的那一点（每次起手都重置轴）
+      this.pressScreen = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+      this.dragAxis = null;
       c.setPointerCapture(ev.pointerId);
       c.addClass("is-dragging");
     });
@@ -171,8 +175,8 @@ export class Interaction {
         let tx = mx;
         let ty = my;
         let axis: ConstrainAxis = null;
-        if (ev.shiftKey && this.dragOriginScreen) {
-          const r = constrainToAxis(this.dragOriginScreen, { x: mx, y: my }, this.dragAxis);
+        if (ev.shiftKey && this.pressScreen) {
+          const r = constrainToAxis(this.pressScreen, { x: mx, y: my }, this.dragAxis, AXIS_DEADZONE);
           tx = r.x;
           ty = r.y;
           axis = r.axis;
@@ -180,8 +184,15 @@ export class Interaction {
         } else {
           this.dragAxis = null; // 松开 Shift = 立刻回到自由拖，再按下重新判
         }
-        const p = this.host.unproject(tx, ty);
-        if (!p) return; // 球模式拖出球面外：没有地理意义，忽略
+        let p = this.host.unproject(tx, ty);
+        if (!p && axis) {
+          // 约束后的点落到球面外（贴着球缘拖的时候会发生）：
+          // 退回自由拖，绝不能让标记冻在原地——那正是「卡住不动」的来源
+          p = this.host.unproject(mx, my);
+          axis = null;
+          this.dragAxis = null;
+        }
+        if (!p) return; // 连自由点都在球外：没有地理意义，忽略这一帧
         this.host.dragCoord = { lat: p.lat, lng: p.lng };
         const lock = axis ? ` · ⇧ 锁${axis === "h" ? "水平" : "垂直"}` : "";
         this.host.hudEl.setText(`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}${lock} · 松手写回笔记`);
@@ -208,7 +219,7 @@ export class Interaction {
     });
 
     const end = (ev: PointerEvent) => {
-      this.dragOriginScreen = null; // 主轴基准只对本次拖拽有效，松手即失效
+      this.pressScreen = null; // 主轴基准只对本次拖拽有效，松手即失效
       this.dragAxis = null;
       // 连线草稿收线：松手在另一个标记上 → 新建路线（两站已引用填好）
       if (this.host.routeSketch) {

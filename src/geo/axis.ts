@@ -28,19 +28,30 @@ export const AXIS_HYSTERESIS = 1.5;
 
 /**
  * 把 target 相对 origin 的位移约束到主轴。
- * @param origin 拖拽起点（标点中心）
+ * @param origin 拖拽起点（**鼠标按下的位置**，不是标点中心——图钉图形在针尖上方，
+ *               拿标点中心当基准，一按住就带着几十像素的垂直偏移，轴会判反）
  * @param target 当前鼠标位置
  * @param prev   上一次锁定的轴；传 null 表示首次判定
+ * @param deadzone 起手死区（像素）：首次判定时位移小于它就不锁轴，
+ *                 直接返回 target 原样。手抖 1–2px 就把轴锁死，后面要拖很远才能改，
+ *                 手感会变成「卡住 → 猛一下跳过去」。
  */
 export function constrainToAxis(
   origin: { x: number; y: number },
   target: { x: number; y: number },
-  prev: ConstrainAxis = null
+  prev: ConstrainAxis = null,
+  deadzone = 0
 ): AxisConstraint {
   const dx = target.x - origin.x;
   const dy = target.y - origin.y;
   const ax = Math.abs(dx);
   const ay = Math.abs(dy);
+
+  // 死区只在「还没定过轴」时生效：已经锁了轴就别松，
+  // 否则把鼠标拉回起点附近会让标记重新自由飘一下。
+  if (prev === null && deadzone > 0 && ax < deadzone && ay < deadzone) {
+    return { x: target.x, y: target.y, axis: null };
+  }
 
   let axis: ConstrainAxis;
   if (prev === "h") {
@@ -55,3 +66,6 @@ export function constrainToAxis(
     ? { x: target.x, y: origin.y, axis: "h" }
     : { x: origin.x, y: target.y, axis: "v" };
 }
+
+/** 起手死区默认值（像素）。小于它不锁轴，标记老老实实跟手。 */
+export const AXIS_DEADZONE = 5;

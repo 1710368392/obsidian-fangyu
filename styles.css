@@ -3722,6 +3722,12 @@
   cursor: grab;
 }
 
+/* 视图容器为了拿键盘焦点带了 tabindex，但焦点环不该出现在画布四周 */
+.fangyu-view:focus,
+.fangyu-view:focus-visible {
+  outline: none;
+}
+
 /* 连线 / 选点模式 = 准星。落在标记上也是准星：
    此时点标记的语义是「起一条线」，不是「搬这个点」。 */
 .fy-canvas.is-crosshair,

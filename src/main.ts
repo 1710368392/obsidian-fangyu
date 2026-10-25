@@ -74,6 +74,18 @@ export default class FangyuPlugin extends Plugin {
             layerItems: document.querySelectorAll(".fy-layer-item").length,
             statusChips: document.querySelectorAll(".fy-status-chips .fy-chip").length,
             styleChips: document.querySelectorAll(".fy-status-styles .fy-style-chip").length,
+            // 键盘 scope 只在「view 持有焦点」时生效（Ctrl+Z 不响就是这个条件没满足）
+            activeEl: (() => {
+              const el = document.activeElement as HTMLElement | null;
+              if (!el) return null;
+              return `${el.tagName.toLowerCase()}.${(el.className || "").toString().split(" ").filter(Boolean).join(".") || "(no-class)"}`;
+            })(),
+            viewFocused: (() => {
+              const leaf = this.app.workspace.getLeavesOfType("fangyu-map-view")[0];
+              const cont = leaf?.view?.containerEl;
+              const act = document.activeElement;
+              return !!(cont && act && cont.contains(act));
+            })(),
           },
           layers: st.layers.length,
           focus: st.focus,

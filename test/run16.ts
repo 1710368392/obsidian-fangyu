@@ -1,5 +1,5 @@
 // 主轴约束（C 手感层 M2/M5）：Shift 拖标记锁水平/垂直，轴带滞回不抽搐
-import { AXIS_HYSTERESIS, constrainToAxis } from "../src/geo/axis";
+import { AXIS_DEADZONE, AXIS_HYSTERESIS, constrainToAxis } from "../src/geo/axis";
 
 let pass = 0;
 let fail = 0;
@@ -76,6 +76,27 @@ const O = { x: 100, y: 100 };
 
 // 10) 滞回阈值本身是 1.5（防有人改常量忘了同步文档）
 ok("滞回阈值 = 1.5", AXIS_HYSTERESIS === 1.5);
+
+// 11) 起手死区：位移还很小的时候不锁轴，标记必须老实跟手
+{
+  const r = constrainToAxis(O, { x: 102, y: 102 }, null, 5);
+  ok("死区内不锁轴", r.axis === null);
+  ok("死区内坐标跟手", r.x === 102 && r.y === 102);
+}
+{
+  // 死区外正常锁：横向 10px 已明显大于死区
+  const r = constrainToAxis(O, { x: 110, y: 102 }, null, 5);
+  ok("出死区后锁 h", r.axis === "h" && r.y === 100);
+}
+{
+  // 已经锁过轴就不再走死区：否则把鼠标拉回起点附近会突然自由飘一下
+  const r = constrainToAxis(O, { x: 102, y: 102 }, "h", 5);
+  ok("已锁轴的回到死区仍保持 h", r.axis === "h" && r.y === 100);
+}
+{
+  // 死区阈值是 5
+  ok("死区阈值 = 5", AXIS_DEADZONE === 5);
+}
 
 console.log(`主轴约束（axis）：${pass} 项通过，${fail} 项失败`);
 if (fail) process.exit(1);

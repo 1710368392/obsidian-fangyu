@@ -380,6 +380,13 @@ export class FangyuMapView extends ItemView {
     const body = root.createDiv({ cls: "fy-body" });
     this.mapWrap = body.createDiv({ cls: "fy-map-wrap" });
     this.canvas = this.mapWrap.createEl("canvas", { cls: "fy-canvas" });
+    // 让视图容器拿到焦点：Obsidian 只在这个 view 持有焦点时才把它注册在
+    // `this.scope` 上的键位（Ctrl+Z / Ctrl+Y / 空格 / 方向键）设为活动作用域。
+    // canvas 本身不可聚焦，拖完标记焦点还留在别处 → Ctrl+Z 完全没反应。
+    root.setAttr("tabindex", "-1");
+    this.canvas.addEventListener("pointerdown", () => {
+      root.focus({ preventScroll: true });
+    });
     this.hudEl = this.mapWrap.createDiv({ cls: "fy-hud" });
 
     this.buildTimeBar();
@@ -419,6 +426,23 @@ export class FangyuMapView extends ItemView {
 
     this.bindEvents();
     this.registerKeys();
+    // 键盘 scope 只在「view 持有焦点」时生效（官方：hotkeys for when the view is in focus）。
+    // 实测打开地图后 document.activeElement 是 <body>、viewFocused=false —— 于是 Ctrl+Z /
+    // 空格 / 方向键全都没反应，很容易被当成「撤销坏了」。
+    // 两条路一起兜：切回本视图时主动拿焦点；点画布时也拿（见 onOpen 的 canvas 监听）。
+    this.registerEvent(
+      this.app.workspace.on("active-leaf-change", (leaf) => {
+        if (leaf !== this.leaf) return;
+        // 别在这里再判断 activeLeaf —— 那是内部 API，拿到的引用不一定相等，
+        // 判断失败就静默不聚焦（踩过：焦点一直留在 body）
+        window.setTimeout(() => this.contentEl.focus({ preventScroll: true }), 0);
+      })
+    );
+    // 首次打开：只有在「谁都没焦点」时才主动拿，避免抢走正在编辑器里打的字
+    window.setTimeout(() => {
+      const ae = document.activeElement;
+      if (!ae || ae === document.body) this.contentEl.focus({ preventScroll: true });
+    }, 150);
     // 调试入口：控制台 __fangyuLayerReport() 看每层匹配多少点、被上层覆盖多少
     (window as any).__fangyuLayerReport = () => this.layerReport();
     // 视图尺寸变了（窗口缩放 / 侧栏收放）：地图重排，同时把停靠浮窗重新贴回栏上
@@ -449,82 +473,108 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 只在焦点位于地图视图时接管快捷键，编辑器里的 Ctrl+Z 不受影响 */
+  /** 焦点是否在输入控件里——是的话键盘交给它自己（否则在改名框里按 Ctrl+Z
+   *  会撤销地图坐标而不是撤销刚打的字）。 */
+  private isTyping(): boolean {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el) return false;
+    return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
+  }
+
+  /** 键盘上下文：这次按键该由地图处理吗？
+   *   - 焦点在输入框 → 不接管（改名框里的 Ctrl+Z 是撤销文字）
+   *   - 焦点在本视图内 → 接管
+   *   - 焦点在 body（**常见**：拖完标记、点过画布之后 Obsidian 会把焦点丢回 body）
+   *     → 只要地图是当前活动页签就接管
+   *
+   *  为什么不用 view.scope：官方文档写明它只在「view is in focus」时生效，
+   *  而实测打开地图后 `document.activeElement` 一直是 body、`viewFocused=false`
+   *  （REST 调命令不会真正激活 UI 焦点），于是注册在 scope 上的键位全是死的。
+   */
+  private keyContextActive(): boolean {
+    if (this.isTyping()) return false;
+    const ae = document.activeElement as HTMLElement | null;
+    if (ae && ae !== document.body) return this.containerEl.contains(ae);
+    return this.app.workspace.getLeavesOfType("fangyu-map-view")[0] === this.leaf;
+  }
+
   private registerKeys() {
-    this.scope.register(["Mod"], "z", () => {
-      void this.plugin.undoEdit();
-      return false;
-    });
-    this.scope.register(["Mod"], "y", () => {
-      void this.plugin.redoEdit();
-      return false;
-    });
-    this.scope.register(["Mod", "Shift"], "z", () => {
-      void this.plugin.redoEdit();
-      return false;
-    });
-    // 播放头快捷键：空格播放/暂停，左右步进 0.1 年（细到月），Shift 步进 1 年
-    this.scope.register([], " ", () => {
-      this.togglePlay();
-      return false;
-    });
-    this.scope.register([], "ArrowLeft", () => {
-      this.stepYear(-0.1);
-      return false;
-    });
-    this.scope.register([], "ArrowRight", () => {
-      this.stepYear(0.1);
-      return false;
-    });
-    this.scope.register(["Shift"], "ArrowLeft", () => {
-      this.stepYear(-1);
-      return false;
-    });
-    this.scope.register(["Shift"], "ArrowRight", () => {
-      this.stepYear(1);
-      return false;
-    });
-    // Esc：取消进行中的工具拖拽（结构改动随 undo 闭包还原）；没拖拽就关最上层浮窗
-    this.scope.register([], "Escape", () => {
-      if (this.dock!.toolDrag) {
-        this.cancelToolDrag();
-        return false;
+    // 键位走 document 冒泡，不走 scope（理由见 keyContextActive 的注释）
+    this.registerDomEvent(document, "keydown", (ev: KeyboardEvent) => {
+      if (!this.keyContextActive()) return;
+      const mod = ev.ctrlKey || ev.metaKey;
+      const key = ev.key;
+      const lower = key.length === 1 ? key.toLowerCase() : key;
+      let handled = true;
+
+      if (mod && !ev.shiftKey && lower === "z") {
+        void this.plugin.undoEdit();
+      } else if (mod && !ev.shiftKey && lower === "y") {
+        void this.plugin.redoEdit();
+      } else if (mod && ev.shiftKey && lower === "z") {
+        void this.plugin.redoEdit();
+      } else if (!mod && !ev.altKey && key === " ") {
+        // 播放头：空格播放/暂停
+        this.togglePlay();
+      } else if (!mod && key === "ArrowLeft") {
+        this.stepYear(ev.shiftKey ? -1 : -0.1); // Shift = 整年，否则 0.1 年（细到月）
+      } else if (!mod && key === "ArrowRight") {
+        this.stepYear(ev.shiftKey ? 1 : 0.1);
+      } else if (key === "Escape") {
+        handled = this.handleEscape();
+      } else {
+        handled = false;
       }
-      // 面板多选/单独查看先清（轻）；再退出连线模式/草稿
-      if (this.panelSelIds.size || this.soloItemId || this.segSel) {
-        this.panelSelIds.clear();
-        this.soloItemId = null;
-        this.segSel = null;
-        this.panel!.renderLayers();
-        this.updateStatus(true);
-        return false;
+
+      if (handled) {
+        ev.preventDefault();
+        ev.stopPropagation();
       }
-      // 点选/连线草稿优先退出（不带走浮窗）
-      if (this.connectMode) {
-        this.connectMode = false;
-        this.updateStatus(true);
-      }
-      if (this.routeSketch) {
-        this.routeSketch = null;
-        this.invalidate();
-        return false;
-      }
-      if (this.stopsPick) {
-        this.propsPanel!.exitStopsPick();
-        return false;
-      }
-      if (this.mapPick) {
-        this.propsPanel!.exitMapPick();
-        return false;
-      }
-      // Esc 二段式（Ⅳ·S4）：有选中元素时先只取消选择，再按才关浮窗——
-      // 否则「想取消选择却把浮窗也关了」。无选中时维持原语义（直接关）
-      if (this.selected) {
-        this.select(null);
-        return false;
-      }
-      this.dock!.closeTopmostFlywin();
-      return false;
     });
+  }
+
+  /** Esc：取消进行中的工具拖拽（结构改动随 undo 闭包还原）；没拖拽就逐层退出。
+   *  返回 true = 这次 Esc 被消费掉了。 */
+  private handleEscape(): boolean {
+    if (this.dock!.toolDrag) {
+      this.cancelToolDrag();
+      return true;
+    }
+    // 面板多选/单独查看先清（轻）；再退出连线模式/草稿
+    if (this.panelSelIds.size || this.soloItemId || this.segSel) {
+      this.panelSelIds.clear();
+      this.soloItemId = null;
+      this.segSel = null;
+      this.panel!.renderLayers();
+      this.updateStatus(true);
+      return true;
+    }
+    // 点选/连线草稿优先退出（不带走浮窗）
+    if (this.connectMode) {
+      this.connectMode = false;
+      this.updateStatus(true);
+    }
+    if (this.routeSketch) {
+      this.routeSketch = null;
+      this.invalidate();
+      return true;
+    }
+    if (this.stopsPick) {
+      this.propsPanel!.exitStopsPick();
+      return true;
+    }
+    if (this.mapPick) {
+      this.propsPanel!.exitMapPick();
+      return true;
+    }
+    // Esc 二段式（Ⅳ·S4）：有选中元素时先只取消选择，再按才关浮窗——
+    // 否则「想取消选择却把浮窗也关了」。无选中时维持原语义（直接关）
+    if (this.selected) {
+      this.select(null);
+      return true;
+    }
+    this.dock!.closeTopmostFlywin();
+    return true;
   }
 
   /** Esc 取消拖拽：调用来源挂的 undo 还原 settings，再清拖动视觉、重渲染归位。
