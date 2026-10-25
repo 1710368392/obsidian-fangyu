@@ -186,6 +186,8 @@ export class Exporters {
     fit: "keep" | "focus" | "national" | "points";
     /** 显式指定相机（拼版第 2 格起用它，保证整页同尺度） */
     cam?: { center: { lng: number; lat: number }; zoom: number } | null;
+    /** 保留 10m 缓存不扔（拼版循环用）：每格重新 parse 5.7MB JSON 是主要耗时 */
+    keepHiResCache?: boolean;
   }): Promise<{
     canvas: HTMLCanvasElement;
     zoom: number;
@@ -284,7 +286,8 @@ export class Exporters {
       } else {
         const restored = await loadWorldOutline(this.host.app, 110);
         this.host.world = restored ?? screenWorld;
-        dropWorldOutline(10);
+        // 拼版循环里不扔：下一格直接命中缓存，省掉一次 5.7MB JSON 的 parse
+        if (!opts.keepHiResCache) dropWorldOutline(10);
       }
       return { canvas: off, zoom, centerLat, globe, cam };
     } catch (e) {
@@ -563,6 +566,7 @@ export class Exporters {
           year: y,
           fit: i === 0 ? fitFirst : "keep",
           cam: sheetCam,
+          keepHiResCache: true,
         });
         if (!sheetCam) sheetCam = frame.cam;
         p.drawImage(frame.canvas, cell.x, cell.y, cell.w, cell.h);
@@ -601,6 +605,8 @@ export class Exporters {
       this.host.year = savedYear;
       this.host.syncTimeBar();
       this.host.invalidate();
+      // 循环结束后把 10m 缓存还回去：屏幕在低缩放时不该常驻这 5.7MB
+      if (this.host.world?.precision !== 10) dropWorldOutline(10);
     }
 
     // 页眉
