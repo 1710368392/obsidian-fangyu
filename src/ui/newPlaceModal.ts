@@ -1,4 +1,4 @@
-import { App, Modal } from "obsidian";
+import { App, FuzzySuggestModal, Modal, TFile } from "obsidian";
 import { iconDef } from "../map/icons";
 
 export interface NewPlaceData {
@@ -16,6 +16,8 @@ export interface NewPlaceData {
   previewTier: "国" | "省" | "市";
   /** 现场新建的图层名（调用方负责落盘建层） */
   newLayerName?: string;
+  /** 正文（创建时写在 frontmatter 之后）；空 = 只有 frontmatter */
+  content?: string;
 }
 
 const PREVIEW_MODES: Array<[NewPlaceData["preview"], string, string]> = [
@@ -34,6 +36,8 @@ export class NewPlaceModal extends Modal {
   private preview: NewPlaceData["preview"] = "";
   private previewTier: NewPlaceData["previewTier"] = "省";
   private newLayerName?: string;
+  /** 正文（多行输入 + 引用笔记的 [[链接]] 直接落在里面） */
+  private content = "";
   /** 图标候选（内置 + 自定义），可随新建增长 */
   private iconChoices: Array<{ id: string; name: string }>;
 
@@ -247,6 +251,32 @@ export class NewPlaceModal extends Modal {
     };
     renderIcons();
 
+    // ---------- 正文 + 引用笔记 ----------
+    const contentRow = this.formRow("正文", "可留空。写这篇地点的描述、出处；「[[链接]]」会挂到库里的其他笔记");
+    const ta = contentRow.ctrl.createEl("textarea", {
+      cls: "fy-form-content",
+      attr: { placeholder: "例：北沱隧道 2021 年通车，是连接两个景区的捷径……\n[[ related-note ]]" },
+    });
+    ta.value = this.content;
+    ta.oninput = () => {
+      this.content = ta.value;
+    };
+    // 正文里回车要换行，不能触发弹窗的「创建」
+    ta.addEventListener("keydown", (ev) => ev.stopPropagation());
+
+    const refRow = this.formRow("引用笔记", "从库里选已有笔记挂进正文（可多次选择，以 [[链接]] 落在正文里）");
+    const refBar = refRow.ctrl.createDiv({ cls: "fy-form-seg" });
+    const pickBtn = refBar.createEl("button", { cls: "fy-form-chip", text: "从库中选择…" });
+    pickBtn.onclick = () => {
+      new NotePickModal(this.app, (f) => {
+        const link = `[[${f.basename}]]`;
+        ta.value = ta.value ? `${ta.value.replace(/\s+$/, "")}\n${link}` : link;
+        this.content = ta.value;
+        ta.focus();
+      }).open();
+    };
+    refBar.createSpan({ cls: "fy-form-desc", text: "选中的笔记以 [[链接]] 追加到正文末尾，可自由改写" });
+
     // ---------- 预览 ----------
     const pvRow = this.formRow("预览", "在地图上悬浮一张小卡片，显示这篇笔记的标题与开头");
     const seg = pvRow.ctrl.createDiv({ cls: "fy-form-seg" });
@@ -285,6 +315,7 @@ export class NewPlaceModal extends Modal {
         preview: this.preview,
         previewTier: this.previewTier,
         newLayerName: this.newLayerName,
+        content: this.content,
       });
       this.close();
     };
@@ -315,6 +346,24 @@ export class NewPlaceModal extends Modal {
 
   onClose() {
     this.contentEl.empty();
+  }
+}
+
+/** 库里笔记的模糊选择器：新建地点时引用已有笔记用 */
+class NotePickModal extends FuzzySuggestModal<TFile> {
+  constructor(app: App, private onPickFile: (f: TFile) => void) {
+    super(app);
+    this.setPlaceholder("选择要引用的笔记…");
+  }
+  getItems(): TFile[] {
+    return this.app.vault.getMarkdownFiles();
+  }
+  getItemText(f: TFile): string {
+    const dir = f.parent?.path ?? "";
+    return `${f.basename}${dir ? `（${dir}）` : ""}`;
+  }
+  onChooseItem(f: TFile): void {
+    this.onPickFile(f);
   }
 }
 

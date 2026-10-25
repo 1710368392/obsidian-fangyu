@@ -69,6 +69,16 @@ export class Modal {
   open() {}
   close() {}
 }
+export class FuzzySuggestModal<T = any> {
+  constructor(public app: any) {}
+  open(): void {}
+  close(): void {}
+  setPlaceholder(_t: string): void {}
+  getItems(): T[] { return []; }
+  getItemText(_f: T): string { return ''; }
+  onChooseItem(_f: T): void {}
+}
+
 export class SuggestModal<T = any> {
   app: any;
   contentEl: any = el();

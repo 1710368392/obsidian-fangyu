@@ -3690,3 +3690,23 @@
   width: 46px;
   height: 46px;
 }
+
+/* 新建地点：正文输入 + 引用笔记 */
+.fy-form-content {
+  width: 100%;
+  min-height: 96px;
+  max-height: 180px;
+  resize: vertical;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: none;
+}
+.fy-form-content:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}

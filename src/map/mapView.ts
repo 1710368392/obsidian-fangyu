@@ -5183,6 +5183,17 @@ export class FangyuMapView extends ItemView {
         .onClick(() => this.copyPlaceLine(p))
     );
 
+    // 删除（系统回收站，可恢复）——与图层面板行右键同一条路
+    if (!(p.label && p.title && p.label !== p.title)) {
+      menu.addSeparator();
+      menu.addItem((i) =>
+        i
+          .setTitle("删除（移入系统回收站）")
+          .setIcon("trash-2")
+          .onClick(() => void this.trashPlace(p))
+      );
+    }
+
     menu.showAtPosition({ x: ev.clientX, y: ev.clientY });
     this.wireLayerFlyout(p, menu);
   }
@@ -8942,7 +8953,10 @@ private gridBreath(): number {
       lines.push(`预览: ${d.preview === "always" ? "常显" : "悬停"}`);
       lines.push(`预览层级: ${d.previewTier}`);
     }
-    lines.push("---", "", "");
+    lines.push("---");
+    // 正文（弹窗里写的描述 + [[引用]]）：有则写进 frontmatter 之后
+    const body = (d.content ?? "").replace(/\s+$/, "");
+    if (body) lines.push("", body);
     await this.app.vault.create(path, lines.join("\n"));
 
     await new Promise((r) => window.setTimeout(r, 260));
