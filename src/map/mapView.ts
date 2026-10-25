@@ -77,6 +77,7 @@ import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
 import { RoutesRenderCtx, renderEngagements, renderRoute, renderRoutes } from "./render/routes";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
+import { Exporters, ExportHost } from "../export/exporters";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -104,9 +105,6 @@ export const fyDiag: {
 if (typeof window !== "undefined") (window as any).__fyDiag = fyDiag;
 import { CoordRef } from "../edit/history";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
-import { planFrames } from "../anim/frames";
-import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "../export/png";
-import { PLATE_SERIF, plateFileName, plateLayout, safeFileName, stampNow } from "../export/plate";
 import { Player } from "../anim/player";
 import { EaseName } from "../anim/ease";
 import { EnterFx, EnterPose, enterPose, exitPose, withPose, EXIT_TOTAL } from "../anim/enter";
@@ -393,6 +391,7 @@ export class FangyuMapView extends ItemView {
     this.dock = new ToolDock(this.dockHost(), body);
     this.interaction = new Interaction(this.interactionHost());
     this.sceneRuntime = new SceneRuntime(this.sceneRuntimeHost());
+    this.exporters = new Exporters(this.exportHost());
     // 隐藏本叶子的 view-header（返回/前进 + 笔记标题 + 更多选项 那行）
     // —— 状态栏与 ⋯ 菜单已接管其职责；切到别的页签不受影响
     const viewHeader = (this as unknown as { headerEl?: HTMLElement }).headerEl
@@ -953,6 +952,8 @@ export class FangyuMapView extends ItemView {
   private interaction?: Interaction;
   /** 播放头（年份/播放/步进）与「幕」：实现搬到 map/sceneRuntime.ts */
   private sceneRuntime?: SceneRuntime;
+  /** 导出图版/帧序列/截图与状态序列化：实现搬到 export/exporters.ts */
+  private exporters?: Exporters;
 
   private buildStatusBar(root: HTMLElement) {
     this.statusBar = new StatusBar(root, {
@@ -1407,6 +1408,94 @@ export class FangyuMapView extends ItemView {
       invalidate: () => v.invalidate(),
       isViewActive: () => v.isViewActive(),
       updateStatus: (force?: boolean) => v.updateStatus(force),
+    };
+  }
+
+  /** 导出模块的 host 适配层：尺寸/画布/底图会被导出临时改写，全部实时读写（getter/setter）。 */
+  private exportHost(): ExportHost {
+    const v = this;
+    return {
+      plugin: v.plugin,
+      app: v.app,
+      get canvas() { return v.canvas; },
+      get ctx() { return v.ctx; },
+      set ctx(x: CanvasRenderingContext2D) { v.ctx = x; },
+      get w() { return v.w; },
+      set w(x: number) { v.w = x; },
+      get h() { return v.h; },
+      set h(x: number) { v.h = x; },
+      get dpr() { return v.dpr; },
+      set dpr(x: number) { v.dpr = x; },
+      get center() { return v.center; },
+      set center(x: { lng: number; lat: number }) { v.center = x; },
+      get zoom() { return v.zoom; },
+      set zoom(x: number) { v.zoom = x; },
+      get year() { return v.year; },
+      set year(x: number | null) { v.year = x; },
+      get selected() { return v.selected; },
+      set selected(x: Place | null) { v.selected = x; },
+      get cameraFollow() { return v.cameraFollow; },
+      set cameraFollow(x: boolean) { v.cameraFollow = x; },
+      get renderingPlate() { return v.renderingPlate; },
+      set renderingPlate(x: boolean) { v.renderingPlate = x; },
+      get exportingFrames() { return v.exportingFrames; },
+      set exportingFrames(x: boolean) { v.exportingFrames = x; },
+      get stillExport() { return v.stillExport; },
+      set stillExport(x: boolean) { v.stillExport = x; },
+      get flowPhase() { return v.flowPhase; },
+      set flowPhase(x: number) { v.flowPhase = x; },
+      get lastFit() { return v.lastFit; },
+      set lastFit(x: any) { v.lastFit = x; },
+      get player() { return v.player; },
+      get anim() { return v.anim; },
+      set anim(x: number) { v.anim = x; },
+      get tiles() { return v.tiles; },
+      get lastTileInfo() { return v.lastTileInfo; },
+      get lastMarkerInfo() { return v.lastMarkerInfo; },
+      get lastLabelInfo() { return v.lastLabelInfo; },
+      get lastDrawMs() { return v.lastDrawMs; },
+      get lastLodInfo() { return v.lastLodInfo; },
+      get bubbles() { return v.bubbles; },
+      get previewEl() { return v.previewEl; },
+      get hudEl() { return v.hudEl; },
+      get interactions() { return v.interactions; },
+      get hiddenRoutes() { return v.hiddenRoutes; },
+      get layerColors() { return v.layerColors; },
+      get currentWorld() { return v.currentWorld; },
+      get basemap() { return v.basemap; },
+      get globeActive() { return v.globeActive; },
+      get outline() { return v.outline; },
+      get world() { return v.world; },
+      set world(x: WorldOutline | null) { v.world = x; },
+      get worldAdmin1() { return v.worldAdmin1; },
+      get worldImage() { return v.worldImage; },
+      get timeMap() { return v.timeMap; },
+      get timeRange() { return v.timeRange; },
+      get didFit() { return v.didFit; },
+      set didFit(x: boolean) { v.didFit = x; },
+      get panel() { return v.panel; },
+      resize: () => v.resize(),
+      draw: () => v.draw(),
+      invalidate: () => v.invalidate(),
+      syncTimeBar: () => v.syncTimeBar(),
+      ensureOutline: () => v.ensureOutline(),
+      ensureWorld: () => v.ensureWorld(),
+      ensureWorldAdmin1: () => v.ensureWorldAdmin1(),
+      loadWorldImage: () => v.loadWorldImage(),
+      fitToFocus: () => v.fitToFocus(),
+      fitToPlaces: (places, animate) => v.fitToPlaces(places, animate),
+      applyCamera: (y) => v.applyCamera(y),
+      setYear: (y) => v.setYear(y),
+      visiblePlaces: () => v.visiblePlaces(),
+      aliveAt: (p, y) => v.aliveAt(p, y),
+      yearText: (y) => v.yearText(y),
+      hiddenLayerNames: () => v.hiddenLayerNames(),
+      stopFlow: () => v.stopFlow(),
+      stopLegacyPlay: () => v.stopLegacyPlay(),
+      refresh: () => v.refresh(),
+      refreshLayerIndex: () => v.refreshLayerIndex(),
+      resolveLayers: () => v.resolveLayers(),
+      setWorld: (id) => v.setWorld(id),
     };
   }
 
@@ -3533,639 +3622,35 @@ private gridBreath(): number {
     new Notice(`已更新「${p.label || p.title}」：${lat.toFixed(5)}, ${lng.toFixed(5)} · Ctrl+Z 可撤销`);
   }
 
-  /** 把当前年代的存在清单导出成一篇笔记 */
-  async exportNarrative(): Promise<string | null> {
-    if (this.year == null) {
-      new Notice("方舆：先把时间轴拖到某一年，再导出");
-      return null;
-    }
-    const y = this.year;
-    const alive = this.visiblePlaces()
-      .filter((p) => this.aliveAt(p, y))
-      .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
-
-    const lines: string[] = [
-      "---",
-      "标签:",
-      "  - 方舆",
-      "  - 叙事",
-      `年代: ${y}`,
-      `生成: ${new Date().toISOString().slice(0, 10)}`,
-      "---",
-      "",
-      `# ${this.yearText(y)} · 当时存在的 ${alive.length} 处`,
-      "",
-    ];
-
-    if (alive.length === 0) {
-      lines.push("（这一年，地图上没有任何地点存在）");
-    } else {
-      lines.push("| 地点 | 层级 | 存续 | 笔记 |", "|---|---|---|---|");
-      for (const p of alive) {
-        const span = formatSpan(p.start, p.end) || "—";
-        const link = p.path.replace(/\.md$/, "");
-        lines.push(`| ${p.label || p.title} | ${p.hierarchy || "—"} | ${span} | [[${link}\\|${p.title}]] |`);
-      }
-    }
-    lines.push("", "> 由方舆按时间轴导出，可直接改动。", "");
-
-    const dir = (this.plugin.settings.screenshotFolder || "工作区").replace(/\/$/, "");
-    if (dir && !(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
-    const path = `${dir ? dir + "/" : ""}方舆-${y}年叙事.md`;
-    await this.app.vault.adapter.write(path, lines.join("\n"));
-    await this.app.workspace.openLinkText(path, "", false);
-    return path;
+  /** 导出图版/帧序列/截图与状态序列化：实现搬到 export/exporters.ts */
+  async exportNarrative() {
+    return this.exporters!.exportNarrative();
   }
 
-  /**
-   * 导出「图版」：留白 + 标题 + 图例 + 出处。
-   * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
-   */
-  async exportPlate(opts: { year?: number; title?: string; dir?: string } = {}): Promise<string> {
-    const st = this.plugin.settings;
-    // 简图模式：等轮廓就绪，否则图版里只有"加载中"
-    // （要在排版之前等：全国图版要不要转横版，取决于当前是不是在看全国）
-    if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
-      await this.ensureOutline();
-    }
-    // 全国图版自动横版：中国是横向的，A4 竖版上下会空掉一半。
-    // 场景图版仍按用户设置（设定集多为竖版）。
-    // 聚焦态不算全国图版——它按用户设置定向（聚焦对象形状各异，见下面取景分支）。
-    const focus = this.plugin.settings.focus;
-    const hasFocus = !!(focus.country || focus.admin1);
-    const national =
-      !this.plugin.index.scope && !this.currentWorld && this.basemap === "outline" && !hasFocus;
-    const { W, H, M, mapX, mapY, mapW, mapH } = plateLayout({
-      portrait: national ? false : !st.plateLandscape,
-      legend: st.plateLegend,
-    });
-    // 批量导出按给定年份出图；画完必须还原，不能把屏幕上的时间轴带走。
-    const year = opts.year ?? this.year;
-    const savedYear = this.year;
-    if (opts.year !== undefined) this.year = year;
-
-    const off = document.createElement("canvas");
-    // 图版倍率（R4.1）：原来固定 2 倍只当超采样，最后缩回 1× → 2263×1600 ≈ 194dpi，
-    // 对 A4 横版不够。现在倍率直接决定成品尺寸（2 → 4526×3200 ≈ 388dpi）
-    const S = clamp(st.plateScale ?? 2, 1, 3);
-    off.width = Math.max(1, Math.round(mapW * S));
-    off.height = Math.max(1, Math.round(mapH * S));
-    const octx = off.getContext("2d");
-    if (!octx) throw new Error("无法创建离屏画布");
-
-    const saveCtx = this.ctx;
-    const saveW = this.w;
-    const saveH = this.h;
-    const saveDpr = this.dpr;
-    const saveCenter = { ...this.center };
-    const saveZoom = this.zoom;
-
-    this.ctx = octx;
-    this.w = mapW;
-    this.h = mapH;
-    this.dpr = S;
-    // 图版换 10m 底图（全量 land，不是屏幕档）。屏幕视图现在 z≥4.8 本来就在
-    // 10m 上（syncWorldPrecision），导出直接复用同一份缓存，导完照常还原；
-    // 屏幕在 110m 档（低缩放）时导出临时拉起 10m、用完即扔。
-    //
-    // **还原不能靠 saveWorld**：saveWorld 采集的是「此刻的 this.world」，而导出
-    // 过程中 ensureWorld() 可能已经把 10m 写进了 this.world（踩过：导出一次后
-    // 屏幕底图永久变成 10m，此后每帧都在 trace 5311 个环）。导出前先把屏幕
-    // 正在用的实例存进 screenWorld，导完按它还原（syncWorldPrecision 在导出
-    // 期间被 renderingPlate/stillExport 拦住，不会中途改 this.world）。
-    const hiRes = await loadWorldOutline(this.app, 10);
-    const screenWorld = this.world;
-    if (hiRes) this.world = hiRes;
-
-    // 图版取景：优先按「全部可见地点」的范围框，这样同一场景的每一张图版
-    // 尺度完全一致，横排拼进设定集不会一张大一张小；一个点都没有才退回整张轮廓
-    // （轮廓含南海诸岛，纵向会被拉长，画面会空掉一半）。
-    // 有范围（场景）时按点取景，一张图版画一个图志；
-    // 全库图版按国界取景——按点取景会把新疆、西藏裁在画外，标题还写着「中国」。
-    // **聚焦态（2026-10-25 修）**：聚焦某国/省时图版取景跟随聚焦。原来聚焦态
-    // 仍走 national 分支按中国 boundsMain 取景，而聚焦态底图只画聚焦对象——
-    // 出来的图版「整幅是海，聚焦对象在画外」（13 号文档记录的缺陷）。
-    // fitToFocus 已处理全部聚焦分支：外国=主集群（跨日界/海外属地都对）、
-    // 中国省=省界 box、外国一级区=该区 box。
-    const vis = this.visiblePlaces();
-    if (hasFocus) {
-      // 数据就绪再取景：fitToFocus 数据没到位会静默 return，取景就留在原处
-      if (focus.country && focus.country !== "中国") {
-        if (!this.world) await this.ensureWorld();
-        if (focus.admin1 && focus.admin1 !== "全部" && !this.worldAdmin1) {
-          await this.ensureWorldAdmin1();
-        }
-      } else if (!this.outline) {
-        await this.ensureOutline();
-      }
-      this.fitToFocus();
-    } else if (national && this.outline) {
-      const b = this.outline!.boundsMain ?? this.outline!.bounds;
-      this.fitToPlaces(
-        [
-          { gLat: b.minLat, gLng: b.minLng } as any,
-          { gLat: b.maxLat, gLng: b.maxLng } as any,
-        ],
-        false
-      );
-    } else if (vis.length) {
-      this.fitToPlaces(vis, false);
-    }
-
-    this.renderingPlate = true;
-    this.stillExport = true;
-    this.draw();
-    this.stillExport = false;
-    this.renderingPlate = false;
-    this.ctx = saveCtx;
-    this.w = saveW;
-    this.h = saveH;
-    this.dpr = saveDpr;
-    // 还原屏幕底图：导出前屏幕用的什么就回什么（syncWorldPrecision 每帧会纠偏，
-    // 这里直接还原少一次重载）。10m 缓存只在屏幕不在用的时候扔——z≥4.8 的屏幕
-    // 本来就该驻在 10m 上，扔了下一帧又得重新 parse 5MB JSON
-    if (screenWorld?.precision === 10) {
-      this.world = screenWorld;
-    } else {
-      const restored = await loadWorldOutline(this.app, 110);
-      this.world = restored ?? screenWorld;
-      dropWorldOutline(10);
-    }
-    this.center = saveCenter;
-    this.zoom = saveZoom;
-    this.invalidate();
-
-    const plate = document.createElement("canvas");
-    plate.width = Math.round(W * S);
-    plate.height = Math.round(H * S);
-    const p = plate.getContext("2d");
-    if (!p) throw new Error("无法创建图版画布");
-    // 之后所有绘制照旧用 CSS px 坐标，由这一层缩放落到设备像素
-    p.scale(S, S);
-
-    p.fillStyle = "#fbfaf6";
-    p.fillRect(0, 0, W, H);
-    p.drawImage(off, mapX, mapY, mapW, mapH);
-    p.strokeStyle = "#cfc7b8";
-    p.lineWidth = 1.5;
-    p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
-
-    const serif = PLATE_SERIF;
-    // 标题链：用户指定 > 图片世界 > 聚焦对象（国/省）> 中国
-    const focusName = focus.country
-      ? (focus.country === "中国" ? "中国" : countryZh(focus.country)) +
-        (focus.admin1 && focus.admin1 !== "全部" ? `·${focus.admin1}` : "")
-      : "";
-    const title = opts.title || this.currentWorld || focusName || "中国";
-    p.textAlign = "left";
-    p.textBaseline = "alphabetic";
-    p.fillStyle = "#2f2b25";
-    p.font = `500 54px ${serif}`;
-    p.fillText(title, M, M + 62);
-
-    // 「存 N 处」按画面上真有的算（隐藏层的点不画，别报进来）
-    const n = vis.filter((pl) => year == null || this.aliveAt(pl, year)).length;
-    const sub = `${year == null ? "全部年代" : this.yearText(year)} · 存 ${n} 处`;
-    p.fillStyle = "#8a8172";
-    p.font = `24px ${serif}`;
-    p.fillText(sub, M, M + 102);
-
-    p.textAlign = "right";
-    p.fillStyle = "#a89f8c";
-    p.font = `20px ${serif}`;
-    p.fillText("方舆 制", W - M, M + 62);
-
-    if (st.plateLegend) {
-      const ly = mapY + mapH + 58;
-      p.textAlign = "left";
-      p.font = `20px ${serif}`;
-      let lx = M;
-      for (const [name, color] of this.layerColors) {
-        const tw = p.measureText(name).width;
-        if (lx + 22 + tw > W - M) break;
-        p.fillStyle = color;
-        p.beginPath();
-        p.arc(lx + 7, ly - 7, 7, 0, Math.PI * 2);
-        p.fill();
-        p.fillStyle = "#5f5a50";
-        p.fillText(name, lx + 22, ly);
-        lx += 22 + tw + 34;
-      }
-    }
-
-    p.textAlign = "left";
-    p.fillStyle = "#a89f8c";
-    p.font = `17px ${serif}`;
-    const credit = this.currentWorld
-      ? "底图：自有图片"
-      : this.basemap === "outline"
-      ? "边界数据：DataV.GeoAtlas"
-      : "底图：© 高德地图";
-    p.fillText(`${credit} · ${new Date().toISOString().slice(0, 10)}`, M, H - M + 10);
-
-    const buf = dataUrlPngBytes(plate.toDataURL("image/png"));
-
-    const dir = (opts.dir ?? st.screenshotFolder ?? "工作区").replace(/\/$/, "");
-    if (dir && !(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
-    const path = `${dir ? dir + "/" : ""}${plateFileName(title, year)}`;
-    await this.app.vault.adapter.writeBinary(path, buf.buffer as ArrayBuffer);
-    if (opts.year !== undefined) {
-      this.year = savedYear;
-      this.syncTimeBar();
-      this.invalidate();
-    }
-    return path;
+  async exportPlate(opts: { year?: number; title?: string; dir?: string } = {}) {
+    return this.exporters!.exportPlate(opts);
   }
 
-  /**
-   * 批量导出图版：按场景笔记 `图版:` 的年份循环（同一取景只换年代）。
-   * 版式由 plateLayout 固定，所以一组图拼进设定集时尺度和图例是对齐的。
-   * （原「按图层复合导出」已随复合功能移除——视角统一由场景笔记的 `幕:` 定义。）
-   */
-  async exportPlateBatch(opts: { years?: number[]; title?: string } = {}): Promise<string> {
-    const years = opts.years ?? this.plugin.index.plateYears;
-    if (!years || !years.length) {
-      new Notice("方舆：没有可导出的年份 —— 在场景笔记里写 `图版: [184, 208, 234, 280]` 或 `图版: 每20年`");
-      throw new Error("方舆：图版年份为空");
-    }
-    const src = this.plugin.index.sceneSource || this.plugin.index.plateSource;
-    const title = opts.title || (src ? src.split("/").slice(-2, -1)[0] || "图版" : "图版");
-    const base = (this.plugin.settings.screenshotFolder || "工作区").replace(/\/$/, "");
-    const dir = `${base ? base + "/" : ""}方舆图版-${safeFileName(title)}-${stampNow()}`;
-
-    const saved = this.year;
-    let done = 0;
-    try {
-      for (const y of years) {
-        await this.exportPlate({ year: y, title, dir });
-        done++;
-        this.hudEl?.setText(`图版 ${done}/${years.length} · ${this.yearText(y)}`);
-        await new Promise<void>((r) => window.setTimeout(r, 0));
-      }
-    } finally {
-      this.year = saved;
-      this.syncTimeBar();
-      this.invalidate();
-    }
-    new Notice(`方舆：已导出 ${done} 张图版 → ${dir}`);
-    return dir;
+  async exportPlateBatch(opts: { years?: number[]; title?: string } = {}) {
+    return this.exporters!.exportPlateBatch(opts);
   }
 
-  // ---------- 导出 ----------
-
-  /**
-   * 三期：固定步长导出 PNG 帧序列。
-   *
-   * 关键约束：
-   *   - 时间按 TimeMap 的「播放秒」等步长采样，再映射回世界年（尊重分段速度/停顿）
-   *   - 镜头、轨道、路线生长全部由世界年决定；流动相位固定为 0
-   *   - 不依赖实时 rAF / Date.now，同一份配置在同一台机器上应得到相同帧
-   *   - 在线底图会缺帧，只警告不阻塞；可复现导出请用简图或图片世界
-   */
-  async exportFrames(
-    opts: { fps?: number; width?: number; height?: number; maxFrames?: number } = {}
-  ): Promise<string> {
-    let map = this.timeMap;
-    if (!map) {
-      // 视图刚打开、或索引还没就绪时，时间域可能尚未建立（updateTimeBounds 会提前 return）。
-      // 导出是从命令面板直接进来的，没有「先动一下时间轴」这个前置动作，所以这里自愈一次。
-      await this.plugin.index.rebuild();
-      this.refresh();
-      map = this.timeMap;
-    }
-    if (!map) {
-      new Notice("方舆：还没有时间轴，先给笔记写 `存在:`");
-      throw new Error("方舆：没有可用的时间轴");
-    }
-
-    const scene = this.plugin.index.sceneRange;
-    const from = this.player?.inPoint ?? scene?.start ?? map.min;
-    const to = this.player?.outPoint ?? scene?.end ?? map.max;
-    if (!(to > from)) {
-      new Notice("方舆：场景入点/出点无效，无法导出");
-      throw new Error(`方舆：无效区间 ${from}..${to}`);
-    }
-
-    const p0 = map.playAt(from);
-    const p1 = map.playAt(to);
-    const plan = planFrames(Math.max(0, p1 - p0), opts.fps ?? 24, opts.maxFrames ?? 3600);
-    if (plan.capped) {
-      const actual = plan.offsets.length > 1 ? (plan.count - 1) / Math.max(1e-9, plan.offsets[plan.count - 1]) : 0;
-      new Notice(`方舆：帧数超过上限，已压缩到 ${plan.count} 帧（约 ${actual.toFixed(1)} fps）`);
-    }
-    if (this.basemap === "online" && !this.currentWorld) {
-      new Notice("方舆：在线底图逐帧导出可能缺块；要可复现请先切到简图或图片世界");
-    }
-
-    // 等底图资源就绪，避免第一帧是空白
-    await this.awaitBasemap();
-
-    const W = Math.max(320, Math.round(opts.width ?? 1280));
-    const H = Math.max(180, Math.round(opts.height ?? 720));
-
-    // 停掉实时循环：导出期间画面只由本方法推进
-    if (this.anim) {
-      cancelAnimationFrame(this.anim);
-      this.anim = 0;
-    }
-    this.stopFlow();
-    this.stopLegacyPlay();
-    this.player?.pause();
-
-    const off = document.createElement("canvas");
-    off.width = W;
-    off.height = H;
-    const octx = off.getContext("2d");
-    if (!octx) throw new Error("方舆：无法创建离屏画布");
-
-    // 保存现场
-    const save = {
-      ctx: this.ctx,
-      w: this.w,
-      h: this.h,
-      dpr: this.dpr,
-      center: { ...this.center },
-      zoom: this.zoom,
-      year: this.year,
-      selected: this.selected,
-      cameraFollow: this.cameraFollow,
-      renderingPlate: this.renderingPlate,
-      exportingFrames: this.exportingFrames,
-      flowPhase: this.flowPhase,
-      degraded: !!this.player?.degraded,
-      lastFit: this.lastFit,
-    };
-
-    const st = this.plugin.settings;
-    const base = (st.screenshotFolder || "工作区").replace(/\/$/, "");
-    if (base && !(await this.app.vault.adapter.exists(base))) await this.app.vault.adapter.mkdir(base);
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const folder = `${base ? base + "/" : ""}方舆帧-${stamp}`;
-    if (!(await this.app.vault.adapter.exists(folder))) await this.app.vault.adapter.mkdir(folder);
-
-    const years: number[] = [];
-    const hashes: string[] = [];
-    let written = 0;
-
-    this.ctx = octx;
-    this.w = W;
-    this.h = H;
-    this.dpr = 1;
-    this.selected = null;
-    this.cameraFollow = true;
-    this.exportingFrames = true;
-    this.renderingPlate = true;
-    this.flowPhase = 0;
-    // 降级是实时性能策略，不该影响成片；导出时一律按完整动效渲染
-    if (this.player) this.player.degraded = false;
-
-    try {
-      // 取景必须是「由数据决定」，不能继承导出时视图恰好停在哪：
-      // 镜头没覆盖整段区间时，先按可见地点做一次确定性的取景，
-      // 否则两次导出会因为视图的亚像素漂移而帧帧不同。
-      const cam = this.plugin.index.camera;
-      const covered =
-        cam.length > 0 && from >= cam[0].t - 0.5 && to <= cam[cam.length - 1].t + 0.5;
-      if (!covered && !this.currentWorld) {
-        const vis = this.visiblePlaces();
-        if (vis.length) this.fitToPlaces(vis, false);
-      }
-
-      for (let i = 0; i < plan.count; i++) {
-        const year = map.worldAt(p0 + plan.offsets[i]);
-        years.push(year);
-        this.year = year;
-        this.applyCamera(year);
-        this.draw();
-
-        const bytes = await canvasPngBytes(off);
-        hashes.push(hashBytes(bytes));
-        // canvasPngBytes 产出的 buffer 一定由 ArrayBuffer 支撑；TS 的 Uint8Array.buffer
-        // 声明成 ArrayBufferLike（含 SharedArrayBuffer），这里按 writeBinary 的签名收窄。
-        await this.app.vault.adapter.writeBinary(
-          `${folder}/frame-${String(i + 1).padStart(5, "0")}.png`,
-          bytes.buffer as ArrayBuffer
-        );
-        written++;
-
-        if (i % 8 === 0) {
-          this.hudEl?.setText(`导出帧 ${i + 1}/${plan.count} · ${Math.round((100 * (i + 1)) / plan.count)}%`);
-          await new Promise<void>((r) => window.setTimeout(r, 0));
-        }
-      }
-
-      const manifest = {
-        format: "fangyu-frames/1",
-        app: "fangyu",
-        version: this.plugin.manifest.version,
-        fps: plan.fps,
-        stepSeconds: plan.step,
-        capped: plan.capped,
-        frames: plan.count,
-        width: W,
-        height: H,
-        seconds: plan.offsets[plan.count - 1] ?? 0,
-        fromYear: from,
-        toYear: to,
-        scene: this.plugin.index.sceneSource || null,
-        tempoSource: this.plugin.index.tempoSource || null,
-        cameraSource: this.plugin.index.cameraSource || null,
-        tempo: map.spec,
-        camera: this.plugin.index.camera,
-        basemap: this.basemap,
-        globeMode: this.globeActive,
-        globeView: this.plugin.settings.globeView,
-        world: this.currentWorld,
-        reducedMotion: !!this.player?.reduced,
-        hiddenLayers: this.hiddenLayerNames(),
-        hiddenRoutes: Array.from(this.hiddenRoutes),
-        frameYears: years.map((y) => Number(y.toFixed(6))),
-        frameHashes: hashes,
-      };
-      await this.app.vault.adapter.write(`${folder}/manifest.json`, JSON.stringify(manifest, null, 2));
-    } finally {
-      // 恢复现场：屏幕上的地图不能停在导出状态
-      this.ctx = save.ctx;
-      this.w = save.w;
-      this.h = save.h;
-      this.dpr = save.dpr;
-      this.center = save.center;
-      this.zoom = save.zoom;
-      this.year = save.year;
-      this.selected = save.selected;
-      this.cameraFollow = save.cameraFollow;
-      this.renderingPlate = save.renderingPlate;
-      this.exportingFrames = save.exportingFrames;
-      this.flowPhase = save.flowPhase;
-      this.lastFit = save.lastFit;
-      if (this.player) this.player.degraded = save.degraded;
-      this.syncTimeBar();
-      this.invalidate();
-    }
-
-    new Notice(`方舆：已导出 ${written} 帧 → ${folder}`);
-    return folder;
+  async exportFrames(opts: { fps?: number; width?: number; height?: number; maxFrames?: number } = {}) {
+    return this.exporters!.exportFrames(opts);
   }
 
-  /**
-   * 导出前等底图数据就绪。等中国轮廓不够——世界陆地（world-outline.json，
-   * 近 1MB）也是异步的，没就绪就导出会静悄悄丢掉境外全部陆地与国界。
-   */
-  private async awaitBasemap() {
-    if (this.currentWorld) {
-      if (!this.worldImage) await this.loadWorldImage();
-      return;
-    }
-    if (this.basemap !== "outline") return;
-    if (!this.outline) await this.ensureOutline();
-    const lv = this.plugin.settings.outlineLevels;
-    if (lv.continent || lv.country) await this.ensureWorld();
+  async exportSnapshot() {
+    return this.exporters!.exportSnapshot();
   }
-
-  async exportSnapshot(): Promise<string> {
-    // 刚创建的视图可能还没布局完，先等一帧拿到尺寸
-    if (this.w === 0 || this.h === 0) {
-      this.resize();
-      if (this.w === 0 || this.h === 0) {
-        await new Promise((r) => window.setTimeout(r, 350));
-        this.resize();
-      }
-    }
-    // 简图模式：等轮廓数据就绪，否则会导出"加载中"那一帧
-    await this.awaitBasemap();
-
-    // 停止动画（动画期间不加载瓦片），先画一帧再等缺块补齐
-    if (this.anim) {
-      cancelAnimationFrame(this.anim);
-      this.anim = 0;
-    }
-    this.draw();
-    const start = performance.now();
-    while (
-      (this.lastTileInfo.missing > 0 || this.tiles.stats().pending > 0) &&
-      performance.now() - start < 12000
-    ) {
-      await new Promise((r) => window.setTimeout(r, 150));
-      this.draw();
-    }
-
-    // 还有缺块就再试一轮（高德偶尔会瞬时拒绝）
-    if (this.lastTileInfo.missing > 0) {
-      this.tiles.retryFailed();
-      const start2 = performance.now();
-      while (this.lastTileInfo.missing > 0 && performance.now() - start2 < 8000) {
-        await new Promise((r) => window.setTimeout(r, 200));
-        this.draw();
-      }
-    }
-    this.draw();
-
-    const bytes = dataUrlPngBytes(this.canvas.toDataURL("image/png"));
-
-    const folder = this.plugin.settings.screenshotFolder.replace(/\/$/, "");
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const dir = folder || "";
-    if (dir && !(await this.app.vault.adapter.exists(dir))) {
-      await this.app.vault.adapter.mkdir(dir);
-    }
-    const path = `${dir ? dir + "/" : ""}方舆截图-${stamp}.png`;
-    await this.app.vault.adapter.writeBinary(path, bytes.buffer as ArrayBuffer);
-
-    const diag = {
-      at: new Date().toISOString(),
-      view: { center: this.center, zoom: this.zoom, size: [this.w, this.h], dpr: this.dpr, globeMode: this.globeActive, globeView: this.plugin.settings.globeView, basemap: this.basemap },
-      world: { current: this.currentWorld, active: this.plugin.index.activeWorld, hasImage: !!this.worldImage },
-      scene: {
-        scope: this.plugin.index.scope?.folder ?? null,
-        world: this.plugin.index.sceneWorld,
-        source: this.plugin.index.sceneSource || null,
-      },
-      index: this.plugin.index.stats,
-      visible: this.visiblePlaces().length,
-      hiddenLayers: this.hiddenLayerNames(),
-      tiles: { ...this.lastTileInfo, ...this.tiles.stats() },
-      markers: this.lastMarkerInfo,
-      labels: { ...this.lastLabelInfo },
-      drawMs: Math.round(this.lastDrawMs * 10) / 10,
-      lod: this.lastLodInfo,
-      groups: this.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
-      routes: this.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
-      preview: this.selected
-        ? {
-            path: this.selected.path,
-            nodes: this.previewEl.childElementCount,
-            imgs: this.previewEl.querySelectorAll("img").length,
-            textLen: (this.previewEl.textContent || "").length,
-            head: (this.previewEl.textContent || "").slice(0, 160),
-          }
-        : null,
-      selected: this.selected?.path || null,
-      lastFit: this.lastFit,
-      interactions: this.interactions,
-      year: this.year,
-      aliveAtYear:
-        this.year == null
-          ? null
-          : this.visiblePlaces().filter((p) => this.aliveAt(p, this.year!)).length,
-      editStack: { undo: this.plugin.history.canUndo, redo: this.plugin.history.canRedo },
-      layerColors: Object.fromEntries(this.layerColors),
-      canvasTainted: false,
-    };
-    await this.app.vault.adapter.write(
-      `${dir ? dir + "/" : ""}方舆截图-${stamp}.json`,
-      JSON.stringify(diag, null, 2)
-    );
-    return path;
-  }
-
-  // ---------- 状态 ----------
 
   getState() {
-    return {
-      center: this.center,
-      zoom: this.zoom,
-      hidden: this.hiddenLayerNames(),
-      year: this.year,
-      world: this.currentWorld,
-    };
+    return this.exporters!.getState();
   }
 
   async setState(state: any) {
-    if (!state) return;
-    // 有激活场景时场景取景优先：重启/重载恢复布局会把上次的手动视图
-    // （例如缩到看洲的世界视图）原样恢复，盖掉场景取景——切换路径
-    // （switchScope）切完会重取景，恢复这条路径同样要重取景
-    const scopeActive = !!this.plugin.index.scope;
-    if (!scopeActive) {
-      if (state.center) this.center = state.center;
-      if (typeof state.zoom === "number") this.zoom = state.zoom;
-    } else {
-      this.didFit = false;
-    }
-    if (Array.isArray(state.hidden)) {
-      const want = new Set(state.hidden as string[]);
-      for (const l of this.plugin.settings.layers) l.hidden = want.has(l.name) || (!!l.filter.type && want.has(l.filter.type));
-      this.refreshLayerIndex();
-      this.resolveLayers();
-      this.panel!.renderLayers();
-      void this.plugin.saveSettings();
-    }
-    if (typeof state.world === "string" && state.world !== this.currentWorld) {
-      this.setWorld(state.world);
-    }
-    if (typeof state.year === "number") {
-      this.year = state.year;
-      if (this.timeRange) this.timeRange.value = String(state.year);
-      this.syncTimeBar();
-    }
-    this.invalidate();
-    // 场景激活：年份统一回「全部」（场景可能变过，旧年份未必落在新区间内，
-    // 与 switchScope 一致），再让 refresh 的 first-fit 按场景取景
-    if (scopeActive) {
-      this.setYear(null);
-      this.refresh();
-    }
+    return this.exporters!.setState(state);
   }
+
 }
 
 function escapeRe(s: string): string {
