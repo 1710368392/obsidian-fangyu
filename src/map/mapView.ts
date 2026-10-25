@@ -6917,6 +6917,9 @@ private gridBreath(): number {
     if (pose?.dx) pos = { ...pos, x: pos.x + pose.dx };
 
     const a: AnimProps = this.propsFor(p, pose);
+    // 标点级样式覆盖（笔记 `样式:` 块）：层样式是默认，笔记说了算
+    const st = p.style;
+    const baseColor = st?.color ?? this.colorOfPlace(p);
     // 图层不透明度（面板滑杆）× 动画不透明度
     const alpha = (isDragging ? 1 : a.opacity) * this.alphaOfPlace(p);
     // R2.0 灰雾量化：alpha 分桶（进截图 JSON 的 markers.alphaHist），
@@ -6933,8 +6936,8 @@ private gridBreath(): number {
       const age = this.year - p.start;
       if (age >= 0 && age <= 6) {
         const fresh = 1 - age / 6;
-        const base = this.layerOf(p)?.style.size ?? 6;
-        const col = this.colorOfPlace(p);
+        const base = st?.size ?? this.layerOf(p)?.style.size ?? 6;
+        const col = baseColor;
         ctx.save();
         for (let k = 0; k < 3; k++) {
           const t = Math.min(1, (age + k * 0.55) / 3.2);
@@ -6957,8 +6960,8 @@ private gridBreath(): number {
     const drew = drawMarker(ctx, {
       x: pos.x,
       y: pos.y,
-      // 层样式优先（方案 B P0：颜色从层取，缺省才按类型自动配色）
-      color: desaturate(this.colorOfPlace(p), a.saturate),
+      // 层样式优先（方案 B P0）→ 笔记覆盖块说了算（16/17 号大改）；缺省按类型自动配色
+      color: desaturate(baseColor, a.saturate),
       alpha,
       // R6.5：球面上标记缩一档——球缘处一个点不该看着像一座城
       scale: a.scale * (this.globeActive ? 0.8 : 1),
@@ -6966,9 +6969,9 @@ private gridBreath(): number {
       aura: a.aura,
       auraAlpha: a.auraAlpha,
       weight: p.weight ?? 1,
-      shape: this.layerOf(p)?.style.shape,
-      size: this.layerOf(p)?.style.size,
-      stroke: this.layerOf(p)?.style.stroke,
+      shape: st?.shape ?? this.layerOf(p)?.style.shape,
+      size: st?.size ?? this.layerOf(p)?.style.size,
+      stroke: st?.stroke ?? this.layerOf(p)?.style.stroke,
       icon: iconName ? iconPath(iconName) : null,
       iconVb: iconName ? iconDef(iconName)?.vb : undefined,
       selected: !!(this.selected && this.selected.id === p.id),

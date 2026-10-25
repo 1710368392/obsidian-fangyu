@@ -51,6 +51,9 @@ export interface Place {
   py?: number;
   /** 图标名（frontmatter 覆盖），空则按图层推导 */
   icon?: string;
+  /** 标点级样式覆盖（frontmatter `样式:` 块）：层样式是默认，笔记覆盖层。
+   *  2026-10-25 随图层面板大改新增（16/17 号样张），状态栏的样式编辑写回这里。 */
+  style?: PlaceStyle;
   /** 标点预览：hover 悬停显示 / always 选中后常显；缺省不预览 */
   preview?: "hover" | "always";
   /** 预览从哪一级缩放起显示（国/省/市） */
@@ -154,6 +157,45 @@ export interface PlaceEntry {
   layer?: string;
   hierarchy?: string;
   interval: { start: number | null; end: number | null };
+}
+
+/** 标点级样式覆盖（frontmatter `样式:` 块）。层样式是默认，笔记覆盖层——
+ *  与「内容永远来自笔记」同原则，打包天然带走。
+ *  键名中英双认：颜色/color、形状/shape、大小/size、描边/stroke、图标/icon。 */
+export interface PlaceStyle {
+  color?: string;
+  shape?: "circle" | "square" | "diamond" | "triangle";
+  size?: number;
+  /** 层样式默认画外圈描边；false = 光板 */
+  stroke?: boolean;
+  icon?: string;
+}
+
+const SHAPE_CN: Record<string, "circle" | "square" | "diamond" | "triangle"> = {
+  圆: "circle", 圆形: "circle", circle: "circle",
+  方: "square", 方形: "square", square: "square",
+  菱: "diamond", 菱形: "diamond", diamond: "diamond",
+  三角: "triangle", 三角形: "triangle", triangle: "triangle",
+};
+
+/** 解析 `样式:` 块（Obsidian 的 YAML 解析产物）。非法值逐键丢弃，宁可回落层默认
+ *  也不渲染出怪东西；「落点/默认」= 不覆盖形状。全空返回 undefined。 */
+export function parsePlaceStyle(raw: unknown): PlaceStyle | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const fm = raw as Record<string, unknown>;
+  const out: PlaceStyle = {};
+  const color = toStr(fm["颜色"] ?? fm["color"]);
+  if (color && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)) out.color = color;
+  const shape = SHAPE_CN[toStr(fm["形状"] ?? fm["shape"]).toLowerCase()] ?? undefined;
+  if (shape) out.shape = shape;
+  const size = Number(fm["大小"] ?? fm["size"]);
+  if (isFinite(size) && size > 0) out.size = Math.max(3, Math.min(24, size));
+  const stroke = fm["描边"] ?? fm["stroke"];
+  if (stroke === true || /^(是|true|开)$/i.test(String(stroke))) out.stroke = true;
+  if (stroke === false || /^(否|false|关)$/i.test(String(stroke))) out.stroke = false;
+  const icon = toStr(fm["图标"] ?? fm["icon"]);
+  if (icon) out.icon = icon;
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** 解析「地点」列表：支持 "名称 | 30.1, 111.2"、对象 {名称, 坐标, 图层} */
@@ -495,6 +537,8 @@ export class PlaceIndex {
         curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
       }
       curIcon = toStr(pick(fm, ["图标", "icon"]));
+      // 标点级样式覆盖块（样式:）：图标键优先于顶层「图标:」——更具体的写法赢
+      const curStyle = parsePlaceStyle(fm["样式"] ?? fm["style"]);
       // 预览：`预览: 悬停|常显`；`预览层级: 国|省|市`
       const pvRaw = toStr(pick(fm, ["预览", "preview"]));
       curPreview = /常显|always/i.test(pvRaw) ? "always" : /悬停|hover/i.test(pvRaw) ? "hover" : undefined;
@@ -561,7 +605,8 @@ export class PlaceIndex {
           tags,
           mtime: file.stat.mtime,
           weight: curWeight,
-          icon: curIcon || undefined,
+          icon: curStyle?.icon ?? (curIcon || undefined),
+          style: curStyle,
           preview: curPreview,
           previewTier: curPreviewTier,
           fx,
@@ -599,7 +644,8 @@ export class PlaceIndex {
             px,
             py,
             weight: curWeight,
-            icon: curIcon || undefined,
+            icon: curStyle?.icon ?? (curIcon || undefined),
+            style: curStyle,
             preview: curPreview,
             previewTier: curPreviewTier,
             fx,
