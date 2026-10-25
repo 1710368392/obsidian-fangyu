@@ -3823,3 +3823,96 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 body.fy-map-active .workspace-ribbon .sidebar-toggle-button:hover {
   opacity: 1;
 }
+
+/* ============================================================================
+ * 修正（2026-10-26 第二轮）：
+ *   ① 展开按钮从左侧栏移到顶部栏（用户：它不该在左栏里，那栏才删不掉）
+ *   ② 球外边注下移到 UI 之下，降不透明度 —— 它是背景，不该压住工具条
+ *   ③ 地图区铺密网格（预览里那种格子）
+ * ========================================================================== */
+
+/* ① 展开/收起按钮：浮到标题栏左侧 */
+body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
+  position: fixed;
+  left: 6px;
+  top: 5px;
+  z-index: 400;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  opacity: 0.5;
+  padding: 4px;
+  transition: opacity 120ms, background 120ms;
+}
+body.fy-map-active .workspace-ribbon .sidebar-toggle-button:hover {
+  opacity: 1;
+  background: var(--fy-hover);
+}
+/* ribbon 不占位：**只能收宽度，绝不能 display:none** ——
+   父元素 display:none 时子元素一律不渲染，展开按钮会跟着消失（踩过）。 */
+body.fy-map-active .workspace-ribbon {
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  overflow: visible !important;
+}
+body.fy-map-active .workspace-left {
+  padding-left: 0 !important;
+}
+
+/* ② 球外边注：压到背景层（比地图 canvas 低一档，且降透明度） */
+.fy-margin-deco {
+  z-index: 0;
+  opacity: 0.85;
+}
+.fy-md.tl {
+  left: 22px;
+  top: 86px;
+}
+.fy-md.tr {
+  right: 22px;
+  top: 86px;
+}
+.fy-md.vtitle {
+  left: 15px;
+  top: 52%;
+  opacity: 0.9;
+}
+.fy-md.br {
+  right: 22px;
+  bottom: 104px;
+}
+
+/* ③ 地图区密网格：叠在 canvas 之上当描图纸
+      （canvas 画了纸底，所以网格只能压在上面；用极淡线 + 混合模式让它像印在纸上） */
+.fangyu-view .fy-map-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--fy-line-weak) 0.5px, transparent 0.5px),
+    linear-gradient(to bottom, var(--fy-line-weak) 0.5px, transparent 0.5px),
+    linear-gradient(to right, var(--fy-line) 0.5px, transparent 0.5px),
+    linear-gradient(to bottom, var(--fy-line) 0.5px, transparent 0.5px);
+  background-size: 22px 22px, 22px 22px, 110px 110px, 110px 110px;
+  opacity: 0.6;
+  mix-blend-mode: multiply;
+}
+body.theme-dark .fangyu-view .fy-map-wrap::after {
+  mix-blend-mode: screen;
+  opacity: 0.35;
+}
+
+/* 浮层（HUD / 比例尺 / 预览卡）要在网格之上 */
+.fangyu-view .fy-hud {
+  z-index: 6;
+}
+.fangyu-view .fy-map-wrap > .fy-mcard,
+.fangyu-view .fy-map-wrap > .fy-preview {
+  z-index: 8;
+}
