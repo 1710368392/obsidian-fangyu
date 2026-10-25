@@ -265,6 +265,10 @@ export class FangyuMapView extends ItemView {
   private dragRow: { kind: 0 | 1; id: string; layerName: string; label: string } | null = null;
   /** 面板多选（Shift/Ctrl+点击）：行 id 集合（标点 place.id / 路线 path） */
   private panelSelIds = new Set<string>();
+  /** 单独查看（用户 2026-10-25）：点项 = 只看它（其他点线全隐），再点一次/Esc 退出 */
+  private soloItemId: string | null = null;
+  /** 正在行内改名的项（双击进入；place=改笔记名 / route=改「名称」字段） */
+  private editingRowId: string | null = null;
   /** 多选锚点：Shift 范围选的起点 */
   private panelAnchorId: string | null = null;
   private lastStatusKey = "";
@@ -631,9 +635,10 @@ export class FangyuMapView extends ItemView {
         this.cancelToolDrag();
         return false;
       }
-      // 面板多选先清（轻）；再退出连线模式/草稿
-      if (this.panelSelIds.size) {
+      // 面板多选/单独查看先清（轻）；再退出连线模式/草稿
+      if (this.panelSelIds.size || this.soloItemId) {
         this.panelSelIds.clear();
+        this.soloItemId = null;
         this.renderLayers();
         this.updateStatus(true);
         return false;
@@ -1266,6 +1271,7 @@ export class FangyuMapView extends ItemView {
       s.basemapMode, globe, scopeTxt, this.year, count,
       s.globeGraticule, s.provinceLabelTiers, lvOn, focusTxt, selTxt,
       this.selectedRoutePath ?? "", sel ? JSON.stringify(sel.style ?? null) : "",
+      this.soloItemId ?? "",
     ].join("|");
     if (!force && key === this.lastStatusKey) return;
     this.lastStatusKey = key;
@@ -1275,6 +1281,7 @@ export class FangyuMapView extends ItemView {
     if (scopeTxt) chip(scopeTxt);
     chip(this.year == null ? "全部年代" : formatYear(this.year));
     if (this.activeAct) chip(`幕：${this.activeAct.name}`, "fy-chip-act");
+    if (this.soloItemId) chip("单独查看", "fy-chip-act");
     chip(`${count} 个地点`);
     if (s.globeGraticule) chip("经纬网 开");
     if (s.provinceLabelTiers) chip("省名 开");
@@ -3266,6 +3273,11 @@ export class FangyuMapView extends ItemView {
         this.moveLayer(dragId, l.id, ev.clientY - r.top > r.height / 2);
       };
       row.toggleClass("is-sel", this.selectedLayerId === l.id);
+      row.ondblclick = (ev) => {
+        ev.preventDefault();
+        this.editingLayerId = l.id;
+        this.renderLayers();
+      };
       const main = row.createDiv({ cls: "fy-layer-main" });
 
       const eye = main.createEl("button", { cls: "fy-eye fy-icon-btn" });
@@ -3543,9 +3555,92 @@ export class FangyuMapView extends ItemView {
     return a === b ? a : `${a}-${b}`;
   }
 
+  /** 面板行单击的统一语义（用户 2026-10-25，PS 式）：
+   *  点项 = 单独看它 + 选中；点别的项 = 换目标；再点被选项 = 取消选中并退出单独查看。
+   *  点空白不清选中——取消只有这三条路 + Esc。 */
+  private panelItemClick(id: string, selectFn: () => void) {
+    const again = this.panelSelIds.has(id) && this.panelSelIds.size === 1;
+    this.panelSelIds.clear();
+    this.panelAnchorId = id;
+    if (again) {
+      if (this.soloItemId === id) this.soloItemId = null;
+      if (this.selectedRoutePath === id) {
+        this.selectedRoutePath = null;
+        this.updateStatus(true);
+      } else this.select(null);
+    } else {
+      this.panelSelIds.add(id);
+      this.soloItemId = id; // 点项 = 单独看它
+      selectFn();
+    }
+    this.renderLayers();
+    this.updateStatus(true);
+  }
+
+  /** 行内改名输入（双击项/组进入）：Enter 提交、Esc 取消、失焦提交 */
+  private renderRowNameInput(container: HTMLElement, current: string, commit: (nv: string) => void) {
+    const input = container.createEl("input", { cls: "fy-layer-name-input", attr: { type: "text" } });
+    input.value = current;
+    let done = false;
+    const finish = (apply: boolean) => {
+      if (done) return;
+      done = true;
+      this.editingRowId = null;
+      this.editingLayerId = null;
+      if (apply) {
+        const nv = input.value.trim();
+        if (nv && nv !== current) commit(nv);
+      }
+      this.renderLayers();
+    };
+    input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    input.addEventListener("click", (ev) => ev.stopPropagation());
+    input.addEventListener("dblclick", (ev) => ev.stopPropagation());
+    input.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") finish(true);
+      else if (ev.key === "Escape") finish(false);
+    });
+    input.addEventListener("blur", () => finish(true));
+    input.select();
+  }
+
+  /** 图层缩略图的图标菜单（右键缩略图）：更改 / 恢复默认 */
+  private layerIconMenu(l: DockLayer, ev: MouseEvent) {
+    new Menu()
+      .addItem((mi) =>
+        mi.setTitle("更改图标…").setIcon("image").onClick(() => {
+          new IconPickerModal(this.app, {
+            current: l.icon,
+            choices: iconNamesAll().map((k) => ({ id: k, name: iconLabel(k) })),
+            onCreate: () =>
+              new Promise<{ id: string; name: string } | null>((resolve) => {
+                this.openNewIcon("", (id) => resolve({ id, name: iconLabel(id) }), () => resolve(null));
+              }),
+            onPick: (id) => {
+              l.icon = id;
+              void this.plugin.saveSettings();
+              this.renderLayers();
+              this.invalidate();
+            },
+          }).open();
+        })
+      )
+      .addItem((mi) =>
+        mi.setTitle("恢复默认图标").setIcon("rotate-ccw").onClick(() => {
+          delete l.icon;
+          void this.plugin.saveSettings();
+          this.renderLayers();
+          this.invalidate();
+        })
+      )
+      .showAtMouseEvent(ev);
+  }
+
   /** Shift（范围）/Ctrl（加·减选）点击 = 多选；返回 true 表示已处理 */
   private panelMultiMaybe(ev: MouseEvent, id: string): boolean {
     if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey) return false;
+    if (this.soloItemId) this.soloItemId = null; // 多选是在比着看，退出单独查看
     const order = this.panelRowOrder();
     if (ev.shiftKey && this.panelAnchorId && this.panelAnchorId !== id) {
       const a = order.indexOf(this.panelAnchorId);
@@ -3633,22 +3728,29 @@ export class FangyuMapView extends ItemView {
       path.setAttribute("stroke-width", "1.6");
       svg.appendChild(path);
       glyph.appendChild(svg);
-      pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
+      if (this.editingRowId === id) {
+        this.renderRowNameInput(pr, route.name, (nv) => {
+          void this.writeRouteField(route.path, ["名称", "name"], nv);
+        });
+      } else {
+        pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
+      }
       const rmeta = pr.createSpan({ cls: "fy-n", text: `${route.stops.length} 站${route.start != null ? ` · ${this.fmtSpanSlash(route.start, route.end)}` : ""}${route.missing ? ` · 缺${route.missing}` : ""}` });
       rmeta.title = `${route.stops.length} 个站${route.start != null ? ` · 生长区间 ${this.fmtSpanSlash(route.start, route.end)}` : ""}`;
-      // 单击 = 聚焦选择（无实际动作）；双击 = 定位到线；Shift/Ctrl = 多选/减选
+      // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
-        this.panelSelIds.clear();
-        this.panelAnchorId = id;
-        this.selectedRoutePath = route.path;
-        const gl = this.plugin.settings.layers.find((l) => l.name === route.layer);
-        this.selectedLayerId = gl?.id ?? null;
-        this.updateStatus(true);
-        this.renderLayers();
+        this.panelItemClick(id, () => {
+          this.selectedRoutePath = route.path;
+          const gl = this.plugin.settings.layers.find((l) => l.name === route.layer);
+          this.selectedLayerId = gl?.id ?? null;
+          this.updateStatus(true);
+        });
       };
-      pr.ondblclick = () => {
-        if (route.stops.length) this.fitToPlaces(route.stops as any);
+      pr.ondblclick = (ev) => {
+        ev.preventDefault();
+        this.editingRowId = id;
+        this.renderLayers();
       };
       pr.oncontextmenu = (ev) => {
         ev.preventDefault();
@@ -3666,23 +3768,42 @@ export class FangyuMapView extends ItemView {
       const glyph = pr.createSpan({ cls: "fy-thumb" });
       const dot = glyph.createSpan({ cls: "fy-row-pin" });
       dot.style.background = pp.style?.color ?? this.colorOfPlace(pp);
-      pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
+      if (this.editingRowId === id) {
+        this.renderRowNameInput(pr, pp.label || pp.title, (nv) => {
+          const file = this.app.vault.getAbstractFileByPath(pp.path);
+          if (!(file instanceof TFile)) return;
+          const clean = nv.replace(/[\\/#^|\[\]]/g, "").trim();
+          if (!clean || clean === pp.title) return;
+          const dir = file.parent?.path ?? "";
+          const target = dir ? `${dir}/${clean}.md` : `${clean}.md`;
+          if (this.app.vault.getAbstractFileByPath(target)) {
+            new Notice("同名笔记已存在");
+            return;
+          }
+          void this.app.fileManager.renameFile(file, target).then(() => this.plugin.rebuildIndex());
+        });
+      } else {
+        pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
+      }
       if (pp.start != null) {
         const spanTxt = this.fmtSpanSlash(pp.start, pp.end);
         const span = pr.createSpan({ cls: "fy-n", text: spanTxt });
         span.title = `存在区间：${spanTxt}（笔记的「存在:」字段）`;
       }
-      // 单击 = 聚焦选择；双击 = 定位到点；Shift/Ctrl = 多选/减选
+      // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
-        this.panelSelIds.clear();
-        this.panelAnchorId = id;
+        this.panelItemClick(id, () => this.select(pp));
+      };
+      pr.ondblclick = (ev) => {
+        ev.preventDefault();
+        if (pp.label && pp.title && pp.label !== pp.title) {
+          new Notice("多地点条目的名字在所属笔记的「地点:」列表里，请到笔记里改");
+          return;
+        }
+        this.editingRowId = id;
         this.select(pp);
         this.renderLayers();
-      };
-      pr.ondblclick = () => {
-        this.select(pp);
-        this.animateTo({ lng: pp.gLng, lat: pp.gLat }, Math.max(this.zoom, 8), 420);
       };
     }
     // 拖行（批③b）：落下取邻行 z 中点写 stackOrder；跨组落点顺带改归属
@@ -3835,16 +3956,16 @@ export class FangyuMapView extends ItemView {
   /** 图层行缩略图（PS 式）：小方块里画这一层真实的形状+颜色+大小。
    *  比纯色点多给出「形状」「大小」两个信息，扫列表时能直接认出层。 */
   private layerThumb(l: DockLayer): HTMLElement {
-    const c = l.style.color || this.colorOf(l.filter.type || l.name);
     const box = document.createElement("div");
-    box.className = "fy-layer-thumb";
-    const g = document.createElement("div");
-    g.className = "fy-shape-g fy-layer-thumb-g is-" + (l.style.shape || "circle");
-    const px = Math.max(6, Math.min(14, Math.round(4 + (l.style.size ?? 5) * 0.9)));
-    g.style.width = `${px}px`;
-    g.style.height = `${px}px`;
-    g.style.background = c;
-    box.appendChild(g);
+    box.className = "fy-layer-thumb fy-layer-thumb-ico";
+    // 图层有自己的图标（默认文件夹，右键可换）——不再与成员项共用形状缩略图
+    setIcon(box, l.icon || "folder");
+    box.title = "图层图标（右键更改）";
+    box.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.layerIconMenu(l, ev);
+    };
     return box;
   }
 
@@ -5063,15 +5184,17 @@ export class FangyuMapView extends ItemView {
    *  导出（图版/帧序列）不豁免，幕的显隐在导出里是瞬时的 */
   private visiblePlaces(): Place[] {
     const hidden = this.plugin.settings.rowHidden;
+    // 单独查看是屏幕态：图版/帧序列导出不受影响（导出永远按层显隐来）
+    const solo = this.soloItemId && !this.stillExport && !this.exportingFrames ? this.soloItemId : null;
     const base = this.plugin.index.visible(NO_HIDDEN);
     const exit = this.actExit;
     if (exit && !this.stillExport && !this.exportingFrames && performance.now() - exit.at < EXIT_TOTAL) {
       return base.filter((p) => {
         const l = this.layerOf(p);
-        return (!l?.hidden || exit.layers.has(l.id)) && !hidden?.[p.id];
+        return (!l?.hidden || exit.layers.has(l.id)) && !hidden?.[p.id] && (!solo || p.id === solo);
       });
     }
-    return base.filter((p) => !this.layerOf(p)?.hidden && !hidden?.[p.id]);
+    return base.filter((p) => !this.layerOf(p)?.hidden && !hidden?.[p.id] && (!solo || p.id === solo));
   }
 
   /** 陆地环档位：z≥WORLD_LOD_MAX_ZOOM 用全量 10m，以下用屏幕档（landLod）。
@@ -5918,13 +6041,16 @@ private gridBreath(): number {
   private drawStack(ctx: CanvasRenderingContext2D) {
     const places = this.visiblePlaces();
     const tier = this.effectiveTier(places);
-    if (!(tier === 0 || this.player?.playing || this.year != null)) {
+    const solo = this.soloItemId && !this.stillExport && !this.exportingFrames ? this.soloItemId : null;
+    if (!(solo || tier === 0 || this.player?.playing || this.year != null)) {
       this.drawRoutes(ctx);
       this.drawMarkers(ctx);
       return;
     }
     this.tickActFx();
-    const routes = this.routesForDraw(this.plugin.index.routes.filter((r) => !this.routeHidden(r)));
+    const routes = this.routesForDraw(
+      this.plugin.index.routes.filter((r) => !this.routeHidden(r) && (!solo || r.path === solo))
+    );
     if (routes.length && !this.exportingFrames) this.ensureFlow();
     const so = this.plugin.settings.stackOrder;
     const items = mergeStack(
@@ -7417,8 +7543,14 @@ private gridBreath(): number {
     }
 
     // 图标：frontmatter 显式指定的永远生效；按图层推导的受设置开关控制
-    const iconName =
-      p.icon && iconPath(p.icon) ? p.icon : this.plugin.settings.markerIcons ? iconForLayer(p.layer) : "";
+    const layerIcon = this.layerOf(p)?.icon;
+    const iconName = p.icon && iconPath(p.icon)
+      ? p.icon
+      : layerIcon && iconPath(layerIcon)
+        ? layerIcon
+        : this.plugin.settings.markerIcons
+          ? iconForLayer(p.layer)
+          : "";
 
     const drew = drawMarker(ctx, {
       x: pos.x,

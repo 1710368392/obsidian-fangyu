@@ -44,6 +44,8 @@ export interface Place {
   end: number | null;
   tags: string[];
   mtime: number;
+  /** 笔记创建时间：栈视图/绘制的稳定序依据——改笔记不跳序（用户 2026-10-25） */
+  ctime: number;
   /** 图片世界：为空表示真实地理 */
   world?: string;
   /** 图片世界内的归一化位置（0..1，相对底图） */
@@ -604,6 +606,7 @@ export class PlaceIndex {
           end: iv ? iv.end : baseIv.end,
           tags,
           mtime: file.stat.mtime,
+          ctime: file.stat.ctime,
           weight: curWeight,
           icon: curStyle?.icon ?? (curIcon || undefined),
           style: curStyle,
@@ -640,6 +643,7 @@ export class PlaceIndex {
             end: baseIv.end,
             tags,
             mtime: file.stat.mtime,
+            ctime: file.stat.ctime,
             world: worldName,
             px,
             py,
@@ -692,7 +696,9 @@ export class PlaceIndex {
     this.sceneWorld = activeWorld;
     this.sceneNotes = sceneNotes;
 
-    out.sort((a, b) => b.mtime - a.mtime);
+    // 创建序（ctime 升序）：栈视图/绘制的稳定秩——「排序从生成时就注定」，
+    // 改笔记只动 mtime 不动 ctime，所以编辑不会让项跳来跳去（用户 2026-10-25）
+    out.sort((a, b) => a.ctime - b.ctime || (a.path + a.id).localeCompare(b.path + b.id));
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
 

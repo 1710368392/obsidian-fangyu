@@ -3647,3 +3647,7 @@
   padding: 1px 7px; cursor: pointer; white-space: nowrap;
 }
 .fy-style-chip:hover { color: var(--text-normal); border-color: var(--interactive-accent); }
+
+/* 图层缩略图 = 图层自己的图标（默认文件夹，右键换） */
+.fy-layer-thumb-ico svg { width: 15px; height: 15px; color: var(--text-muted); }
+.fy-layer-thumb-ico.is-off svg { opacity: 0.4; }
