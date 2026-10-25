@@ -1097,7 +1097,7 @@ export class FangyuMapView extends ItemView {
       routeColor: (r) => v.routeColor(r),
       setYear: (y) => v.setYear(y),
       updateStatus: (force?: boolean) => v.updateStatus(force),
-      writeRaw: (path, raw) => (v as any).writeRaw(path, raw),
+      writeRaw: (path, raw) => v.writeRaw(path, raw),
     };
   }
 
@@ -1218,7 +1218,7 @@ export class FangyuMapView extends ItemView {
       stopLegacyPlay: () => v.stopLegacyPlay(),
       updateCard: (p) => v.updateCard(p),
       updateStatus: (force?: boolean) => v.updateStatus(force),
-      writeRaw: (path, raw) => (v as any).writeRaw(path, raw),
+      writeRaw: (path, raw) => v.writeRaw(path, raw),
       writeRouteField: (path, keys, value, label) => v.writeRouteField(path, keys, value, label),
       renameLayerInline: (id) => v.propsPanel!.renameLayerInline(id),
     };

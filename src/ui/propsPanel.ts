@@ -20,32 +20,32 @@ const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random()
 
 /** 属性面板 / 图标库 / 新建层与标点菜单：只通过 host 反查视图与另外两个 UI 模块。 */
 export interface PropsPanelHost {
-  afterLayerMembershipChange: (...args: any[]) => any;
+  afterLayerMembershipChange(): void;
   app: App;
   canvas: HTMLCanvasElement;
-  colorOf: (...args: any[]) => any;
+  colorOf(name: string): string;
   connectMode: boolean;
-  createPlace: (...args: any[]) => any;
+  createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string>;
   dock: ToolDock;
-  ensureLayerNamed: (...args: any[]) => any;
-  hierarchyLevels: (...args: any[]) => any;
-  invalidate: (...args: any[]) => any;
-  layerOf: (...args: any[]) => any;
-  mapPick: any;
+  ensureLayerNamed(name: string): DockLayer | null;
+  hierarchyLevels(): [string[], string[], string[]];
+  invalidate(): void;
+  layerOf(p: Place): DockLayer | null;
+  mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null;
   mapPickBarEl: HTMLElement | null;
   mapWrap: HTMLElement;
   panel: LayerPanel;
   plugin: FangyuPlugin;
-  pushOp: (...args: any[]) => any;
-  refresh: (...args: any[]) => any;
-  routeColor: (...args: any[]) => any;
+  pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
+  refresh(): void;
+  routeColor(r: FangyuRoute): string;
   selectedLayerId: string | null;
   selectedRoutePath: string | null;
-  setYear: (...args: any[]) => any;
+  setYear(y: number | null): void;
   sketchStops: SketchStop[] | null;
   stopsPick: boolean;
-  updateStatus: (...args: any[]) => any;
-  writeRaw: (...args: any[]) => any;
+  updateStatus(force?: boolean): void;
+  writeRaw(path: string, raw: string): Promise<void>;
 }
 
 export class PropsPanel {
