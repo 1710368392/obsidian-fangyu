@@ -816,7 +816,10 @@ export class ToolDock {
       const want = Number(n.dataset.wantW || 0) || n.getBoundingClientRect().width;
       const w = Math.min(want, avail);
       n.style.width = `${w}px`;
-      n.style.left = `${Math.max(4, railLeft - w)}px`;
+      // 用 right 贴住栏的左缘，而不是 left = railLeft - w：
+      // 前者不会因为「栏宽 / 页边距 / 面板自身宽度」任何一处变化而漂移
+      n.style.left = "auto";
+      n.style.right = `${Math.max(4, ovl.right - this.railEl!.getBoundingClientRect().left)}px`;
       // 纵向也钉在「组内第一个图标」上：栏换行/变宽导致图标动了，面板跟着动，
       // 否则一道栏里上下对不齐（按钮和面板是一个整体，两个轴都要粘住）
       const idx = Number(n.dataset.slot);

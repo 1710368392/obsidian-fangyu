@@ -70,8 +70,9 @@
 
 /* ---------- 右侧工具坞：图标仓库 ---------- */
 .fy-toolrail {
-  flex: 0 0 46px;
-  width: 46px;
+  /* 2026-10-26 用户要求收窄：46 -> 38（图标 34 -> 30） */
+  flex: 0 0 38px;
+  width: 38px;
   background: var(--background-secondary);
   border-left: 1px solid var(--background-modifier-border);
   display: flex;
@@ -85,7 +86,7 @@
 }
 
 .fy-rt {
-  width: 34px;
+  width: 30px;
   height: 26px;
   flex: 0 0 auto;
   display: flex;
