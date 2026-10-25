@@ -3508,14 +3508,20 @@ export class FangyuMapView extends ItemView {
       pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
       pr.createSpan({ cls: "fy-n", text: `${route.stops.length} 站${route.start != null ? ` · ${formatSpan(route.start, route.end)}` : ""}${route.missing ? ` · 缺${route.missing}` : ""}` });
       pr.onclick = () => {
+        // 选中路线（状态栏连线件/属性面板随之切路线模式）+ 取景到全线
+        this.focusRoutePath(route);
         if (route.stops.length) this.fitToPlaces(route.stops as any);
       };
       pr.oncontextmenu = (ev) => {
         ev.preventDefault();
-        new Menu()
-          .addItem((mi) => mi.setTitle("挂靠到…").setIcon("corner-down-right").onClick(() => this.attachRouteMenu(route, ev)))
-          .addItem((mi) => mi.setTitle(rowHidden ? "显示此线" : "隐藏此线").setIcon(rowHidden ? "eye" : "eye-off").onClick(() => eye.onclick!(ev)))
-          .showAtMouseEvent(ev);
+        const menu = new Menu();
+        menu.addItem((mi) => mi.setTitle("播放此线（单线行进）").setIcon("play").onClick(() => this.playRoute(route.path)));
+        if (this.routePlay?.path === route.path) {
+          menu.addItem((mi) => mi.setTitle("停止播放").setIcon("square").onClick(() => this.stopLegacyPlay()));
+        }
+        menu.addItem((mi) => mi.setTitle("挂靠到…").setIcon("corner-down-right").onClick(() => this.attachRouteMenu(route, ev)));
+        menu.addItem((mi) => mi.setTitle(rowHidden ? "显示此线" : "隐藏此线").setIcon(rowHidden ? "eye" : "eye-off").onClick(() => eye.onclick!(ev)));
+        menu.showAtMouseEvent(ev);
       };
     } else {
       const pp = place!;
