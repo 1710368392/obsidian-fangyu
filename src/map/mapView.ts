@@ -69,6 +69,7 @@ import {
   renderWorldForeignLabels,
 } from "./render/labels";
 import { MarksRenderCtx, renderMarkers, renderPoint } from "./render/marks";
+import { StatusBar, StatusBarModel } from "../ui/statusBar";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -181,9 +182,7 @@ export class FangyuMapView extends ItemView {
 
   /** PS 式面板 dock：图标栏 + 面板堆栈 */
   /** 顶部状态栏（纯状态显示：视图 / 年份 / 开关 / 选中元素） */
-  private statusEl?: HTMLElement;
-  /** 状态栏右侧（17 号）：随选中物变身的情境样式条 */
-  private statusStylesEl?: HTMLElement;
+  private statusBar?: StatusBar;
   /** ⌇ 连线模式：点两个标记建线（Alt 拖线的等价点击版） */
   private connectMode = false;
   /** 栈视图正在拖动的行（批③b）：跨组落点会改归属；多选拖动时 ids = 整个选集 */
@@ -200,7 +199,6 @@ export class FangyuMapView extends ItemView {
   private segSel: { path: string; idx: number } | null = null;
   /** 多选锚点：Shift 范围选的起点 */
   private panelAnchorId: string | null = null;
-  private lastStatusKey = "";
   /** 右侧工具坞：图标仓库（收起）/ 文字面板堆叠（展开）/ 分隔条 + 内容浮窗 */
   private railEl?: HTMLElement;
   private dockPanelEl?: HTMLElement;
@@ -1121,59 +1119,35 @@ export class FangyuMapView extends ItemView {
     grid: { icon: "globe", name: "经纬网", defH: 130 },
     labels: { icon: "tags", name: "省名", defH: 130 },
   };
-  /** 顶部状态栏：纯状态显示（视图 / 年份 / 开关 / 聚焦 / 选中元素）+ 右端低频动作 */
+  /** 顶部状态栏：实现搬到 ui/statusBar.ts，这里只提供模型快照与动作。 */
   private buildStatusBar(root: HTMLElement) {
-    const bar = root.createDiv({ cls: "fy-statusbar" });
-    bar.createDiv({ cls: "fy-status-chips" });
-    this.statusStylesEl = bar.createDiv({ cls: "fy-status-styles" });
-    this.statusEl = bar;
-    const kebab = bar.createEl("button", { cls: "fy-btn fy-icon-btn fy-status-more" });
-    setIcon(kebab, "more-vertical");
-    kebab.title = "更多";
-    kebab.onclick = (ev) => {
-      new Menu()
-        .addItem((mi) =>
-          mi.setTitle("重建索引").setIcon("refresh-cw").onClick(async () => {
-            await this.plugin.rebuildIndex();
-            this.didFit = false;
-            this.refresh();
-            new Notice(`方舆：索引 ${this.plugin.index.stats.total} 个地点`);
-          })
-        )
-        .addItem((mi) =>
-          mi.setTitle("聚焦：重置为全世界").setIcon("globe").onClick(async () => {
-            this.plugin.settings.focus = { country: "", admin1: "" };
-            await this.plugin.saveSettings();
-            this.refreshToolBody("focus");
-            this.fitToFocus();
-            this.invalidate();
-          })
-        )
-        .addItem((mi) =>
-          mi.setTitle(this.tracks?.visible ? "隐藏时间轴轨道" : "显示时间轴轨道")
-            .setIcon("gantt-chart")
-            .onClick(() => this.toggleTracks())
-        )
-        .addItem((mi) =>
-          mi.setTitle("向右分屏").setIcon("split-square-horizontal").onClick(() => {
-            (this.app as unknown as { commands: { executeCommandById: (id: string) => void } }).commands.executeCommandById(
-              "workspace:split-vertical"
-            );
-          })
-        )
-        .showAtMouseEvent(ev);
-    };
-    this.updateStatus(true);
+    this.statusBar = new StatusBar(root, {
+      model: () => this.statusModel(),
+      rebuildIndex: async () => {
+        await this.plugin.rebuildIndex();
+        this.didFit = false;
+        this.refresh();
+        new Notice(`方舆：索引 ${this.plugin.index.stats.total} 个地点`);
+      },
+      resetFocus: async () => {
+        this.plugin.settings.focus = { country: "", admin1: "" };
+        await this.plugin.saveSettings();
+        this.refreshToolBody("focus");
+        this.fitToFocus();
+        this.invalidate();
+      },
+      tracksVisible: () => !!this.tracks?.visible,
+      toggleTracks: () => this.toggleTracks(),
+      splitRight: () => {
+        (this.app as unknown as { commands: { executeCommandById: (id: string) => void } }).commands.executeCommandById(
+          "workspace:split-vertical"
+        );
+      },
+      renderStyles: () => this.renderStatusStyles(),
+    });
   }
 
-
-
-
-  /** 状态章只在这一处重建：内容没变就不动 DOM（draw 每帧都会调，靠 key 缓存挡掉） */
-  private updateStatus(force = false) {
-    if (!this.statusEl) return;
-    const chips = this.statusEl.querySelector(".fy-status-chips") as HTMLElement | null;
-    if (!chips) return;
+  private statusModel(): StatusBarModel {
     const s = this.plugin.settings;
     const lvName: Record<keyof OutlineLevels, string> = {
       continent: "洲", country: "国", admin1: "省", admin2: "市", admin3: "县",
@@ -1193,51 +1167,27 @@ export class FangyuMapView extends ItemView {
       ? `选中：${sel.label || sel.title} [${sel.layer}] · ${sel.lat.toFixed(2)}, ${sel.lng.toFixed(2)}`
       : "未选中元素";
     const globe = this.currentWorld ? "图世界" : this.globeActive ? "球体" : "平面";
-    const count = this.visiblePlaces().length;
-    const key = [
-      s.basemapMode, globe, scopeTxt, this.year, count,
-      s.globeGraticule, s.provinceLabelTiers, lvOn, focusTxt, selTxt,
-      this.selectedRoutePath ?? "", sel ? JSON.stringify(sel.style ?? null) : "",
-      this.soloItemId ?? "",
-      this.segSel ? `${this.segSel.path}:${this.segSel.idx}` : "",
-    ].join("|");
-    if (!force && key === this.lastStatusKey) return;
-    this.lastStatusKey = key;
-    chips.empty();
-    const chip = (txt: string, cls?: string) => chips.createSpan({ cls: "fy-chip" + (cls ? " " + cls : ""), text: txt });
-    chip(`视图：${s.basemapMode === "outline" ? "简图" : "在线"} · ${globe}`);
-    if (scopeTxt) chip(scopeTxt);
-    chip(this.year == null ? "全部年代" : formatYear(this.year));
-    if (this.activeAct) chip(`幕：${this.activeAct.name}`, "fy-chip-act");
-    if (this.soloItemId) chip("单独查看", "fy-chip-act");
-    chip(`${count} 个地点`);
-    if (s.globeGraticule) chip("经纬网 开");
-    if (s.provinceLabelTiers) chip("省名 开");
-    if (lvOn) chip("边界：" + lvOn);
-    if (focusTxt) chip(focusTxt);
-    chip(selTxt, sel ? "fy-chip-sel" : "fy-chip-dim");
-    // 窄窗溢出：放不下的 chip 收进「⋯」（保底保留首个「视图」与末尾「选中」）。
-    // clientWidth 为 0 = 还没布局（onOpen 首次调用），这时不判断，等 resize 的强制刷新
-    const chipEls = Array.from(chips.querySelectorAll<HTMLElement>(".fy-chip"));
-    if (chipEls.length > 2 && chips.clientWidth > 0 && chips.scrollWidth > chips.clientWidth + 1) {
-      const hidden: string[] = [];
-      for (let i = chipEls.length - 2; i >= 1; i--) {
-        if (chips.scrollWidth <= chips.clientWidth + 1) break;
-        hidden.unshift(chipEls[i].textContent || "");
-        chipEls[i].remove();
-      }
-      if (hidden.length) {
-        const more = chips.createSpan({ cls: "fy-chip fy-chip-more", text: "⋯" });
-        more.title = `状态栏放不下，已折叠 ${hidden.length} 项`;
-        chips.insertBefore(more, chipEls[chipEls.length - 1]);
-        more.onclick = (ev) => {
-          const menu = new Menu();
-          for (const t of hidden) menu.addItem((mi) => mi.setTitle(t).setDisabled(true));
-          menu.showAtMouseEvent(ev);
-        };
-      }
-    }
-    this.renderStatusStyles();
+    return {
+      basemapMode: s.basemapMode,
+      globe,
+      scopeText: scopeTxt,
+      year: this.year,
+      activeActName: this.activeAct?.name ?? null,
+      solo: !!this.soloItemId,
+      count: this.visiblePlaces().length,
+      graticule: s.globeGraticule,
+      provinceTiers: s.provinceLabelTiers,
+      levelText: lvOn,
+      focusText: focusTxt,
+      selectedText: selTxt,
+      selectedStyleJson: sel ? JSON.stringify(sel.style ?? null) : "",
+      selectedRoutePath: this.selectedRoutePath ?? "",
+      segKey: this.segSel ? `${this.segSel.path}:${this.segSel.idx}` : "",
+    };
+  }
+
+  private updateStatus(force = false) {
+    this.statusBar?.update(force);
   }
 
   /** 右侧工具坞：填图标仓库 + 恢复悬浮工具条（坞体元素在 onOpen 里创建） */
@@ -2933,7 +2883,7 @@ export class FangyuMapView extends ItemView {
   /** 状态栏右侧（17 号）：随选中物变身的情境样式条。左状态右样式，互不侵犯。
    *  高频 6–7 件，全量编辑仍归属性面板；<1100px 收成一颗 ⋯（左侧状态永远保得住）。 */
   private renderStatusStyles() {
-    const el = this.statusStylesEl;
+    const el = this.statusBar?.stylesEl;
     if (!el) return;
     el.empty();
     const route = this.selectedRoutePath

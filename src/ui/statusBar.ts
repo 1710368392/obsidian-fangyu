@@ -1,0 +1,143 @@
+import { Menu, setIcon } from "obsidian";
+import { formatYear } from "../geo/year";
+
+export interface StatusBarModel {
+  basemapMode: "outline" | "online";
+  /** 图世界 / 球体 / 平面 */
+  globe: string;
+  scopeText: string;
+  year: number | null;
+  activeActName: string | null;
+  solo: boolean;
+  count: number;
+  graticule: boolean;
+  provinceTiers: boolean;
+  levelText: string;
+  focusText: string;
+  selectedText: string;
+  /** 选中标点的样式快照，用来让 key 感知样式编辑 */
+  selectedStyleJson: string;
+  selectedRoutePath: string;
+  segKey: string;
+}
+
+export interface StatusBarHost {
+  model(): StatusBarModel;
+  rebuildIndex(): Promise<void>;
+  resetFocus(): Promise<void>;
+  tracksVisible(): boolean;
+  toggleTracks(): void;
+  splitRight(): void;
+  renderStyles(): void;
+}
+
+/** 顶部状态栏：纯状态显示 + ⋯ 菜单。内容没变就不动 DOM（draw 每帧都会调）。 */
+export class StatusBar {
+  private bar!: HTMLElement;
+  private chips!: HTMLElement;
+  private lastKey = "";
+  stylesEl: HTMLElement | null = null;
+
+  constructor(root: HTMLElement, private host: StatusBarHost) {
+    this.build(root);
+  }
+
+  private build(root: HTMLElement): void {
+    const bar = root.createDiv({ cls: "fy-statusbar" });
+    this.chips = bar.createDiv({ cls: "fy-status-chips" });
+    this.stylesEl = bar.createDiv({ cls: "fy-status-styles" });
+    this.bar = bar;
+    const kebab = bar.createEl("button", { cls: "fy-btn fy-icon-btn fy-status-more" });
+    setIcon(kebab, "more-vertical");
+    kebab.title = "更多";
+    kebab.onclick = (ev) => {
+      new Menu()
+        .addItem((mi) =>
+          mi.setTitle("重建索引").setIcon("refresh-cw").onClick(async () => {
+            await this.host.rebuildIndex();
+          })
+        )
+        .addItem((mi) =>
+          mi.setTitle("聚焦：重置为全世界").setIcon("globe").onClick(async () => {
+            await this.host.resetFocus();
+          })
+        )
+        .addItem((mi) =>
+          mi
+            .setTitle(this.host.tracksVisible() ? "隐藏时间轴轨道" : "显示时间轴轨道")
+            .setIcon("gantt-chart")
+            .onClick(() => this.host.toggleTracks())
+        )
+        .addItem((mi) =>
+          mi
+            .setTitle("向右分屏")
+            .setIcon("split-square-horizontal")
+            .onClick(() => this.host.splitRight())
+        )
+        .showAtMouseEvent(ev);
+    };
+    this.update(true);
+  }
+
+  update(force = false): void {
+    if (!this.bar) return;
+    const m = this.host.model();
+    const key = [
+      m.basemapMode,
+      m.globe,
+      m.scopeText,
+      m.year,
+      m.count,
+      m.graticule,
+      m.provinceTiers,
+      m.levelText,
+      m.focusText,
+      m.selectedText,
+      m.selectedRoutePath,
+      m.selectedStyleJson,
+      m.solo,
+      m.segKey,
+    ].join("|");
+    if (!force && key === this.lastKey) return;
+    this.lastKey = key;
+
+    const chips = this.chips;
+    chips.empty();
+    const chip = (txt: string, cls?: string) =>
+      chips.createSpan({ cls: "fy-chip" + (cls ? " " + cls : ""), text: txt });
+    chip(`视图：${m.basemapMode === "outline" ? "简图" : "在线"} · ${m.globe}`);
+    if (m.scopeText) chip(m.scopeText);
+    chip(m.year == null ? "全部年代" : formatYear(m.year));
+    if (m.activeActName) chip(`幕：${m.activeActName}`, "fy-chip-act");
+    if (m.solo) chip("单独查看", "fy-chip-act");
+    chip(`${m.count} 个地点`);
+    if (m.graticule) chip("经纬网 开");
+    if (m.provinceTiers) chip("省名 开");
+    if (m.levelText) chip("边界：" + m.levelText);
+    if (m.focusText) chip(m.focusText);
+    chip(m.selectedText, m.selectedText === "未选中元素" ? "fy-chip-dim" : "fy-chip-sel");
+
+    // 窄窗溢出：放不下的 chip 收进「⋯」（保底保留首个「视图」与末尾「选中」）。
+    // clientWidth 为 0 = 还没布局（onOpen 首次调用），这时不判断，等 resize 的强制刷新
+    const chipEls = Array.from(chips.querySelectorAll<HTMLElement>(".fy-chip"));
+    if (chipEls.length > 2 && chips.clientWidth > 0 && chips.scrollWidth > chips.clientWidth + 1) {
+      const hidden: string[] = [];
+      for (let i = chipEls.length - 2; i >= 1; i--) {
+        if (chips.scrollWidth <= chips.clientWidth + 1) break;
+        hidden.unshift(chipEls[i].textContent || "");
+        chipEls[i].remove();
+      }
+      if (hidden.length) {
+        const more = chips.createSpan({ cls: "fy-chip fy-chip-more", text: "⋯" });
+        more.title = `状态栏放不下，已折叠 ${hidden.length} 项`;
+        chips.insertBefore(more, chipEls[chipEls.length - 1]);
+        more.onclick = (ev) => {
+          const menu = new Menu();
+          for (const t of hidden) menu.addItem((mi) => mi.setTitle(t).setDisabled(true));
+          menu.showAtMouseEvent(ev);
+        };
+      }
+    }
+    this.host.renderStyles();
+  }
+}
