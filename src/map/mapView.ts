@@ -30,7 +30,7 @@ import { loadOutline, Outline } from "./outline";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, dropWorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
 import { visibleAdmin1Countries } from "./admin1";
-import { countryNe, countryZh } from "./countryNames";
+import { countryZh } from "./countryNames";
 import {
   Admin2Data,
   Admin3Province,
@@ -41,7 +41,6 @@ import {
 } from "./remoteOutline";
 import { mergeStack, MARKER_BASE } from "./stack";
 import { withAlpha } from "../util/color";
-import { sampleCamera } from "./camera";
 import {
   GlobeCam,
   GlobeViewMode,
@@ -77,6 +76,7 @@ import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
 import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
 import { RoutesRenderCtx, renderEngagements, renderRoute, renderRoutes } from "./render/routes";
 import { Interaction, InteractionHost } from "./interaction";
+import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -109,7 +109,7 @@ import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "../export/png";
 import { PLATE_SERIF, plateFileName, plateLayout, safeFileName, stampNow } from "../export/plate";
 import { Player } from "../anim/player";
 import { EaseName } from "../anim/ease";
-import { EnterFx, EnterPose, enterPose, exitPose, poseLive, exitPoseLive, withPose, EXIT_TOTAL } from "../anim/enter";
+import { EnterFx, EnterPose, enterPose, exitPose, withPose, EXIT_TOTAL } from "../anim/enter";
 import {
   AnimProps,
   CompiledTrack,
@@ -132,7 +132,6 @@ const PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30
 
 /** 消失后留一抹灰影，而不是彻底消失——历史不该被擦掉 */
 const GHOST_ALPHA = 0.16;
-const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 interface ScreenPoint {
   x: number;
@@ -393,6 +392,7 @@ export class FangyuMapView extends ItemView {
     this.propsPanel = new PropsPanel(this.propsPanelHost());
     this.dock = new ToolDock(this.dockHost(), body);
     this.interaction = new Interaction(this.interactionHost());
+    this.sceneRuntime = new SceneRuntime(this.sceneRuntimeHost());
     // 隐藏本叶子的 view-header（返回/前进 + 笔记标题 + 更多选项 那行）
     // —— 状态栏与 ⋯ 菜单已接管其职责；切到别的页签不受影响
     const viewHeader = (this as unknown as { headerEl?: HTMLElement }).headerEl
@@ -720,68 +720,25 @@ export class FangyuMapView extends ItemView {
   }
 
   private yearText(y: number) {
-    const s = formatYear(y);
-    return /^\d+$/.test(s) ? `${s} 年` : s;
+    return this.sceneRuntime!.yearText(y);
   }
 
   private syncTimeBar() {
-    if (!this.timeLabel || !this.timeAlive) return;
-    const places = this.visiblePlaces();
-    const y = this.year;
-    this.timeLabel.setText(y == null ? "全部年代" : this.yearText(y));
-    if (this.timeRange && y != null) this.timeRange.value = String(y);
-    this.playBtn?.setText(this.player?.playing ? "❚❚" : "▶");
-    this.playBtn?.toggleClass("is-on", !!this.player?.playing);
-    this.speedBtn?.setText(`${this.player?.speed ?? 1}×`);
-    if (y == null) {
-      this.timeAlive.setText(`${places.length} 个`);
-      return;
-    }
-    let alive = 0;
-    for (const p of places) if (this.opacityAt(p, y) > 0.5) alive++;
-    this.timeAlive.setText(`当时 ${alive} / ${places.length}`);
+    this.sceneRuntime!.syncTimeBar();
   }
 
   // ---------- 播放头 ----------
 
   private togglePlay() {
-    if (!this.player) return;
-    // 无日期的旧路线是另一套时钟；有日期的路线已经并入统一播放头，不动它
-    if (this.routePlay) this.stopLegacyPlay();
-    if (this.year == null) this.setYear(this.timeMin);
-
-    // 有场景主控时，全局播放默认演这一场：入点=场景起点，出点=场景终点。
-    // 只有播放头已经在场景之后才解除，方便查看别的年代。
-    const scene = this.plugin.index.sceneRange;
-    if (scene && !this.activeRoute && !this.routeInOut) {
-      const y = this.year ?? this.timeMin;
-      if (y <= scene.end + 1e-9) {
-        this.player.inPoint = scene.start;
-        this.player.outPoint = scene.end;
-        if (y < scene.start) this.setYear(scene.start);
-      } else {
-        this.player.inPoint = null;
-        this.player.outPoint = null;
-      }
-    }
-
-    this.player.toggle();
-    this.syncTimeBar();
+    this.sceneRuntime!.togglePlay();
   }
 
   private stepYear(d: number) {
-    if (!this.player) return;
-    this.player.pause();
-    const base = this.year ?? this.timeMin;
-    const v = Math.round((base + d) * 100) / 100;
-    this.setYear(Math.min(this.timeMax, Math.max(this.timeMin, v)));
+    this.sceneRuntime!.stepYear(d);
   }
 
   private cycleSpeed() {
-    if (!this.player) return;
-    const i = SPEEDS.indexOf(this.player.speed);
-    this.player.setSpeed(SPEEDS[(i + 1) % SPEEDS.length] ?? 1);
-    this.syncTimeBar();
+    this.sceneRuntime!.cycleSpeed();
   }
 
   /** 该地点在这一年的不透明度：走动画采样；没有年代数据或不限年代就是 1 */
@@ -994,6 +951,8 @@ export class FangyuMapView extends ItemView {
   private propsPanel?: PropsPanel;
   /** 画布交互 + 预览卡 + 预览面板：实现搬到 map/interaction.ts */
   private interaction?: Interaction;
+  /** 播放头（年份/播放/步进）与「幕」：实现搬到 map/sceneRuntime.ts */
+  private sceneRuntime?: SceneRuntime;
 
   private buildStatusBar(root: HTMLElement) {
     this.statusBar = new StatusBar(root, {
@@ -1399,6 +1358,55 @@ export class FangyuMapView extends ItemView {
       aliveAt: (p, y) => v.aliveAt(p, y),
       yearText: (y) => v.yearText(y),
       colorOf: (layer) => v.colorOf(layer),
+    };
+  }
+
+  /** 场景运行时的 host 适配层：播放器与时间轴 DOM 留在视图，调度逻辑在 map/sceneRuntime.ts。 */
+  private sceneRuntimeHost(): SceneRuntimeHost {
+    const v = this;
+    return {
+      plugin: v.plugin,
+      get year() { return v.year; },
+      set year(x: number | null) { v.year = x; },
+      get timeMin() { return v.timeMin; },
+      get timeMax() { return v.timeMax; },
+      get player() { return v.player; },
+      get routePlay() { return v.routePlay; },
+      get activeRoute() { return v.activeRoute; },
+      get routeInOut() { return v.routeInOut; },
+      set routeInOut(x: boolean) { v.routeInOut = x; },
+      get cameraFollow() { return v.cameraFollow; },
+      minZoom: v.minZoom,
+      maxZoom: v.maxZoom,
+      get center() { return v.center; },
+      set center(x: { lng: number; lat: number }) { v.center = x; },
+      get zoom() { return v.zoom; },
+      set zoom(x: number) { v.zoom = x; },
+      get timeRange() { return v.timeRange; },
+      get timeLabel() { return v.timeLabel; },
+      get timeAlive() { return v.timeAlive; },
+      get playBtn() { return v.playBtn; },
+      get speedBtn() { return v.speedBtn; },
+      get tracks() { return v.tracks; },
+      get activeAct() { return v.activeAct; },
+      set activeAct(x: Act | null) { v.activeAct = x; },
+      get actEnter() { return v.actEnter; },
+      set actEnter(x: { at: number; fx: EnterFx; layers: Set<string> } | null) { v.actEnter = x; },
+      get actExit() { return v.actExit; },
+      set actExit(x: { at: number; layers: Set<string> } | null) { v.actExit = x; },
+      get actFxRaf() { return v.actFxRaf; },
+      set actFxRaf(x: number) { v.actFxRaf = x; },
+      get stillExport() { return v.stillExport; },
+      get exportingFrames() { return v.exportingFrames; },
+      get panel() { return v.panel; },
+      visiblePlaces: () => v.visiblePlaces(),
+      opacityAt: (p, y) => v.opacityAt(p, y),
+      stopPlay: () => v.stopPlay(),
+      stopLegacyPlay: () => v.stopLegacyPlay(),
+      animateTo: (center, zoom, ms) => v.animateTo(center, zoom, ms),
+      invalidate: () => v.invalidate(),
+      isViewActive: () => v.isViewActive(),
+      updateStatus: (force?: boolean) => v.updateStatus(force),
     };
   }
 
@@ -2794,10 +2802,12 @@ private gridBreath(): number {
         const prev = this.acts[i - 1];
         const c1 = prev?.tone ? hexRgb(prev.tone) : null;
         const t = prev && c1 ? clamp((y - cur.from) / 3, 0, 1) : 1;
+        // 第一幕没有上一幕色调：直接落在本幕色上（原来 c1! 在 t=1 时仍解引用 null）
+        const from = c1 ?? c2;
         rgb = [
-          Math.round(c1![0] + (c2[0] - c1![0]) * t),
-          Math.round(c1![1] + (c2[1] - c1![1]) * t),
-          Math.round(c1![2] + (c2[2] - c1![2]) * t),
+          Math.round(from[0] + (c2[0] - from[0]) * t),
+          Math.round(from[1] + (c2[1] - from[1]) * t),
+          Math.round(from[2] + (c2[2] - from[2]) * t),
         ];
       } else {
         const span = Math.max(1e-6, this.timeMap.max - this.timeMap.min);
@@ -3455,134 +3465,17 @@ private gridBreath(): number {
     this.animateTo({ ...this.center }, clamp(z, this.minZoom, this.maxZoom), 380);
   }
 
-  /** 按 `镜头:` 采样中心与缩放。没有镜头数据 / 关闭跟随时不动。
-   *  只在镜头关键帧覆盖的年份区间内生效：超出后松开镜头，用户可自由查看其它年代。 */
-  private applyCamera(y: number) {
-    if (!this.cameraFollow) return;
-    const hit = sampleCamera(this.plugin.index.camera, y, {
-      minZoom: this.minZoom,
-      maxZoom: this.maxZoom,
-    });
-    if (!hit) return;
-    this.center = { lng: hit.lng, lat: hit.lat };
-    this.zoom = hit.zoom;
-  }
-  /** 设定时间轴年份（null = 全部年代） */
+  /** 设定时间轴年份（null = 全部年代）——播放头与幕的实现搬到 map/sceneRuntime.ts */
   setYear(y: number | null) {
-    // 用户把播放头拖出路线区间 → 路线播放结束，归还入/出点
-    if (y != null && this.routeInOut && this.player) {
-      const lo = this.player.inPoint ?? -Infinity;
-      const hi = this.player.outPoint ?? Infinity;
-      if (y < lo - 1e-9 || y > hi + 1e-9) {
-        this.player.pause();
-        this.stopPlay();
-      }
-    }
-    if (y == null) this.stopPlay();
-    this.year = y;
-    this.tracks?.syncPlayhead();
-    if (y != null && this.player) this.player.seek(y, true);
-    if (y != null) this.applyCamera(y);
-    if (this.timeRange && y != null) this.timeRange.value = String(y);
-    // 分镜：镜头关键帧之后再切幕——幕的取景是“这一幕的机位”，覆盖运镜采样
-    this.syncAct(y);
-    this.syncTimeBar();
-    this.invalidate();
+    this.sceneRuntime!.setYear(y);
   }
 
-  // ---------- 分镜引擎（2026-10-25 批次②）：播放/拖动进幕区间 = 自动切幕 ----------
+  private applyCamera(y: number) {
+    this.sceneRuntime!.applyCamera(y);
+  }
 
-  /** 演出记录过期即清（播放/拖动驱动的帧也要走这里，不能只靠自驱 rAF） */
   private tickActFx() {
-    const nowMs = performance.now();
-    if (this.actEnter && !poseLive(this.actEnter, nowMs)) this.actEnter = null;
-    if (this.actExit && !exitPoseLive(this.actExit, nowMs)) this.actExit = null;
-  }
-
-  /** 演出驱动（③/④）：入场/出场窗口内每帧重绘，结束自停。
-   *  失活即停——后台 leaf 的 rAF 不许同步重绘（2026-10-25 卡死根因）；
-   *  恢复激活后的下一次 invalidate 会重估姿势，不用补帧 */
-  private driveActFx() {
-    if (this.actFxRaf) return;
-    const step = () => {
-      this.actFxRaf = 0;
-      if (!this.isViewActive()) return;
-      const now = performance.now();
-      if (this.actEnter && !poseLive(this.actEnter, now)) this.actEnter = null;
-      if (this.actExit && !exitPoseLive(this.actExit, now)) this.actExit = null;
-      const live = poseLive(this.actEnter, now) || exitPoseLive(this.actExit, now);
-      this.invalidate();
-      if (live) this.actFxRaf = requestAnimationFrame(step);
-    };
-    this.actFxRaf = requestAnimationFrame(step);
-  }
-
-  /** 找 y 落在哪一幕（区间可重叠，取列表中最后一个 = 后写的优先）。
-   *  与当前幕相同 / 无激活幕 / y 为空 = 不动。 */
-  private syncAct(y: number | null) {
-    const acts = this.plugin.index.tempo?.acts ?? [];
-    if (!acts.length || y == null) return;
-    let act: Act | null = null;
-    for (const a of acts) if (y >= a.from && y < a.to) act = a;
-    if (!act || act === this.activeAct) return;
-    this.activeAct = act;
-    this.applyAct(act);
-  }
-
-  /** 幕的层字段 → 层 id（层名优先、id 兜底，运行时映射）。
-   *  全没匹配返回 null = 不接管显隐——手滑写错层名会把地图清空，那不如不动 */
-  private resolveActLayers(act: Act): string[] | null {
-    if (!act.layers?.length) return null;
-    const s = this.plugin.settings;
-    const ids: string[] = [];
-    for (const x of act.layers) {
-      const hit = s.layers.find((l) => l.name === x || l.id === x);
-      if (hit) ids.push(hit.id);
-    }
-    return ids.length ? ids : null;
-  }
-
-  /** 聚焦意图原文 → {country: NE名, admin1}。`中国/湖北省` / `法国` / `法国/巴黎`；空 = 不聚焦 */
-  private resolveActFocus(text: string): { country: string; admin1: string } {
-    const t = text.trim();
-    if (!t) return { country: "", admin1: "" };
-    const [c, a] = t.split(/[\/／]/).map((x) => x.trim());
-    if (!c) return { country: "", admin1: "" };
-    return { country: c === "中国" ? "中国" : countryNe(c), admin1: a ?? "" };
-  }
-
-  /** 切幕：层显隐切换（新出现的层记进入场）→ 聚焦 → 镜头缓动到幕取景。
-   *  用户 2026-10-25 拍板：拖动滑杆跨幕也切幕、也拽镜头——幕边界即导演接管。 */
-  private applyAct(act: Act) {
-    const s = this.plugin.settings;
-    const ids = this.resolveActLayers(act);
-    if (ids) {
-      const before = new Set(s.layers.filter((l) => !l.hidden).map((l) => l.id));
-      for (const l of s.layers) l.hidden = !ids.includes(l.id);
-      const entered = ids.filter((id) => !before.has(id));
-      // 演出只上屏幕：导出（图版/帧序列）与降级模式下层显隐瞬时切换，可复现优先
-      const liveFx = !this.stillExport && !this.exportingFrames && !this.player?.degraded;
-      if (entered.length && liveFx) {
-        this.actEnter = { at: performance.now(), fx: act.enter ?? "fade", layers: new Set(entered) };
-      }
-      // ④ 退场：这轮被收掉的层——hidden 已落，但出场窗口内 visiblePlaces 豁免，
-      // 让它们在画上淡出下沉，窗口过了才真的不画
-      const exited = [...before].filter((id) => !ids.includes(id));
-      if (exited.length && liveFx) {
-        this.actExit = { at: performance.now(), layers: new Set(exited) };
-      }
-      if (liveFx && (entered.length || exited.length)) this.driveActFx();
-    }
-    if (act.focusText !== undefined) s.focus = this.resolveActFocus(act.focusText);
-    trace("applyAct", `${act.name} enter=${act.enter ?? "-"}`);
-    // 保存 → 视图刷新链（saveSettings → refreshViews → refresh → fitToFocus）会重取景，
-    // **在它之后**再落镜头，幕的取景才是最终权威（2026-10-25 实测：顺序反了
-    // 会被刷新链的取景覆盖，幕写的缩放根本落不了地）
-    void this.plugin.saveSettings();
-    this.panel!.renderLayers();
-    this.updateStatus();
-    if (act.view) this.animateTo({ lng: act.view.lng, lat: act.view.lat }, act.view.zoom, 420);
-    this.invalidate();
+    this.sceneRuntime!.tickActFx();
   }
 
   private async commitPlaceCoord(p: Place, gLat: number, gLng: number) {

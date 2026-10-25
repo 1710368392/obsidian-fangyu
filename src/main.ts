@@ -92,44 +92,53 @@ export default class FangyuPlugin extends Plugin {
       id: "diag-act-test",
       name: "诊断：分镜引擎回归（seek 每幕中点年）",
       callback: async () => {
-        const view = await this.ensureView();
-        if (!view) {
-          new Notice("方舆：地图视图创建失败");
-          return;
+        try {
+          const view = await this.ensureView();
+          if (!view) {
+            new Notice("方舆：地图视图创建失败");
+            return;
+          }
+          const acts = view.plugin.index.tempo?.acts ?? [];
+          if (!acts.length) {
+            new Notice("方舆：当前场景没有幕——先在场景笔记写 `幕:`");
+            return;
+          }
+          const v = view as unknown as {
+            setYear: (y: number | null) => void;
+            activeAct: { name: string } | null;
+            zoom: number;
+            center: { lng: number; lat: number };
+          };
+          const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+          const steps: Array<Record<string, unknown>> = [];
+          for (const a of acts) {
+            const y = Math.floor((a.from + a.to) / 2);
+            v.setYear(y);
+            await sleep(700); // 等 animateTo 落定（420ms）+ 余量
+            steps.push({
+              want: a.name,
+              year: y,
+              hit: v.activeAct?.name ?? null,
+              focus: JSON.stringify(view.plugin.settings.focus),
+              zoom: Number(v.zoom.toFixed(2)),
+              center: [Number(v.center.lng.toFixed(1)), Number(v.center.lat.toFixed(1))],
+            });
+          }
+          v.setYear(null);
+          await sleep(300);
+          await this.app.vault.adapter.write(
+            `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
+            JSON.stringify({ t: Date.now(), actTest: steps, actCount: acts.length })
+          );
+          new Notice(`方舆：分镜回归完成（${steps.length} 幕）→ diag.json`);
+        } catch (e: any) {
+          console.error("[fangyu] act test failed", e);
+          await this.app.vault.adapter.write(
+            `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
+            JSON.stringify({ t: Date.now(), actTestError: String(e?.stack || e) })
+          );
+          new Notice("方舆：分镜回归失败 " + (e?.message ?? String(e)));
         }
-        const acts = view.plugin.index.tempo?.acts ?? [];
-        if (!acts.length) {
-          new Notice("方舆：当前场景没有幕——先在场景笔记写 `幕:`");
-          return;
-        }
-        const v = view as unknown as {
-          setYear: (y: number | null) => void;
-          activeAct: { name: string } | null;
-          zoom: number;
-          center: { lng: number; lat: number };
-        };
-        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-        const steps: Array<Record<string, unknown>> = [];
-        for (const a of acts) {
-          const y = Math.floor((a.from + a.to) / 2);
-          v.setYear(y);
-          await sleep(700); // 等 animateTo 落定（420ms）+ 余量
-          steps.push({
-            want: a.name,
-            year: y,
-            hit: v.activeAct?.name ?? null,
-            focus: JSON.stringify(view.plugin.settings.focus),
-            zoom: Number(v.zoom.toFixed(2)),
-            center: [Number(v.center.lng.toFixed(1)), Number(v.center.lat.toFixed(1))],
-          });
-        }
-        v.setYear(null);
-        await sleep(300);
-        await this.app.vault.adapter.write(
-          `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
-          JSON.stringify({ t: Date.now(), actTest: steps, actCount: acts.length })
-        );
-        new Notice(`方舆：分镜回归完成（${steps.length} 幕）→ diag.json`);
       },
     });
 
