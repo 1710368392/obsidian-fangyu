@@ -1,7 +1,7 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf } from "../index/placeIndex";
 import type { PlaceStyle } from "../index/placeIndex";
-import { spliceStyleBlock } from "../index/styleBlock";
+import { setSegStyle, spliceStyleBlock } from "../index/styleBlock";
 import type { Act, CameraKey, Engagement, EngagementSide, PlaceFx } from "../scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, lngBoxVisible, visibleWorldCopies, wrapLng } from "../geo/wrap";
@@ -269,6 +269,10 @@ export class FangyuMapView extends ItemView {
   private soloItemId: string | null = null;
   /** 正在行内改名的项（双击进入；place=改笔记名 / route=改「名称」字段） */
   private editingRowId: string | null = null;
+  /** 三级展开（16 号点子）：展开的路线（路线行 caret 点开 → 站点/线段交替） */
+  private openRouteIds = new Set<string>();
+  /** 选中的线段（路线 path + 段序 idx）：状态栏切「线段件」 */
+  private segSel: { path: string; idx: number } | null = null;
   /** 多选锚点：Shift 范围选的起点 */
   private panelAnchorId: string | null = null;
   private lastStatusKey = "";
@@ -636,9 +640,10 @@ export class FangyuMapView extends ItemView {
         return false;
       }
       // 面板多选/单独查看先清（轻）；再退出连线模式/草稿
-      if (this.panelSelIds.size || this.soloItemId) {
+      if (this.panelSelIds.size || this.soloItemId || this.segSel) {
         this.panelSelIds.clear();
         this.soloItemId = null;
+        this.segSel = null;
         this.renderLayers();
         this.updateStatus(true);
         return false;
@@ -1272,6 +1277,7 @@ export class FangyuMapView extends ItemView {
       s.globeGraticule, s.provinceLabelTiers, lvOn, focusTxt, selTxt,
       this.selectedRoutePath ?? "", sel ? JSON.stringify(sel.style ?? null) : "",
       this.soloItemId ?? "",
+      this.segSel ? `${this.segSel.path}:${this.segSel.idx}` : "",
     ].join("|");
     if (!force && key === this.lastStatusKey) return;
     this.lastStatusKey = key;
@@ -3133,11 +3139,98 @@ export class FangyuMapView extends ItemView {
       }
       return;
     }
+    // 线段件：选中某一段时优先（比整条路线的样式条更具体）
+    if (this.segSel && (!route || this.selectedRoutePath === this.segSel.path)) {
+      const segRoute = this.plugin.index.routes.find((r) => r.path === this.segSel!.path);
+      if (segRoute && this.segSel.idx < segRoute.stops.length - 1) {
+        this.renderSegStyles(el, segRoute, this.segSel.idx);
+        return;
+      }
+      this.segSel = null;
+    }
     if (route) {
       this.renderRouteStyles(el, route);
     } else if (sel) {
       this.renderPlaceStyles(el, sel);
     }
+  }
+
+  /** 线段件：这一段自己的线型 / 颜色 / 宽 / 流速 —— 写 `线段样式:` 第 idx 项 */
+  private renderSegStyles(el: HTMLElement, route: FangyuRoute, idx: number) {
+    const a = route.stops[idx];
+    const b = route.stops[idx + 1];
+    const segSt = route.segStyles?.[idx] ?? {};
+    const seg = (patch: Record<string, string | number | null> | null) => {
+      void this.patchRouteNote(
+        route.path,
+        (raw) => {
+          const out = setSegStyle(raw.split(/\r?\n/), idx, patch);
+          return out ? out.join("\n") : raw;
+        },
+        `改线段样式 · ${route.name} 第${idx + 1}段`
+      );
+    };
+    const hdr = el.createSpan({ cls: "fy-sel-hdr" });
+    const glyph = hdr.createSpan({ cls: "fy-style-line" });
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 16 8");
+    svg.setAttribute("preserveAspectRatio", "none");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M1 6 C 6 1, 10 1, 15 4");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", segSt.color ?? this.routeColor(route));
+    path.setAttribute("stroke-width", "2");
+    svg.appendChild(path);
+    glyph.appendChild(svg);
+    hdr.createSpan({ text: `线段 · ${a?.name ?? "?"} → ${b?.name ?? "?"}` });
+    el.createSpan({ cls: "fy-style-sep" });
+
+    const dw = el.createSpan({ cls: "fy-style-ctl" });
+    dw.createSpan({ cls: "fy-style-k", text: "线型" });
+    const seg1 = dw.createSpan({ cls: "fy-style-seg" });
+    for (const [label, val] of [["实线", "solid"], ["虚线", "dashed"], ["点线", "dotted"]] as Array<[string, string]>) {
+      const sp = seg1.createSpan({ text: label });
+      sp.toggleClass("on", (segSt.dash ?? route.dash) === val);
+      sp.onclick = () => seg({ 线型: val });
+    }
+    const cwid = el.createSpan({ cls: "fy-style-ctl" });
+    cwid.createSpan({ cls: "fy-style-k", text: "颜色" });
+    const sw = cwid.createSpan({ cls: "fy-style-sw" });
+    const cur = segSt.color ?? this.routeColor(route);
+    for (const c of ["#c25b4e", "#5b7fb4", "#6a9a5f", "#b08b3e", "#8d6ac2", "#4a8a8a"]) {
+      const i = sw.createEl("i", { attr: { style: `background:${c}` } });
+      i.toggleClass("on", c.toLowerCase() === cur.toLowerCase());
+      i.onclick = () => seg({ 颜色: c });
+    }
+    const wwid = el.createSpan({ cls: "fy-style-ctl" });
+    wwid.createSpan({ cls: "fy-style-k", text: "宽" });
+    const w = wwid.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "1", max: "5", step: "0.2" } });
+    w.value = String(segSt.width ?? route.width ?? 1.6);
+    const wv = wwid.createSpan({ cls: "fy-style-val", text: (segSt.width ?? route.width ?? 1.6).toFixed(1) });
+    w.onchange = () => {
+      wv.textContent = Number(w.value).toFixed(1);
+      seg({ 宽: Number(w.value) });
+    };
+    const fwid = el.createSpan({ cls: "fy-style-ctl" });
+    fwid.createSpan({ cls: "fy-style-k", text: "流速" });
+    const fv = fwid.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "0", max: "200", step: "10" } });
+    fv.value = String(Math.round((segSt.flow ?? route.flow ?? 0) * 100));
+    const fvv = fwid.createSpan({ cls: "fy-style-val", text: String(segSt.flow ?? route.flow ?? 0) });
+    fv.onchange = () => {
+      fvv.textContent = String(Number(fv.value) / 100);
+      seg({ 流动: Number(fv.value) / 100 });
+    };
+    el.createSpan({ cls: "fy-style-sep" });
+    const reset = el.createEl("button", { cls: "fy-btn fy-icon-btn", attr: { "aria-label": "还原为整条样式" } });
+    setIcon(reset, "rotate-ccw");
+    reset.title = "还原为整条样式（删掉这一段的覆盖）";
+    reset.onclick = () => seg(null);
+    const more = el.createEl("button", { cls: "fy-style-chip", text: "整条 →" });
+    more.title = "去改整条路线的样式";
+    more.onclick = () => {
+      this.segSel = null;
+      this.updateStatus(true);
+    };
   }
 
   /** 选中标点的样式条：颜色 / 形状 / 大小 —— 写笔记 样式: 覆盖块 */
@@ -3746,6 +3839,7 @@ export class FangyuMapView extends ItemView {
   private selectLite(p: Place) {
     this.selected = p;
     this.selectedRoutePath = null;
+    this.segSel = null;
     const l = this.layerOf(p);
     if (l) this.selectedLayerId = l.id;
     this.invalidate();
@@ -3986,13 +4080,24 @@ export class FangyuMapView extends ItemView {
           this.renderLayers();
         };
       }
-      const stops = pr.createSpan({ cls: "fy-n-stops", text: `${route.stops.length}站` });
-      stops.title = `${route.stops.length} 个站${route.missing ? `（缺 ${route.missing}）` : ""}`;
+      // 三级展开 caret（站点/线段交替，16 号点子）
+      const rcaret = pr.createSpan({
+        cls: "fy-layer-caret",
+        text: this.openRouteIds.has(route.path) ? "▾" : "▸",
+      });
+      rcaret.title = "展开站点与线段";
+      rcaret.onclick = (ev) => {
+        ev.stopPropagation();
+        if (this.openRouteIds.has(route.path)) this.openRouteIds.delete(route.path);
+        else this.openRouteIds.add(route.path);
+        this.renderLayers();
+      };
       const rmeta = pr.createSpan({ cls: "fy-n", text: route.start != null ? this.fmtSpanSlash(route.start, route.end) : "" });
       // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
         this.panelItemClick(pr, id, () => {
+          if (this.segSel && this.segSel.path !== route.path) this.segSel = null;
           this.selectedRoutePath = route.path;
           const gl = this.plugin.settings.layers.find((l) => l.name === route.layer);
           if (gl) this.selectedLayerId = gl.id;
@@ -4026,6 +4131,86 @@ export class FangyuMapView extends ItemView {
         );
         menu.showAtMouseEvent(ev);
       };
+      // 三级展开（站点 / 线段交替）——内容挂在路线行后面（同级兄弟，缩进更深）
+      if (this.openRouteIds.has(route.path)) {
+        const sub = container.createDiv({ cls: "fy-layer-content fy-route-stops" });
+        for (let i = 0; i < route.stops.length; i++) {
+          const stop = route.stops[i];
+          const stRow = sub.createDiv({ cls: "fy-layer-item fy-stop-row2" });
+          stRow.dataset.stopIdx = String(i);
+          stRow.draggable = true;
+          const sthumb = stRow.createSpan({ cls: "fy-thumb" });
+          const sd = sthumb.createSpan({ cls: "fy-row-pin" });
+          sd.style.background = this.routeColor(route);
+          stRow.createSpan({ cls: "fy-layer-item-name", text: stop.name });
+          if (stop.date) stRow.createSpan({ cls: "fy-n", text: stop.date });
+          stRow.title = "拖动调序；点击定位到站";
+          stRow.onclick = () => this.animateTo({ lng: stop.gLng, lat: stop.gLat }, Math.max(this.zoom, 8), 420);
+          stRow.ondragstart = (ev) => {
+            this.dragStopIdx = i;
+            ev.dataTransfer?.setData("text/plain", String(i));
+            if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
+            stRow.addClass("is-dragging");
+          };
+          stRow.ondragend = () => stRow.removeClass("is-dragging");
+          stRow.ondragover = (ev) => {
+            if (this.dragStopIdx == null || this.dragStopIdx === i) return;
+            ev.preventDefault();
+            const r = stRow.getBoundingClientRect();
+            this.clearDropMarks();
+            stRow.addClass(ev.clientY - r.top > r.height / 2 ? "is-drop-after" : "is-drop-before");
+          };
+          stRow.ondrop = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const from = this.dragStopIdx;
+            this.clearDropMarks();
+            if (from == null || from === i) return;
+            const r = stRow.getBoundingClientRect();
+            const after = ev.clientY - r.top > r.height / 2;
+            let to = i + (after ? 1 : 0);
+            if (from < to) to -= 1;
+            this.dragStopIdx = null;
+            this.moveStop(route.path, from, to);
+          };
+          // 段行（站 i → 站 i+1）：点选进状态栏改该段样式
+          if (i + 1 < route.stops.length) {
+            const segSt = route.segStyles?.[i] ?? {};
+            const segSelNow = this.segSel?.path === route.path && this.segSel.idx === i;
+            const segRow = sub.createDiv({ cls: "fy-layer-item fy-seg-row2" });
+            segRow.toggleClass("is-sel", segSelNow);
+            const g2 = segRow.createSpan({ cls: "fy-thumb" });
+            const svg2 = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg2.setAttribute("viewBox", "0 0 16 8");
+            svg2.setAttribute("preserveAspectRatio", "none");
+            const p2 = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            p2.setAttribute("d", "M1 6 C 6 1, 10 1, 15 4");
+            p2.setAttribute("fill", "none");
+            p2.setAttribute("stroke", segSt.color ?? this.routeColor(route));
+            p2.setAttribute("stroke-width", "1.6");
+            if (segSt.dash && segSt.dash !== "solid") p2.setAttribute("stroke-dasharray", "4 3");
+            svg2.appendChild(p2);
+            g2.appendChild(svg2);
+            segRow.createSpan({ cls: "fy-layer-item-name", text: `${stop.name} → ${route.stops[i + 1].name}` });
+            const ov: string[] = [];
+            if (segSt.dash) ov.push(segSt.dash === "solid" ? "实线" : segSt.dash === "dotted" ? "点线" : "虚线");
+            if (segSt.width != null) ov.push(`宽${segSt.width}`);
+            if (segSt.color) ov.push("改色");
+            segRow.createSpan({ cls: "fy-n", text: ov.length ? ov.join(" · ") : "跟随整条" });
+            segRow.title = "点击选中这一段，状态栏改它的样式";
+            segRow.onclick = (ev) => {
+              if (this.panelMultiMaybe(ev, `seg:${route.path}:${i}`)) return;
+              this.selectedRoutePath = route.path;
+              this.segSel = { path: route.path, idx: i };
+              this.updateStatus(true);
+              this.renderLayers();
+            };
+          }
+        }
+        if (route.stops.length < 2) {
+          sub.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "站点不足两站——到属性面板里加站" });
+        }
+      }
     } else {
       const pp = place!;
       const glyph = pr.createSpan({ cls: "fy-thumb" });
@@ -6399,7 +6584,8 @@ private gridBreath(): number {
    *  批②起点线按 z 穿插，路线不再「整层垫底」。 */
   private drawOneRoute(ctx: CanvasRenderingContext2D, r: FangyuRoute) {
     const rc = this.routeColor(r);
-    let anchors = r.stops.map((s) => this.project(s));
+    const allAnchors = r.stops.map((s) => this.project(s));
+    let anchors = allAnchors;
     // 球模式：丢掉背面的停靠点——横跨球面的路线会断成几截，各自成线
     // （区域路线大多不跨 limb；跨了断线也比穿球画弦直观）
     if (this.globeActive) anchors = anchors.filter((a) => a.visible !== false);
@@ -6440,18 +6626,50 @@ private gridBreath(): number {
 
     ctx.save();
 
-    // 底层：整条线
-    strokePaths(clipPaths(pts));
-    this.applyDash(ctx, r.dash);
-    ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
     const lineAlpha = showProgress ? 0.22 : r.flow ? 0.62 : 0.68;
-    // R6.3：白色衬底先描一遍——压在密集省界上，线才不会断成虚虚线
-    ctx.strokeStyle = "rgba(255,255,255,0.75)";
-    ctx.lineWidth = r.width + 2.4;
-    ctx.stroke();
-    ctx.strokeStyle = this.hexA(rc, lineAlpha);
-    ctx.lineWidth = r.width;
-    ctx.stroke();
+      // 逐段样式（`线段样式:`）：静态线按段各画各的（缺键回落整条）；
+      // 播放生长/拖动预览态退回整条线——进度切片与逐段叠加会互相打架
+      const perSeg =
+        !showProgress &&
+        (r.segStyles?.some((x) => x && (x.dash || x.color || x.width != null || x.flow != null)) ?? false);
+      if (!perSeg) {
+        // 底层：整条线
+        strokePaths(clipPaths(pts));
+        this.applyDash(ctx, r.dash);
+        ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
+        // R6.3：白色衬底先描一遍——压在密集省界上，线才不会断成虚虚线
+        ctx.strokeStyle = "rgba(255,255,255,0.75)";
+        ctx.lineWidth = r.width + 2.4;
+        ctx.stroke();
+        ctx.strokeStyle = this.hexA(rc, lineAlpha);
+        ctx.lineWidth = r.width;
+        ctx.stroke();
+      } else {
+        // 逐段：站 i → 站 i+1 用段样式；段在球面背面整段跳过
+        for (let i = 0; i + 1 < r.stops.length; i++) {
+          const so = r.segStyles![i] ?? {};
+          if (this.globeActive && (allAnchors[i].visible === false || allAnchors[i + 1].visible === false)) continue;
+          const segPts = this.routePolyline([r.stops[i], r.stops[i + 1]], r.curve, [allAnchors[i], allAnchors[i + 1]]);
+          const dash = so.dash ?? r.dash;
+          const color = so.color ?? rc;
+          const width = so.width ?? r.width;
+          const flow = so.flow ?? r.flow;
+          for (const sub of clipPaths(segPts)) {
+            if (sub.length < 2) continue;
+            ctx.beginPath();
+            ctx.moveTo(sub[0].x, sub[0].y);
+            for (let k = 1; k < sub.length; k++) ctx.lineTo(sub[k].x, sub[k].y);
+            this.applyDash(ctx, dash);
+            ctx.lineDashOffset = flow && !this.exportingFrames ? -this.flowPhase * flow : 0;
+            ctx.strokeStyle = "rgba(255,255,255,0.75)";
+            ctx.lineWidth = width + 2.4;
+            ctx.stroke();
+            ctx.strokeStyle = this.hexA(color, lineAlpha);
+            ctx.lineWidth = width;
+            ctx.stroke();
+          }
+        }
+      }
 
     // 播放中/拖动到路线区间内：已走过的部分实心覆盖 + 尾段高亮 + 头部光斑
     if (showProgress && playing > 0.001) {

@@ -1,4 +1,113 @@
 /**
+ * 线段样式表（`线段样式:` 列表）的行级编辑：第 idx 项 = 站 idx → 站 idx+1 的样式。
+ * 项的形状：
+ *   线段样式:
+ *     - 线型: 虚线
+ *       颜色: "#c25b4e"
+ *     - 宽: 2.4
+ * patch 键 = 线型/颜色/宽/流动；值 null = 删该键；patch = null = 删整项。
+ */
+
+/** 线段样式表行级编辑。返回新行数组；无需改动返回 null */
+export function setSegStyle(
+  lines: string[],
+  idx: number,
+  patch: Record<string, string | number | null> | null
+): string[] | null {
+  // 定位键行与体
+  let keyLine = -1;
+  let fmEnd = lines.length;
+  if (lines[0]?.trim() === "---") {
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].trim() === "---") {
+        fmEnd = i;
+        break;
+      }
+    }
+  }
+  for (let i = 1; i < fmEnd; i++) {
+    if (/^(线段样式|segStyles):[ \t]*(.*)$/.test(lines[i])) {
+      keyLine = i;
+      break;
+    }
+  }
+  // 拆出现有项（每项 = 行数组）
+  const items: string[][] = [];
+  if (keyLine >= 0) {
+    let j = keyLine + 1;
+    let cur: string[] | null = null;
+    while (j < fmEnd && (lines[j].startsWith("  ") || lines[j].startsWith("\t") || lines[j].trim() === "")) {
+      if (/^\s*-\s|^\s*-$/i.test(lines[j])) {
+        if (cur) items.push(cur);
+        cur = [lines[j]];
+      } else if (cur) {
+        cur.push(lines[j]);
+      }
+      j++;
+    }
+    if (cur) items.push(cur);
+    while (items.length && items[items.length - 1].every((l) => l.trim() === "")) items.pop();
+  }
+
+  if (idx < 0 || (!patch && idx >= items.length)) return null;
+
+  // 生成目标项的行
+  const itemLines = (p: Record<string, string | number | null>): string[] => {
+    const out = ["  -"];
+    if (p["线型"] != null) out.push(`    线型: ${p["线型"]}`);
+    if (p["颜色"] != null) out.push(`    颜色: "${p["颜色"]}"`);
+    if (p["宽"] != null) out.push(`    宽: ${p["宽"]}`);
+    if (p["流动"] != null) out.push(`    流动: ${p["流动"]}`);
+    return out;
+  };
+
+  let next: string[][];
+  if (!patch) {
+    next = items.filter((_, i) => i !== idx);
+  } else {
+    next = items.slice();
+    while (next.length <= idx) next.push(["  -"]);
+    // 现项键值读出 → 合并 → 重写
+    const cur = next[idx];
+    const kv: Record<string, string | number | null> = {};
+    for (const l of cur) {
+      const m = l.trim().replace(/^-\s*/, "").match(/^(线型|颜色|宽|流动):\s*(.*)$/);
+      if (m) kv[m[1]] = m[2].replace(/^"(.*)"$/, "$1");
+    }
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null) delete kv[k];
+      else kv[k] = v;
+    }
+    next[idx] = itemLines(kv);
+  }
+
+  // 组装回行数组：替换 keyLine..体 为 键行+全部项；块不存在则新建（需要 fm 存在）
+  const block = ["线段样式:"];
+  for (const it of next) block.push(...it);
+  if (keyLine < 0) {
+    if (fmEnd === lines.length) return null; // 没有 frontmatter，无处可写
+    const out = lines.slice();
+    out.splice(fmEnd, 0, ...block);
+    return out;
+  }
+  let bodyEnd = keyLine + 1;
+  while (bodyEnd < fmEnd && (lines[bodyEnd].startsWith("  ") || lines[bodyEnd].startsWith("\t") || lines[bodyEnd].trim() === "")) bodyEnd++;
+  while (bodyEnd > keyLine + 1 && lines[bodyEnd - 1].trim() === "") bodyEnd--;
+  const oldBlock = lines.slice(keyLine, bodyEnd);
+  const newBlock = next.length ? block : [`线段样式: ${""}`.trim() + ""];
+  if (!next.length) {
+    // 全部项删光 = 整块删除
+    const out = lines.slice();
+    out.splice(keyLine, bodyEnd - keyLine);
+    return out;
+  }
+  if (oldBlock.length === newBlock.length && oldBlock.every((l, i) => l === newBlock[i])) return null;
+  const out = lines.slice();
+  out.splice(keyLine, bodyEnd - keyLine, ...newBlock);
+  return out;
+}
+
+/**
  * 标点样式覆盖块的行级编辑（16/17 号图层面板大改 · 数据地基）。
  *
  * 为什么不走 processFrontMatter：它把 YAML 解析后整体重新序列化，用户手写的

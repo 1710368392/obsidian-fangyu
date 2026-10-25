@@ -125,6 +125,50 @@ export interface RouteStop {
 export type RouteDash = "solid" | "dashed" | "dotted" | "dashdot" | "longdash" | "sparse";
 export type RouteArrow = "end" | "start" | "both" | "none";
 
+/** 线段级样式覆盖（frontmatter `线段样式:` 列表，按序对应 站i→站i+1）。
+ *  缺的键回落整条路线的样式——「哪段路不一样」就只写哪段。 */
+export interface RouteSegStyle {
+  dash?: RouteDash;
+  color?: string;
+  width?: number;
+  flow?: number;
+}
+
+const SEG_DASH: Record<string, RouteDash> = {
+  solid: "solid", 实线: "solid",
+  dashed: "dashed", 虚线: "dashed",
+  dotted: "dotted", 点线: "dotted",
+  dashdot: "dashdot", 点划线: "dashdot",
+  longdash: "longdash", 长虚线: "longdash",
+  sparse: "sparse", 疏虚线: "sparse",
+};
+
+/** 解析 `线段样式:` 列表（Obsidian YAML 产物）。非法键丢弃，缺键回落路线样式 */
+export function parseSegStyles(raw: unknown): RouteSegStyle[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RouteSegStyle[] = [];
+  let any = false;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") {
+      out.push({});
+      continue;
+    }
+    const m = item as Record<string, unknown>;
+    const seg: RouteSegStyle = {};
+    const dash = SEG_DASH[toStr(m["线型"] ?? m["dash"]).toLowerCase()];
+    if (dash) seg.dash = dash;
+    const color = toStr(m["颜色"] ?? m["color"]);
+    if (color && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)) seg.color = color;
+    const width = Number(m["宽"] ?? m["width"]);
+    if (isFinite(width) && width > 0) seg.width = Math.max(0.6, Math.min(8, width));
+    const flow = Number(m["流动"] ?? m["flow"]);
+    if (isFinite(flow) && flow >= 0) seg.flow = Math.min(3, flow);
+    out.push(seg);
+    if (Object.keys(seg).length) any = true;
+  }
+  return any ? out : undefined;
+}
+
 export interface FangyuRoute {
   path: string;
   title: string;
@@ -151,6 +195,8 @@ export interface FangyuRoute {
   engagements?: Engagement[];
   /** 挂靠的图层名（`挂靠:`）：路线的显隐/颜色默认跟随那个图层 */
   layer?: string;
+  /** 线段级样式覆盖（`线段样式:` 列表，第 i 项 = 站 i → 站 i+1 那一段） */
+  segStyles?: RouteSegStyle[];
 }
 
 export interface PlaceEntry {
@@ -432,6 +478,7 @@ export class PlaceIndex {
       width?: number;
       color?: string;
       layer?: string;
+      segStyles?: RouteSegStyle[];
       start?: number | null;
       end?: number | null;
       engagements?: Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }>;
@@ -566,6 +613,7 @@ export class PlaceIndex {
           title: file.basename,
           name: routeName,
           stops: rawStops,
+          segStyles: parseSegStyles(fm["线段样式"] ?? fm["segStyles"]),
           style: toStr(pick(fm, ["风格", "style"])) || undefined,
           curve: num(pick(fm, ["曲度", "curve"])),
           dash: toStr(pick(fm, ["线型", "dash"])) || undefined,
@@ -1040,6 +1088,7 @@ export function resolveRoutes(
         stops,
         missing,
         style,
+        segStyles: (r as any).segStyles,
         curve: (r as any).curve ?? preset.curve,
         dash: ((r as any).dash as RouteDash) || preset.dash,
         arrow: ((r as any).arrow as RouteArrow) || preset.arrow,
