@@ -3977,3 +3977,62 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 .fangyu-view .fy-status-chips {
   margin-left: auto;
 }
+
+/* ============================================================================
+ * 时间条 → 刻度尺（2026-10-26）
+ * 原生 range 不动（拖动/键盘全保留），只换外观：
+ * 底边一排刻线当尺子，滑块收成游标，轨道压成 1px。
+ * ========================================================================== */
+.fangyu-view .fy-timebar {
+  position: relative;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  border-top: 0.9px solid var(--fy-line-strong);
+  /* 尺子：底边一列刻线（长 12px 一格，短 4px 一格叠在上面） */
+  background-image:
+    repeating-linear-gradient(90deg, var(--fy-line-strong) 0 0.5px, transparent 0.5px 72px),
+    repeating-linear-gradient(90deg, var(--fy-line) 0 0.5px, transparent 0.5px 12px);
+  background-size: auto 8px, auto 4px;
+  background-repeat: repeat-x, repeat-x;
+  background-position: left bottom, left bottom;
+}
+
+/* 轨道压成一根线 */
+.fangyu-view .fy-timebar .fy-range {
+  height: 20px;
+  background: transparent;
+}
+.fangyu-view .fy-timebar .fy-range::-webkit-slider-runnable-track {
+  height: 1px;
+  background: var(--fy-line-strong);
+}
+/* 滑块 = 游标：细长方条 + 顶部三角感（靠渐变模拟） */
+.fangyu-view .fy-timebar .fy-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 5px;
+  height: 18px;
+  border-radius: 0;
+  border: none;
+  background: var(--fy-accent);
+  margin-top: -8.5px;
+  box-shadow: none;
+  cursor: ew-resize;
+}
+.fangyu-view .fy-timebar .fy-range::-webkit-slider-thumb:hover {
+  background: var(--fy-accent-2);
+}
+
+/* 播放/步进按钮：方角细线（图纸上的控制键） */
+.fangyu-view .fy-timebar .fy-btn {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: 10px;
+  border-radius: 0;
+}
+/* 年份读数：等宽 + 强调色 */
+.fangyu-view .fy-timebar .fy-year {
+  color: var(--fy-accent);
+  font-weight: 600;
+}
