@@ -579,6 +579,23 @@ export class FangyuMapView extends ItemView {
     };
     note("此处界桩待核", "58%", "14%", "-2.4deg");
     note("赤壁之战 →", "12%", "52%", "-3.6deg");
+
+    // 侧栏开关：**不用 Obsidian 原生那个按钮**。
+    // 它在 ribbon 里，浮动到标题栏后总被标签栏压住（Electron 拖动区 + 层叠上下文），
+    // 改成自己建一个挂 body 最上层的按钮，直接调内置命令。
+    const toggle = document.createElement("button");
+    toggle.className = "fy-ribbon-toggle";
+    toggle.setAttribute("aria-label", "展开 / 收起左侧栏");
+    setIcon(toggle, "sidebar-left");
+    toggle.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      // app.commands 没在 d.ts 的 App 类型里，但它一直在（Obsidian 内部 API）
+      (this.app as unknown as { commands?: { executeCommandById(id: string): unknown } }).commands?.executeCommandById(
+        "app:toggle-left-sidebar"
+      );
+    });
+    document.body.appendChild(toggle);
+    this.register(() => toggle.remove());
   }
 
   /** 焦点是否在输入控件里——是的话键盘交给它自己（否则在改名框里按 Ctrl+Z

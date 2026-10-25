@@ -34,6 +34,8 @@ export interface StatusBarHost {
 /** 顶部状态栏：纯状态显示 + ⋯ 菜单。内容没变就不动 DOM（draw 每帧都会调）。 */
 export class StatusBar {
   private bar!: HTMLElement;
+  /** 图纸标题栏左侧的图名（2026-10-26） */
+  private brandName!: HTMLElement;
   private chips!: HTMLElement;
   private lastKey = "";
   stylesEl: HTMLElement | null = null;
@@ -44,6 +46,10 @@ export class StatusBar {
 
   private build(root: HTMLElement): void {
     const bar = root.createDiv({ cls: "fy-statusbar" });
+    // 图纸标题栏：左边是「图名」，右边才是状态芯片（原来是光秃秃一排小字）
+    const brand = bar.createDiv({ cls: "fy-sb-brand" });
+    brand.createDiv({ cls: "l1", text: "FANGYU · WORKBENCH" });
+    this.brandName = brand.createDiv({ cls: "l2", text: "方舆" });
     this.chips = bar.createDiv({ cls: "fy-status-chips" });
     this.stylesEl = bar.createDiv({ cls: "fy-status-styles" });
     this.bar = bar;
@@ -100,6 +106,8 @@ export class StatusBar {
     ].join("|");
     if (!force && key === this.lastKey) return;
     this.lastKey = key;
+
+    if (this.brandName) this.brandName.setText(m.scopeText || "方舆 · 图志");
 
     const chips = this.chips;
     chips.empty();
