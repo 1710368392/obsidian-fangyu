@@ -61,6 +61,19 @@ export default class FangyuPlugin extends Plugin {
             })(),
           },
           // 坞的状态快照（排查「设置读了吗」类问题）
+          dockProbe: (() => {
+            const rail = document.querySelector(".fy-toolrail")?.getBoundingClientRect();
+            const fly = document.querySelector(".fy-flywin")?.getBoundingClientRect();
+            const ovl = document.querySelector(".fy-dock-overlay")?.getBoundingClientRect();
+            const r2 = (x?: DOMRect) =>
+              x ? { l: Math.round(x.left), r: Math.round(x.right), w: Math.round(x.width) } : null;
+            return {
+              rail: r2(rail as DOMRect),
+              fly: r2(fly as DOMRect),
+              ovl: r2(ovl as DOMRect),
+              win: window.innerWidth,
+            };
+          })(),
           dock: {
             mode: st.toolDock.mode,
             slots: st.toolDock.slots.length,

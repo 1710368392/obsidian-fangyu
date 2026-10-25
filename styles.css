@@ -70,9 +70,9 @@
 
 /* ---------- 右侧工具坞：图标仓库 ---------- */
 .fy-toolrail {
-  /* 2026-10-26 用户要求收窄：46 -> 38（图标 34 -> 30） */
-  flex: 0 0 38px;
-  width: 38px;
+  /* 2026-10-26 用户要求：栏收窄到 34，图标本身不收 */
+  flex: 0 0 34px;
+  width: 34px;
   background: var(--background-secondary);
   border-left: 1px solid var(--background-modifier-border);
   display: flex;
@@ -86,7 +86,7 @@
 }
 
 .fy-rt {
-  width: 30px;
+  width: 34px;
   height: 26px;
   flex: 0 0 auto;
   display: flex;
@@ -4083,4 +4083,26 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 }
 .fangyu-view .fy-layer-row.is-sel:hover {
   box-shadow: inset 2px 0 0 var(--fy-accent);
+}
+
+/* ============================================================================
+ * 浮窗贴栏：用 CSS 常量钉死（2026-10-26 第三次修）
+ *
+ * 之前两版都在 JS 里算坐标：left = railLeft - w / right = ovl.right - rail.left。
+ * 两种都在「overlay 的坐标系 ≠ 栏的坐标系」上翻车 —— overlay 是视图级绝对层，
+ * 栏在 .fy-body 里（带 18px 页边距），两个 rect 直接相减必然差一段。
+ *
+ * 现在改用纯 CSS：视图内右边界到栏左缘的距离是一个常量：
+ *   页边距 18px + 图标栏 34px = 52px
+ * 只要这两处不改，面板永远贴着栏，跟窗口宽度、面板自身宽度都无关。
+ * JS 里那套定位仍留着（拖动/浮动单元需要），但被这里 !important 压过。
+ * ========================================================================== */
+:root,
+.fangyu-view {
+  --fy-rail-w: 34px;
+  --fy-edge: 18px;
+}
+.fy-dock-overlay .fy-flywin:not(.floating) {
+  left: auto !important;
+  right: calc(var(--fy-rail-w) + var(--fy-edge)) !important;
 }
