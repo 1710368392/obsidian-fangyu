@@ -4166,3 +4166,17 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   /* top 由 JS 按按钮的 offsetTop 设（相对栏），见 renderCollapsedDock */
   margin-right: 0;
 }
+
+/* ============================================================================
+ * 图标栏的左边界线不被面板盖住（2026-10-26）
+ *
+ * border-left 画在元素**外侧**：面板贴住 padding box 就会压在这条线上。
+ * 改画到元素**内部**（inset box-shadow）——面板在外面贴得再紧也碰不到它。
+ * ========================================================================== */
+.fangyu-view .fy-toolrail {
+  border-left: none !important;
+  box-shadow: inset 1px 0 0 var(--fy-line-strong);
+}
+body.theme-dark .fangyu-view .fy-toolrail {
+  box-shadow: inset 1px 0 0 var(--fy-line);
+}
