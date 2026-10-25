@@ -4166,3 +4166,12 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   /* top 由 JS 按按钮的 offsetTop 设（相对栏），见 renderCollapsedDock */
   margin-right: 0;
 }
+
+
+/* 图标栏的左边线改成 inset 阴影 —— border 会占 1px，把那 1px 算进 padding box 里，
+   面板 right:100% 就会盖住它（用户截图：面板右缘压住了栏的左边）。
+   用 box-shadow 不占宽度，面板正好贴着线外缘。 */
+.fangyu-view .fy-toolrail {
+  border-left: none !important;
+  box-shadow: inset 1px 0 0 var(--fy-line);
+}

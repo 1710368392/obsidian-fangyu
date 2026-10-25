@@ -162,8 +162,9 @@ export interface FangyuSettings {
     panelW: number;
     /** 收起模式图标栏宽度（可拖分隔条调节；够宽时图标右侧显示工具名，对标 PS 宽栏） */
     railW?: number;
-    /** 栏宽迁移标记（26 那次）：迁移过一次就不再判 46，否则用户拖到 46 会弹回 */
-    railWv2?: boolean;
+    /** 栏宽迁移标记：迁移过一次就不再判历史值，否则用户手动拖到该值会弹回。
+     *  v3 = 30 那次（同时识别 46 与 26 两个历史默认） */
+    railWv3?: boolean;
     /** 展开模式各工具调节后的内容高度（缺省用 TOOLS.defH） */
     heights: Record<string, number>;
   };
@@ -221,7 +222,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
       { tools: ["levels"] },
     ],
     panelW: 300,
-    railW: 26,
+    railW: 30,
     heights: {},
   },
   layers: [],

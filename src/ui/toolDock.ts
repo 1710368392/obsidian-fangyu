@@ -13,16 +13,18 @@ import type { Place } from "../index/placeIndex";
  * 上限 220 保留，那是「拖宽显示工具名」的空间。
  * 注意：宽度是 JS 写的内联样式，CSS 改不动 —— 想调只能改这里。
  * ------------------------------------------------------------------------- */
-const RAIL_W_DEFAULT = 26;
+const RAIL_W_DEFAULT = 30;
 const RAIL_W_MAX = 220;
-/** 旧版本的默认值：设置里若还存着 46，视同「没调过」，跟到新默认 */
+/** 历史默认值：46（最初）/ 26（上一轮）。设置里若还存着这两个值，视同「没调过」 */
 const RAIL_W_LEGACY = 46;
+const RAIL_W_LEGACY2 = 26;
 
 function clampRailW(raw: number | undefined, legacyCheck: boolean): number {
   const v = raw ?? RAIL_W_DEFAULT;
   // legacyCheck 只在「还没迁移过」时为真：否则用户手动拖到 46 会被误判成旧默认值，
   // 松手后又弹回 26（用户实测：拖到底 46，一松手闪一下变窄）
-  const eff = legacyCheck && v === RAIL_W_LEGACY ? RAIL_W_DEFAULT : v;
+  const eff =
+    legacyCheck && (v === RAIL_W_LEGACY || v === RAIL_W_LEGACY2) ? RAIL_W_DEFAULT : v;
   return Math.min(RAIL_W_MAX, Math.max(RAIL_W_DEFAULT, eff));
 }
 
@@ -795,10 +797,10 @@ export class ToolDock {
 
   /** 栏宽迁移（只跑一次）：老设置里的 46 视同「没调过」，跟到新默认 26。
    *  迁移后打标记，之后用户手动拖到 46 就保留 46 —— 否则松手会弹回 26。 */
-  private ensureRailW(s: { railW?: number; railWv2?: boolean }): number {
-    if (!s.railWv2) {
+  private ensureRailW(s: { railW?: number; railWv3?: boolean }): number {
+    if (!s.railWv3) {
       s.railW = clampRailW(s.railW, true);
-      s.railWv2 = true;
+      s.railWv3 = true;
       void this.host.plugin.saveSettings();
       return s.railW;
     }
