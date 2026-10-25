@@ -3468,7 +3468,10 @@ export class FangyuMapView extends ItemView {
         this.renderLayers();
         new Menu()
           .addItem((mi) =>
-            mi.setTitle("重命名分组").setIcon("pencil").onClick(() => this.renameLayerInline(l.id))
+            mi.setTitle("图层样式…").setIcon("sliders-horizontal").onClick(() => this.revealTool("props"))
+          )
+          .addItem((mi) =>
+            mi.setTitle("重命名图层").setIcon("pencil").onClick(() => this.renameLayerInline(l.id))
           )
           .addItem((mi) =>
             mi.setTitle("引入标点…").setIcon("list-plus").onClick(() => this.importPlacesToLayer(l.id))
@@ -3803,8 +3806,9 @@ export class FangyuMapView extends ItemView {
       } else {
         pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
       }
-      const rmeta = pr.createSpan({ cls: "fy-n", text: `${route.stops.length} 站${route.start != null ? ` · ${this.fmtSpanSlash(route.start, route.end)}` : ""}${route.missing ? ` · 缺${route.missing}` : ""}` });
-      rmeta.title = `${route.stops.length} 个站${route.start != null ? ` · 生长区间 ${this.fmtSpanSlash(route.start, route.end)}` : ""}`;
+      const stops = pr.createSpan({ cls: "fy-n-stops", text: `${route.stops.length}站` });
+      stops.title = `${route.stops.length} 个站${route.missing ? `（缺 ${route.missing}）` : ""}`;
+      const rmeta = pr.createSpan({ cls: "fy-n", text: route.start != null ? this.fmtSpanSlash(route.start, route.end) : "" });
       // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
@@ -4119,7 +4123,6 @@ export class FangyuMapView extends ItemView {
       }
       return b;
     };
-    mk("sliders-horizontal", "图层属性（双击图层行同）", () => this.revealTool("props"), true);
     mk("plus", "新建图层", () => this.addLayer());
     mk("route", "连线模式：在地图上点两个标记建线（Esc 退出）；弹窗建线见原「路线」面板", () => this.enterConnectMode());
     mk("map-pin", "引入标点：把库里已有的标点笔记收进这层", () => this.importPlacesToLayer(this.selectedLayerId!), true);
@@ -4620,8 +4623,8 @@ export class FangyuMapView extends ItemView {
     const s = this.plugin.settings;
     const names = new Set(s.layers.map((x) => x.name));
     let n = 1;
-    let name = "新建分组";
-    while (names.has(name)) name = `新建分组 ${++n}`;
+    let name = "新建图层";
+    while (names.has(name)) name = `新建图层 ${++n}`;
     const maxOrder = s.layers.reduce((m, l) => Math.max(m, l.order), 0);
     const l: DockLayer = {
       id: uid("L"),
@@ -4647,8 +4650,8 @@ export class FangyuMapView extends ItemView {
     const s = this.plugin.settings;
     const names = new Set(s.layers.map((x) => x.name));
     let n = 1;
-    let name = "新建分组";
-    while (names.has(name)) name = `新建分组 ${++n}`;
+    let name = "新建图层";
+    while (names.has(name)) name = `新建图层 ${++n}`;
     const maxOrder = s.layers.reduce((m, l) => Math.max(m, l.order), 0);
     const l: DockLayer = {
       id: uid("L"),
@@ -4900,7 +4903,7 @@ export class FangyuMapView extends ItemView {
     if (layers.length) el.createDiv({ cls: "fy-fly-sep" });
     const mk = el.createDiv({ cls: "menu-item" });
     setIcon(mk, "plus");
-    mk.createSpan({ cls: "fy-fly-name", text: "新建分组" });
+    mk.createSpan({ cls: "fy-fly-name", text: "新建图层…" });
     mk.onclick = (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -5067,6 +5070,7 @@ export class FangyuMapView extends ItemView {
     c.id = `comp-${Date.now().toString(36)}`;
     c.name = `复合 ${s.layerComps.length + 1}`;
     s.layerComps.push(c);
+    this.editingCompId = c.id; // 创建即改名（与新建图层同流程）
     void this.plugin.saveSettings();
     this.renderLayers();
     new Notice(`已存为复合「${c.name}」——双击改名，以后点它就回到这个视角`);
@@ -5154,9 +5158,9 @@ export class FangyuMapView extends ItemView {
     }
     const add = row.createEl("button", {
       cls: "fy-comp-add",
-      attr: { title: "把当前状态（层显隐 + 聚焦 + 年份 + 取景）存为复合" },
+      attr: { title: "存为复合：把当前状态（层显隐 + 聚焦 + 年份 + 取景）存成快照，以后点一下回到这个视角" },
     });
-    setIcon(add, "plus");
+    setIcon(add, "camera");
     add.onclick = () => this.saveCompAs();
   }
 

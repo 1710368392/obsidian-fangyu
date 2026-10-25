@@ -3655,3 +3655,23 @@
 /* 图层缩略图 = 图层自己的图标（默认文件夹，右键换） */
 .fy-layer-thumb-ico svg { width: 15px; height: 15px; color: var(--text-muted); }
 .fy-layer-thumb-ico.is-off svg { opacity: 0.4; }
+
+/* 元信息列（栈视图右侧）：站数 chip + 年份列对齐，与点行共用一根分隔线 */
+.fy-n-stops {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 9px;
+  line-height: 13px;
+  padding: 0 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 3px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.fy-layer-item .fy-n,
+.fy-n-stops + .fy-n {
+  min-width: 96px;
+  text-align: right;
+  padding-left: 8px;
+  border-left: 1px solid color-mix(in srgb, var(--background-modifier-border) 70%, transparent);
+}
