@@ -487,7 +487,10 @@ export class ToolDock {
       // 之前拖不动不是它的问题，是 .fy-flybody 的 flex-basis 盖掉了 height
       const edge = win.createDiv({ cls: "fy-rsz fy-rsz-s", attr: { title: "拖动下缘调整高度；双击回到适应内容" } });
       this.wireFlywinHeight(edge, win, slot, minH);
-      this.dockOverlayEl.appendChild(win);
+      // 【方案 A 关键】停靠态挂进同组的 slotbox —— 与按钮成为兄弟，
+      // CSS 的 right:100% 才有意义。浮动单元仍挂 overlay（它不属于栏）。
+      const winParent: HTMLElement = slot.floating || !slotBox ? this.dockOverlayEl : slotBox;
+      winParent.appendChild(win);
     });
     this.flywinAnimSlot = null;
   }

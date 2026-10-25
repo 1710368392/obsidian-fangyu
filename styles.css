@@ -70,10 +70,9 @@
 
 /* ---------- 右侧工具坞：图标仓库 ---------- */
 .fy-toolrail {
-  /* 2026-10-26：用户指出根本原因是「图标两侧留白太多」——
-     容器 34 + 图标 16 = 两侧各 9px。改成容器 26 + 图标 17，两侧各 4.5px */
-  flex: 0 0 26px;
-  width: 26px;
+  /* 2026-10-26 再收一档：容器 24 + 图标 18 = 两侧各 3px（原来 34+16=9px） */
+  flex: 0 0 24px;
+  width: 24px;
   background: var(--background-secondary);
   border-left: 1px solid var(--background-modifier-border);
   display: flex;
@@ -87,7 +86,7 @@
 }
 
 .fy-rt {
-  width: 26px;
+  width: 24px;
   height: 24px;
   flex: 0 0 auto;
   display: flex;
@@ -4135,9 +4134,9 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 
 /* 图标本身放大一点，减少两侧留白（原来是 16px 泡在 34px 容器里） */
 .fangyu-view .fy-toolrail .fy-rt svg {
-  width: 17px;
-  height: 17px;
-  stroke-width: 1.6;
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.65;
 }
 
 
