@@ -98,5 +98,34 @@ ok("滞回阈值 = 1.5", AXIS_HYSTERESIS === 1.5);
   ok("死区阈值 = 5", AXIS_DEADZONE === 5);
 }
 
+// 12) 真正的直线移动：目标 = 标点原位 + 约束后的位移（抓取偏移全程不变）。
+//     2026-10-26 用户实测纠正：之前把「鼠标起点」当约束线，标记一按 Shift 就先跳到
+//     那条十字线上，且只能贴着十字线滑——不是直线移动。
+{
+  const marker = { x: 300, y: 200 }; // 标点原位（图钉针尖）
+  const press = { x: 310, y: 226 }; // 鼠标按在钉头上，比针尖低 26px
+  const mouse = { x: 410, y: 250 }; // 往右下拖
+  const dx = mouse.x - press.x;
+  const dy = mouse.y - press.y; // (100, 24) → 横向占优，锁 h
+  const r = constrainToAxis({ x: 0, y: 0 }, { x: dx, y: dy }, null, 5);
+  ok("横向位移占优锁 h", r.axis === "h");
+  ok("锁 h 时标记停在原位那一行（不是鼠标那一行）", marker.y + r.y === marker.y);
+  ok("锁 h 时横坐标 = 原位 + 位移", marker.x + r.x === 400);
+}
+{
+  // 起手 0 位移：目标必须等于原位（按下那一刻不能跳）
+  const marker = { x: 300, y: 200 };
+  const r = constrainToAxis({ x: 0, y: 0 }, { x: 0, y: 0 }, null, 5);
+  ok("起手不跳", marker.x + r.x === marker.x && marker.y + r.y === marker.y);
+}
+{
+  // 垂直同理：x 停在原位那一列
+  const marker = { x: 300, y: 200 };
+  const r = constrainToAxis({ x: 0, y: 0 }, { x: 10, y: 90 }, null, 5);
+  ok("纵向占优锁 v", r.axis === "v");
+  ok("锁 v 时标记停在原位那一列", marker.x + r.x === marker.x);
+  ok("锁 v 时纵坐标跟手", marker.y + r.y === 290);
+}
+
 console.log(`主轴约束（axis）：${pass} 项通过，${fail} 项失败`);
 if (fail) process.exit(1);

@@ -97,11 +97,13 @@ export class Interaction {
   private pinned = false;
   /** 逐个浏览游标 */
   private cursor = -1;
-  /** 鼠标按下的位置（M2：Shift 约束的主轴基准）。
-   *  **必须是按下点，不能是标点中心的投影**——图钉图形画在针尖上方，
-   *  两者天然差几十像素的垂直偏移，拿中心当基准会让轴一开始就判反：
-   *  想横向拖却锁了垂直，标记先卡住、等位移拉开再猛跳过去。 */
+  /** 鼠标按下的位置（**只用来算位移方向**，不当作约束线本身） */
   private pressScreen: ScreenPoint | null = null;
+  /** 标点的起始屏幕位置（**约束线过这一点**）。
+   *  直线移动 = 从标点自己的原位出发沿主轴走，而不是吸附到一条过鼠标起点的十字线上；
+   *  两者差着一个「抓取偏移」（图钉图形画在针尖上方，抓头部时天然差几十像素），
+   *  用错基准会让标记一按 Shift 就先跳一下。 */
+  private markerStartScreen: ScreenPoint | null = null;
   /** 本次拖拽已锁定的轴（带滞回，见 geo/axis.ts）；松手或松开 Shift 即清空 */
   private dragAxis: ConstrainAxis = null;
 
@@ -135,8 +137,9 @@ export class Interaction {
       this.host.dragMode = hit ? "place" : "pan";
       this.host.draggingPlace = hit;
       this.host.dragCoord = hit ? { lat: hit.gLat, lng: hit.gLng } : null;
-      // 约束基准 = 鼠标按下的那一点（每次起手都重置轴）
+      // 拖拽基准：按下点用来算位移方向，标点原位用来定约束线
       this.pressScreen = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+      this.markerStartScreen = hit ? this.host.project({ gLng: hit.gLng, gLat: hit.gLat }) : null;
       this.dragAxis = null;
       c.setPointerCapture(ev.pointerId);
       c.addClass("is-dragging");
@@ -169,21 +172,35 @@ export class Interaction {
       this.host.lastPointer = { x: ev.clientX, y: ev.clientY };
 
       if (this.host.dragMode === "place" && this.host.draggingPlace) {
-        // 拖标记：只改临时坐标，松手才写库
-        // M2/M5 · Shift = 约束到主轴（水平/垂直）。修饰键**每帧读一次**，
-        // 所以拖到一半按下或松开都立刻生效，不需要重新起手。
+        // 拖标记：只改临时坐标，松手才写库。
+        //
+        // 位置 = 标点原位 + 鼠标位移（抓取偏移全程不变）。这样按下那一刻标记不动，
+        // 拖起来是「贴着手指走」，不会像「对准鼠标」那样先跳一下。
+        // Shift = 把位移的副轴分量抹掉 → 标记沿**自己的**水平/垂直方向走，
+        // 真正的直线移动，而不是吸附到过鼠标起点的十字线。
+        const m = this.markerStartScreen;
+        const press = this.pressScreen;
         let tx = mx;
         let ty = my;
         let axis: ConstrainAxis = null;
-        if (ev.shiftKey && this.pressScreen) {
-          const r = constrainToAxis(this.pressScreen, { x: mx, y: my }, this.dragAxis, AXIS_DEADZONE);
-          tx = r.x;
-          ty = r.y;
-          axis = r.axis;
-          this.dragAxis = r.axis; // 记住本次的轴，下次走滞回判定
-        } else {
-          this.dragAxis = null; // 松开 Shift = 立刻回到自由拖，再按下重新判
+
+        if (m && press) {
+          const dx = mx - press.x;
+          const dy = my - press.y;
+          if (ev.shiftKey) {
+            // constrainToAxis 的 origin 传 (0,0)：这时它返回的就是「约束后的位移」
+            const r = constrainToAxis({ x: 0, y: 0 }, { x: dx, y: dy }, this.dragAxis, AXIS_DEADZONE);
+            this.dragAxis = r.axis;
+            axis = r.axis;
+            tx = m.x + r.x;
+            ty = m.y + r.y;
+          } else {
+            this.dragAxis = null; // 松开 Shift = 立刻回到自由拖，再按下重新判
+            tx = m.x + dx;
+            ty = m.y + dy;
+          }
         }
+
         let p = this.host.unproject(tx, ty);
         if (!p && axis) {
           // 约束后的点落到球面外（贴着球缘拖的时候会发生）：
@@ -219,7 +236,8 @@ export class Interaction {
     });
 
     const end = (ev: PointerEvent) => {
-      this.pressScreen = null; // 主轴基准只对本次拖拽有效，松手即失效
+      this.pressScreen = null; // 拖拽基准只对本次有效，松手即失效
+      this.markerStartScreen = null;
       this.dragAxis = null;
       // 连线草稿收线：松手在另一个标记上 → 新建路线（两站已引用填好）
       if (this.host.routeSketch) {
