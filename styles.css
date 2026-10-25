@@ -4149,7 +4149,10 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   overflow: visible !important;   /* 面板要探出栏外，不能被裁 */
 }
 .fangyu-view .fy-slotbox {
-  position: relative;
+  /* 关键：**不创建定位上下文**。这样面板的 right:100% 基准是 .fy-toolrail 本身，
+     而不是这个盒子 —— 栏被拉宽/收窄时，盒子宽度可能跟不上，
+     以栏为基准则永远贴住栏的左缘。 */
+  position: static;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -4160,7 +4163,6 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   position: absolute !important;
   right: 100% !important;
   left: auto !important;
-  top: 0 !important;
-  /* 面板与栏之间不留缝：右边缘与盒子左缘重合 */
+  /* top 由 JS 按按钮的 offsetTop 设（相对栏），见 renderCollapsedDock */
   margin-right: 0;
 }

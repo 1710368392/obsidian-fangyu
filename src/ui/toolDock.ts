@@ -432,10 +432,11 @@ export class ToolDock {
         win.style.left = Math.max(4, wx) + "px";
         win.style.top = Math.max(4, Math.min(wy, Math.max(4, this.host.h - 200))) + "px";
       } else {
-        // 停靠态：交给 CSS —— right:100% 贴住盒子左缘，top:0 与组内第一个按钮齐平
+        // 停靠态：水平交给 CSS（right:100% 以栏为基准），纵向用按钮的 offsetTop
         win.style.left = "auto";
         win.style.right = "";
-        win.style.top = "";
+        const anchorEl = slotBox?.firstElementChild as HTMLElement | null;
+        win.style.top = `${Math.max(0, (anchorEl?.offsetTop ?? 0) - 2)}px`;
       }
       this.wireFlywinResize(win, slot, i, minH);
       const tabs = win.createDiv({ cls: "fy-flytabs" + (slot.tools.length === 1 ? " is-single" : "") });
