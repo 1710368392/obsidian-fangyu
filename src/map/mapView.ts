@@ -3000,6 +3000,47 @@ export class FangyuMapView extends ItemView {
         this.renderLayers();
         this.invalidate();
       };
+      // 定位：取景到所选（点取各自坐标 + 路线取全部站）
+      const fit = el.createSpan({ cls: "fy-style-chip", text: "定位" });
+      fit.onclick = () => {
+        const pts = [
+          ...places.map((p) => ({ gLat: p.gLat, gLng: p.gLng })),
+          ...ids
+            .filter((id) => !places.some((p) => p.id === id))
+            .map((id) => this.plugin.index.routes.find((r) => r.path === id))
+            .filter((r): r is FangyuRoute => !!r)
+            .flatMap((r) => r.stops),
+        ];
+        if (pts.length) this.fitToPlaces(pts as any);
+      };
+      // 移动到图层…：路线写「挂靠」、标点走成员表（跨层拖的同款机制批量版）
+      const mv = el.createSpan({ cls: "fy-style-chip", text: "移动到图层…" });
+      mv.onclick = (ev) => {
+        const menu = new Menu();
+        if (hasRoute) {
+          menu.addItem((mi) => mi.setTitle("不挂靠").setIcon("circle-off").onClick(() => {
+            for (const id of ids) {
+              if (places.some((p) => p.id === id)) continue;
+              void this.writeRouteField(id, ["挂靠", "layer"], null);
+            }
+            this.renderLayers();
+          }));
+        }
+        for (const l of [...this.plugin.settings.layers].sort((a, b) => b.order - a.order)) {
+          menu.addItem((mi) =>
+            mi.setTitle(l.name).setIcon("folder").onClick(() => {
+              for (const p of places) this.movePlaceToLayer(p, l.name);
+              for (const id of ids) {
+                if (places.some((p) => p.id === id)) continue;
+                void this.writeRouteField(id, ["挂靠", "layer"], l.name);
+              }
+              this.renderLayers();
+            })
+          );
+        }
+        menu.showAtMouseEvent(ev);
+      };
+      // 纯标点：批量颜色 + 批量大小 + 批量形状（写各自的 样式: 覆盖块）
       if (places.length && !hasRoute) {
         el.createSpan({ cls: "fy-style-sep" });
         const cwid = el.createSpan({ cls: "fy-style-ctl" });
@@ -3009,6 +3050,28 @@ export class FangyuMapView extends ItemView {
           const i = sw.createEl("i", { attr: { style: `background:${c}` } });
           i.onclick = () => {
             for (const p of places) this.writePlaceStyle(p, { ...(p.style ?? {}), color: c });
+          };
+        }
+        const szw = el.createSpan({ cls: "fy-style-ctl" });
+        szw.createSpan({ cls: "fy-style-k", text: "大小" });
+        const sz = szw.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "4", max: "14", step: "1" } });
+        sz.value = String(places[0]?.style?.size ?? 7);
+        sz.title = "批量设置大小（以滑块当前值为准）";
+        sz.onchange = () => {
+          for (const p of places) this.writePlaceStyle(p, { ...(p.style ?? {}), size: Number(sz.value) });
+        };
+        const shw = el.createSpan({ cls: "fy-style-ctl" });
+        shw.createSpan({ cls: "fy-style-k", text: "形状" });
+        const shseg = shw.createSpan({ cls: "fy-style-seg" });
+        for (const [label, val] of [["落点", ""], ["圆", "circle"], ["方", "square"], ["菱", "diamond"], ["三角", "triangle"]] as Array<[string, string]>) {
+          const sp = shseg.createSpan({ text: label });
+          sp.onclick = () => {
+            for (const p of places) {
+              const next = { ...(p.style ?? {}) };
+              if (val) next.shape = val as PlaceStyle["shape"];
+              else delete next.shape;
+              this.writePlaceStyle(p, next);
+            }
           };
         }
       }
@@ -3557,7 +3620,7 @@ export class FangyuMapView extends ItemView {
     if (e > start && isMonthB(e) && !isWhole(e)) e -= MONTHF;
     const a = fy(start);
     const b = fy(e);
-    return a === b ? a : `${a}-${b}`;
+    return a === b ? a : `${a}~${b}`;
   }
 
   /** 面板行单击的统一语义（用户 2026-10-25，PS 式）：
