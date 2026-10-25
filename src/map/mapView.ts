@@ -3392,10 +3392,17 @@ export class FangyuMapView extends ItemView {
         this.moveLayer(dragId, l.id, ev.clientY - r.top > r.height / 2);
       };
       row.toggleClass("is-sel", this.selectedLayerId === l.id);
+      // 双击行空白 = 取景到组内容；双击**名字** = 改名（名字自己的 ondblclick）
       row.ondblclick = (ev) => {
-        ev.preventDefault();
-        this.editingLayerId = l.id;
-        this.renderLayers();
+        const t = ev.target as HTMLElement | null;
+        if (t?.closest("button, .fy-layer-caret, .fy-layer-name, .fy-layer-name-input")) return;
+        const pts = [
+          ...this.plugin.index.places
+            .filter((pp) => this.placeLayer.get(pp.id) === l.id)
+            .map((pp) => ({ gLat: pp.gLat, gLng: pp.gLng })),
+          ...this.routesInGroup(l.name).flatMap((r) => r.stops),
+        ];
+        if (pts.length) this.fitToPlaces(pts as any);
       };
       const main = row.createDiv({ cls: "fy-layer-main" });
 
@@ -3474,7 +3481,7 @@ export class FangyuMapView extends ItemView {
         }, 0);
       } else {
         const name = main.createSpan({ cls: "fy-layer-name", text: l.name });
-        name.title = "点击选中；双击名字改名；双击行打开属性；右键更多操作";
+        name.title = "单击选中本层；双击名字改名；双击行空白取景到组内容；右键更多操作";
         // 双击名字 = 直接进入改名（PS 式：双击名字改的是名字，不是打开属性）
         name.ondblclick = (ev) => {
           ev.stopPropagation();
@@ -3968,10 +3975,16 @@ export class FangyuMapView extends ItemView {
       glyph.appendChild(svg);
       if (this.editingRowId === id) {
         this.renderRowNameInput(pr, route.name, (nv) => {
-          void this.writeRouteField(route.path, ["名称", "name"], nv);
+          void this.writeRouteField(route.path, ["名称", "name"], nv, `重命名连线`);
         });
       } else {
-        pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
+        const nameEl = pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
+        nameEl.title = "双击改名";
+        nameEl.ondblclick = (ev) => {
+          ev.stopPropagation();
+          this.editingRowId = id;
+          this.renderLayers();
+        };
       }
       const stops = pr.createSpan({ cls: "fy-n-stops", text: `${route.stops.length}站` });
       stops.title = `${route.stops.length} 个站${route.missing ? `（缺 ${route.missing}）` : ""}`;
@@ -3986,10 +3999,11 @@ export class FangyuMapView extends ItemView {
           this.updateStatus(true);
         });
       };
+      // 双击行空白 = 取景全线；双击**名字** = 改名
       pr.ondblclick = (ev) => {
-        ev.preventDefault();
-        this.editingRowId = id;
-        this.renderLayers();
+        const t = ev.target as HTMLElement | null;
+        if (t?.closest(".fy-layer-item-name, .fy-layer-name-input")) return;
+        if (route.stops.length) this.fitToPlaces(route.stops as any);
       };
       pr.oncontextmenu = (ev) => {
         ev.preventDefault();
@@ -4032,7 +4046,20 @@ export class FangyuMapView extends ItemView {
           void this.app.fileManager.renameFile(file, target).then(() => this.plugin.rebuildIndex());
         });
       } else {
-        pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
+        const nameEl = pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
+        nameEl.title = pp.label && pp.title && pp.label !== pp.title
+          ? "多地点条目：改名请到所属笔记的「地点:」列表"
+          : "双击改名";
+        nameEl.ondblclick = (ev) => {
+          ev.stopPropagation();
+          if (pp.label && pp.title && pp.label !== pp.title) {
+            new Notice("多地点条目的名字在所属笔记的「地点:」列表里，请到笔记里改");
+            return;
+          }
+          this.editingRowId = id;
+          this.selectLite(pp);
+          this.renderLayers();
+        };
       }
       if (pp.start != null) {
         const spanTxt = this.fmtSpanSlash(pp.start, pp.end);
@@ -4072,15 +4099,12 @@ export class FangyuMapView extends ItemView {
         );
         menu.showAtMouseEvent(ev);
       };
+      // 双击行空白 = 定位到点；双击**名字** = 改名（名字自己的 ondblclick）
       pr.ondblclick = (ev) => {
-        ev.preventDefault();
-        if (pp.label && pp.title && pp.label !== pp.title) {
-          new Notice("多地点条目的名字在所属笔记的「地点:」列表里，请到笔记里改");
-          return;
-        }
-        this.editingRowId = id;
-        this.select(pp);
-        this.renderLayers();
+        const t = ev.target as HTMLElement | null;
+        if (t?.closest(".fy-layer-item-name, .fy-layer-name-input")) return;
+        this.selectLite(pp);
+        this.animateTo({ lng: pp.gLng, lat: pp.gLat }, Math.max(this.zoom, 8), 420);
       };
     }
     // 拖行（批③b）：落下取邻行 z 中点写 stackOrder；跨组落点顺带改归属。
