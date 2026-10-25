@@ -9,6 +9,7 @@ import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
 import { WorldAdmin2 } from "../worldAdmin2";
+import { anyBoundaryLevel } from "./plan";
 
 /** 球面渲染的只读入口：字段每帧由视图组装，**不传视图实例**。
  *  异步加载用回调触发；绘制结果通过 reportTile 回写诊断。 */
@@ -326,7 +327,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   }
 
   // 中国陆地（国界环 evenodd：大陆 + 岛屿 + 南海诸岛）
-  if (lv.country || lv.admin1 || lv.admin2 || lv.admin3) {
+  if (anyBoundaryLevel(lv)) {
     ctx.save();
     ctx.fillStyle = LAND;
     ctx.beginPath();

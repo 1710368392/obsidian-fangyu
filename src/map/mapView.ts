@@ -44,15 +44,6 @@ import { mergeStack, MARKER_BASE } from "./stack";
 import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
 import {
-  ViewFrame,
-  CountryLabelItem,
-  drawCountryLabels as paintCountryLabels,
-  drawForeignLabels as paintForeignLabels,
-  drawGraticule as paintGraticule,
-  drawProvinceLabels as paintLabels,
-  drawScaleBar as paintScaleBar,
-} from "./overlay";
-import {
   GlobeCam,
   GlobeViewMode,
   clipPolylineToDisk,
@@ -69,6 +60,15 @@ import { ICON_VIEWBOX, customIconList, iconDef, iconForLayer, iconLabel, iconNam
 import { renderGlobe } from "./render/globeRender";
 import { renderFlat } from "./render/flatRender";
 import { renderTiles, renderWorldImage, tierForZoom } from "./render/tiles";
+import {
+  LabelRenderCtx,
+  renderCountryLabels,
+  renderForeignLabels,
+  renderGraticule,
+  renderProvinceLabels,
+  renderScaleBar,
+  renderWorldForeignLabels,
+} from "./render/labels";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -6869,73 +6869,6 @@ private gridBreath(): number {
     });
   }
 
-  /** 每 10° 一条，极淡 */
-  /** 覆盖物都只要「尺寸 + 投影」，实现放 overlay.ts，网页版图志也能复用 */
-  private frame(): ViewFrame {
-    return {
-      w: this.w,
-      h: this.h,
-      zoom: this.zoom,
-      project: (lng: number, lat: number) => this.project({ gLng: lng, gLat: lat } as any),
-    };
-  }
-
-  private drawGraticule(ctx: CanvasRenderingContext2D) {
-    paintGraticule(ctx, this.frame());
-  }
-  /** 省名：按面积从大到小放，放不下就跳过 */
-  private drawProvinceLabels(ctx: CanvasRenderingContext2D) {
-    const o = this.outline;
-    if (!o) return;
-    this.lastLabelInfo.provinces = paintLabels(ctx, this.frame(), o.provinces, {
-      dim: this.player?.playing ? 0.3 : 1,
-      markers: this.visiblePlaces(),
-      tierMix: this.labelMix,
-      placed: this.labelPlaced,
-    });
-  }
-
-  /** 国名注记（③）：中国 + 够宽的在屏外国，锚在各自主集群中心 */
-  private countryLabelItems(): CountryLabelItem[] {
-    const out: CountryLabelItem[] = [];
-    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
-    const cosAt = (lat: number) => (this.globeActive ? Math.cos((lat * Math.PI) / 180) : 1);
-    const b = this.outline?.boundsMain;
-    if (b) {
-      const midLat = (b.minLat + b.maxLat) / 2;
-      const spanLng = b.maxLng - b.minLng;
-      out.push({
-        zh: "中国",
-        lng: (b.minLng + b.maxLng) / 2,
-        lat: midLat,
-        wpx: spanLng * pxPerDeg * cosAt(midLat),
-      });
-    }
-    const wd = this.world;
-    if (wd) {
-      for (const c of wd.countries) {
-        const midLat = (c.latMin + c.latMax) / 2;
-        const wpx = c.halfSpanLng * 2 * pxPerDeg * cosAt(midLat);
-        if (wpx < MIN_COUNTRY_LABEL_PX) continue;
-        out.push({ zh: countryZh(c.name), lng: c.centerLng, lat: midLat, wpx });
-      }
-    }
-    return out;
-  }
-
-  private drawCountryLabels(ctx: CanvasRenderingContext2D, only?: string) {
-    const items = only
-      ? this.countryLabelItems().filter((x) => x.zh === only)
-      : this.countryLabelItems();
-    if (!items.length) return;
-    paintCountryLabels(ctx, this.frame(), items, {
-      dim: this.player?.playing ? 0.3 : 1,
-      markers: this.visiblePlaces(),
-      placed: this.labelPlaced,
-      minPx: MIN_COUNTRY_LABEL_PX,
-    });
-  }
-
   /** 外国二级区：聚焦某国时按需读盘（随插件包分发，不联网），到位后重绘一帧 */
   private ensureWorldAdmin2(country: string) {
     if (this.worldAdmin2For === country && (this.worldAdmin2 || this.worldAdmin2Loading)) return;
@@ -6951,54 +6884,49 @@ private gridBreath(): number {
     });
   }
 
-  /** 外国一级区中文注记（F5）：聚焦某国时画全部；世界视图画够宽国家的（新增） */
-  private drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]) {
-    this.lastLabelInfo.foreign = paintForeignLabels(ctx, this.frame(), areas, {
+  /** 注记 / 经纬网 / 比例尺：实现搬到 render/labels.ts，这里只装当前帧上下文。 */
+  private labelCtx(): LabelRenderCtx {
+    const globe = this.globeActive;
+    return {
+      w: this.w,
+      h: this.h,
+      zoom: this.zoom,
+      centerLat: this.center.lat,
+      viewLng: globe ? this.globeCam().lng : this.center.lng,
+      globeActive: globe,
+      outline: this.outline,
+      world: this.world,
+      worldAdmin1: this.worldAdmin1,
       dim: this.player?.playing ? 0.3 : 1,
-      markers: this.visiblePlaces(),
+      labelMix: this.labelMix,
       placed: this.labelPlaced,
-    });
+      markers: this.visiblePlaces(),
+      labelInfo: this.lastLabelInfo,
+      project: (lng, lat) => this.project({ gLng: lng, gLat: lat }),
+      centerOnScreen: (lng, lat) => this.centerOnScreen(lng, lat),
+    };
   }
 
-  /** 世界视图的外国一级区名：只取「够宽且中心在屏」的国家，排在中国省名之后占位。
-   *  **z≥5 才出现**——z4.6 时一屏有 130 个区名，整个画面变字墙；那一步只标国名。 */
+  private drawGraticule(ctx: CanvasRenderingContext2D) {
+    renderGraticule(ctx, this.labelCtx());
+  }
+  private drawProvinceLabels(ctx: CanvasRenderingContext2D) {
+    renderProvinceLabels(ctx, this.labelCtx());
+  }
+  private drawCountryLabels(ctx: CanvasRenderingContext2D, only?: string) {
+    renderCountryLabels(ctx, this.labelCtx(), only);
+  }
+  private drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]) {
+    renderForeignLabels(ctx, this.labelCtx(), areas);
+  }
   private drawWorldForeignLabels(ctx: CanvasRenderingContext2D) {
-    // 不设 zoom 闸门：能见度交给 minAreaPx（面积）+ 宽度门槛 + 碰撞让位，
-    // 与中国省名同一套哲学——世界全景下小州自动被面积/宽度滤掉，
-    // 大州（西澳大利亚、昆士兰这类）在大陆尺度就该有名字（2026-10-24 用户反馈
-    // 「澳大利亚怎么这么空」：原来 zoom<5 一刀切，z4.6 整个大洋洲没有注记）
-    if (!this.worldAdmin1) return;
-    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
-    const cam = this.globeActive ? this.globeCam() : null;
-    const list = visibleAdmin1Countries(
-      this.worldAdmin1,
-      this.globeActive ? "globe" : "flat",
-      {
-        centerLng: cam ? cam.lng : this.center.lng,
-        halfLng: cam ? 90 : this.w / 2 / pxPerDeg,
-        zoom: this.zoom,
-        pxPerDeg,
-      }
-    );
-    const areas: WorldAdmin1Area[] = [];
-    for (const c of list) {
-      if (!this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)) continue;
-      for (const a of c.areas) areas.push(a);
-    }
-    if (areas.length) {
-      this.lastLabelInfo.foreign = paintForeignLabels(ctx, this.frame(), areas, {
-        dim: this.player?.playing ? 0.3 : 1,
-        markers: this.visiblePlaces(),
-        placed: this.labelPlaced,
-        minAreaPx: 70,
-        size: 11,
-      });
-    }
+    renderWorldForeignLabels(ctx, this.labelCtx());
   }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
   private drawScaleBar(ctx: CanvasRenderingContext2D, alignRight = false) {
-    paintScaleBar(ctx, this.frame(), this.center.lat, alignRight);
+    renderScaleBar(ctx, this.labelCtx(), alignRight);
   }
+
   private drawMarkers(ctx: CanvasRenderingContext2D) {
     this.tickActFx();
     const places = this.visiblePlaces();

@@ -9,6 +9,7 @@ import { visibleAdmin1Countries } from "../admin1";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
 import { WorldAdmin2 } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
+import { anyLevel } from "./plan";
 
 /** 平面渲染的只读入口：与 GlobeRenderCtx 同构，只是几何后端换成 Path2D + 世界坐标平移。 */
 export interface FlatRenderCtx {
@@ -239,8 +240,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
 
   // 详细度全关 = 真正的空白地图：只留底色，点和路线照画
   const lv0 = p.levels;
-  const anyLevel =
-    lv0.continent || lv0.country || lv0.admin1 || lv0.admin2 || lv0.admin3;
+  const hasAnyLevel = anyLevel(lv0);
 
   // 世界底：洲（陆地轮廓）与国（国界）。中国另有更精确的一套，画在它上面。
   // 不设 zoom 上限：z>7 原来整层关掉（默认放大只看中国，外国交给空白），
@@ -349,7 +349,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     }
   }
 
-  if (anyLevel) {
+  if (hasAnyLevel) {
     // 陆地
     for (const k of copies) {
       ctx.save();
