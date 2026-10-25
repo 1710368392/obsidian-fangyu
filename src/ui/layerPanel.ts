@@ -456,8 +456,43 @@ export class LayerPanel {
       }
     }
 
+    // 图纸化：行首序号 + 程度条（2026-10-26）
+    this.decorateRows();
+
     // 底部图标条（PS 式）：动作作用于选中层
     this.renderLayersBar();
+  }
+
+  /** 图层行的图纸化装饰：`01` 式序号 + 一条细程度条（该层点数 / 最大层）。
+   *  放在 renderLayers 末尾统一做，不改各处的行构建逻辑 —— 风险最小。 */
+  private decorateRows() {
+    const host = this.host.layersEl;
+    if (!host) return;
+    const rows = Array.from(host.querySelectorAll<HTMLElement>(".fy-layer-row"));
+    const counts = rows.map((r) => {
+      const t = r.querySelector(".fy-layer-count")?.textContent ?? "";
+      const n = Number(t.replace(/[^\d]/g, ""));
+      return Number.isFinite(n) ? n : 0;
+    });
+    const max = Math.max(1, ...counts);
+    rows.forEach((row, i) => {
+      const main = row.querySelector<HTMLElement>(".fy-layer-main");
+      if (!main || main.querySelector(".fy-layer-no")) return;
+      // 序号
+      const no = document.createElement("span");
+      no.className = "fy-layer-no";
+      no.textContent = String(i + 1).padStart(2, "0");
+      main.insertBefore(no, main.firstChild);
+      // 程度条（放在计数左边）
+      const bar = document.createElement("span");
+      bar.className = "fy-layer-bar";
+      const fill = document.createElement("i");
+      fill.style.width = `${Math.max(3, Math.round((counts[i] / max) * 100))}%`;
+      bar.appendChild(fill);
+      const cnt = main.querySelector(".fy-layer-count");
+      if (cnt) main.insertBefore(bar, cnt);
+      else main.appendChild(bar);
+    });
   }
 
   /** 栈视图行的日期格式（用户 2026-10-25 定）：年-月写 184/03，区间连 - */

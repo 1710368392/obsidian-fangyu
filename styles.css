@@ -4036,3 +4036,50 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   color: var(--fy-accent);
   font-weight: 600;
 }
+
+
+/* ============================================================================
+ * 图层面板 · SECTION 表格化（2026-10-26）
+ * 行首两位序号 + 名称与计数之间一条细程度条（该层点数 / 最大层）
+ * ========================================================================== */
+.fangyu-view .fy-layer-row .fy-layer-no {
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 6.6px;
+  letter-spacing: 0.06em;
+  color: var(--fy-faint);
+  width: 15px;
+  flex: 0 0 15px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.fangyu-view .fy-layer-row.is-sel .fy-layer-no,
+.fangyu-view .fy-layer-row.is-active .fy-layer-no {
+  color: var(--fy-accent);
+}
+/* 程度条：1.5px 高的细条，填充随点数占比 */
+.fangyu-view .fy-layer-row .fy-layer-bar {
+  flex: 0 0 34px;
+  height: 2.5px;
+  background: var(--fy-line-weak);
+  position: relative;
+  margin: 0 4px;
+  overflow: hidden;
+}
+.fangyu-view .fy-layer-row .fy-layer-bar i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--fy-accent);
+  opacity: 0.55;
+}
+.fangyu-view .fy-layer-row.is-sel .fy-layer-bar i {
+  opacity: 1;
+}
+/* 选中行左侧竖线（已有 box-shadow，这里补 hover 也提示一下） */
+.fangyu-view .fy-layer-row:hover {
+  box-shadow: inset 1.5px 0 0 var(--fy-line-strong);
+}
+.fangyu-view .fy-layer-row.is-sel:hover {
+  box-shadow: inset 2px 0 0 var(--fy-accent);
+}
