@@ -39,9 +39,8 @@ import {
   readAdmin2Cache,
   readAdmin3Cache,
 } from "./remoteOutline";
-import { drawMarker } from "./marker";
 import { mergeStack, MARKER_BASE } from "./stack";
-import { desaturate, withAlpha } from "../util/color";
+import { withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
 import {
   GlobeCam,
@@ -56,7 +55,7 @@ import {
   traceGlobeRing,
 } from "./globe";
 import { trace } from "../util/diagTrace";
-import { ICON_VIEWBOX, customIconList, iconDef, iconForLayer, iconLabel, iconNamesAll, iconPath, setCustomIcons } from "./icons";
+import { customIconList, iconDef, iconLabel, iconNamesAll, setCustomIcons } from "./icons";
 import { renderGlobe } from "./render/globeRender";
 import { renderFlat } from "./render/flatRender";
 import { renderTiles, renderWorldImage, tierForZoom } from "./render/tiles";
@@ -69,6 +68,7 @@ import {
   renderScaleBar,
   renderWorldForeignLabels,
 } from "./render/labels";
+import { MarksRenderCtx, renderMarkers, renderPoint } from "./render/marks";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -6927,37 +6927,41 @@ private gridBreath(): number {
     renderScaleBar(ctx, this.labelCtx(), alignRight);
   }
 
-  private drawMarkers(ctx: CanvasRenderingContext2D) {
-    this.tickActFx();
-    const places = this.visiblePlaces();
-    this.lastMarkerInfo = {
-      mode: places.length ? "idle" : "empty",
-      drawn: 0,
-      clusters: 0,
-      tier: 0,
-      ungrouped: 0,
-      alphaHist: [0, 0, 0, 0, 0, 0],
+  /** 标点 / 聚合气泡：实现搬到 render/marks.ts，这里只把状态与轨道采样喂过去。 */
+  private marksCtx(): MarksRenderCtx {
+    return {
+      w: this.w,
+      h: this.h,
+      unit: this.unit,
+      year: this.year,
+      globeActive: this.globeActive,
+      stillExport: this.stillExport,
+      playing: !!this.player?.playing,
+      degraded: !!this.player?.degraded,
+      markerIcons: this.plugin.settings.markerIcons,
+      selectedId: this.selected?.id ?? null,
+      draggingPlaceId: this.draggingPlace?.id ?? null,
+      dragCoord: this.dragCoord,
+      bubbles: this.bubbles,
+      markerInfo: this.lastMarkerInfo,
+      visiblePlaces: () => this.visiblePlaces(),
+      effectiveTier: (places) => this.effectiveTier(places),
+      seg: (place, tier) => this.seg(place, tier),
+      opacityAt: (place, y) => this.opacityAt(place, y),
+      aliveAt: (place, y) => this.aliveAt(place, y),
+      propsFor: (place, pose) => this.propsFor(place, pose),
+      actFxPoseFor: (place) => this.actFxPoseFor(place),
+      project: (pt) => this.project(pt),
+      layerOf: (place) => this.layerOf(place),
+      colorOfPlace: (place) => this.colorOfPlace(place),
+      alphaOfPlace: (place) => this.alphaOfPlace(place),
+      tickActFx: () => this.tickActFx(),
+      drawPoint: (c, place, screen) => this.drawPoint(c, place, screen),
     };
-    this.bubbles = [];
-    if (places.length === 0) return;
+  }
 
-    const tier = this.effectiveTier(places);
-    this.lastMarkerInfo.tier = tier;
-    // 两种情况不聚合：
-    //   播放中——气泡里的数字每帧都在变，跳动比聚合更刺眼
-    //   按年代过滤——此时"谁活着谁死了"本身就是信息，一个气泡全吞了
-    if (tier === 0 || this.player?.playing || this.year != null) {
-      this.lastMarkerInfo.mode = "point";
-      for (const p of places) {
-        // 静态图版按「当年是否存世」判断，不沿用出现/消失动画：
-        // 208 年的事件不该因为「正在淡入」而在 208 年的图版上消失
-        if (this.stillExport && this.year != null && !this.aliveAt(p, this.year)) continue;
-        this.drawPoint(ctx, p, this.project(p));
-      }
-      return;
-    }
-    this.lastMarkerInfo.mode = "group";
-    this.drawGroups(ctx, places, tier);
+  private drawMarkers(ctx: CanvasRenderingContext2D) {
+    renderMarkers(ctx, this.marksCtx());
   }
 
   /** 取该地点在当前 playhead 下的动画属性：presence（透明度/缩放）与 emphasis（光环）混合，
@@ -6992,198 +6996,8 @@ private gridBreath(): number {
     return null;
   }
 
-  /** 饱和度：1 原色，0 全灰 */
-  private satColor(hex: string, sat: number): string {
-    return desaturate(hex, sat);
-  }
-
   private drawPoint(ctx: CanvasRenderingContext2D, p: Place, s: ScreenPoint) {
-    // 球模式背面点不画（平面模式 visible 恒 true，不受影响）
-    if (s.visible === false) return;
-    if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return;
-
-    const isDragging = this.draggingPlace && this.draggingPlace.id === p.id && this.dragCoord;
-    const dragged = isDragging ? this.project({ gLng: this.dragCoord!.lng, gLat: this.dragCoord!.lat }) : null;
-    if (isDragging && (!dragged || dragged.visible === false)) return; // 拖到球背面：松手再处理
-    // 分镜演出（③入场/④出场）：水平位移（slide）直接改屏幕坐标，其余走 props 通道
-    const pose = this.actFxPoseFor(p);
-    let pos = dragged ?? s;
-    if (pose?.dx) pos = { ...pos, x: pos.x + pose.dx };
-
-    const a: AnimProps = this.propsFor(p, pose);
-    // 标点级样式覆盖（笔记 `样式:` 块）：层样式是默认，笔记说了算
-    const st = p.style;
-    const baseColor = st?.color ?? this.colorOfPlace(p);
-    // 图层不透明度（面板滑杆）× 动画不透明度
-    const alpha = (isDragging ? 1 : a.opacity) * this.alphaOfPlace(p);
-    // R2.0 灰雾量化：alpha 分桶（进截图 JSON 的 markers.alphaHist），
-    // 早退之前先计数——「淡到看不见」的那批也要知道有多少
-    const hist = this.lastMarkerInfo.alphaHist;
-    hist[alpha < 0.02 ? 0 : alpha < 0.1 ? 1 : alpha < 0.28 ? 2 : alpha < 0.6 ? 3 : alpha < 0.9 ? 4 : 5]++;
-    // 已经完全淡出就别画了，省下每帧几十次路径操作（R2.1：阈值 0.004 → 0.02，
-    // 淡成 1% 的点本来就看不见，留着只是灰雾）
-    if (alpha <= 0.02) return;
-
-    // 涟漪：刚「发生」的点往外扩三圈，6 个世界年内衰减干净。
-    // 图版导出是静态渲染，不要这东西（同一个年份出图必须一样）。
-    if (!this.stillExport && this.year != null && p.start != null) {
-      const age = this.year - p.start;
-      if (age >= 0 && age <= 6) {
-        const fresh = 1 - age / 6;
-        const base = st?.size ?? this.layerOf(p)?.style.size ?? 6;
-        const col = baseColor;
-        ctx.save();
-        for (let k = 0; k < 3; k++) {
-          const t = Math.min(1, (age + k * 0.55) / 3.2);
-          if (t >= 1) continue;
-          const rr = base + 3 + t * (16 + base * 1.6);
-          ctx.beginPath();
-          ctx.arc(pos.x, pos.y, rr, 0, Math.PI * 2);
-          ctx.strokeStyle = this.hexA(col, 0.4 * (1 - t) * (0.35 + fresh * 0.65));
-          ctx.lineWidth = 1.1;
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-    }
-
-    // 图标：frontmatter 显式指定的永远生效；按图层推导的受设置开关控制
-    const layerIcon = this.layerOf(p)?.icon;
-    const iconName = p.icon && iconPath(p.icon)
-      ? p.icon
-      : layerIcon && iconPath(layerIcon)
-        ? layerIcon
-        : this.plugin.settings.markerIcons
-          ? iconForLayer(p.layer)
-          : "";
-
-    const drew = drawMarker(ctx, {
-      x: pos.x,
-      y: pos.y,
-      // 层样式优先（方案 B P0）→ 笔记覆盖块说了算（16/17 号大改）；缺省按类型自动配色
-      color: desaturate(baseColor, a.saturate),
-      alpha,
-      // R6.5：球面上标记缩一档——球缘处一个点不该看着像一座城
-      scale: a.scale * (this.globeActive ? 0.8 : 1),
-      lift: a.lift,
-      aura: a.aura,
-      auraAlpha: a.auraAlpha,
-      weight: p.weight ?? 1,
-      shape: st?.shape ?? this.layerOf(p)?.style.shape,
-      size: st?.size ?? this.layerOf(p)?.style.size,
-      stroke: st?.stroke ?? this.layerOf(p)?.style.stroke,
-      icon: iconName ? iconPath(iconName) : null,
-      iconVb: iconName ? iconDef(iconName)?.vb : undefined,
-      selected: !!(this.selected && this.selected.id === p.id),
-      dragging: !!isDragging,
-      auraEnabled: !this.player?.degraded,
-    });
-    if (drew) this.lastMarkerInfo.drawn++;
-  }
-  /** 按层级分段聚合：同省的合成一个带名字的气泡 */
-  private drawGroups(ctx: CanvasRenderingContext2D, places: Place[], tier: number) {
-    const y = this.year;
-    const groups = new Map<string, Place[]>();
-    const rest: Place[] = [];
-
-    for (const p of places) {
-      const k = this.seg(p, tier);
-      if (!k) {
-        rest.push(p);
-        continue;
-      }
-      const arr = groups.get(k) || [];
-      arr.push(p);
-      groups.set(k, arr);
-    }
-
-    for (const [key, arr] of groups) {
-      let sx = 0;
-      let sy = 0;
-      let nVis = 0;
-      for (const p of arr) {
-        const s = this.project(p);
-        if (s.visible === false) continue; // 球模式背面成员不拉气泡中心
-        sx += s.x;
-        sy += s.y;
-        nVis++;
-      }
-      if (nVis === 0) continue; // 全组都在背面：不画
-      const cx = sx / nVis;
-      const cy = sy / nVis;
-
-      if (arr.length === 1) {
-        this.drawPoint(ctx, arr[0], { x: cx, y: cy });
-        continue;
-      }
-
-      // 聚合气泡：按成员的可见度算——全灰影的组不再抢眼，但还看得见
-      let op = 0;
-      let n = 0;
-      const aliveArr: Place[] = [];
-      for (const q of arr) {
-        const o = this.opacityAt(q, y);
-        if (o > op) op = o;
-        if (o > 0.5) {
-          n++;
-          aliveArr.push(q);
-        }
-      }
-      if (op <= 0.004) continue;
-
-      // 主色：取存活数量最多的图层；样式从该层的一个代表点取（方案 B P0）
-      const counts = new Map<string, number>();
-      for (const p of n > 0 ? aliveArr : arr) counts.set(p.layer, (counts.get(p.layer) || 0) + 1);
-      let layer = arr[0].layer;
-      let best = 0;
-      for (const [k, v] of counts) {
-        if (v > best) {
-          best = v;
-          layer = k;
-        }
-      }
-      const rep = (n > 0 ? aliveArr : arr).find((p) => p.layer === layer) ?? arr[0];
-      const color = this.colorOfPlace(rep);
-      // 气泡透明度也吃 dominant 层的 alpha（与散点同一套「从层取」规则）
-      const layerAlpha = this.alphaOfPlace(rep);
-
-      const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
-      ctx.save();
-      ctx.globalAlpha = op * layerAlpha;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
-      ctx.fill();
-      ctx.lineWidth = (n > 0 ? 1.2 : 1) * this.unit;
-      ctx.strokeStyle = n > 0 ? this.hexA(color, 0.9) : "rgba(150,148,142,0.5)";
-      ctx.stroke();
-
-      ctx.fillStyle = n > 0 ? color : "rgba(90,90,88,0.75)";
-      ctx.font = `600 ${Math.min(12, r * 0.92)}px system-ui, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      // 有活的报活数；全灭才报总数（之前写成 max，等于永远显示总数）
-      ctx.fillText(String(n > 0 ? n : arr.length), cx, cy + 0.5);
-
-      // 组名放在气泡下方，带白色描边保证在任何底图上都读得清；字号吃层的 labelSize
-      const labelSize = this.layerOf(rep)?.style.labelSize ?? 12;
-      ctx.font = `500 ${labelSize}px system-ui, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgba(255,255,255,0.92)";
-      ctx.strokeText(key, cx, cy + r + 3);
-      ctx.fillStyle = n > 0 ? "#2c2c2a" : "rgba(90,90,88,0.8)";
-      ctx.fillText(key, cx, cy + r + 3);
-      ctx.restore();
-
-      this.bubbles.push({ x: cx, y: cy, r, key, places: arr });
-      this.lastMarkerInfo.drawn++;
-    }
-
-    for (const p of rest) this.drawPoint(ctx, p, this.project(p));
-    this.lastMarkerInfo.clusters = this.bubbles.length;
-    this.lastMarkerInfo.ungrouped = rest.length;
+    renderPoint(ctx, this.marksCtx(), p, s);
   }
 
   /** 连线草稿的橡皮筋：从起点到当前鼠标的虚线 + 端点高亮 */
