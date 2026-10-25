@@ -65,7 +65,8 @@ export interface ExportHost {
   lastDrawMs: number;
   lastLodInfo: Array<{ n: string; pts: number }>;
   bubbles: ExportBubble[];
-  previewEl: HTMLElement;
+  /** 预览面板没打开时未挂载（undefined） */
+  previewEl: HTMLElement | undefined;
   hudEl: HTMLElement;
   interactions: number;
   hiddenRoutes: Set<string>;
@@ -664,7 +665,7 @@ export class Exporters {
       lod: this.host.lastLodInfo,
       groups: this.host.bubbles.map((b) => ({ key: b.key, n: b.places.length })),
       routes: this.host.plugin.index.routes.map((r) => ({ name: r.name, stops: r.stops.length, missing: r.missing, pts: r.stops.map((s) => [Number(s.gLng.toFixed(3)), Number(s.gLat.toFixed(3))]) })),
-      preview: this.host.selected
+      preview: this.host.selected && this.host.previewEl
         ? {
             path: this.host.selected.path,
             nodes: this.host.previewEl.childElementCount,
