@@ -180,10 +180,8 @@ export interface FangyuSettings {
   layers: DockLayer[];
   /** 图层组（P1 用，先落结构） */
   layerGroups: DockLayerGroup[];
-  /** 图层复合（P4）：一键切「哪些层可见 + 取景 + 年份」 */
-  /** 图层复合（方案 B·P4，2026-10-25 Ⅲ 接线）：一键切「哪些层可见 + 聚焦 + 年份 + 取景」。
-   *  做设定集时「一张全景 + 一张战役 + 一张都邑」各存一个；图版批量导出按 comps 出（Ⅲ-b）。
-   *  存在 settings 里 = 导出可复现。UI 在图层面板底部的复合 chips 行。 */
+  /** 图层复合：**UI 已移除**（2026-10-25 用户判断鸡肋，与 `幕:` 撞车）。
+   *  字段保留只为读旧档不报错；新代码不要再依赖它。 */
   layerComps: LayerComp[];
   /** 图版：横版（默认竖版 A4） */
   plateLandscape: boolean;

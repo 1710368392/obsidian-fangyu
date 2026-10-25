@@ -4522,8 +4522,7 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 图层底部图标条：PS 的 fx / 新建 / 删除 那一排（无文字，靠 tooltip）。
-   *  方舆多两个领域动作：引入标点、在此层创建标点。
-   *  图标条上方先渲染复合 chips 行（方案 B·P4）——「一键回某个视角」的预设位。 */
+   *  方舆多两个领域动作：引入标点、在此层创建标点。 */
   private renderLayersBar() {
     const bar = this.layersBarEl;
     if (!bar) return;
@@ -5445,10 +5444,6 @@ export class FangyuMapView extends ItemView {
     this.refreshLayerIndex();
     this.resolveLayers();
   }
-
-  // ---------- 图层复合（方案 B·P4，Ⅲ 2026-10-25） ----------
-
-  /** 抓当前状态为复合内容（不含 id/name）：可见层 + 聚焦 + 年份 + 取景 */
 
   /** F2 世界层 LOD 名单：够宽（≥ LOD_COUNTRY_PX=150px）且可见的外国，
    *  按屏幕宽度取前 MAX_LOD_COUNTRIES 个（点数预算的硬闸）。低于 ZOOM_LOD 不启用。 */
@@ -6689,7 +6684,13 @@ private gridBreath(): number {
     }
     this.w = w;
     this.h = h;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    // 尺寸与 dpr 都没变就别重设 canvas：canvas.width 赋值会清空画布，
+    // 无谓地多一次全量重绘（onResize 在收起侧栏等布局事件里会打空枪）
+    if (nextDpr === this.dpr && this.canvas.width === Math.round(w * nextDpr) && this.canvas.height === Math.round(h * nextDpr)) {
+      return;
+    }
+    this.dpr = nextDpr;
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
     // 显示尺寸必须和 draw() 用的 w/h 严格一致：
