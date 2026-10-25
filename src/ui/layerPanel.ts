@@ -1,0 +1,1256 @@
+import { Menu, Notice, setIcon, TFile } from "obsidian";
+import type { App } from "obsidian";
+import { FangyuRoute, Place, PlaceStyle } from "../index/placeIndex";
+import { DockLayer } from "../settings";
+import { layerMatches } from "../map/layers";
+import { iconLabel, iconNamesAll } from "../map/icons";
+import { MARKER_BASE, mergeStack } from "../map/stack";
+import { IconPickerModal } from "./iconPickerModal";
+import type { SketchStop } from "./newRouteModal";
+import type FangyuPlugin from "../main";
+import type { ToolDock } from "./toolDock";
+
+/** 图层面板：栈行、多选、拖拽排序/改归属、行内改名、层过滤、底部图标条。
+ *  选区与编辑落盘仍由视图的 StyleBarCtx / 撤销栈承担，本类只管面板 DOM 与交互编排。 */
+export interface LayerPanelHost {
+  addLayer: (...args: any[]) => any;
+  addLayerWithMembers: (...args: any[]) => any;
+  afterLayerMembershipChange: (...args: any[]) => any;
+  animateTo: (...args: any[]) => any;
+  app: App;
+  colorOfPlace: (...args: any[]) => any;
+  createPlaceInLayer: (...args: any[]) => any;
+  dock: ToolDock;
+  enterConnectMode: (...args: any[]) => any;
+  fitToPlaces: (...args: any[]) => any;
+  focusLayerId: (...args: any[]) => any;
+  focusLayerScroll: boolean;
+  importPlacesToLayer: (...args: any[]) => any;
+  invalidate: (...args: any[]) => any;
+  layerOf: (...args: any[]) => any;
+  layersBarEl: HTMLElement;
+  layersEl: HTMLElement;
+  layersTopEl: HTMLElement;
+  moveStop: (...args: any[]) => any;
+  openNewIcon: (...args: any[]) => any;
+  panelSelIds: Set<string>;
+  placeLayer: Map<string, string>;
+  playRoute: (...args: any[]) => any;
+  plugin: FangyuPlugin;
+  pushOp: (...args: any[]) => any;
+  refreshLayerIndex: (...args: any[]) => any;
+  renameLayerInline: (...args: any[]) => any;
+  restoreSettingsSnap: (...args: any[]) => any;
+  routeColor: (...args: any[]) => any;
+  routePlay: any;
+  routesForDraw: (...args: any[]) => any;
+  routesInGroup: (...args: any[]) => any;
+  segSel: { path: string; idx: number } | null;
+  select: (...args: any[]) => any;
+  selected: Place | null;
+  selectedLayerId: string | null;
+  selectedRoutePath: string | null;
+  settingsSnap: (...args: any[]) => any;
+  soloItemId: string | null;
+  stopLegacyPlay: (...args: any[]) => any;
+  updateCard: (...args: any[]) => any;
+  updateStatus: (...args: any[]) => any;
+  writeRaw: (...args: any[]) => any;
+  writeRouteField: (...args: any[]) => any;
+  zoom: number;
+}
+
+export class LayerPanel {
+  /** 栈视图正在拖动的行（批③b）：跨组落点会改归属；多选拖动时 ids = 整个选集 */
+  private dragRow: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] } | null = null;
+  /** 正在行内改名的项（双击进入；place=改笔记名 / route=改「名称」字段） */
+  private editingRowId: string | null = null;
+  /** 三级展开（16 号点子）：展开的路线（路线行 caret 点开 → 站点/线段交替） */
+  private openRouteIds = new Set<string>();
+  /** 多选锚点：Shift 范围选的起点 */
+  private panelAnchorId: string | null = null;
+  /** 只看此层：当前 solo 的图层 id（P1 面板用） */
+  private soloLayer: string | null = null;
+
+  /** 图层搜索词（会话内，不落盘；只切行的 display，不重建 DOM） */
+  private layerFilter = "";
+  /** 「没有匹配的图层」提示（搜索过滤为空时显示） */
+  private layersNoMatchEl?: HTMLElement;
+  /** 正在拖的图层 id（HTML5 拖拽排序） */
+  private dragLayerId: string | null = null;
+  /** 展开内容清单的层 */
+  private openLayerIds = new Set<string>();
+  /** 正在行内改名的层（renderLayers 渲染成 input，全选待输入——PS 式） */
+  editingLayerId: string | null = null;
+
+  dragStopIdx: number | null = null;
+
+
+  constructor(private host: LayerPanelHost) {}
+
+  renderLayers() {    if (!this.host.layersEl) return;
+    this.host.layersEl.empty();
+    this.host.layersTopEl?.empty();
+    this.host.layersBarEl?.empty();
+    // 顶部属性条 = PS 的「混合模式 + 不透明度」；底部图标条 = PS 的 fx/新建/删除。
+    // 两条都不在滚动区里（.fy-layers 只滚层列表），所以单独渲染
+    this.renderLayersTop();
+    this.host.refreshLayerIndex();
+    const s = this.host.plugin.settings;
+    const layers = [...s.layers].sort((a, b) => b.order - a.order);
+    // 每层点数
+    const counts = new Map<string, number>();
+    for (const id of this.host.placeLayer.values()) counts.set(id, (counts.get(id) || 0) + 1);
+    // 面板上显示的「条数」按**笔记路径**去重：成员表里的笔记通常同时也是地点，
+    // 原来 members.length + places.length 会把同一篇算两遍（25 个战事显示成 50）
+    const layerCount = new Map<string, number>();
+    const seenPath = new Map<string, Set<string>>();
+    const addPath = (lid: string, path: string) => {
+      let set = seenPath.get(lid);
+      if (!set) {
+        set = new Set();
+        seenPath.set(lid, set);
+      }
+      if (set.has(path)) return;
+      set.add(path);
+      layerCount.set(lid, (layerCount.get(lid) || 0) + 1);
+    };
+    for (const p of this.host.plugin.index.places) {
+      const lid = this.host.placeLayer.get(p.id);
+      if (lid) addPath(lid, p.path);
+    }
+    for (const l of layers) for (const m of l.members ?? []) addPath(l.id, m);
+    const unowned = this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).length;
+
+    if (layers.length === 0 && unowned === 0) {
+      this.host.layersEl.createDiv({ cls: "fy-muted", text: "还没有分组——点左下 ＋ 新建一个（像 PS 一样自建，类型不再自动成层）" });
+    }
+
+    for (const l of layers) {
+      const row = this.host.layersEl.createDiv({ cls: "fy-layer-row" });
+      row.dataset.name = l.name.toLowerCase();
+      row.toggleClass("is-off", l.hidden);
+      // 拖拽排序（PS L1）：层序 = 绘制优先级（B1 上层优先），所以这是有语义的操作
+      row.draggable = true;
+      row.ondragstart = (ev) => {
+        this.dragLayerId = l.id;
+        ev.dataTransfer?.setData("text/plain", l.id);
+        if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
+        row.addClass("is-dragging");
+      };
+      row.ondragend = () => {
+        row.removeClass("is-dragging");
+        this.clearDropMarks();
+      };
+      row.ondragover = (ev) => {
+        // 行拖（批③b）优先：落进组顶 = 改归属 + 进栈顶
+        if (this.dragRow) {
+          if (this.dragRow.layerName !== l.name) {
+            ev.preventDefault();
+            this.clearDropMarks();
+            row.addClass("is-drop-before");
+          }
+          return;
+        }
+        if (!this.dragLayerId || this.dragLayerId === l.id) return;
+        ev.preventDefault();
+        const r = row.getBoundingClientRect();
+        const after = ev.clientY - r.top > r.height / 2;
+        this.clearDropMarks();
+        row.addClass(after ? "is-drop-after" : "is-drop-before");
+      };
+      row.ondrop = (ev) => {
+        ev.preventDefault();
+        const dragRow = this.dragRow;
+        const dragId = this.dragLayerId;
+        this.clearDropMarks();
+        if (dragRow) {
+          this.dropRowIntoGroup(dragRow, l.name);
+          return;
+        }
+        if (!dragId || dragId === l.id) return;
+        const r = row.getBoundingClientRect();
+        this.moveLayer(dragId, l.id, ev.clientY - r.top > r.height / 2);
+      };
+      row.toggleClass("is-sel", this.host.selectedLayerId === l.id);
+      // 双击行空白 = 取景到组内容；双击**名字** = 改名（名字自己的 ondblclick）
+      row.ondblclick = (ev) => {
+        const t = ev.target as HTMLElement | null;
+        if (t?.closest("button, .fy-layer-caret, .fy-layer-name, .fy-layer-name-input")) return;
+        const pts = [
+          ...this.host.plugin.index.places
+            .filter((pp) => this.host.placeLayer.get(pp.id) === l.id)
+            .map((pp) => ({ gLat: pp.gLat, gLng: pp.gLng })),
+          ...this.host.routesInGroup(l.name).flatMap((r) => r.stops),
+        ];
+        if (pts.length) this.host.fitToPlaces(pts as any);
+      };
+      const main = row.createDiv({ cls: "fy-layer-main" });
+
+      const eye = main.createEl("button", { cls: "fy-eye fy-icon-btn" });
+      setIcon(eye, l.hidden ? "eye-off" : "eye");
+      eye.title = l.hidden ? "显示此分组" : "隐藏此分组";
+      eye.onclick = (ev) => {
+        ev.stopPropagation();
+        this.soloLayer = null;
+        l.hidden = !l.hidden;
+        void this.host.plugin.saveSettings();
+        this.renderLayers();
+        this.host.invalidate();
+      };
+
+      // 缩略图（PS 式）：小方块里画这层真实的形状+颜色+大小——纯色点看不出形状
+      main.appendChild(this.layerThumb(l));
+
+      // 行内改名（PS 式）：新建即编辑、右键重命名、F2——input 全选，Enter/点外部提交
+      if (this.editingLayerId === l.id) {
+        const input = main.createEl("input", { cls: "fy-layer-name-input", attr: { type: "text" } });
+        input.value = l.name;
+        const commit = async (restore: boolean) => {
+          const oldName = l.name;
+          if (!restore) {
+            const nv = input.value.trim();
+            if (nv && nv !== l.name) {
+              // 重名追加序号，避免两层同名把路线挂靠搞混
+              const names = new Set(this.host.plugin.settings.layers.filter((x) => x.id !== l.id).map((x) => x.name));
+              l.name = names.has(nv) ? `${nv} 2` : nv;
+            }
+          }
+          this.editingLayerId = null;
+          void this.host.plugin.saveSettings();
+          // 挂靠跟名：层改名后，挂靠在旧名上的路线笔记一起改写
+          if (l.name !== oldName) {
+            const attached = this.host.plugin.index.routes.filter((r) => r.layer === oldName);
+            const before = this.host.settingsSnap();
+            const raws: Record<string, string> = {};
+            for (const r of attached) {
+              const f = this.host.app.vault.getAbstractFileByPath(r.path);
+              if (f instanceof TFile) raws[r.path] = await this.host.app.vault.read(f);
+            }
+            for (const r of attached) void this.host.writeRouteField(r.path, ["挂靠", "layer"], l.name);
+            const after = this.host.settingsSnap();
+            this.host.pushOp(
+              `重命名图层 → ${l.name}`,
+              async () => {
+                this.host.restoreSettingsSnap(before);
+                for (const p of Object.keys(raws)) await this.host.writeRaw(p, raws[p]);
+              },
+              async () => {
+                this.host.restoreSettingsSnap(after);
+                for (const r of attached) void this.host.writeRouteField(r.path, ["挂靠", "layer"], l.name);
+              }
+            );
+          }
+          this.renderLayers();
+          this.host.dock!.refreshToolBody("props");
+          this.host.invalidate();
+        };
+        input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        input.addEventListener("click", (ev) => ev.stopPropagation());
+        input.addEventListener("keydown", (ev) => {
+          ev.stopPropagation();
+          if (ev.key === "Enter") commit(false);
+          else if (ev.key === "Escape") commit(true);
+        });
+        // blur 提交延迟一帧挂：focus() 在窗口刚激活/程序化渲染时会抖出一次假 blur
+        setTimeout(() => {
+          input.addEventListener("blur", () => {
+            if (this.editingLayerId === l.id) commit(false);
+          });
+          input.focus();
+          input.select();
+        }, 0);
+      } else {
+        const name = main.createSpan({ cls: "fy-layer-name", text: l.name });
+        name.title = "单击选中本层；双击名字改名；双击行空白取景到组内容；右键更多操作";
+        // 双击名字 = 直接进入改名（PS 式：双击名字改的是名字，不是打开属性）
+        name.ondblclick = (ev) => {
+          ev.stopPropagation();
+          this.editingLayerId = l.id;
+          this.renderLayers();
+        };
+      }
+      const memberN = layerCount.get(l.id) || 0;
+      main.createSpan({ cls: "fy-layer-count", text: String(memberN) });
+      // 角色徽标从行上拿掉了（2026-10-24 用户反馈太杂）：层行保持 PS 式干净
+      // —— 眼睛/色点/名字/计数。角色在展开区（双击名字）设置，智能/成员状态
+      // 通过右键菜单与展开区管理
+      // 锁定（PS 行右那把锁）：点一下切换。锁定层不参与拾取与拖动
+      const lockBtn = main.createEl("button", {
+        cls: "fy-icon-btn fy-layer-lockbtn" + (l.locked ? " is-on" : ""),
+      });
+      setIcon(lockBtn, l.locked ? "lock" : "unlock");
+      lockBtn.title = l.locked ? "已锁定：不可选中、不可拖动（点击解锁）" : "锁定此分组（锁定后不参与拾取/拖动）";
+      lockBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        l.locked = !l.locked;
+        void this.host.plugin.saveSettings();
+        this.renderLayers();
+        this.host.invalidate();
+        this.host.dock!.refreshToolBody("props");
+      };
+
+      const solo = main.createEl("button", { cls: "fy-solo fy-icon-btn" });
+      setIcon(solo, "crosshair");
+      solo.toggleClass("is-active", this.soloLayer === l.id);
+      solo.title = this.soloLayer === l.id ? "退出只看此层" : "只看此层";
+      solo.onclick = (ev) => {
+        ev.stopPropagation();
+        if (this.soloLayer === l.id) {
+          this.soloLayer = null;
+          for (const x of s.layers) x.hidden = false;
+        } else {
+          this.soloLayer = l.id;
+          for (const x of s.layers) x.hidden = x.id !== l.id;
+        }
+        void this.host.plugin.saveSettings();
+        this.renderLayers();
+        this.host.invalidate();
+      };
+
+      // 层内容开关（▸）：展开显示层内标点与挂靠路线（点击飞行选中）
+      const hasContent = (counts.get(l.id) || 0) > 0 || l.members?.length || this.host.plugin.index.routes.some((r) => r.layer === l.name);
+      if (hasContent) {
+        const caret = main.createSpan({ cls: "fy-layer-caret", text: this.openLayerIds.has(l.id) ? "▾" : "▸" });
+        caret.onclick = (ev) => {
+          ev.stopPropagation();
+          if (this.openLayerIds.has(l.id)) this.openLayerIds.delete(l.id);
+          else this.openLayerIds.add(l.id);
+          this.renderLayers();
+        };
+        caret.title = "展开层内容（标点 / 路线）";
+      }
+
+      // 选中（单击）＝ PS 的高亮层，顶部属性条与「属性」面板跟着换对象；
+      // 双击行 = 打开「属性」面板（PS 双击图层开图层样式）
+      row.onclick = () => this.host.focusLayerId(l.id);
+      row.ondblclick = (ev) => {
+        if ((ev.target as HTMLElement).closest("button, input, select")) return;
+        this.host.selectedLayerId = l.id;
+        this.renderLayers();
+        this.host.dock!.revealTool("props");
+      };
+      row.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        this.host.selectedLayerId = l.id;
+        this.renderLayers();
+        new Menu()
+          .addItem((mi) =>
+            mi.setTitle("图层样式…").setIcon("sliders-horizontal").onClick(() => this.host.dock!.revealTool("props"))
+          )
+          .addItem((mi) =>
+            mi.setTitle("重命名图层").setIcon("pencil").onClick(() => this.host.renameLayerInline(l.id))
+          )
+          .addItem((mi) =>
+            mi.setTitle("引入标点…").setIcon("list-plus").onClick(() => this.host.importPlacesToLayer(l.id))
+          )
+          .addItem((mi) =>
+            mi.setTitle("在此层创建标点").setIcon("map-pin").onClick(() => this.host.createPlaceInLayer(l.id))
+          )
+          .addSeparator()
+          .addItem((mi) =>
+            mi.setTitle(l.members?.length ? `清空成员表（${l.members.length} 篇）` : "清空成员表").setIcon("eraser").onClick(() => {
+              l.members = [];
+              void this.host.plugin.saveSettings();
+              this.host.afterLayerMembershipChange();
+            })
+          )
+          .addSeparator()
+          .addItem((mi) =>
+            mi.setTitle("删除分组").setIcon("trash-2").onClick(() => {
+              const idx = s.layers.indexOf(l);
+              if (idx >= 0) s.layers.splice(idx, 1);
+              if (this.host.selectedLayerId === l.id) this.host.selectedLayerId = null;
+              void this.host.plugin.saveSettings();
+              this.host.afterLayerMembershipChange();
+              new Notice(`已删除分组「${l.name}」（标点笔记不受影响）`);
+            })
+          )
+          .showAtMouseEvent(ev);
+      });
+
+      // 角色与不透明度不再放在行内展开区——已上移到面板顶部属性条
+      // （PS 的混合模式/不透明度位置），行保持「眼睛/锁/缩略图/名/计数」五格
+
+      // 层内容：栈视图（16 号）——标点与路线是同层的两类行，按 z 降序交错列出
+      // （上 = 后画 = 压上面，与 drawStack 同一秩源：显式 stackOrder 优先、缺省 legacy 秩）
+      if (this.openLayerIds.has(l.id)) {
+        // 内容是行的**兄弟**而不是子元素：选中/悬停只染组头一行，不再整组套色
+        const content = this.host.layersEl.createDiv({ cls: "fy-layer-content" });
+        const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === l.id);
+        const items = this.stackItemsOf(l.name, layerPlaces, this.host.routesForDraw(this.host.routesInGroup(l.name)));
+        // 面板从上往下显示 = z 降序（栈顶在最上，PS 同款）。
+        // 展开先渲染前 60 行防 DOM 爆炸（55 点的层全画没必要）
+        const disp = items.slice().reverse();
+        const CAP = 60;
+        for (let k = 0; k < disp.length; k++) {
+          if (k >= CAP) {
+            content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${disp.length - CAP} 项（收起再展开刷新）` });
+            break;
+          }
+          const it = disp[k];
+          this.renderStackChild(content, it.kind, it.ref, it.z, l.name);
+        }
+        if (!items.length) {
+          content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "空层——「引入」收标点，或地图 Alt 连线挂路线" });
+        }
+      }
+    }
+
+    // 未挂靠路线（16 号的「未挂靠」组）：没有层 / 层名已失效的路线
+    const loose = this.host.plugin.index.routes.filter((r) => !r.layer || !s.layers.some((l) => l.name === r.layer));
+    if (loose.length) {
+      const open = this.openLayerIds.has("__loose");
+      const row = this.host.layersEl.createDiv({ cls: "fy-layer-row" });
+      row.dataset.name = "未挂靠";
+      const main = row.createDiv({ cls: "fy-layer-main" });
+      const caret = main.createSpan({ cls: "fy-layer-caret", text: open ? "▾" : "▸" });
+      caret.title = "展开未挂靠的路线（拖进某层 = 挂靠）";
+      caret.onclick = (ev) => {
+        ev.stopPropagation();
+        if (open) this.openLayerIds.delete("__loose");
+        else this.openLayerIds.add("__loose");
+        this.renderLayers();
+      };
+      main.createSpan({ cls: "fy-layer-name", text: "未挂靠" });
+      main.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
+      if (open) {
+        const content = this.host.layersEl.createDiv({ cls: "fy-layer-content" });
+        const items = this.stackItemsOf("", [], this.host.routesForDraw(loose));
+        for (const it of items.slice().reverse()) this.renderStackChild(content, it.kind, it.ref, it.z, "");
+      }
+    }
+
+    // 未收纳：不属于任何层的点（照常画在图上，颜色兜底）——PS 没有这个概念，
+    // 地图上点不能消失，给一行虚拟入口 + 一键建层收编
+    if (unowned > 0) {
+      const row = this.host.layersEl.createDiv({ cls: "fy-layer-row is-unowned" });
+      const main = row.createDiv({ cls: "fy-layer-main" });
+      main.createSpan({ cls: "fy-layer-name", text: "未收纳" });
+      main.createSpan({ cls: "fy-layer-count", text: String(unowned) });
+      const btn = main.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
+      btn.title = "新建一个分组，把这批点全部收进去";
+      btn.onclick = () => {
+        const paths = [...new Set(this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).map((p) => p.path))];
+        this.host.addLayerWithMembers(paths);
+      };
+      row.title = "不属于任何分组的标点（新建/未匹配规则的笔记会落在这里）";
+    }
+
+    // 搜索过滤为空时的提示（默认隐藏）
+    this.layersNoMatchEl = this.host.layersEl.createDiv({
+      cls: "fy-muted fy-layers-nomatch",
+      text: "没有匹配的分组",
+    });
+    this.layersNoMatchEl.style.display = "none";
+    this.applyLayerFilter();
+    // 从地图/路线面板选过来的：把这一行滚进视野，别让人自己找
+    if (this.host.focusLayerScroll) {
+      this.host.focusLayerScroll = false;
+      // 先滚到选中项（比组头更具体），没有再滚到组头
+      const item = this.host.layersEl.querySelector(".fy-layer-item.is-sel") as HTMLElement | null;
+      if (item) item.scrollIntoView({ block: "nearest" });
+      else {
+        const sel = this.host.layersEl.querySelector(".fy-layer-row.is-sel") as HTMLElement | null;
+        sel?.scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    // 底部图标条（PS 式）：动作作用于选中层
+    this.renderLayersBar();
+  }
+
+  /** 栈视图行的日期格式（用户 2026-10-25 定）：年-月写 184/03，区间连 - */
+  fmtSpanSlash(start: number | null, end: number | null): string {
+    const EPS = 1e-9;
+    const MONTHF = 1 / 12;
+    const fy = (y: number) => {
+      const neg = y < 0;
+      const ay = Math.abs(y);
+      const whole = Math.floor(ay + EPS);
+      const frac = ay - whole;
+      if (frac > EPS && frac < 1 - EPS) {
+        const mi = Math.round(frac * 12);
+        if (mi >= 1 && mi <= 11 && Math.abs(frac - mi * MONTHF) < 1e-5) {
+          return `${neg ? "前" : ""}${whole}/${String(mi + 1).padStart(2, "0")}`;
+        }
+        return `${neg ? "前" : ""}${ay.toFixed(1)}`;
+      }
+      return `${neg ? "前" : ""}${whole}`;
+    };
+    if (start == null) return "";
+    if (end == null) return `${fy(start)} 起`;
+    let e = end;
+    const isWhole = (v: number) => v - Math.floor(v + EPS) < EPS;
+    const isMonthB = (v: number) => {
+      const f = Math.abs(v) - Math.floor(Math.abs(v) + EPS);
+      if (f <= EPS || f >= 1 - EPS) return false;
+      const mi = Math.round(f * 12);
+      return mi >= 1 && mi <= 11 && Math.abs(f - mi * MONTHF) < 1e-5;
+    };
+    if (e > start && isMonthB(e) && !isWhole(e)) e -= MONTHF;
+    const a = fy(start);
+    const b = fy(e);
+    return a === b ? a : `${a}~${b}`;
+  }
+
+  /** 面板行单击的统一语义（用户 2026-10-25，PS 式）：
+   *  点项 = 单独看它 + 选中；点别的项 = 换目标；再点被选项 = 取消选中并退出单独查看。
+   *  点空白不清选中——取消只有这三条路 + Esc。
+   *  高亮原地更新、**不重建面板 DOM**——重建会吃掉第二次点击的 dblclick（行内改名入口）。 */
+  panelItemClick(pr: HTMLElement, id: string, selectFn: () => void) {
+    const again = this.host.panelSelIds.has(id) && this.host.panelSelIds.size === 1;
+    this.host.panelSelIds.clear();
+    this.panelAnchorId = id;
+    if (again) {
+      if (this.host.soloItemId === id) this.host.soloItemId = null;
+      if (this.host.selectedRoutePath === id) {
+        this.host.selectedRoutePath = null;
+        this.host.updateStatus(true);
+      } else this.host.select(null);
+      this.host.layersEl?.querySelectorAll(".fy-layer-item.is-sel").forEach((n) => n.removeClass("is-sel"));
+      this.host.updateStatus(true);
+      return;
+    }
+    this.host.panelSelIds.add(id);
+    this.host.soloItemId = id; // 点项 = 单独看它
+    selectFn();
+    this.host.layersEl?.querySelectorAll(".fy-layer-item.is-sel, .fy-layer-row.is-sel").forEach((n) => n.removeClass("is-sel"));
+    pr.addClass("is-sel");
+    // 组头面包屑：内容块的.previousElementSibling 就是组头行
+    const head = pr.closest(".fy-layer-content")?.previousElementSibling as HTMLElement | null;
+    if (head?.classList.contains("fy-layer-row")) head.addClass("is-sel");
+    this.host.updateStatus(true);
+  }
+
+  /** 轻选中：不重建面板 DOM（栈视图单击专用，select() 的共享选中会重建） */
+  selectLite(p: Place) {
+    this.host.selected = p;
+    this.host.selectedRoutePath = null;
+    this.host.segSel = null;
+    const l = this.host.layerOf(p);
+    if (l) this.host.selectedLayerId = l.id;
+    this.host.invalidate();
+    this.host.updateStatus(true);
+    this.host.updateCard(null);
+    this.host.dock!.refreshToolBody("preview");
+  }
+
+  /** 行内改名输入（双击项/组进入）：Enter 提交、Esc 取消、失焦提交 */
+  renderRowNameInput(container: HTMLElement, current: string, commit: (nv: string) => void) {
+    const input = container.createEl("input", { cls: "fy-layer-name-input", attr: { type: "text" } });
+    input.value = current;
+    let done = false;
+    const finish = (apply: boolean) => {
+      if (done) return;
+      done = true;
+      this.editingRowId = null;
+      this.editingLayerId = null;
+      if (apply) {
+        const nv = input.value.trim();
+        if (nv && nv !== current) commit(nv);
+      }
+      this.renderLayers();
+    };
+    input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    input.addEventListener("click", (ev) => ev.stopPropagation());
+    input.addEventListener("dblclick", (ev) => ev.stopPropagation());
+    input.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") finish(true);
+      else if (ev.key === "Escape") finish(false);
+    });
+    // blur 延迟一帧挂 + focus 也延迟：程序化渲染瞬间会抖出一次假 blur（层改名同款）
+    setTimeout(() => {
+      input.addEventListener("blur", () => finish(true));
+      input.focus();
+      input.select();
+    }, 0);
+  }
+
+  /** 「发送至图层…」的层清单（含不挂靠）——路线挂靠与标点移动共用 */
+  sendToLayerMenu(menu: Menu, includeDetach: boolean, onPick: (name: string | null) => void) {
+    if (includeDetach) {
+      menu.addItem((mi) => mi.setTitle("不挂靠").setIcon("circle-off").onClick(() => onPick(null)));
+    }
+    for (const l of [...this.host.plugin.settings.layers].sort((a, b) => b.order - a.order)) {
+      menu.addItem((mi) => mi.setTitle(l.name).setIcon("folder").onClick(() => onPick(l.name)));
+    }
+  }
+
+  /** 路线「发送至图层」的落点：写笔记挂靠字段（入撤销栈） */
+  attachRouteMenuPick(route: FangyuRoute, name: string | null) {
+    const before = this.host.settingsSnap();
+    void this.host.writeRouteField(route.path, ["挂靠", "layer"], name, `移动 ${route.name} → ${name || "未挂靠"}`).then(() => {
+      const after = this.host.settingsSnap();
+      this.host.pushOp(`移动 ${route.name} → ${name || "未挂靠"}`, () => this.host.restoreSettingsSnap(before), () => this.host.restoreSettingsSnap(after));
+      this.renderLayers();
+    });
+  }
+
+  /** 删除标点笔记（系统回收站，可恢复）。多地点条目回笔记里删 */
+  async trashPlace(p: Place) {
+    if (p.label && p.title && p.label !== p.title) {
+      new Notice("多地点条目请在所属笔记的「地点:」列表里删除");
+      return;
+    }
+    const f = this.host.app.vault.getAbstractFileByPath(p.path);
+    if (!(f instanceof TFile)) return;
+    if (this.host.soloItemId === p.id) this.host.soloItemId = null;
+    if (this.host.selected?.id === p.id) this.host.select(null);
+    this.host.panelSelIds.delete(p.id);
+    await this.host.app.vault.trash(f, true);
+    new Notice(`「${p.label || p.title}」已移入系统回收站`);
+    await this.host.plugin.rebuildIndex();
+    this.renderLayers();
+    this.host.updateStatus(true);
+    this.host.invalidate();
+  }
+
+  /** 删除路线笔记（系统回收站，可恢复） */
+  async trashRoute(r: FangyuRoute) {
+    const f = this.host.app.vault.getAbstractFileByPath(r.path);
+    if (!(f instanceof TFile)) return;
+    if (this.host.selectedRoutePath === r.path) this.host.selectedRoutePath = null;
+    if (this.host.soloItemId === r.path) this.host.soloItemId = null;
+    this.host.panelSelIds.delete(r.path);
+    await this.host.app.vault.trash(f, true);
+    new Notice(`「${r.name}」已移入系统回收站`);
+    await this.host.plugin.rebuildIndex();
+    this.renderLayers();
+    this.host.updateStatus(true);
+    this.host.invalidate();
+  }
+
+  /** 图层缩略图的图标菜单（右键缩略图）：更改 / 恢复默认 */
+  layerIconMenu(l: DockLayer, ev: MouseEvent) {
+    new Menu()
+      .addItem((mi) =>
+        mi.setTitle("更改图标…").setIcon("image").onClick(() => {
+          new IconPickerModal(this.host.app, {
+            current: l.icon,
+            choices: iconNamesAll().map((k) => ({ id: k, name: iconLabel(k) })),
+            onCreate: () =>
+              new Promise<{ id: string; name: string } | null>((resolve) => {
+                this.host.openNewIcon("", (id) => resolve({ id, name: iconLabel(id) }), () => resolve(null));
+              }),
+            onPick: (id) => {
+              const before = this.host.settingsSnap();
+              l.icon = id;
+              const after = this.host.settingsSnap();
+              void this.host.plugin.saveSettings();
+              this.host.pushOp(`改图层图标 · ${l.name}`, () => this.host.restoreSettingsSnap(before), () => this.host.restoreSettingsSnap(after));
+              this.renderLayers();
+              this.host.invalidate();
+            },
+          }).open();
+        })
+      )
+      .addItem((mi) =>
+        mi.setTitle("恢复默认图标").setIcon("rotate-ccw").onClick(() => {
+          const before = this.host.settingsSnap();
+          delete l.icon;
+          const after = this.host.settingsSnap();
+          void this.host.plugin.saveSettings();
+          this.host.pushOp(`恢复图层图标 · ${l.name}`, () => this.host.restoreSettingsSnap(before), () => this.host.restoreSettingsSnap(after));
+          this.renderLayers();
+          this.host.invalidate();
+        })
+      )
+      .showAtMouseEvent(ev);
+  }
+
+  /** Shift（范围）/Ctrl（加·减选）点击 = 多选；返回 true 表示已处理 */
+  panelMultiMaybe(ev: MouseEvent, id: string): boolean {
+    if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey) return false;
+    if (this.host.soloItemId) this.host.soloItemId = null; // 多选是在比着看，退出单独查看
+    const order = this.panelRowOrder();
+    if (ev.shiftKey && this.panelAnchorId && this.panelAnchorId !== id) {
+      const a = order.indexOf(this.panelAnchorId);
+      const b = order.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        this.host.panelSelIds.clear();
+        for (let i = lo; i <= hi; i++) this.host.panelSelIds.add(order[i]);
+      }
+    } else {
+      // Ctrl/Cmd：加选 / 减选；加选时单选通道跟手（状态栏可用）
+      if (this.host.panelSelIds.has(id)) {
+        this.host.panelSelIds.delete(id);
+      } else {
+        this.host.panelSelIds.add(id);
+        this.panelAnchorId = id;
+        const place = this.host.plugin.index.places.find((pp) => pp.id === id);
+        const route = place ? null : this.host.plugin.index.routes.find((r) => r.path === id);
+        if (place) this.host.select(place);
+        else if (route) {
+          this.host.selectedRoutePath = route.path;
+          this.host.updateStatus(true);
+        }
+      }
+    }
+    this.renderLayers();
+    this.host.updateStatus(true);
+    return true;
+  }
+
+  /** 当前面板显示序（自上而下）的行 id——Shift 范围选的尺子 */
+  panelRowOrder(): string[] {
+    return Array.from(this.host.layersEl?.querySelectorAll<HTMLElement>(".fy-layer-item[data-id]") ?? [])
+      .map((n) => n.dataset.id ?? "")
+      .filter(Boolean);
+  }
+
+  /** 某一层的栈条目（与 drawStack 同源：显式 stackOrder 优先，缺省 legacy 秩）。
+   *  面板显示与拖拽落点计算共用同一份秩——「所见即所叠」的锚点。 */
+  stackItemsOf(layerName: string, layerPlaces: Place[], drawOrder: FangyuRoute[]) {
+    const so = this.host.plugin.settings.stackOrder ?? {};
+    const placeIdx = new Map(this.host.plugin.index.places.map((pp, i) => [pp.id, i]));
+    return mergeStack(
+      drawOrder,
+      layerPlaces,
+      (r, i) => so[r.path] ?? i,
+      (pp, i) => so[pp.id] ?? MARKER_BASE + (placeIdx.get(pp.id) ?? i)
+    );
+  }
+
+  /** 栈视图的一行（16 号）：行眼 + 白底缩略图 + 名 + 元信息 + 拖行改序/改归属。
+   *  z 传条目自身的栈值（拖拽落点取邻行中点时要用）。 */
+  renderStackChild(container: HTMLElement, kind: 0 | 1, ref: FangyuRoute | Place, z: number, layerName: string) {
+    const s = this.host.plugin.settings;
+    const route = kind === 0 ? (ref as FangyuRoute) : null;
+    const place = kind === 1 ? (ref as Place) : null;
+    const id = route ? route.path : place!.id;
+    const rowHidden = !!s.rowHidden?.[id];
+    const pr = container.createDiv({ cls: "fy-layer-item" });
+    pr.toggleClass("is-off", rowHidden);
+    pr.toggleClass("is-sel", this.host.panelSelIds.has(id));
+    pr.dataset.id = id;
+    pr.draggable = true;
+    const eye = pr.createEl("button", { cls: "fy-eye fy-icon-btn" });
+    setIcon(eye, rowHidden ? "eye-off" : "eye");
+    eye.title = rowHidden ? "显示此行" : "隐藏此行（只藏这一个，组显隐不受影响）";
+    eye.onclick = (ev) => {
+      ev.stopPropagation();
+      const label = route ? route.name : place!.label || place!.title;
+      const before = this.host.settingsSnap();
+      const h = (s.rowHidden ??= {});
+      if (h[id]) delete h[id];
+      else h[id] = true;
+      const after = this.host.settingsSnap();
+      void this.host.plugin.saveSettings();
+      this.host.pushOp(`${h[id] ? "隐藏" : "显示"} ${label}`, () => this.host.restoreSettingsSnap(before), () => this.host.restoreSettingsSnap(after));
+      this.renderLayers();
+      this.host.invalidate();
+    };
+    if (route) {
+      const glyph = pr.createSpan({ cls: "fy-thumb" });
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 16 8");
+      svg.setAttribute("preserveAspectRatio", "none");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", "M1 6 C 6 1, 10 1, 15 4");
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", this.host.routeColor(route));
+      path.setAttribute("stroke-width", "1.6");
+      svg.appendChild(path);
+      glyph.appendChild(svg);
+      if (this.editingRowId === id) {
+        this.renderRowNameInput(pr, route.name, (nv) => {
+          void this.host.writeRouteField(route.path, ["名称", "name"], nv, `重命名连线`);
+        });
+      } else {
+        const nameEl = pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
+        nameEl.title = "双击改名";
+        nameEl.ondblclick = (ev) => {
+          ev.stopPropagation();
+          this.editingRowId = id;
+          this.renderLayers();
+        };
+      }
+      // 三级展开 caret（站点/线段交替，16 号点子）
+      const rcaret = pr.createSpan({
+        cls: "fy-layer-caret",
+        text: this.openRouteIds.has(route.path) ? "▾" : "▸",
+      });
+      rcaret.title = "展开站点与线段";
+      rcaret.onclick = (ev) => {
+        ev.stopPropagation();
+        if (this.openRouteIds.has(route.path)) this.openRouteIds.delete(route.path);
+        else this.openRouteIds.add(route.path);
+        this.renderLayers();
+      };
+      const rmeta = pr.createSpan({ cls: "fy-n", text: route.start != null ? this.fmtSpanSlash(route.start, route.end) : "" });
+      // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
+      pr.onclick = (ev) => {
+        if (this.panelMultiMaybe(ev, id)) return;
+        this.panelItemClick(pr, id, () => {
+          if (this.host.segSel && this.host.segSel.path !== route.path) this.host.segSel = null;
+          this.host.selectedRoutePath = route.path;
+          const gl = this.host.plugin.settings.layers.find((l) => l.name === route.layer);
+          if (gl) this.host.selectedLayerId = gl.id;
+          this.host.updateStatus(true);
+        });
+      };
+      // 双击行空白 = 取景全线；双击**名字** = 改名
+      pr.ondblclick = (ev) => {
+        const t = ev.target as HTMLElement | null;
+        if (t?.closest(".fy-layer-item-name, .fy-layer-name-input")) return;
+        if (route.stops.length) this.host.fitToPlaces(route.stops as any);
+      };
+      pr.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        const menu = new Menu();
+        menu.addItem((mi) => mi.setTitle("播放此线（单线行进）").setIcon("play").onClick(() => this.host.playRoute(route.path)));
+        if (this.host.routePlay?.path === route.path) {
+          menu.addItem((mi) => mi.setTitle("停止播放").setIcon("square").onClick(() => this.host.stopLegacyPlay()));
+        }
+        menu.addItem((mi) =>
+          mi.setTitle("发送至图层…").setIcon("corner-down-right").onClick(() => {
+            const m = new Menu();
+            this.sendToLayerMenu(m, true, (name) => this.attachRouteMenuPick(route, name));
+            m.showAtMouseEvent(ev);
+          })
+        );
+        menu.addItem((mi) => mi.setTitle(rowHidden ? "显示此线" : "隐藏此线").setIcon(rowHidden ? "eye" : "eye-off").onClick(() => eye.onclick!(ev)));
+        menu.addSeparator();
+        menu.addItem((mi) =>
+          mi.setTitle("删除（移入系统回收站）").setIcon("trash-2").onClick(() => void this.trashRoute(route))
+        );
+        menu.showAtMouseEvent(ev);
+      };
+      // 三级展开（站点 / 线段交替）——内容挂在路线行后面（同级兄弟，缩进更深）
+      if (this.openRouteIds.has(route.path)) {
+        const sub = container.createDiv({ cls: "fy-layer-content fy-route-stops" });
+        for (let i = 0; i < route.stops.length; i++) {
+          const stop = route.stops[i];
+          const stRow = sub.createDiv({ cls: "fy-layer-item fy-stop-row2" });
+          stRow.dataset.stopIdx = String(i);
+          stRow.draggable = true;
+          const sthumb = stRow.createSpan({ cls: "fy-thumb" });
+          const sd = sthumb.createSpan({ cls: "fy-row-pin" });
+          sd.style.background = this.host.routeColor(route);
+          stRow.createSpan({ cls: "fy-layer-item-name", text: stop.name });
+          if (stop.date) stRow.createSpan({ cls: "fy-n", text: stop.date });
+          stRow.title = "拖动调序；点击定位到站";
+          stRow.onclick = () => this.host.animateTo({ lng: stop.gLng, lat: stop.gLat }, Math.max(this.host.zoom, 8), 420);
+          stRow.ondragstart = (ev) => {
+            this.dragStopIdx = i;
+            ev.dataTransfer?.setData("text/plain", String(i));
+            if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
+            stRow.addClass("is-dragging");
+          };
+          stRow.ondragend = () => stRow.removeClass("is-dragging");
+          stRow.ondragover = (ev) => {
+            if (this.dragStopIdx == null || this.dragStopIdx === i) return;
+            ev.preventDefault();
+            const r = stRow.getBoundingClientRect();
+            this.clearDropMarks();
+            stRow.addClass(ev.clientY - r.top > r.height / 2 ? "is-drop-after" : "is-drop-before");
+          };
+          stRow.ondrop = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const from = this.dragStopIdx;
+            this.clearDropMarks();
+            if (from == null || from === i) return;
+            const r = stRow.getBoundingClientRect();
+            const after = ev.clientY - r.top > r.height / 2;
+            let to = i + (after ? 1 : 0);
+            if (from < to) to -= 1;
+            this.dragStopIdx = null;
+            this.host.moveStop(route.path, from, to);
+          };
+          // 段行（站 i → 站 i+1）：点选进状态栏改该段样式
+          if (i + 1 < route.stops.length) {
+            const segSt = route.segStyles?.[i] ?? {};
+            const segSelNow = this.host.segSel?.path === route.path && this.host.segSel.idx === i;
+            const segRow = sub.createDiv({ cls: "fy-layer-item fy-seg-row2" });
+            segRow.toggleClass("is-sel", segSelNow);
+            const g2 = segRow.createSpan({ cls: "fy-thumb" });
+            const svg2 = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg2.setAttribute("viewBox", "0 0 16 8");
+            svg2.setAttribute("preserveAspectRatio", "none");
+            const p2 = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            p2.setAttribute("d", "M1 6 C 6 1, 10 1, 15 4");
+            p2.setAttribute("fill", "none");
+            p2.setAttribute("stroke", segSt.color ?? this.host.routeColor(route));
+            p2.setAttribute("stroke-width", "1.6");
+            if (segSt.dash && segSt.dash !== "solid") p2.setAttribute("stroke-dasharray", "4 3");
+            svg2.appendChild(p2);
+            g2.appendChild(svg2);
+            segRow.createSpan({ cls: "fy-layer-item-name", text: `${stop.name} → ${route.stops[i + 1].name}` });
+            const ov: string[] = [];
+            if (segSt.dash) ov.push(segSt.dash === "solid" ? "实线" : segSt.dash === "dotted" ? "点线" : "虚线");
+            if (segSt.width != null) ov.push(`宽${segSt.width}`);
+            if (segSt.color) ov.push("改色");
+            segRow.createSpan({ cls: "fy-n", text: ov.length ? ov.join(" · ") : "跟随整条" });
+            segRow.title = "点击选中这一段，状态栏改它的样式";
+            segRow.onclick = (ev) => {
+              if (this.panelMultiMaybe(ev, `seg:${route.path}:${i}`)) return;
+              this.host.selectedRoutePath = route.path;
+              this.host.segSel = { path: route.path, idx: i };
+              this.host.updateStatus(true);
+              this.renderLayers();
+            };
+          }
+        }
+        if (route.stops.length < 2) {
+          sub.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "站点不足两站——到属性面板里加站" });
+        }
+      }
+    } else {
+      const pp = place!;
+      const glyph = pr.createSpan({ cls: "fy-thumb" });
+      const dot = glyph.createSpan({ cls: "fy-row-pin" });
+      dot.style.background = pp.style?.color ?? this.host.colorOfPlace(pp);
+      if (this.editingRowId === id) {
+        this.renderRowNameInput(pr, pp.label || pp.title, (nv) => {
+          const file = this.host.app.vault.getAbstractFileByPath(pp.path);
+          if (!(file instanceof TFile)) return;
+          const clean = nv.replace(/[\\/#^|\[\]]/g, "").trim();
+          if (!clean || clean === pp.title) return;
+          const dir = file.parent?.path ?? "";
+          const target = dir ? `${dir}/${clean}.md` : `${clean}.md`;
+          if (this.host.app.vault.getAbstractFileByPath(target)) {
+            new Notice("同名笔记已存在");
+            return;
+          }
+          void this.host.app.fileManager.renameFile(file, target).then(() => this.host.plugin.rebuildIndex());
+        });
+      } else {
+        const nameEl = pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
+        nameEl.title = pp.label && pp.title && pp.label !== pp.title
+          ? "多地点条目：改名请到所属笔记的「地点:」列表"
+          : "双击改名";
+        nameEl.ondblclick = (ev) => {
+          ev.stopPropagation();
+          if (pp.label && pp.title && pp.label !== pp.title) {
+            new Notice("多地点条目的名字在所属笔记的「地点:」列表里，请到笔记里改");
+            return;
+          }
+          this.editingRowId = id;
+          this.selectLite(pp);
+          this.renderLayers();
+        };
+      }
+      if (pp.start != null) {
+        const spanTxt = this.fmtSpanSlash(pp.start, pp.end);
+        const span = pr.createSpan({ cls: "fy-n", text: spanTxt });
+        span.title = `存在区间：${spanTxt}（笔记的「存在:」字段）`;
+      }
+      // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
+      // 原地高亮不重建 DOM——重建会吃掉第二次点击的 dblclick
+      pr.onclick = (ev) => {
+        if (this.panelMultiMaybe(ev, id)) return;
+        this.panelItemClick(pr, id, () => this.selectLite(pp));
+      };
+      pr.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        const menu = new Menu();
+        menu.addItem((mi) =>
+          mi.setTitle("发送至图层…").setIcon("corner-down-right").onClick(() => {
+            const m = new Menu();
+            this.sendToLayerMenu(m, false, (name) => {
+              if (!name) return;
+              const before = this.host.settingsSnap();
+              this.movePlaceToLayer(pp, name);
+              const after = this.host.settingsSnap();
+              this.host.pushOp(`移动 ${pp.label || pp.title} → ${name}`, () => this.host.restoreSettingsSnap(before), () => this.host.restoreSettingsSnap(after));
+              this.renderLayers();
+            });
+            m.showAtMouseEvent(ev);
+          })
+        );
+        menu.addItem((mi) => {
+          mi.setTitle(rowHidden ? "显示" : "隐藏").setIcon(rowHidden ? "eye" : "eye-off");
+          mi.onClick(() => eye.onclick!(ev));
+        });
+        menu.addSeparator();
+        menu.addItem((mi) =>
+          mi.setTitle("删除（移入系统回收站）").setIcon("trash-2").onClick(() => void this.trashPlace(pp))
+        );
+        menu.showAtMouseEvent(ev);
+      };
+      // 双击行空白 = 定位到点；双击**名字** = 改名（名字自己的 ondblclick）
+      pr.ondblclick = (ev) => {
+        const t = ev.target as HTMLElement | null;
+        if (t?.closest(".fy-layer-item-name, .fy-layer-name-input")) return;
+        this.selectLite(pp);
+        this.host.animateTo({ lng: pp.gLng, lat: pp.gLat }, Math.max(this.host.zoom, 8), 420);
+      };
+    }
+    // 拖行（批③b）：落下取邻行 z 中点写 stackOrder；跨组落点顺带改归属。
+    // 拖的是多选集里的一项 = 整个多选一起拖（PS 同款）
+    pr.ondragstart = (ev) => {
+      const ids = this.host.panelSelIds.has(id) && this.host.panelSelIds.size > 1 ? [...this.host.panelSelIds] : [id];
+      this.dragRow = { kind, id, layerName, label: route ? route.name : place!.label || place!.title, ids };
+      ev.dataTransfer?.setData("text/plain", id);
+      if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
+      pr.addClass("is-dragging");
+    };
+    pr.ondragend = () => {
+      pr.removeClass("is-dragging");
+      this.dragRow = null;
+      this.clearDropMarks();
+    };
+    pr.ondragover = (ev) => {
+      if (!this.dragRow || this.dragRow.id === id) return;
+      ev.preventDefault();
+      const r = pr.getBoundingClientRect();
+      const after = ev.clientY - r.top > r.height / 2;
+      this.clearDropMarks();
+      pr.addClass(after ? "is-drop-after" : "is-drop-before");
+    };
+    pr.ondrop = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const drag = this.dragRow;
+      this.clearDropMarks();
+      if (!drag || drag.id === id) return;
+      const r = pr.getBoundingClientRect();
+      this.dropRowOn(drag, z, layerName, ev.clientY - r.top > r.height / 2, id);
+    };
+  }
+
+  /** 行落点：与目标行的显示邻域取 z 中点写 stackOrder；跨组顺带改归属。
+   *  面板显示序 = z 降序，落下位置换算回画序的邻域再取中点。 */
+  dropRowOn(
+    drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] },
+    targetZ: number,
+    targetLayerName: string,
+    after: boolean,
+    targetId: string
+  ) {
+    if (!targetLayerName && drag.kind === 1) return; // 未挂靠组只收路线
+    const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === targetLayerName);
+    const disp = this.stackItemsOf(targetLayerName, layerPlaces, this.host.routesForDraw(this.host.routesInGroup(targetLayerName))).slice().reverse();
+    const ti = disp.findIndex((it) => (it.kind === 0 ? (it.ref as FangyuRoute).path : (it.ref as Place).id) === targetId);
+    if (ti < 0) return;
+    let z: number;
+    if (!after) {
+      const above = disp[ti - 1];
+      z = above ? (above.z + disp[ti].z) / 2 : disp[0].z + 1;
+    } else {
+      const below = disp[ti + 1];
+      z = below ? (disp[ti].z + below.z) / 2 : disp[disp.length - 1].z - 1;
+    }
+    this.moveRowsToGroup(drag, targetLayerName);
+    const snapBefore = this.host.settingsSnap();
+    const so = (this.host.plugin.settings.stackOrder ??= {});
+    for (const mid of drag.ids) so[mid] = z;
+    const snapAfter = this.host.settingsSnap();
+    void this.host.plugin.saveSettings();
+    this.host.pushOp(`拖动 ${drag.ids.length > 1 ? `${drag.ids.length} 项` : drag.ids.length === 1 ? drag.label : "选区"}`, () => this.host.restoreSettingsSnap(snapBefore), () => this.host.restoreSettingsSnap(snapAfter));
+    this.renderLayers();
+    this.host.invalidate();
+  }
+
+  /** 行落进组头：进该组栈顶（z = 组内最高 + 1；空组 = 标点基线） */
+  dropRowIntoGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
+    if (!layerName && drag.kind === 1) return;
+    const snapBefore = this.host.settingsSnap();
+    this.moveRowsToGroup(drag, layerName);
+    const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === layerName);
+    const items = this.stackItemsOf(layerName, layerPlaces, this.host.routesForDraw(this.host.routesInGroup(layerName)));
+    const top = items.length ? Math.max(...items.map((it) => it.z)) : MARKER_BASE - 1;
+    const so = (this.host.plugin.settings.stackOrder ??= {});
+    for (const mid of drag.ids) so[mid] = top + 1;
+    const snapAfter = this.host.settingsSnap();
+    void this.host.plugin.saveSettings();
+    this.host.pushOp(`移动 ${drag.ids.length > 1 ? `${drag.ids.length} 项` : drag.ids.length === 1 ? drag.label : "选区"} → ${layerName || "未挂靠"}`, () => this.host.restoreSettingsSnap(snapBefore), () => this.host.restoreSettingsSnap(snapAfter));
+    this.renderLayers();
+    this.host.invalidate();
+  }
+
+  /** 跨组拖的归属半边：路线写笔记「挂靠」，标点走成员表手术（选集内逐个） */
+  moveRowsToGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
+    for (const mid of drag.ids) {
+      if (mid === drag.id && drag.ids.length > 1) continue; // 目标行自己最后统一处理
+      const place = this.host.plugin.index.places.find((pp) => pp.id === mid);
+      if (place) this.movePlaceToLayer(place, layerName);
+      else void this.host.writeRouteField(mid, ["挂靠", "layer"], layerName || null);
+    }
+  }
+
+  /** 标点跨层拖动：目标层 members 收进、源层 members 移除（PS 式收纳）。
+   *  若源层靠筛选规则命中该点，规则会继续把它算回去——如实提示。 */
+  movePlaceToLayer(p: Place, targetLayerName: string) {
+    const s = this.host.plugin.settings;
+    const dst = s.layers.find((l) => l.name === targetLayerName);
+    if (!dst) return;
+    const src = this.host.layerOf(p);
+    if (src?.id === dst.id) return;
+    let filterBound = false;
+    if (src) {
+      if (src.members?.length) src.members = src.members.filter((x) => x !== p.path);
+      if (layerMatches(src.filter, p, src.members)) filterBound = true;
+    }
+    dst.members = [...new Set([...(dst.members ?? []), p.path])];
+    this.host.afterLayerMembershipChange();
+    if (filterBound) new Notice(`「${p.label || p.title}」仍被「${src!.name}」的筛选规则命中——彻底移出请调整该层规则`);
+    else new Notice(`「${p.label || p.title}」已移入「${dst.name}」`);
+  }
+
+  /** 搜索过滤：只切行的 display，不重建 DOM（输入框不会失焦）。
+   *  「未收纳」是虚拟行，搜索时一并收起。 */
+  applyLayerFilter() {
+    const q = this.layerFilter.trim().toLowerCase();
+    let shown = 0;
+    this.host.layersEl?.querySelectorAll<HTMLElement>(".fy-layer-row").forEach((row) => {
+      if (row.classList.contains("is-unowned")) {
+        row.style.display = q ? "none" : "";
+        return;
+      }
+      const hit = !q || (row.dataset.name || "").includes(q);
+      row.style.display = hit ? "" : "none";
+      if (hit) shown++;
+    });
+    if (this.layersNoMatchEl) this.layersNoMatchEl.style.display = q && shown === 0 ? "" : "none";
+  }
+
+  clearDropMarks() {
+    this.host.layersEl?.querySelectorAll(".is-drop-before, .is-drop-after").forEach((n) => {
+      n.classList.remove("is-drop-before", "is-drop-after");
+    });
+  }
+
+  /** 拖动排序：把 dragId 插到 targetId 的上/下，然后把整串 order 重写成 10 的步长。
+   *  重写而不是插小数，是为了不让 order 越用越碎（旧档里已经有一堆 maxOrder+1）。 */
+  moveLayer(dragId: string, targetId: string, after: boolean) {
+    const sorted = [...this.host.plugin.settings.layers].sort((a, b) => b.order - a.order);
+    const from = sorted.findIndex((x) => x.id === dragId);
+    if (from < 0) return;
+    const [moved] = sorted.splice(from, 1);
+    let to = sorted.findIndex((x) => x.id === targetId);
+    if (to < 0) return;
+    if (after) to += 1;
+    sorted.splice(to, 0, moved);
+    // 栈顶 order 最大：从上往下递减
+    sorted.forEach((l, i) => {
+      l.order = (sorted.length - i) * 10;
+    });
+    // 层序变了 → 点的归属可能换层（B1 上层优先）
+    this.host.afterLayerMembershipChange();
+  }
+
+  /** 图层行缩略图（PS 式）：小方块里画这一层真实的形状+颜色+大小。
+   *  比纯色点多给出「形状」「大小」两个信息，扫列表时能直接认出层。 */
+  layerThumb(l: DockLayer): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "fy-layer-thumb fy-layer-thumb-ico";
+    // 图层有自己的图标（默认文件夹，右键可换）——不再与成员项共用形状缩略图
+    setIcon(box, l.icon || "folder");
+    box.title = "图层图标（右键更改）";
+    box.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.layerIconMenu(l, ev);
+    };
+    return box;
+  }
+
+  /** 图层顶部属性条：PS 图层面板顶部的「混合模式 + 不透明度」。
+   *  混合模式那一格换成**演出角色**（语义最接近：这层怎么和下面的层合成），
+   *  右边是不透明度，作用于选中层；没选中时整条禁用（PS 同）。 */
+  renderLayersTop() {
+    const el = this.host.layersTopEl;
+    if (!el) return;
+    const s = this.host.plugin.settings;
+    const sel = this.host.selectedLayerId ? s.layers.find((x) => x.id === this.host.selectedLayerId) ?? null : null;
+
+    // ① 搜索行（PS 的「类型」筛选那一行）：按名字过滤列表。
+    //    不重建 DOM——只切行的 display，输入框才不会每敲一个字就失焦
+    const search = el.createDiv({ cls: "fy-layers-search" });
+    const sIco = search.createSpan({ cls: "fy-layers-search-ico" });
+    setIcon(sIco, "search");
+    const input = search.createEl("input", {
+      cls: "fy-layers-filter",
+      attr: { type: "text", placeholder: "搜索分组", spellcheck: "false" },
+    });
+    input.value = this.layerFilter;
+    input.oninput = () => {
+      this.layerFilter = input.value;
+      this.applyLayerFilter();
+    };
+    input.onkeydown = (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Escape") {
+        this.layerFilter = "";
+        input.value = "";
+        this.applyLayerFilter();
+        input.blur();
+      }
+    };
+
+    // ② 不透明度那一行（PS 的混合模式槽不再放枚举——动效挪去「属性」面板按参数调）
+    const blend = el.createDiv({ cls: "fy-layers-blend" });
+    blend.createSpan({ cls: "fy-layers-lbl", text: "不透明" });
+
+    const slider = blend.createEl("input", { type: "range", cls: "fy-layers-op", attr: { min: "0", max: "100" } });
+    slider.value = String(Math.round((sel?.alpha ?? 1) * 100));
+    slider.disabled = !sel;
+    const val = blend.createSpan({ cls: "fy-layers-opval", text: `${Math.round((sel?.alpha ?? 1) * 100)}%` });
+    slider.title = sel ? "不透明度（双击恢复 100%）" : "先选中一个分组";
+    slider.oninput = () => {
+      if (!sel) return;
+      sel.alpha = Number(slider.value) / 100;
+      val.setText(`${slider.value}%`);
+      this.host.invalidate();
+    };
+    slider.onchange = () => {
+      if (sel) void this.host.plugin.saveSettings();
+    };
+    slider.ondblclick = () => {
+      if (!sel) return;
+      sel.alpha = 1;
+      slider.value = "100";
+      val.setText("100%");
+      void this.host.plugin.saveSettings();
+      this.host.invalidate();
+    };
+  }
+
+  /** 图层底部图标条：PS 的 fx / 新建 / 删除 那一排（无文字，靠 tooltip）。
+   *  方舆多两个领域动作：引入标点、在此层创建标点。 */
+  renderLayersBar() {
+    const bar = this.host.layersBarEl;
+    if (!bar) return;
+    bar.empty();
+    const sel = this.host.selectedLayerId ? this.host.plugin.settings.layers.find((x) => x.id === this.host.selectedLayerId) ?? null : null;
+    const mk = (icon: string, title: string, fn: () => void, needSel = false) => {
+      const b = bar.createEl("button", { cls: "fy-layer-bar-btn", attr: { "aria-label": title } });
+      setIcon(b, icon);
+      if (needSel && !sel) {
+        b.addClass("is-disabled");
+        b.title = `${title}（先选中一个分组）`;
+      } else {
+        b.title = title;
+        b.onclick = () => fn();
+      }
+      return b;
+    };
+    mk("plus", "新建图层", () => this.host.addLayer());
+    mk("route", "连线模式：在地图上点两个标记建线（Esc 退出）；弹窗建线见原「路线」面板", () => this.host.enterConnectMode());
+    mk("map-pin", "引入标点：把库里已有的标点笔记收进这层", () => this.host.importPlacesToLayer(this.host.selectedLayerId!), true);
+    mk("file-plus", "在此层新建标点：点地图定位 → 起名，写一篇普通地点笔记", () => this.host.createPlaceInLayer(this.host.selectedLayerId!), true);
+    bar.createSpan({ cls: "fy-layer-bar-sp" });
+    mk("trash-2", "删除图层（只删层，笔记不动）", () => this.deleteLayer(this.host.selectedLayerId!), true);
+  }
+
+  /** 删层：只动 settings.layers，笔记与坐标一律不动 */
+  deleteLayer(id: string) {
+    const s = this.host.plugin.settings;
+    const l = s.layers.find((x) => x.id === id);
+    if (!l) return;
+    const idx = s.layers.indexOf(l);
+    if (idx >= 0) s.layers.splice(idx, 1);
+    if (this.host.selectedLayerId === id) this.host.selectedLayerId = null;
+    this.host.afterLayerMembershipChange();
+    new Notice(`已删除分组「${l.name}」（标点笔记不受影响）`);
+  }
+
+  /** 打开某个工具面板（不存在就补一个槽位）——双击图层行 = 打开「属性」 */
+  /** 新建地点弹窗的图标候选：内置在前、自定义在后；并给一个「新建图标」回调 */
+
+}

@@ -67,6 +67,14 @@ export default class FangyuPlugin extends Plugin {
             openSlots: st.toolDock.slots.filter((s) => s.open).length,
             pinnedSlots: st.toolDock.slots.filter((s) => s.pinned).length,
           },
+          // UI 探针：拆分后用来确认坞/图层行/状态栏真的渲染出来了
+          ui: {
+            railIcons: document.querySelectorAll(".fy-rt").length,
+            layerRows: document.querySelectorAll(".fy-layer-row").length,
+            layerItems: document.querySelectorAll(".fy-layer-item").length,
+            statusChips: document.querySelectorAll(".fy-status-chips .fy-chip").length,
+            styleChips: document.querySelectorAll(".fy-status-styles .fy-style-chip").length,
+          },
           layerComps: (st.layerComps ?? []).map((c) => ({ id: c.id, name: c.name, visible: c.visible.length, year: c.year ?? null, hasView: !!c.view })),
           layers: st.layers.length,
           focus: st.focus,
