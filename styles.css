@@ -3543,3 +3543,159 @@ body.theme-dark .fy-dock-overlay {
   color: var(--text-on-accent);
   border-color: var(--fy-accent);
 }
+
+/* ============================================================================
+ * 图纸外壳（2026-10-26）
+ * 装订孔 / 图框 / 水印 / 角标 / 修订章 / 铅笔批注 —— 纯视觉层，
+ * 全部 pointer-events:none，不参与命中与交互。
+ * 做法：给 .fy-body 让出页边（padding），装饰画在页边上，
+ * 所以图框不会压住地图与面板。
+ * ========================================================================== */
+
+.fangyu-view {
+  position: relative;
+  /* 纸：折痕 + 晒图不均匀 */
+  background-image:
+    linear-gradient(to right, transparent 33.1%, var(--fy-fold) 33.18%, transparent 33.42%),
+    linear-gradient(to right, transparent 66.1%, var(--fy-fold) 66.18%, transparent 66.42%),
+    linear-gradient(to bottom, transparent 49.85%, var(--fy-fold) 49.94%, transparent 50.16%),
+    linear-gradient(112deg, rgba(27, 63, 160, 0.022) 0%, transparent 30%, rgba(27, 63, 160, 0.014) 58%, transparent 82%);
+  background-color: var(--fy-paper);
+}
+body.theme-dark .fangyu-view {
+  --fy-fold: rgba(255, 90, 120, 0.05);
+}
+.fangyu-view { --fy-fold: rgba(27, 63, 160, 0.055); }
+
+/* 装饰层容器 */
+.fy-decor {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* 水印 */
+.fy-decor-watermark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(-22deg);
+  font-family: var(--font-interface, "Inter", sans-serif);
+  font-size: 280px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--fy-watermark);
+  white-space: nowrap;
+  line-height: 1;
+}
+.fangyu-view { --fy-watermark: rgba(27, 63, 160, 0.028); }
+body.theme-dark .fangyu-view { --fy-watermark: rgba(255, 90, 120, 0.035); }
+
+/* 图框：外框 + 内框 */
+.fy-decor-frame {
+  position: absolute;
+  inset: 10px;
+  border: 0.9px solid var(--fy-line-strong);
+}
+.fy-decor-frame::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 0.6px solid var(--fy-line);
+}
+
+/* 四角 L 形角标 */
+.fy-decor-corner {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+}
+.fy-decor-corner i {
+  position: absolute;
+  background: var(--fy-accent);
+}
+.fy-decor-corner i:first-child { width: 1px; height: 15px; }
+.fy-decor-corner i:last-child { width: 15px; height: 1px; }
+.fy-decor-corner.tl { left: 10px; top: 10px; }
+.fy-decor-corner.tr { right: 10px; top: 10px; transform: rotate(90deg); }
+.fy-decor-corner.br { right: 10px; bottom: 10px; transform: rotate(180deg); }
+.fy-decor-corner.bl { left: 10px; bottom: 10px; transform: rotate(270deg); }
+
+/* 装订孔：左侧一列打孔 */
+.fy-decor-binding {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  bottom: 10px;
+  width: 26px;
+  border-right: 0.6px solid var(--fy-line);
+  background:
+    radial-gradient(circle at 13px 50%, var(--fy-paper) 3.2px, transparent 3.7px) 0 0 / 26px 68px repeat-y,
+    radial-gradient(circle at 13px 50%, var(--fy-hole) 3.7px, transparent 4.3px) 0 0 / 26px 68px repeat-y;
+}
+.fangyu-view { --fy-hole: rgba(27, 63, 160, 0.28); }
+body.theme-dark .fangyu-view { --fy-hole: rgba(255, 90, 120, 0.3); }
+
+/* 修订章：淡红印章，旋转 −7°，噪声遮罩做磨损 */
+.fy-decor-stamp {
+  position: absolute;
+  right: 52px;
+  top: 104px;
+  border: 1.5px solid var(--fy-stamp);
+  color: var(--fy-stamp);
+  padding: 3px 9px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  transform: rotate(-7deg);
+  opacity: 0.85;
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><filter id='m'><feTurbulence baseFrequency='0.9' numOctaves='3'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='linear' slope='0.88'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23m)' opacity='0.85'/></svg>");
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><filter id='m2'><feTurbulence baseFrequency='0.9' numOctaves='3'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='linear' slope='0.88'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23m2)' opacity='0.85'/></svg>");
+}
+.fangyu-view { --fy-stamp: rgba(172, 38, 30, 0.62); }
+body.theme-dark .fangyu-view { --fy-stamp: rgba(255, 70, 90, 0.55); }
+
+/* 铅笔批注：楷体 + 手绘波浪下划线 */
+.fy-decor-pencil {
+  position: absolute;
+  font-family: "LXGW WenKai", "Kaiti SC", "KaiTi", "STKaiti", serif;
+  font-size: 13px;
+  color: var(--fy-pencil);
+  white-space: nowrap;
+  padding-bottom: 4px;
+}
+.fy-decor-pencil::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='3'><path d='M0,1.4 Q3,.2 6,1.4 T12,1.4' fill='none' stroke='rgba(60,66,80,.4)' stroke-width='.7'/></svg>");
+  background-repeat: repeat-x;
+}
+.fangyu-view { --fy-pencil: rgba(58, 64, 78, 0.5); }
+body.theme-dark .fangyu-view {
+  --fy-pencil: rgba(190, 180, 184, 0.42);
+}
+
+/* 让出页边：内容（地图/面板/时间条）内缩，装饰画在页边上 */
+.fangyu-view .fy-body {
+  position: relative;
+  z-index: 2;
+  padding: 16px 18px 12px 42px;
+}
+.fangyu-view .fy-timebar {
+  position: relative;
+  z-index: 2;
+  margin: 0 18px 0 42px;
+}
+/* 状态栏/顶栏也在页边内 */
+.fangyu-view > .fy-statusbar,
+.fangyu-view > .fy-actbar {
+  margin: 0 18px 0 42px;
+  position: relative;
+  z-index: 2;
+}

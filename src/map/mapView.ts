@@ -407,6 +407,9 @@ export class FangyuMapView extends ItemView {
     this.buildStatusBar(root);
 
     const body = root.createDiv({ cls: "fy-body" });
+    // 图纸装饰层（2026-10-26）：装订孔 / 图框 / 水印 / 角标 / 修订章 / 铅笔批注。
+    // 全部 pointer-events:none —— 只是纸上的痕，不参与任何交互与命中测试。
+    this.buildSheetDecor(root);
     this.mapWrap = body.createDiv({ cls: "fy-map-wrap" });
     this.canvas = this.mapWrap.createEl("canvas", { cls: "fy-canvas" });
     // 让视图容器拿到焦点：Obsidian 只在这个 view 持有焦点时才把它注册在
@@ -505,6 +508,31 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 只在焦点位于地图视图时接管快捷键，编辑器里的 Ctrl+Z 不受影响 */
+  /** 图纸外壳：把视图做成一张被装订过、折过、盖过章的图纸。
+   *  元素全部 aria-hidden + pointer-events:none，纯视觉层。 */
+  private buildSheetDecor(root: HTMLElement) {
+    const deco = root.createDiv({ cls: "fy-decor" });
+    deco.setAttr("aria-hidden", "true");
+
+    deco.createDiv({ cls: "fy-decor-watermark", text: "方舆" });
+    deco.createDiv({ cls: "fy-decor-frame" });
+    deco.createDiv({ cls: "fy-decor-binding" });
+    for (const k of ["tl", "tr", "br", "bl"]) {
+      const c = deco.createDiv({ cls: `fy-decor-corner ${k}` });
+      c.createEl("i");
+      c.createEl("i");
+    }
+    deco.createDiv({ cls: "fy-decor-stamp", text: "REV B" });
+
+    // 铅笔批注：像制图中途随手记的两笔（位置固定，不压住地图中部）
+    const note = (text: string, left: string, top: string, rot: string) => {
+      const n = deco.createDiv({ cls: "fy-decor-pencil", text });
+      n.setCssStyles({ left, top, transform: `rotate(${rot})` });
+    };
+    note("此处界桩待核", "58%", "14%", "-2.4deg");
+    note("赤壁之战 →", "12%", "52%", "-3.6deg");
+  }
+
   /** 焦点是否在输入控件里——是的话键盘交给它自己（否则在改名框里按 Ctrl+Z
    *  会撤销地图坐标而不是撤销刚打的字）。 */
   private isTyping(): boolean {
