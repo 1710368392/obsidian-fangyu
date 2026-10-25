@@ -263,6 +263,10 @@ export class FangyuMapView extends ItemView {
   private connectMode = false;
   /** 栈视图正在拖动的行（批③b）：跨组落点会改归属 */
   private dragRow: { kind: 0 | 1; id: string; layerName: string; label: string } | null = null;
+  /** 面板多选（Shift/Ctrl+点击）：行 id 集合（标点 place.id / 路线 path） */
+  private panelSelIds = new Set<string>();
+  /** 多选锚点：Shift 范围选的起点 */
+  private panelAnchorId: string | null = null;
   private lastStatusKey = "";
   /** 右侧工具坞：图标仓库（收起）/ 文字面板堆叠（展开）/ 分隔条 + 内容浮窗 */
   private railEl?: HTMLElement;
@@ -625,6 +629,13 @@ export class FangyuMapView extends ItemView {
     this.scope.register([], "Escape", () => {
       if (this.toolDrag) {
         this.cancelToolDrag();
+        return false;
+      }
+      // 面板多选先清（轻）；再退出连线模式/草稿
+      if (this.panelSelIds.size) {
+        this.panelSelIds.clear();
+        this.renderLayers();
+        this.updateStatus(true);
         return false;
       }
       // 点选/连线草稿优先退出（不带走浮窗）
@@ -2956,6 +2967,46 @@ export class FangyuMapView extends ItemView {
       }
       return;
     }
+    // 多选（Shift/Ctrl）：批量安全件——显隐 + 纯标点时的批量颜色
+    if (this.panelSelIds.size > 1) {
+      const ids = [...this.panelSelIds];
+      const places = ids
+        .map((id) => this.plugin.index.places.find((p) => p.id === id))
+        .filter((p): p is Place => !!p);
+      const hasRoute = ids.length > places.length;
+      const hdr = el.createSpan({ cls: "fy-sel-hdr" });
+      hdr.createSpan({ text: `多选 · ${ids.length} 项${hasRoute ? "（含连线）" : places.length ? "（标点）" : ""}` });
+      el.createSpan({ cls: "fy-style-sep" });
+      const hide = el.createSpan({ cls: "fy-style-chip", text: "隐藏" });
+      hide.onclick = () => {
+        const h = (this.plugin.settings.rowHidden ??= {});
+        for (const id of ids) h[id] = true;
+        void this.plugin.saveSettings();
+        this.renderLayers();
+        this.invalidate();
+      };
+      const show = el.createSpan({ cls: "fy-style-chip", text: "显示" });
+      show.onclick = () => {
+        const h = this.plugin.settings.rowHidden ?? {};
+        for (const id of ids) delete h[id];
+        void this.plugin.saveSettings();
+        this.renderLayers();
+        this.invalidate();
+      };
+      if (places.length && !hasRoute) {
+        el.createSpan({ cls: "fy-style-sep" });
+        const cwid = el.createSpan({ cls: "fy-style-ctl" });
+        cwid.createSpan({ cls: "fy-style-k", text: "颜色" });
+        const sw = cwid.createSpan({ cls: "fy-style-sw" });
+        for (const c of ["#c25b4e", "#5b7fb4", "#6a9a5f", "#b08b3e", "#8d6ac2", "#4a8a8a"]) {
+          const i = sw.createEl("i", { attr: { style: `background:${c}` } });
+          i.onclick = () => {
+            for (const p of places) this.writePlaceStyle(p, { ...(p.style ?? {}), color: c });
+          };
+        }
+      }
+      return;
+    }
     if (route) {
       this.renderRouteStyles(el, route);
     } else if (sel) {
@@ -3378,7 +3429,8 @@ export class FangyuMapView extends ItemView {
       // 层内容：栈视图（16 号）——标点与路线是同层的两类行，按 z 降序交错列出
       // （上 = 后画 = 压上面，与 drawStack 同一秩源：显式 stackOrder 优先、缺省 legacy 秩）
       if (this.openLayerIds.has(l.id)) {
-        const content = row.createDiv({ cls: "fy-layer-content" });
+        // 内容是行的**兄弟**而不是子元素：选中/悬停只染组头一行，不再整组套色
+        const content = this.layersEl.createDiv({ cls: "fy-layer-content" });
         const layerPlaces = this.plugin.index.places.filter((pp) => this.placeLayer.get(pp.id) === l.id);
         const items = this.stackItemsOf(l.name, layerPlaces, this.routesForDraw(this.routesInGroup(l.name)));
         // 面板从上往下显示 = z 降序（栈顶在最上，PS 同款）。
@@ -3417,7 +3469,7 @@ export class FangyuMapView extends ItemView {
       main.createSpan({ cls: "fy-layer-name", text: "未挂靠" });
       main.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
       if (open) {
-        const content = row.createDiv({ cls: "fy-layer-content" });
+        const content = this.layersEl.createDiv({ cls: "fy-layer-content" });
         const items = this.stackItemsOf("", [], this.routesForDraw(loose));
         for (const it of items.slice().reverse()) this.renderStackChild(content, it.kind, it.ref, it.z, "");
       }
@@ -3457,6 +3509,80 @@ export class FangyuMapView extends ItemView {
     this.renderLayersBar();
   }
 
+  /** 栈视图行的日期格式（用户 2026-10-25 定）：年-月写 184/03，区间连 - */
+  private fmtSpanSlash(start: number | null, end: number | null): string {
+    const EPS = 1e-9;
+    const MONTHF = 1 / 12;
+    const fy = (y: number) => {
+      const neg = y < 0;
+      const ay = Math.abs(y);
+      const whole = Math.floor(ay + EPS);
+      const frac = ay - whole;
+      if (frac > EPS && frac < 1 - EPS) {
+        const mi = Math.round(frac * 12);
+        if (mi >= 1 && mi <= 11 && Math.abs(frac - mi * MONTHF) < 1e-5) {
+          return `${neg ? "前" : ""}${whole}/${String(mi + 1).padStart(2, "0")}`;
+        }
+        return `${neg ? "前" : ""}${ay.toFixed(1)}`;
+      }
+      return `${neg ? "前" : ""}${whole}`;
+    };
+    if (start == null) return "";
+    if (end == null) return `${fy(start)} 起`;
+    let e = end;
+    const isWhole = (v: number) => v - Math.floor(v + EPS) < EPS;
+    const isMonthB = (v: number) => {
+      const f = Math.abs(v) - Math.floor(Math.abs(v) + EPS);
+      if (f <= EPS || f >= 1 - EPS) return false;
+      const mi = Math.round(f * 12);
+      return mi >= 1 && mi <= 11 && Math.abs(f - mi * MONTHF) < 1e-5;
+    };
+    if (e > start && isMonthB(e) && !isWhole(e)) e -= MONTHF;
+    const a = fy(start);
+    const b = fy(e);
+    return a === b ? a : `${a}-${b}`;
+  }
+
+  /** Shift（范围）/Ctrl（加·减选）点击 = 多选；返回 true 表示已处理 */
+  private panelMultiMaybe(ev: MouseEvent, id: string): boolean {
+    if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey) return false;
+    const order = this.panelRowOrder();
+    if (ev.shiftKey && this.panelAnchorId && this.panelAnchorId !== id) {
+      const a = order.indexOf(this.panelAnchorId);
+      const b = order.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        this.panelSelIds.clear();
+        for (let i = lo; i <= hi; i++) this.panelSelIds.add(order[i]);
+      }
+    } else {
+      // Ctrl/Cmd：加选 / 减选；加选时单选通道跟手（状态栏可用）
+      if (this.panelSelIds.has(id)) {
+        this.panelSelIds.delete(id);
+      } else {
+        this.panelSelIds.add(id);
+        this.panelAnchorId = id;
+        const place = this.plugin.index.places.find((pp) => pp.id === id);
+        const route = place ? null : this.plugin.index.routes.find((r) => r.path === id);
+        if (place) this.select(place);
+        else if (route) {
+          this.selectedRoutePath = route.path;
+          this.updateStatus(true);
+        }
+      }
+    }
+    this.renderLayers();
+    this.updateStatus(true);
+    return true;
+  }
+
+  /** 当前面板显示序（自上而下）的行 id——Shift 范围选的尺子 */
+  private panelRowOrder(): string[] {
+    return Array.from(this.layersEl?.querySelectorAll<HTMLElement>(".fy-layer-item[data-id]") ?? [])
+      .map((n) => n.dataset.id ?? "")
+      .filter(Boolean);
+  }
+
   /** 某一层的栈条目（与 drawStack 同源：显式 stackOrder 优先，缺省 legacy 秩）。
    *  面板显示与拖拽落点计算共用同一份秩——「所见即所叠」的锚点。 */
   private stackItemsOf(layerName: string, layerPlaces: Place[], drawOrder: FangyuRoute[]) {
@@ -3480,6 +3606,8 @@ export class FangyuMapView extends ItemView {
     const rowHidden = !!s.rowHidden?.[id];
     const pr = container.createDiv({ cls: "fy-layer-item" });
     pr.toggleClass("is-off", rowHidden);
+    pr.toggleClass("is-sel", this.panelSelIds.has(id));
+    pr.dataset.id = id;
     pr.draggable = true;
     const eye = pr.createEl("button", { cls: "fy-eye fy-icon-btn" });
     setIcon(eye, rowHidden ? "eye-off" : "eye");
@@ -3506,11 +3634,20 @@ export class FangyuMapView extends ItemView {
       svg.appendChild(path);
       glyph.appendChild(svg);
       pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
-      const rmeta = pr.createSpan({ cls: "fy-n", text: `${route.stops.length} 站${route.start != null ? ` · ${formatSpan(route.start, route.end)}` : ""}${route.missing ? ` · 缺${route.missing}` : ""}` });
-      rmeta.title = `${route.stops.length} 个站${route.start != null ? ` · 生长区间 ${formatSpan(route.start, route.end)}` : ""}`;
-      pr.onclick = () => {
-        // 选中路线（状态栏连线件/属性面板随之切路线模式）+ 取景到全线
-        this.focusRoutePath(route);
+      const rmeta = pr.createSpan({ cls: "fy-n", text: `${route.stops.length} 站${route.start != null ? ` · ${this.fmtSpanSlash(route.start, route.end)}` : ""}${route.missing ? ` · 缺${route.missing}` : ""}` });
+      rmeta.title = `${route.stops.length} 个站${route.start != null ? ` · 生长区间 ${this.fmtSpanSlash(route.start, route.end)}` : ""}`;
+      // 单击 = 聚焦选择（无实际动作）；双击 = 定位到线；Shift/Ctrl = 多选/减选
+      pr.onclick = (ev) => {
+        if (this.panelMultiMaybe(ev, id)) return;
+        this.panelSelIds.clear();
+        this.panelAnchorId = id;
+        this.selectedRoutePath = route.path;
+        const gl = this.plugin.settings.layers.find((l) => l.name === route.layer);
+        this.selectedLayerId = gl?.id ?? null;
+        this.updateStatus(true);
+        this.renderLayers();
+      };
+      pr.ondblclick = () => {
         if (route.stops.length) this.fitToPlaces(route.stops as any);
       };
       pr.oncontextmenu = (ev) => {
@@ -3531,10 +3668,19 @@ export class FangyuMapView extends ItemView {
       dot.style.background = pp.style?.color ?? this.colorOfPlace(pp);
       pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
       if (pp.start != null) {
-        const span = pr.createSpan({ cls: "fy-n", text: formatSpan(pp.start, pp.end) });
-        span.title = `存在区间：${formatSpan(pp.start, pp.end)}（笔记的「存在:」字段）`;
+        const spanTxt = this.fmtSpanSlash(pp.start, pp.end);
+        const span = pr.createSpan({ cls: "fy-n", text: spanTxt });
+        span.title = `存在区间：${spanTxt}（笔记的「存在:」字段）`;
       }
-      pr.onclick = () => {
+      // 单击 = 聚焦选择；双击 = 定位到点；Shift/Ctrl = 多选/减选
+      pr.onclick = (ev) => {
+        if (this.panelMultiMaybe(ev, id)) return;
+        this.panelSelIds.clear();
+        this.panelAnchorId = id;
+        this.select(pp);
+        this.renderLayers();
+      };
+      pr.ondblclick = () => {
         this.select(pp);
         this.animateTo({ lng: pp.gLng, lat: pp.gLat }, Math.max(this.zoom, 8), 420);
       };

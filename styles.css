@@ -863,8 +863,7 @@
 }
 
 .fy-layer-row.is-sel {
-  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--interactive-accent) 45%, transparent);
+  background: var(--background-modifier-hover);
 }
 
 .fy-layer-row.is-off .fy-dot,
@@ -1550,8 +1549,7 @@
 }
 
 .fy-layer-row.is-sel {
-  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--interactive-accent) 45%, transparent);
+  background: var(--background-modifier-hover);
 }
 
 .fy-layer-row.is-off .fy-dot,
@@ -2369,6 +2367,7 @@
   font-size: 11.5px; color: var(--text-normal);
 }
 .fy-layer-item:hover { background: var(--background-modifier-hover); }
+.fy-layer-item.is-sel { background: var(--background-modifier-hover); }
 .fy-layer-item .fy-eye { width: 16px; height: 16px; padding: 0; flex: 0 0 16px; }
 .fy-layer-item .fy-eye svg { width: 12px; height: 12px; }
 .fy-layer-item .fy-n { margin-left: auto; flex: 0 0 auto; font-size: 9px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
