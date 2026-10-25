@@ -714,6 +714,60 @@ export class LayerPanel {
     );
   }
 
+  /** 路线缩略图：按站点真实经纬度画形状，等比缩放到 26×16 的小框里。
+   *  原来这里是一条写死的贝塞尔（`M1 6 C 6 1, 10 1, 15 4`），所有路线长得一模一样，
+   *  等于挂了个装饰图标 —— 用户要的是「这条路线长什么样」。 */
+  private routeThumbSvg(route: FangyuRoute): SVGElement {
+    const NS = "http://www.w3.org/2000/svg";
+    const W = 26;
+    const H = 16;
+    const PAD = 2;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    const color = this.host.routeColor(route);
+
+    const pts = route.stops.filter((s) => isFinite(s.gLng) && isFinite(s.gLat));
+    // 不足两站（正在建线 / 站点都没坐标）：画个点表示「还没成形」
+    if (pts.length < 2) {
+      const dot = document.createElementNS(NS, "circle");
+      dot.setAttribute("cx", String(W / 2));
+      dot.setAttribute("cy", String(H / 2));
+      dot.setAttribute("r", "2");
+      dot.setAttribute("fill", color);
+      svg.appendChild(dot);
+      return svg;
+    }
+
+    const lngs = pts.map((p) => p.gLng);
+    const lats = pts.map((p) => p.gLat);
+    const minLng = Math.min(...lngs);
+    const maxLng = Math.max(...lngs);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const spanLng = Math.max(maxLng - minLng, 1e-9);
+    const spanLat = Math.max(maxLat - minLat, 1e-9);
+    // 等比缩放：取较小的一边，形状不能被拉扁（东西长南北短的路线一眼能认出来）
+    const k = Math.min((W - PAD * 2) / spanLng, (H - PAD * 2) / spanLat);
+    const ox = (W - spanLng * k) / 2;
+    const oy = (H - spanLat * k) / 2;
+    const sx = (lng: number) => ox + (lng - minLng) * k;
+    const sy = (lat: number) => H - (oy + (lat - minLat) * k); // 纬度大在上：屏幕 y 要翻过来
+
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute(
+      "d",
+      pts.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.gLng).toFixed(1)} ${sy(p.gLat).toFixed(1)}`).join(" ")
+    );
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", color);
+    path.setAttribute("stroke-width", "1.4");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
   /** 栈视图的一行（16 号）：行眼 + 白底缩略图 + 名 + 元信息 + 拖行改序/改归属。
    *  z 传条目自身的栈值（拖拽落点取邻行中点时要用）。 */
   renderStackChild(container: HTMLElement, kind: 0 | 1, ref: FangyuRoute | Place, z: number, layerName: string) {
@@ -745,16 +799,7 @@ export class LayerPanel {
     };
     if (route) {
       const glyph = pr.createSpan({ cls: "fy-thumb" });
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 16 8");
-      svg.setAttribute("preserveAspectRatio", "none");
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", "M1 6 C 6 1, 10 1, 15 4");
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke", this.host.routeColor(route));
-      path.setAttribute("stroke-width", "1.6");
-      svg.appendChild(path);
-      glyph.appendChild(svg);
+      glyph.appendChild(this.routeThumbSvg(route));
       if (this.editingRowId === id) {
         this.renderRowNameInput(pr, route.name, (nv) => {
           void this.host.writeRouteField(route.path, ["名称", "name"], nv, `重命名连线`);
