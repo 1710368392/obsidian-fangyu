@@ -18,9 +18,11 @@ const RAIL_W_MAX = 220;
 /** 旧版本的默认值：设置里若还存着 46，视同「没调过」，跟到新默认 */
 const RAIL_W_LEGACY = 46;
 
-function clampRailW(raw: number | undefined): number {
+function clampRailW(raw: number | undefined, legacyCheck: boolean): number {
   const v = raw ?? RAIL_W_DEFAULT;
-  const eff = v === RAIL_W_LEGACY ? RAIL_W_DEFAULT : v;
+  // legacyCheck 只在「还没迁移过」时为真：否则用户手动拖到 46 会被误判成旧默认值，
+  // 松手后又弹回 26（用户实测：拖到底 46，一松手闪一下变窄）
+  const eff = legacyCheck && v === RAIL_W_LEGACY ? RAIL_W_DEFAULT : v;
   return Math.min(RAIL_W_MAX, Math.max(RAIL_W_DEFAULT, eff));
 }
 
@@ -268,7 +270,7 @@ export class ToolDock {
     // 钳制与 divider/CSS 对齐；展开态上限跟随窗口（拖动时再按实时宽度收），
     // 收起态上限 220（够显出工具名）
     s.panelW = Math.min(2000, Math.max(180, s.panelW || 300));
-    s.railW = clampRailW(s.railW);
+    s.railW = this.ensureRailW(s);
     if (!s.heights) s.heights = {};
     this.lastFlyId = null;
     // 两态共享的 open：从未动过的槽按 defFold 给默认（defFold 工具默认收起），用户动过的不碰
@@ -301,7 +303,7 @@ export class ToolDock {
     const panelMax = Math.max(180, bodyW - 6);
     const panelW = Math.min(panelMax, Math.max(180, s.panelW || 300));
     this.dockPanelEl!.style.flex = `0 0 ${panelW}px`;
-    const railW = clampRailW(s.railW);
+    const railW = this.ensureRailW(s);
     this.railEl!.style.width = `${railW}px`;
     this.railEl!.style.flex = `0 0 ${railW}px`;
     this.railEl!.classList.toggle("is-wide", railW >= 92);
@@ -791,6 +793,18 @@ export class ToolDock {
     });
   }
 
+  /** 栏宽迁移（只跑一次）：老设置里的 46 视同「没调过」，跟到新默认 26。
+   *  迁移后打标记，之后用户手动拖到 46 就保留 46 —— 否则松手会弹回 26。 */
+  private ensureRailW(s: { railW?: number; railWv2?: boolean }): number {
+    if (!s.railWv2) {
+      s.railW = clampRailW(s.railW, true);
+      s.railWv2 = true;
+      void this.host.plugin.saveSettings();
+      return s.railW;
+    }
+    return clampRailW(s.railW, false);
+  }
+
   /** 分隔条拖动 = 分屏式拉开/收窄面板 */
   wireDivider() {
     const s = this.host.plugin.settings.toolDock;
@@ -814,8 +828,8 @@ export class ToolDock {
           s.panelW = w;
           this.dockPanelEl!.style.flex = `0 0 ${w}px`;
         } else {
-          // 收起态：46（图标一点点余量）~ 220（够显工具名）
-          const w = Math.min(220, Math.max(46, bodyR.right - e.clientX));
+          // 收起态：26（图标一点点余量）~ 220（够显工具名）
+          const w = Math.min(RAIL_W_MAX, Math.max(RAIL_W_DEFAULT, bodyR.right - e.clientX));
           s.railW = w;
           this.railEl!.style.width = `${w}px`;
           this.railEl!.style.flex = `0 0 ${w}px`;
