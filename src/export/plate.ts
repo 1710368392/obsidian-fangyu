@@ -57,6 +57,32 @@ export function plateFileName(title: string, year: number | null): string {
 }
 
 /**
+ * 取某一年的图注。
+ *
+ * `图注:` 可以写两种形态：
+ * ```yaml
+ * 图注: 三国疆域及主要都邑分布          # 共用一句
+ * 图注:                                # 按年份分开
+ *   184: 群雄逐鹿，董卓之乱后州郡割据
+ *   208: 赤壁之战后三分之势初成
+ *   默认: 三国疆域及主要都邑分布
+ * ```
+ * 查找顺序：该年的键 → `默认` / `*` → 共用那句 → 空串（不印图注）。
+ */
+export function captionForYear(
+  shared: string,
+  byYear: Record<string, string> | null | undefined,
+  year: number | null
+): string {
+  const map = byYear ?? {};
+  if (year != null) {
+    const hit = map[String(year)];
+    if (hit) return hit;
+  }
+  return map["默认"] || map["*"] || shared || "";
+}
+
+/**
  * 按可用宽度截断文字，末尾加省略号。
  * 图注是「一句话」，不换行也不许溢出版心——截断比硬挤好看。
  */

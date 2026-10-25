@@ -1,5 +1,5 @@
 // 图版比例尺与图例排版（D 图版最后一公里）：纯几何，不依赖 canvas
-import { ellipsize, figureLabel, niceScaleKm, plateLayout } from "../src/export/plate";
+import { captionForYear, ellipsize, figureLabel, niceScaleKm, plateLayout } from "../src/export/plate";
 import { layoutLegend, scaleBarMaxPx } from "../src/export/plateGfx";
 
 let pass = 0;
@@ -133,6 +133,19 @@ const measure = (s: string) => s.length * 20; // 每字 20px 的假字体
     const creditY = L.H - L.M + 10;
     ok(`${portrait ? "竖版" : "横版"}图例第二行不压出处`, legendSecondLine < creditY - 10);
   }
+}
+
+// ---------- 分年份图注 ----------
+{
+  const byYear = { "184": "州郡割据", "208": "三分初成", 默认: "三国疆域" };
+  ok("按年份取 184", captionForYear("", byYear, 184) === "州郡割据");
+  ok("按年份取 208", captionForYear("", byYear, 208) === "三分初成");
+  ok("没写的年份回落默认", captionForYear("", byYear, 250) === "三国疆域");
+  ok("没有默认就回落到共用句", captionForYear("共用一句", { "184": "州郡割据" }, 250) === "共用一句");
+  ok("全都没有就空串", captionForYear("", {}, 208) === "");
+  ok("共用句在有年份键时被年份键覆盖", captionForYear("共用", { "208": "三分初成" }, 208) === "三分初成");
+  ok("year=null 走默认", captionForYear("", byYear, null) === "三国疆域");
+  ok("星号也当默认", captionForYear("", { "*": "通稿" }, 999) === "通稿");
 }
 
 console.log(`图版比例尺与图例（plate）：${pass} 项通过，${fail} 项失败`);

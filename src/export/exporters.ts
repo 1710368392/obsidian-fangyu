@@ -15,7 +15,7 @@ import { globeRadius } from "../map/globe";
 import { formatSpan } from "../geo/year";
 import { countryZh } from "../map/countryNames";
 import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "./png";
-import { PLATE_SERIF, ellipsize, figureLabel, niceScaleKm, plateFileName, plateLayout, safeFileName, stampNow } from "./plate";
+import { PLATE_SERIF, captionForYear, ellipsize, figureLabel, niceScaleKm, plateFileName, plateLayout, safeFileName, stampNow } from "./plate";
 import {
   PLATE_INSET,
   drawLegend,
@@ -182,9 +182,13 @@ export class Exporters {
     const hasFocus = !!(focus.country || focus.admin1);
     const national =
       !this.host.plugin.index.scope && !this.host.currentWorld && this.host.basemap === "outline" && !hasFocus;
-    // 图注来自场景笔记的 `图注:`（一句话说明）。有图注就把版心让出一行，
-    // 图例会跟着下移——不能把图注画在图例那一行上。
-    const caption = this.host.plugin.index.plateCaption || "";
+    // 图注来自场景笔记的 `图注:`。支持「共用一句」和「按年份分开」两种写法，
+    // 取哪一句看这一张图印的是哪一年。有图注就把版心让出一行，图例会跟着下移。
+    const caption = captionForYear(
+      this.host.plugin.index.plateCaption,
+      this.host.plugin.index.plateCaptions,
+      opts.year ?? this.host.year
+    );
     const figNo = figureLabel(this.host.plugin.index.plateNo, opts.figSub ?? null);
     const { W, H, M, mapX, mapY, mapW, mapH, capY, legendY } = plateLayout({
       portrait: national ? false : !st.plateLandscape,

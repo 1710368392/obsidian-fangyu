@@ -439,6 +439,8 @@ export class PlaceIndex {
   plateSource = "";
   /** 场景笔记里的 `图注:`：印在图版地图下方的一句说明 */
   plateCaption = "";
+  /** `图注:` 写成分年份对象时的表：`{184: "...", 208: "...", 默认: "..."}` */
+  plateCaptions: Record<string, string> = {};
   /** 场景笔记里的 `图版编号:`：图版上标「图 3-1」「图 3-2」的章节号 */
   plateNo: number | null = null;
   /** 场景主控笔记自己的 `存在:`：全局播放时当默认入点/出点，让一场戏能自动停 */
@@ -506,7 +508,12 @@ export class PlaceIndex {
       scene: boolean;
     }> = [];
     /** 图注与图号：与 `图版:` 同一套选举规则（场景笔记优先 → 最近修改） */
-    const captionCandidates: Array<{ raw: string; source: string; mtime: number; scene: boolean }> = [];
+    const captionCandidates: Array<{
+      raw: string | Record<string, string>;
+      source: string;
+      mtime: number;
+      scene: boolean;
+    }> = [];
     const plateNoCandidates: Array<{ raw: number; source: string; mtime: number; scene: boolean }> = [];
 
     // 地图包是导出物/导入物：里面的副本不该和原库重复计数，
@@ -586,13 +593,25 @@ export class PlaceIndex {
       }
 
       const capRaw = pick(fm, CAPTION_KEYS);
-      if (capRaw != null && String(capRaw).trim()) {
-        captionCandidates.push({
-          raw: String(capRaw).trim(),
-          source: file.path,
-          mtime: file.stat.mtime,
-          scene: isScene,
-        });
+      if (capRaw != null) {
+        // `图注:` 支持两种写法：一句话（共用），或按年份分开的对象
+        if (typeof capRaw === "object") {
+          const map: Record<string, string> = {};
+          for (const [k, v] of Object.entries(capRaw as Record<string, unknown>)) {
+            const txt = v == null ? "" : String(v).trim();
+            if (txt) map[String(k).trim()] = txt;
+          }
+          if (Object.keys(map).length) {
+            captionCandidates.push({ raw: map, source: file.path, mtime: file.stat.mtime, scene: isScene });
+          }
+        } else if (String(capRaw).trim()) {
+          captionCandidates.push({
+            raw: String(capRaw).trim(),
+            source: file.path,
+            mtime: file.stat.mtime,
+            scene: isScene,
+          });
+        }
       }
       const noRaw = pick(fm, PLATE_NO_KEYS);
       if (noRaw != null && isFinite(Number(noRaw))) {
@@ -800,7 +819,16 @@ export class PlaceIndex {
       : null;
     this.plateSource = plateBest?.source ?? "";
     const capBest = electPreferred(onlyActive(captionCandidates));
-    this.plateCaption = capBest?.raw ?? "";
+    if (typeof capBest?.raw === "string") {
+      this.plateCaption = capBest.raw;
+      this.plateCaptions = {};
+    } else if (capBest && typeof capBest.raw === "object") {
+      this.plateCaption = "";
+      this.plateCaptions = capBest.raw;
+    } else {
+      this.plateCaption = "";
+      this.plateCaptions = {};
+    }
     const noBest = electPreferred(onlyActive(plateNoCandidates));
     this.plateNo = noBest?.raw ?? null;
     this.sceneSource = scene.sceneSource;
