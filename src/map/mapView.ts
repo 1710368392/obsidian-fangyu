@@ -71,6 +71,7 @@ import {
 import { MarksRenderCtx, renderMarkers, renderPoint } from "./render/marks";
 import { StatusBar, StatusBarModel } from "../ui/statusBar";
 import { ToolDock } from "../ui/toolDock";
+import type { DockHost } from "../ui/toolDock";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -393,7 +394,7 @@ export class FangyuMapView extends ItemView {
     this.buildTracks();
 
     // 右侧工具坞：分隔条 + 可展开面板 + 图标仓库（悬浮工具条浮在画布上）
-    this.dock = new ToolDock(this, body);
+    this.dock = new ToolDock(this.dockHost(), body);
     // 隐藏本叶子的 view-header（返回/前进 + 笔记标题 + 更多选项 那行）
     // —— 状态栏与 ⋯ 菜单已接管其职责；切到别的页签不受影响
     const viewHeader = (this as unknown as { headerEl?: HTMLElement }).headerEl
@@ -1059,7 +1060,64 @@ export class FangyuMapView extends ItemView {
     this.statusBar?.update(force);
   }
 
-  /** 右侧工具坞：填图标仓库 + 恢复悬浮工具条（坞体元素在 onOpen 里创建） */
+  /** 工具坞的 host 适配层：只暴露 DockHost 声明过的成员，
+   *  字段用 getter/setter 转发，避免把整个视图的私有状态开放出去。 */
+  private dockHost(): DockHost {
+    const v = this;
+    return {
+      get plugin() { return v.plugin; },
+      get contentEl() { return v.contentEl; },
+      get mapWrap() { return v.mapWrap; },
+      get w() { return v.w; },
+      get h() { return v.h; },
+      get year() { return v.year; },
+      get cameraFollow() { return v.cameraFollow; },
+      set cameraFollow(x: boolean) { v.cameraFollow = x; },
+      get basemap() { return v.basemap; },
+      set basemap(x: "outline" | "online") { v.basemap = x; },
+      get currentWorld() { return v.currentWorld; },
+      get gridFade() { return v.gridFade; },
+      get labelMix() { return v.labelMix; },
+      get outline() { return v.outline; },
+      get world() { return v.world; },
+      get worldAdmin1() { return v.worldAdmin1; },
+      get selected() { return v.selected; },
+      get layersEl() { return v.layersEl; },
+      set layersEl(x: HTMLElement | undefined) { v.layersEl = x!; },
+      get layersTopEl() { return v.layersTopEl; },
+      set layersTopEl(x: HTMLElement | undefined) { v.layersTopEl = x!; },
+      get layersBarEl() { return v.layersBarEl; },
+      set layersBarEl(x: HTMLElement | undefined) { v.layersBarEl = x!; },
+      get previewEl() { return v.previewEl; },
+      set previewEl(x: HTMLElement | undefined) { v.previewEl = x!; },
+      get historyEl() { return v.historyEl; },
+      set historyEl(x: HTMLElement | undefined) { v.historyEl = x!; },
+      invalidate: () => v.invalidate(),
+      updateStatus: (force?: boolean) => v.updateStatus(force),
+      ensureGrid: () => v.ensureGrid(),
+      ensureWorld: () => v.ensureWorld(),
+      ensureWorldAdmin1: () => v.ensureWorldAdmin1(),
+      exportSnapshot: () => v.exportSnapshot(),
+      fitAll: (animate?: boolean) => v.fitAll(animate),
+      fitToFocus: () => v.fitToFocus(),
+      refreshTracks: () => v.refreshTracks(),
+      renderIconLib: (container) => v.renderIconLib(container),
+      renderLayers: () => v.renderLayers(),
+      renderPreview: (p) => v.renderPreview(p),
+      renderPreviewEmpty: () => v.renderPreviewEmpty(),
+      renderPropsBody: (container) => v.renderPropsBody(container),
+      renderHistory: () => v.renderHistory(),
+      setBasemap: (mode) => v.setBasemap(mode),
+      setWorld: (id) => v.setWorld(id),
+      syncBaseBtn: () => v.syncBaseBtn(),
+      syncGridBtn: () => v.syncGridBtn(),
+      syncLabelBtn: () => v.syncLabelBtn(),
+      syncLevelBtns: () => v.syncLevelBtns(),
+      applyCamera: (y) => v.applyCamera(y),
+      zoomBy: (d) => v.zoomBy(d),
+    };
+  }
+
   // ---------- 数据 ----------
 
   refresh() {

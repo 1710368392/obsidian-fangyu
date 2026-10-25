@@ -2,6 +2,10 @@ import { Notice, setIcon } from "obsidian";
 import { LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { countryZh } from "../map/countryNames";
 import type { GlobeViewMode } from "../map/globe";
+import type FangyuPlugin from "../main";
+import type { Outline } from "../map/outline";
+import type { WorldAdmin1, WorldOutline } from "../map/worldOutline";
+import type { Place } from "../index/placeIndex";
 
 export type ToolDockSlot = {
   tools: string[];
@@ -18,9 +22,52 @@ export type ToolDockSlot = {
 };
 
 
-/** 工具坞只通过这个 host 反查视图；成员按需取用，避免把 FangyuMapView 整类拖进 UI 模块。 */
+/** 工具坞只通过这个 host 反查视图；这里显式列出它真正用到的成员，
+ *  避免 `any` 把字段改名/方法签名变更悄悄放过去。 */
 export interface DockHost {
-  [key: string]: any;
+  plugin: FangyuPlugin;
+  contentEl: HTMLElement;
+  mapWrap: HTMLElement;
+  w: number;
+  h: number;
+  year: number | null;
+  cameraFollow: boolean;
+  basemap: "outline" | "online";
+  currentWorld: string;
+  gridFade: number;
+  labelMix: number;
+  outline: Outline | null;
+  world: WorldOutline | null;
+  worldAdmin1: WorldAdmin1 | null;
+  selected: Place | null;
+  layersEl?: HTMLElement;
+  layersTopEl?: HTMLElement;
+  layersBarEl?: HTMLElement;
+  previewEl?: HTMLElement;
+  historyEl?: HTMLElement;
+  invalidate(): void;
+  updateStatus(force?: boolean): void;
+  ensureGrid(): void;
+  ensureWorld(): Promise<void>;
+  ensureWorldAdmin1(): Promise<void>;
+  exportSnapshot(): Promise<string>;
+  fitAll(animate?: boolean): void;
+  fitToFocus(): void;
+  refreshTracks(): void;
+  renderIconLib(container: HTMLElement): void;
+  renderLayers(): void;
+  renderPreview(p: Place): Promise<void>;
+  renderPreviewEmpty(): void;
+  renderPropsBody(container: HTMLElement): void;
+  renderHistory(): void;
+  setBasemap(mode: "outline" | "online"): void;
+  setWorld(id: string): void;
+  syncBaseBtn(): void;
+  syncGridBtn(): void;
+  syncLabelBtn(): void;
+  syncLevelBtns(): void;
+  applyCamera(y: number): void;
+  zoomBy(d: number): void;
 }
 
 export class ToolDock {
