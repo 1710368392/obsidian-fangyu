@@ -4190,3 +4190,395 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   border-left: none !important;
   box-shadow: inset 1px 0 0 var(--fy-line);
 }
+
+/* ============================================================================
+ * 打开地图的「晒图曝光」介绍层（2026-10-26）
+ * 只保留图纸/波前/数据窗/收尾，无液体；真实地图在幕布后面显影。
+ * 完整版只在本次会话第一次打开；之后短版；reduced-motion 由 JS 直接跳过。
+ * ========================================================================== */
+.fangyu-view {
+  --fy-load-sheen: rgba(255, 255, 255, 0.55);
+  --fy-load-shade: rgba(20, 40, 60, 0.15);
+}
+body.theme-dark .fangyu-view {
+  --fy-load-sheen: rgba(255, 235, 240, 0.24);
+  --fy-load-shade: rgba(0, 0, 0, 0.38);
+}
+
+.fangyu-view .fy-load {
+  --fy-load-dur: 1700ms;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  container-type: inline-size;
+  pointer-events: auto;
+  cursor: progress;
+  color: var(--fy-ink);
+  font-family: var(--font-interface, "Inter", sans-serif);
+  isolation: isolate;
+}
+.fangyu-view .fy-load.is-open { pointer-events: none; }
+.fangyu-view .fy-load.is-done { opacity: 0; transition: opacity 360ms ease; }
+
+/* 纸面 + 网格：22px 细格 / 110px 粗格，和画布自己的纸格同频 */
+.fangyu-view .fy-load-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: var(--fy-paper);
+  background-image:
+    linear-gradient(to right, var(--fy-line-weak) 0.5px, transparent 0.5px),
+    linear-gradient(to bottom, var(--fy-line-weak) 0.5px, transparent 0.5px),
+    linear-gradient(to right, var(--fy-line) 0.6px, transparent 0.6px),
+    linear-gradient(to bottom, var(--fy-line) 0.6px, transparent 0.6px);
+  background-size: 22px 22px, 22px 22px, 110px 110px, 110px 110px;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0 38%, #000 56% 100%);
+  mask-image: linear-gradient(90deg, transparent 0 38%, #000 56% 100%);
+  -webkit-mask-size: 250% 100%;
+  mask-size: 250% 100%;
+  -webkit-mask-position: 100% 0;
+  mask-position: 100% 0;
+  animation: fy-load-mask var(--fy-load-dur) cubic-bezier(0.45, 0, 0.2, 1) forwards;
+  will-change: mask-position;
+}
+@keyframes fy-load-mask {
+  0%, 42% { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+  84%, 100% { -webkit-mask-position: 0% 0; mask-position: 0% 0; }
+}
+
+.fangyu-view .fy-load-watermark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(-22deg);
+  font-size: clamp(140px, 28cqw, 300px);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  line-height: 1;
+  color: var(--fy-watermark);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 波前：无色光脊，从左侧滚过 */
+.fangyu-view .fy-load-wave {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -55%;
+  width: 55%;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, var(--fy-load-shade) 19%, transparent 43%, var(--fy-load-sheen) 57%, var(--fy-load-sheen) 67%, var(--fy-load-shade) 77%, transparent 96%);
+  filter: blur(16px);
+  opacity: 0;
+  animation: fy-load-wave var(--fy-load-dur) cubic-bezier(0.45, 0, 0.2, 1) forwards;
+}
+@keyframes fy-load-wave {
+  0%, 42% { left: -55%; opacity: 0; }
+  46% { opacity: 0.9; }
+  82% { left: 100%; opacity: 0.9; }
+  84%, 100% { left: 100%; opacity: 0; }
+}
+
+/* 中央曝光准星 */
+.fangyu-view .fy-load-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  width: 104px;
+  height: 104px;
+  pointer-events: none;
+  opacity: 0;
+  animation: fy-load-reticle var(--fy-load-dur) ease-out forwards;
+}
+.fangyu-view .fy-load-reticle .ring {
+  position: absolute;
+  inset: 0;
+  border: 1px dashed color-mix(in srgb, var(--fy-accent) 38%, transparent);
+  border-radius: 50%;
+  animation: fy-load-spin 14s linear infinite;
+}
+.fangyu-view .fy-load-reticle .ring::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px;
+  border-radius: 50%;
+  background: var(--fy-accent);
+  opacity: 0.7;
+}
+.fangyu-view .fy-load-reticle .h,
+.fangyu-view .fy-load-reticle .v {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: color-mix(in srgb, var(--fy-accent) 42%, transparent);
+}
+.fangyu-view .fy-load-reticle .h { width: 132px; height: 1px; transform: translate(-50%, -50%); }
+.fangyu-view .fy-load-reticle .v { width: 1px; height: 132px; transform: translate(-50%, -50%); }
+.fangyu-view .fy-load-reticle .lbl {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 9px;
+  letter-spacing: 0.18em;
+  color: var(--fy-faint);
+  white-space: nowrap;
+}
+@keyframes fy-load-reticle {
+  0%, 6% { opacity: 0; transform: translate(-50%, -50%) scale(0.96); }
+  12%, 50% { opacity: 0.72; transform: translate(-50%, -50%) scale(1); }
+  68%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.04); }
+}
+@keyframes fy-load-spin { to { transform: rotate(360deg); } }
+
+/* 内圈 HUD 四角 */
+.fangyu-view .fy-load-hud { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.fangyu-view .fy-load-hb {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 0 solid var(--fy-accent);
+  opacity: 0;
+  animation: fy-load-hb var(--fy-load-dur) ease-out forwards;
+}
+.fangyu-view .fy-load-hb.l1 { left: 14%; top: 18%; border-left-width: 1px; border-top-width: 1px; }
+.fangyu-view .fy-load-hb.r1 { right: 13%; top: 22%; border-right-width: 1px; border-top-width: 1px; animation-delay: 40ms; }
+.fangyu-view .fy-load-hb.l2 { left: 19%; top: 58%; border-left-width: 1px; border-bottom-width: 1px; animation-delay: 80ms; }
+.fangyu-view .fy-load-hb.r2 { right: 17%; top: 54%; border-right-width: 1px; border-bottom-width: 1px; animation-delay: 120ms; }
+@keyframes fy-load-hb {
+  0%, 12% { opacity: 0; }
+  14% { opacity: 0.55; }
+  72% { opacity: 0.4; }
+  78%, 100% { opacity: 0; }
+}
+
+/* 数据窗：毛玻璃 + 真实中心/索引/底图状态 */
+.fangyu-view .fy-load-win {
+  position: absolute;
+  width: clamp(132px, 19cqw, 172px);
+  padding: 6px 7px 5px;
+  z-index: 2;
+  pointer-events: none;
+  color: var(--fy-dim);
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.35;
+  background: color-mix(in srgb, var(--fy-panel) 74%, transparent);
+  border: 1px solid var(--fy-line-strong);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 22%, transparent), 0 10px 22px -14px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px) saturate(1.12);
+  -webkit-backdrop-filter: blur(8px) saturate(1.12);
+  opacity: 0;
+}
+.fangyu-view .fy-load-win.w1 { left: 4%; top: 21%; animation: fy-load-win1 var(--fy-load-dur) ease-out forwards; }
+.fangyu-view .fy-load-win.w2 { right: 4%; top: 41%; animation: fy-load-win2 var(--fy-load-dur) ease-out forwards; }
+@keyframes fy-load-win1 {
+  0%, 9% { opacity: 0; translate: 0 5px; }
+  11% { opacity: 0.9; translate: 0 0; }
+  13% { opacity: 0.25; }
+  15% { opacity: 0.9; }
+  76% { opacity: 0.85; }
+  84%, 100% { opacity: 0; }
+}
+@keyframes fy-load-win2 {
+  0%, 27% { opacity: 0; translate: 0 5px; }
+  29% { opacity: 0.9; translate: 0 0; }
+  31% { opacity: 0.25; }
+  33% { opacity: 0.9; }
+  76% { opacity: 0.8; }
+  84%, 100% { opacity: 0; }
+}
+.fy-lw-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--fy-faint);
+}
+.fy-lw-head em { font-style: normal; color: var(--fy-accent); }
+.fy-lw-head em::before {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--fy-accent);
+  vertical-align: 1px;
+  animation: fy-load-ping 1.6s ease-out infinite;
+}
+@keyframes fy-load-ping {
+  0%, 100% { opacity: 0.35; box-shadow: 0 0 0 0 color-mix(in srgb, var(--fy-accent) 35%, transparent); }
+  50% { opacity: 1; box-shadow: 0 0 0 3px transparent; }
+}
+.fy-lw-body { display: flex; align-items: center; gap: 7px; margin: 4px 0 2px; }
+.fy-lw-sphere { width: 38px; height: 38px; flex: 0 0 38px; color: var(--fy-accent); opacity: 0.8; }
+.fy-lw-stats { display: flex; flex-direction: column; gap: 1px; color: var(--fy-dim); font-size: 10px; min-width: 0; }
+.fy-lw-state { display: flex; align-items: center; gap: 4px; color: var(--fy-faint); }
+.fy-lw-state .liq { font-style: normal; color: var(--fy-dim); }
+.fy-lw-state .sol { font-weight: 500; color: var(--fy-accent); opacity: 0; }
+.fy-lw-bar { position: relative; height: 2px; margin-top: 5px; background: var(--fy-line-weak); overflow: hidden; }
+.fy-lw-bar .fill { display: block; width: 100%; height: 100%; background: var(--fy-accent); transform-origin: left; transform: scaleX(0); }
+.fy-lw-foot { display: flex; justify-content: space-between; margin-top: 5px; font-size: 9px; color: var(--fy-faint); }
+.fy-lw-contour { display: block; width: 100%; height: 28px; margin: 3px 0 2px; color: var(--fy-accent); opacity: 0.65; }
+.fy-lw-rows { display: flex; flex-direction: column; gap: 1px; }
+.fy-lw-row { display: flex; justify-content: space-between; gap: 6px; font-size: 9px; color: var(--fy-faint); }
+.fy-lw-row b { font-weight: 500; color: var(--fy-dim); }
+.fy-lw-chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 5px; }
+.fy-lw-chips span { padding: 1px 3px; border: 1px solid var(--fy-line); color: var(--fy-dim); font-size: 9px; line-height: 1.2; }
+
+/* 左下：显影进度 */
+.fangyu-view .fy-load-cap {
+  position: absolute;
+  left: 4%;
+  bottom: 30%;
+  z-index: 2;
+  width: min(46%, 420px);
+  opacity: 0;
+  animation: fy-load-cap var(--fy-load-dur) ease-out forwards;
+}
+@keyframes fy-load-cap {
+  0%, 4% { opacity: 0; }
+  8%, 88% { opacity: 1; }
+  96%, 100% { opacity: 0; }
+}
+.fangyu-view .fy-load-cap .kicker {
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: var(--fy-faint);
+}
+.fangyu-view .fy-load-cap .title { margin-top: 4px; font-size: 14px; font-weight: 500; color: var(--fy-ink); }
+.fangyu-view .fy-load-cap .bar { position: relative; height: 11px; margin-top: 10px; border-top: 1px solid var(--fy-line); }
+.fangyu-view .fy-load-cap .ruler {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 4px;
+  background-image: repeating-linear-gradient(90deg, var(--fy-line) 0 1px, transparent 1px 10%);
+  opacity: 0.8;
+}
+.fangyu-view .fy-load-cap .fill {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 100%;
+  height: 1px;
+  transform-origin: left;
+  transform: scaleX(0);
+  background: var(--fy-accent);
+}
+.fangyu-view .fy-load-cap .meta { margin-top: 6px; font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; color: var(--fy-dim); }
+.fangyu-view .fy-load-cap .meta .pct { color: var(--fy-accent); }
+
+/* 右下：完成章 */
+.fangyu-view .fy-load-stamp {
+  position: absolute;
+  right: 4%;
+  bottom: 30%;
+  z-index: 2;
+  padding: 2px 8px;
+  border: 1.5px solid var(--fy-stamp);
+  color: var(--fy-stamp);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  transform: rotate(-6deg) scale(0.9);
+  opacity: 0;
+  animation: fy-load-stamp var(--fy-load-dur) ease-out forwards;
+}
+@keyframes fy-load-stamp {
+  0%, 80% { opacity: 0; transform: rotate(-6deg) scale(0.9); }
+  86%, 100% { opacity: 0.95; transform: rotate(-6deg) scale(1); }
+}
+
+/* 揭幕：一圈很轻的曝光环 + 一次性速度线 */
+.fangyu-view .fy-load-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  width: 24cqw;
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb, var(--fy-accent) 70%, transparent);
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0.55);
+  opacity: 0;
+  pointer-events: none;
+  animation: fy-load-ring var(--fy-load-dur) ease-out forwards;
+}
+@keyframes fy-load-ring {
+  0%, 68% { opacity: 0; transform: translate(-50%, -50%) scale(0.55); }
+  74% { opacity: 0.32; }
+  88% { opacity: 0; transform: translate(-50%, -50%) scale(1.8); }
+  100% { opacity: 0; }
+}
+.fangyu-view .fy-load-speed {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  background: repeating-conic-gradient(from 0deg at 50% 50%, transparent 0deg 1.7deg, var(--fy-line-strong) 1.7deg 1.9deg, transparent 1.9deg 5.2deg);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 50%, transparent 0 16%, #000 34%, transparent 74%);
+  mask-image: radial-gradient(ellipse at 50% 50%, transparent 0 16%, #000 34%, transparent 74%);
+  animation: fy-load-speed var(--fy-load-dur) steps(1, end) forwards;
+}
+@keyframes fy-load-speed {
+  0%, 82% { opacity: 0; }
+  84% { opacity: 0.28; }
+  88% { opacity: 0.16; }
+  92%, 100% { opacity: 0; }
+}
+.fangyu-view .fy-load-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.5), transparent 62%);
+  opacity: 0;
+  animation: fy-load-flash var(--fy-load-dur) ease-out forwards;
+}
+@keyframes fy-load-flash {
+  0%, 80% { opacity: 0; }
+  84% { opacity: 0.14; }
+  88%, 100% { opacity: 0; }
+}
+
+/* 一次性曝光反相：只翻真实地图画布，不动 UI */
+.fangyu-view .fy-canvas { transition: transform 700ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.fangyu-view .fy-map-wrap.is-load-zoom .fy-canvas { transform: scale(1.012); }
+.fangyu-view .fy-map-wrap.is-load-flash { animation: fy-load-invert 150ms steps(1, end) 1; }
+@keyframes fy-load-invert {
+  0%, 100% { filter: none; }
+  1%, 62% { filter: invert(1) hue-rotate(180deg); }
+}
+
+/* 载入时把真实 HUD 让给数据窗，结束后恢复 */
+.fangyu-view .fy-hud { transition: opacity 200ms ease; }
+.fangyu-view .fy-hud.is-load-hidden { opacity: 0; }
+
+/* 短版：只留纸面/波前/进度/章，不闪不炸 */
+.fangyu-view .fy-load.is-quick .fy-load-win,
+.fangyu-view .fy-load.is-quick .fy-load-hud,
+.fangyu-view .fy-load.is-quick .fy-load-reticle,
+.fangyu-view .fy-load.is-quick .fy-load-ring,
+.fangyu-view .fy-load.is-quick .fy-load-speed,
+.fangyu-view .fy-load.is-quick .fy-load-flash { display: none; }
+
+/* 窄地图：隐藏数据窗和准星标签，别挤爆 */
+.fangyu-view .fy-load.is-narrow .fy-load-win,
+.fangyu-view .fy-load.is-narrow .fy-load-hud { display: none; }
+.fangyu-view .fy-load.is-narrow .fy-load-cap { left: 6%; width: 74%; }
+.fangyu-view .fy-load.is-narrow .fy-load-reticle .lbl { display: none; }

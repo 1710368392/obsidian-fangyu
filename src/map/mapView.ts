@@ -74,6 +74,7 @@ import {
 import { MarksRenderCtx, renderMarkers, renderPoint } from "./render/marks";
 import { StatusBar, StatusBarModel } from "../ui/statusBar";
 import { ToolDock } from "../ui/toolDock";
+import { LoadingScreen, takeLoadMode } from "../ui/loadingScreen";
 import type { DockHost } from "../ui/toolDock";
 import { StyleBarCtx, renderStyleBar } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
@@ -197,6 +198,7 @@ export class FangyuMapView extends ItemView {
   private layersBarEl!: HTMLElement;
   private previewEl!: HTMLElement;
   private hudEl!: HTMLElement;
+  private loadScreen?: LoadingScreen;
 
   /** PS 式面板 dock：图标栏 + 面板堆栈 */
   /** 顶部状态栏（纯状态显示：视图 / 年份 / 开关 / 选中元素） */
@@ -518,6 +520,32 @@ export class FangyuMapView extends ItemView {
     if (this.currentWorld) {
       this.fitWorld();
       void this.loadWorldImage();
+    }
+
+    // 开图介绍：纸面曝光 + 波前 + 数据窗，无液体。
+    // 只在本次会话第一次「活动打开」时给完整版，后续新开地图给短版。
+    const loadMode = takeLoadMode(this.app.workspace.activeLeaf === this.leaf);
+    if (loadMode !== "skip") {
+      this.hudEl.addClass("is-load-hidden");
+      this.loadScreen = new LoadingScreen(this.mapWrap, {
+        mode: loadMode,
+        meta: () => ({
+          lat: this.center.lat,
+          lng: this.center.lng,
+          points: this.plugin.index.places.length,
+          outline: !!this.outline,
+          world: this.currentWorld ? !!this.worldImage : true,
+          online: this.basemap === "online",
+          tiles: this.lastTileInfo.drawn,
+        }),
+        ready: () => {
+          if (this.currentWorld) return !!this.worldImage;
+          if (this.basemap === "online") return this.lastTileInfo.drawn > 0;
+          return !!this.outline || this.plugin.index.places.length > 0;
+        },
+        onDone: () => this.hudEl?.removeClass("is-load-hidden"),
+      });
+      this.loadScreen.start();
     }
   }
 
@@ -1100,6 +1128,9 @@ export class FangyuMapView extends ItemView {
   }
 
   async onClose() {
+    this.loadScreen?.dispose();
+    this.loadScreen = undefined;
+    this.hudEl?.removeClass("is-load-hidden");
     this.ro?.disconnect();
     if (this.sizeWatch) window.clearInterval(this.sizeWatch);
     if (this.raf) cancelAnimationFrame(this.raf);
