@@ -3628,8 +3628,9 @@ export class FangyuMapView extends ItemView {
 
   /** 面板行单击的统一语义（用户 2026-10-25，PS 式）：
    *  点项 = 单独看它 + 选中；点别的项 = 换目标；再点被选项 = 取消选中并退出单独查看。
-   *  点空白不清选中——取消只有这三条路 + Esc。 */
-  private panelItemClick(id: string, selectFn: () => void) {
+   *  点空白不清选中——取消只有这三条路 + Esc。
+   *  高亮原地更新、**不重建面板 DOM**——重建会吃掉第二次点击的 dblclick（行内改名入口）。 */
+  private panelItemClick(pr: HTMLElement, id: string, selectFn: () => void) {
     const again = this.panelSelIds.has(id) && this.panelSelIds.size === 1;
     this.panelSelIds.clear();
     this.panelAnchorId = id;
@@ -3639,13 +3640,31 @@ export class FangyuMapView extends ItemView {
         this.selectedRoutePath = null;
         this.updateStatus(true);
       } else this.select(null);
-    } else {
-      this.panelSelIds.add(id);
-      this.soloItemId = id; // 点项 = 单独看它
-      selectFn();
+      this.layersEl?.querySelectorAll(".fy-layer-item.is-sel").forEach((n) => n.removeClass("is-sel"));
+      this.updateStatus(true);
+      return;
     }
-    this.renderLayers();
+    this.panelSelIds.add(id);
+    this.soloItemId = id; // 点项 = 单独看它
+    selectFn();
+    this.layersEl?.querySelectorAll(".fy-layer-item.is-sel, .fy-layer-row.is-sel").forEach((n) => n.removeClass("is-sel"));
+    pr.addClass("is-sel");
+    // 组头面包屑：内容块的.previousElementSibling 就是组头行
+    const head = pr.closest(".fy-layer-content")?.previousElementSibling as HTMLElement | null;
+    if (head?.classList.contains("fy-layer-row")) head.addClass("is-sel");
     this.updateStatus(true);
+  }
+
+  /** 轻选中：不重建面板 DOM（栈视图单击专用，select() 的共享选中会重建） */
+  private selectLite(p: Place) {
+    this.selected = p;
+    this.selectedRoutePath = null;
+    const l = this.layerOf(p);
+    if (l) this.selectedLayerId = l.id;
+    this.invalidate();
+    this.updateStatus(true);
+    this.updateCard(null);
+    this.refreshToolBody("preview");
   }
 
   /** 行内改名输入（双击项/组进入）：Enter 提交、Esc 取消、失焦提交 */
@@ -3672,8 +3691,12 @@ export class FangyuMapView extends ItemView {
       if (ev.key === "Enter") finish(true);
       else if (ev.key === "Escape") finish(false);
     });
-    input.addEventListener("blur", () => finish(true));
-    input.select();
+    // blur 延迟一帧挂 + focus 也延迟：程序化渲染瞬间会抖出一次假 blur（层改名同款）
+    setTimeout(() => {
+      input.addEventListener("blur", () => finish(true));
+      input.focus();
+      input.select();
+    }, 0);
   }
 
   /** 图层缩略图的图标菜单（右键缩略图）：更改 / 恢复默认 */
@@ -3812,10 +3835,10 @@ export class FangyuMapView extends ItemView {
       // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
-        this.panelItemClick(id, () => {
+        this.panelItemClick(pr, id, () => {
           this.selectedRoutePath = route.path;
           const gl = this.plugin.settings.layers.find((l) => l.name === route.layer);
-          this.selectedLayerId = gl?.id ?? null;
+          if (gl) this.selectedLayerId = gl.id;
           this.updateStatus(true);
         });
       };
@@ -3863,9 +3886,10 @@ export class FangyuMapView extends ItemView {
         span.title = `存在区间：${spanTxt}（笔记的「存在:」字段）`;
       }
       // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
+      // 原地高亮不重建 DOM——重建会吃掉第二次点击的 dblclick
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
-        this.panelItemClick(id, () => this.select(pp));
+        this.panelItemClick(pr, id, () => this.selectLite(pp));
       };
       pr.ondblclick = (ev) => {
         ev.preventDefault();
