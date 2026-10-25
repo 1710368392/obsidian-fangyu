@@ -419,6 +419,9 @@ export class FangyuMapView extends ItemView {
     this.canvas.addEventListener("pointerdown", () => {
       root.focus({ preventScroll: true });
     });
+    // 球外信息层（2026-10-26）：地球缩小后画面四周是大片空白，
+    // 正好放图纸信息——四角角注、竖排图名、边缘参数。全部 pointer-events:none。
+    this.buildMarginDecor();
     this.hudEl = this.mapWrap.createDiv({ cls: "fy-hud" });
 
     this.buildTimeBar();
@@ -461,6 +464,15 @@ export class FangyuMapView extends ItemView {
     // 图面主题跟随 Obsidian 明暗：浅色蓝图 / 深色红黑。切主题时 Obsidian 发 css-change
     this.syncScreenPalette();
     this.registerEvent(this.app.workspace.on("css-change", () => this.syncScreenPalette()));
+    // 左侧原生 ribbon：只在方舆地图激活时收起，切走立刻恢复。
+    // **不能整个 display:none** —— 左上角那个展开/收起按钮在 ribbon 里，
+    // 删了就没法把侧栏展开了，所以只隐藏图标组，按钮留成浮动。
+    const syncChrome = (leaf: WorkspaceLeaf | null) => {
+      document.body.toggleClass("fy-map-active", !!leaf && leaf.view === this);
+    };
+    syncChrome(this.app.workspace.activeLeaf ?? null);
+    this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => syncChrome(leaf)));
+    this.register(() => document.body.removeClass("fy-map-active"));
     // 键盘 scope 只在「view 持有焦点」时生效（官方：hotkeys for when the view is in focus）。
     // 实测打开地图后 document.activeElement 是 <body>、viewFocused=false —— 于是 Ctrl+Z /
     // 空格 / 方向键全都没反应，很容易被当成「撤销坏了」。
@@ -508,6 +520,40 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 只在焦点位于地图视图时接管快捷键，编辑器里的 Ctrl+Z 不受影响 */
+  /** 球外信息层：地球缩小后四周的空白正好当图纸的边注区。
+   *  四角各一块信息，全部 pointer-events:none —— 球放大时会压过来，但那时也不该看边注。 */
+  private buildMarginDecor() {
+    const wrap = this.mapWrap;
+    const d = wrap.createDiv({ cls: "fy-margin-deco" });
+    d.setAttr("aria-hidden", "true");
+
+    // 左上：图幅号
+    const tl = d.createDiv({ cls: "fy-md tl" });
+    tl.createDiv({ cls: "l1", text: "SHEET 01 / 04" });
+    tl.createDiv({ cls: "l2", text: "FY-03 · REV B" });
+
+    // 右上：参数表
+    const tr = d.createDiv({ cls: "fy-md tr" });
+    for (const [k, v] of [
+      ["PLATE", "FY-03"],
+      ["SCALE", "1:12M"],
+      ["PROJ", "ORTHO"],
+      ["CRS", "WGS-84"],
+    ]) {
+      const r = tr.createDiv({ cls: "row" });
+      r.createSpan({ cls: "k", text: k });
+      r.createSpan({ cls: "v", text: v });
+    }
+
+    // 左中：竖排图名
+    d.createDiv({ cls: "fy-md vtitle", text: "三国 · 图志叙事" });
+
+    // 右下：迷你图签
+    const br = d.createDiv({ cls: "fy-md br" });
+    br.createDiv({ cls: "l1", text: "方舆 · CARTOGRAPHIC WORKBENCH" });
+    br.createDiv({ cls: "l2", text: "2026.10.26" });
+  }
+
   /** 图纸外壳：把视图做成一张被装订过、折过、盖过章的图纸。
    *  元素全部 aria-hidden + pointer-events:none，纯视觉层。 */
   private buildSheetDecor(root: HTMLElement) {

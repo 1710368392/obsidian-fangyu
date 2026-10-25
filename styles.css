@@ -3699,3 +3699,127 @@ body.theme-dark .fangyu-view {
   position: relative;
   z-index: 2;
 }
+
+/* ============================================================================
+ * 球外信息层（2026-10-26）
+ * 地球缩小后画面四周是大片空白 —— 那是图纸的边注区，不该空着。
+ * 四角放图幅号 / 参数表 / 竖排图名 / 迷你图签，全部 pointer-events:none。
+ * ========================================================================== */
+
+.fy-margin-deco {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+.fy-md {
+  position: absolute;
+  color: var(--fy-line-strong);
+  letter-spacing: 0.12em;
+  line-height: 1.75;
+}
+
+/* 左上：图幅号 */
+.fy-md.tl {
+  left: 20px;
+  top: 16px;
+}
+.fy-md.tl .l1 {
+  font-size: 8px;
+  color: var(--fy-accent);
+  letter-spacing: 0.26em;
+}
+.fy-md.tl .l2 {
+  font-size: 7px;
+  color: var(--fy-faint);
+  margin-top: 3px;
+}
+
+/* 右上：参数表 */
+.fy-md.tr {
+  right: 20px;
+  top: 16px;
+  min-width: 116px;
+  border-left: 0.6px solid var(--fy-line);
+  padding-left: 8px;
+}
+.fy-md.tr .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 6.6px;
+  padding: 1.4px 0;
+  border-bottom: 0.5px solid var(--fy-line-weak);
+}
+.fy-md.tr .row:last-child {
+  border-bottom: none;
+}
+.fy-md.tr .k {
+  color: var(--fy-faint);
+}
+.fy-md.tr .v {
+  color: var(--fy-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 左中：竖排图名 */
+.fy-md.vtitle {
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  writing-mode: vertical-rl;
+  font-size: 9px;
+  letter-spacing: 0.34em;
+  color: var(--fy-line-strong);
+}
+
+/* 右下：迷你图签 */
+.fy-md.br {
+  right: 20px;
+  bottom: 16px;
+  text-align: right;
+}
+.fy-md.br .l1 {
+  font-size: 7.4px;
+  color: var(--fy-accent);
+  letter-spacing: 0.18em;
+}
+.fy-md.br .l2 {
+  font-size: 6.6px;
+  color: var(--fy-faint);
+  margin-top: 2px;
+}
+
+/* ============================================================================
+ * 左侧原生 ribbon：仅在方舆地图激活时收起，切走立即恢复
+ * **只隐藏图标组，保留左上角的展开/收起按钮** —— 那个按钮也在 ribbon 里，
+ * 整个 display:none 就再也展不开侧栏了。
+ * ========================================================================== */
+body.fy-map-active .workspace-ribbon .side-dock-actions,
+body.fy-map-active .workspace-ribbon .side-dock-settings {
+  display: none !important;
+}
+body.fy-map-active .workspace-ribbon {
+  width: 0 !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  border-right: none !important;
+  background: transparent !important;
+  overflow: visible !important;
+}
+body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
+  position: fixed;
+  left: 3px;
+  top: 46px;
+  z-index: 220;
+  background: var(--fy-paper);
+  border: 0.6px solid var(--fy-line);
+  border-radius: 1px;
+  opacity: 0.55;
+  transition: opacity 120ms;
+}
+body.fy-map-active .workspace-ribbon .sidebar-toggle-button:hover {
+  opacity: 1;
+}
