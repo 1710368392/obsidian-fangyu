@@ -2360,6 +2360,22 @@
 .fy-layer-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fy-layer-item-more { color: var(--text-faint); cursor: default; }
 
+/* 栈视图行（16 号）：行眼 + 点/线小图形 + 隐藏态 */
+.fy-layer-item .fy-eye { width: 18px; height: 18px; padding: 0; flex: 0 0 18px; }
+.fy-layer-item .fy-eye svg { width: 12px; height: 12px; }
+.fy-row-glyph { flex: 0 0 16px; display: flex; align-items: center; justify-content: center; }
+.fy-row-glyph svg { width: 15px; height: 8px; display: block; }
+.fy-row-dot {
+  width: 8px; height: 8px; display: inline-block;
+  border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1);
+}
+.fy-layer-item.is-off .fy-row-glyph,
+.fy-layer-item.is-off .fy-layer-item-name,
+.fy-layer-item.is-off .fy-n { opacity: 0.38; }
+.fy-layer-item.is-off .fy-eye { color: var(--text-faint); }
+
 /* 时间条上的轨道开关 */
 .fy-time-tracks.is-active {
   background: var(--interactive-accent);

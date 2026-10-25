@@ -1157,7 +1157,7 @@ export class FangyuMapView extends ItemView {
   private static readonly TOOLS: Record<string, { icon: string; name: string; defH: number; defFold?: boolean; minH?: number }> = {
     // minH：内容的最小高度。图层板有三条固定结构（顶部条/列表/图标条），
     // 空着也要留出两条标点的位置（PS 同）；其余面板用统一下限
-    layers: { icon: "layers", name: "分组", defH: 420, minH: 150 },
+    layers: { icon: "layers", name: "图层", defH: 420, minH: 150 },
     props: { icon: "sliders-horizontal", name: "属性", defH: 300, minH: 140 },
     icons: { icon: "palette", name: "图标库", defH: 320, minH: 160 },
     preview: { icon: "file-text", name: "预览", defH: 380 },
@@ -1939,8 +1939,13 @@ export class FangyuMapView extends ItemView {
       if (this.selected) void this.renderPreview(this.selected);
       else this.renderPreviewEmpty();
     } else if (id === "routes") {
-      this.routesEl = container.createDiv({ cls: "fy-routes" });
-      this.renderRoutes();
+      // 路线面板退役（16 号）：清单并入「图层」面板的栈视图，这里只留入口。
+      // renderRoutes 的历史调用方保留（routesEl 不再赋值时自然 no-op）
+      const tip = container.createDiv({ cls: "fy-muted", text: "路线已并入「图层」面板的栈视图——每条线一行，眼睛/归属/站序都在。" });
+      tip.style.padding = "10px 12px";
+      const b = container.createEl("button", { cls: "fy-btn", text: "＋ 新建路线" });
+      b.style.margin = "0 12px";
+      b.onclick = () => this.openNewRoute();
     } else if (id === "history") {
       const row = container.createDiv({ cls: "fy-history-btns" });
       const undo = row.createEl("button", { cls: "fy-btn", text: "↶ 撤销" });
@@ -2909,8 +2914,21 @@ export class FangyuMapView extends ItemView {
   /** 正在行内改名的复合 id（双击 chip 进入；与 editingLayerId 同一套交互） */
   private editingCompId: string | null = null;
 
-  private renderLayers() {
-    if (!this.layersEl) return;
+  /** 路线行右键 · 挂靠到…：改写路线笔记的「挂靠/分组」字段（16 号栈视图的归属入口） */
+  private attachRouteMenu(route: FangyuRoute, ev: MouseEvent) {
+    const menu = new Menu();
+    menu.addItem((mi) =>
+      mi.setTitle("不挂靠").setIcon("circle-off").onClick(() => void this.writeRouteField(route.path, ["挂靠", "layer"], null))
+    );
+    for (const l of [...this.plugin.settings.layers].sort((a, b) => b.order - a.order)) {
+      menu.addItem((mi) =>
+        mi.setTitle(l.name).setIcon("folder").onClick(() => void this.writeRouteField(route.path, ["挂靠", "layer"], l.name))
+      );
+    }
+    menu.showAtMouseEvent(ev);
+  }
+
+  private renderLayers() {    if (!this.layersEl) return;
     this.layersEl.empty();
     this.layersTopEl?.empty();
     this.layersBarEl?.empty();
@@ -3141,33 +3159,87 @@ export class FangyuMapView extends ItemView {
       // 角色与不透明度不再放在行内展开区——已上移到面板顶部属性条
       // （PS 的混合模式/不透明度位置），行保持「眼睛/锁/缩略图/名/计数」五格
 
-      // 层内容：标点清单（显式成员 + 规则命中，每层最多 40 条）+ 挂靠路线
+      // 层内容：栈视图（16 号）——标点与路线是同层的两类行，按 z 降序交错列出
+      // （上 = 后画 = 压上面，与 drawStack 同一秩源：显式 stackOrder 优先、缺省 legacy 秩）
       if (this.openLayerIds.has(l.id)) {
         const content = row.createDiv({ cls: "fy-layer-content" });
         const layerPlaces = this.plugin.index.places.filter((pp) => this.placeLayer.get(pp.id) === l.id);
-        for (const pp of layerPlaces.slice(0, 40)) {
+        const drawOrder = this.routesForDraw(this.routesInGroup(l.name));
+        const so = s.stackOrder ?? {};
+        const placeIdx = new Map(this.plugin.index.places.map((pp, i) => [pp.id, i]));
+        const items = mergeStack(
+          drawOrder,
+          layerPlaces,
+          (r, i) => so[r.path] ?? i,
+          (pp, i) => so[pp.id] ?? MARKER_BASE + (placeIdx.get(pp.id) ?? i)
+        );
+        // 面板从上往下显示 = z 降序（栈顶在最上，PS 同款）。
+        // 展开先渲染前 60 行防 DOM 爆炸（55 点的层全画没必要，拖序/搜索下批接）
+        let shown = 0;
+        const CAP = 60;
+        for (let k = items.length - 1; k >= 0; k--) {
+          if (shown >= CAP) {
+            content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${items.length - CAP} 项（收起再展开刷新，或用搜索定位）` });
+            break;
+          }
+          const it = items[k];
+          shown++;
+          const isRoute = it.kind === 0;
+          const route = isRoute ? (it.ref as FangyuRoute) : null;
+          const place = isRoute ? null : (it.ref as Place);
+          const id = route ? route.path : place!.id;
+          const rowHidden = !!s.rowHidden?.[id];
           const pr = content.createDiv({ cls: "fy-layer-item" });
-          pr.createSpan({ cls: "fy-trk-ico", text: "📍" });
-          pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
-          if (pp.start != null) pr.createSpan({ cls: "fy-n", text: formatSpan(pp.start, pp.end) });
-          pr.onclick = () => {
-            this.select(pp);
-            this.animateTo({ lng: pp.gLng, lat: pp.gLat }, Math.max(this.zoom, 8), 420);
+          pr.toggleClass("is-off", rowHidden);
+          const eye = pr.createEl("button", { cls: "fy-eye fy-icon-btn" });
+          setIcon(eye, rowHidden ? "eye-off" : "eye");
+          eye.title = rowHidden ? "显示此行" : "隐藏此行（只藏这一个，组显隐不受影响）";
+          eye.onclick = (ev) => {
+            ev.stopPropagation();
+            const h = (s.rowHidden ??= {});
+            if (h[id]) delete h[id];
+            else h[id] = true;
+            void this.plugin.saveSettings();
+            this.renderLayers();
+            this.invalidate();
           };
+          if (route) {
+            const glyph = pr.createSpan({ cls: "fy-row-glyph" });
+            const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg.setAttribute("viewBox", "0 0 16 8");
+            const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            path.setAttribute("d", "M1 6 C 6 1, 10 1, 15 4");
+            path.setAttribute("fill", "none");
+            path.setAttribute("stroke", this.routeColor(route));
+            path.setAttribute("stroke-width", "1.8");
+            svg.appendChild(path);
+            glyph.appendChild(svg);
+            pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
+            pr.createSpan({ cls: "fy-n", text: `${route.stops.length} 站${route.start != null ? ` · ${formatSpan(route.start, route.end)}` : ""}${route.missing ? ` · 缺${route.missing}` : ""}` });
+            pr.onclick = () => {
+              if (route.stops.length) this.fitToPlaces(route.stops as any);
+            };
+            pr.oncontextmenu = (ev) => {
+              ev.preventDefault();
+              new Menu()
+                .addItem((mi) => mi.setTitle("挂靠到…").setIcon("corner-down-right").onClick(() => this.attachRouteMenu(route, ev)))
+                .addItem((mi) => mi.setTitle(rowHidden ? "显示此线" : "隐藏此线").setIcon(rowHidden ? "eye" : "eye-off").onClick(() => eye.onclick!(ev)))
+                .showAtMouseEvent(ev);
+            };
+          } else {
+            const pp = place!;
+            const glyph = pr.createSpan({ cls: "fy-row-glyph" });
+            const dot = glyph.createSpan({ cls: "fy-row-dot" });
+            dot.style.background = pp.style?.color ?? this.colorOfPlace(pp);
+            pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
+            if (pp.start != null) pr.createSpan({ cls: "fy-n", text: formatSpan(pp.start, pp.end) });
+            pr.onclick = () => {
+              this.select(pp);
+              this.animateTo({ lng: pp.gLng, lat: pp.gLat }, Math.max(this.zoom, 8), 420);
+            };
+          }
         }
-        if (layerPlaces.length > 40) {
-          content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${layerPlaces.length - 40} 个（搜索/过滤器待三期）` });
-        }
-        for (const rr of this.routesInGroup(l.name)) {
-          const pr = content.createDiv({ cls: "fy-layer-item" });
-          pr.createSpan({ cls: "fy-trk-ico", text: "⤳" });
-          pr.createSpan({ cls: "fy-layer-item-name", text: rr.name });
-          pr.createSpan({ cls: "fy-n", text: `${rr.stops.length} 站${rr.missing ? ` · 缺${rr.missing}` : ""}` });
-          pr.onclick = () => {
-            if (rr.stops.length) this.fitToPlaces(rr.stops as any);
-          };
-        }
-        if (!layerPlaces.length && !this.plugin.index.routes.some((x) => x.layer === l.name)) {
+        if (!items.length) {
           content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "空层——「引入」收标点，或地图 Alt 连线挂路线" });
         }
       }
@@ -3349,11 +3421,12 @@ export class FangyuMapView extends ItemView {
       }
       return b;
     };
-    mk("sliders-horizontal", "分组属性（双击分组行同）", () => this.revealTool("props"), true);
-    mk("plus", "新建分组", () => this.addLayer());
+    mk("sliders-horizontal", "图层属性（双击图层行同）", () => this.revealTool("props"), true);
+    mk("plus", "新建图层", () => this.addLayer());
+    mk("route", "新建连线：弹窗建线；也可在地图上按住 Alt 拖两个标记", () => this.openNewRoute());
     mk("map-pin", "引入标点：把库里已有的标点笔记收进这层", () => this.importPlacesToLayer(this.selectedLayerId!), true);
     mk("file-plus", "在此层新建标点：点地图定位 → 起名，写一篇普通地点笔记", () => this.createPlaceInLayer(this.selectedLayerId!), true);
-    mk("trash-2", "删除分组（只删分组，笔记不动）", () => this.deleteLayer(this.selectedLayerId!), true);
+    mk("trash-2", "删除图层（只删层，笔记不动）", () => this.deleteLayer(this.selectedLayerId!), true);
   }
 
   /** 删层：只动 settings.layers，笔记与坐标一律不动 */
@@ -4469,19 +4542,20 @@ export class FangyuMapView extends ItemView {
     return this.layerOf(p)?.alpha ?? 1;
   }
 
-  /** 当前可见的点：世界过滤之后再按图层隐藏过滤。
+  /** 当前可见的点：世界过滤之后再按图层隐藏过滤 + 行级眼睛（16 号栈视图）。
    *  出场窗口内（④）刚被收掉的层豁免——那些点还要在画上淡出下沉；
    *  导出（图版/帧序列）不豁免，幕的显隐在导出里是瞬时的 */
   private visiblePlaces(): Place[] {
+    const hidden = this.plugin.settings.rowHidden;
     const base = this.plugin.index.visible(NO_HIDDEN);
     const exit = this.actExit;
     if (exit && !this.stillExport && !this.exportingFrames && performance.now() - exit.at < EXIT_TOTAL) {
       return base.filter((p) => {
         const l = this.layerOf(p);
-        return !l?.hidden || exit.layers.has(l.id);
+        return (!l?.hidden || exit.layers.has(l.id)) && !hidden?.[p.id];
       });
     }
-    return base.filter((p) => !this.layerOf(p)?.hidden);
+    return base.filter((p) => !this.layerOf(p)?.hidden && !hidden?.[p.id]);
   }
 
   /** 陆地环档位：z≥WORLD_LOD_MAX_ZOOM 用全量 10m，以下用屏幕档（landLod）。
@@ -5091,6 +5165,7 @@ private gridBreath(): number {
   /** 路线是否被藏起：面板自己的开关 优先；挂靠图层 hidden 也连带藏（联动即在此） */
   private routeHidden(r: FangyuRoute): boolean {
     if (this.hiddenRoutes.has(r.path)) return true;
+    if (this.plugin.settings.rowHidden?.[r.path]) return true;
     const l = this.dockLayerOfRoute(r);
     return !!l && l.hidden;
   }

@@ -105,6 +105,9 @@ export interface FangyuSettings {
   /** 栈序（16 号 PS 结构地基②）：元素 id（标点 place.id / 路线 path）→ 显式 z 值。
    *  面板拖行写入；小 = 先画 = 在下。缺省走 legacy 秩（路线整体在下、标点按索引在上）。 */
   stackOrder?: Record<string, number>;
+  /** 行级显隐（16 号 PS 结构：每行有自己的眼睛）：元素 id → true = 不画。
+   *  与组显隐叠加（组藏全藏，行眼可单独再关）；图版导出同受其约束。 */
+  rowHidden?: Record<string, boolean>;
   /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
   basemapMode: "outline" | "online";
   tileStyle: string;
