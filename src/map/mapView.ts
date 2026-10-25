@@ -44,6 +44,7 @@ import {
   readAdmin3Cache,
 } from "./remoteOutline";
 import { drawMarker } from "./marker";
+import { mergeStack, MARKER_BASE } from "./stack";
 import { desaturate, withAlpha } from "../util/color";
 import { sampleCamera } from "./camera";
 import {
@@ -5322,126 +5323,174 @@ private gridBreath(): number {
     if (!routes.length) return;
     if (!this.exportingFrames) this.ensureFlow();
 
-    for (const r of routes) {
-      const rc = this.routeColor(r);
-      let anchors = r.stops.map((s) => this.project(s));
-      // 球模式：丢掉背面的停靠点——横跨球面的路线会断成几截，各自成线
-      // （区域路线大多不跨 limb；跨了断线也比穿球画弦直观）
-      if (this.globeActive) anchors = anchors.filter((a) => a.visible !== false);
-      if (anchors.length < 2) continue;
-      const pts = this.routePolyline(r.stops, r.curve, anchors);
-      // trace 角色：挂靠本层的路线不用逐条点「▶」——时间轴一选年份就自动
-      // 按播放头生长/回退（inSpan 判区间，无日期路线不受影响）
-      // 随播放头生长：新字段 routeTrace，兼容旧档的 role: trace
-      const rl = this.dockLayerOfRoute(r);
-      const traceActive = this.year != null && !!(rl?.routeTrace ?? (rl?.role === "trace"));
-      const isActive = this.activeRoute === r.path || traceActive;
-      const isLegacy = !!this.routePlay && this.routePlay.path === r.path;
-      const playing = isActive ? this.routeProgress(r, this.year) : isLegacy ? this.routePlay!.progress : 0;
-      // 只有播放头确实落在路线区间内才切到「生长」形态；拖到区间外恢复整条线
-      const spanEnd = r.start != null ? (r.end != null && r.end > r.start ? r.end : r.start + 1) : null;
-      const inSpan =
-        isActive && this.year != null && spanEnd != null && this.year >= r.start! - 1e-9 && this.year <= spanEnd + 1e-9;
-      const showProgress = inSpan || isLegacy;
+    for (const r of routes) this.drawOneRoute(ctx, r);
+  }
 
-      // 球模式：整条折线裁进球面圆盘——停靠点全在正面也不代表安全，
-      // 停得远的段贴着球缘走，贝塞尔鼓包会冲出球面画到纸面上
-      const R = globeRadius(this.zoom);
-      const clipPaths = (list: Array<{ x: number; y: number }>) =>
-        this.globeActive
-          ? clipPolylineToDisk(list, this.w / 2, this.h / 2, R)
-          : [list];
-      const inDisk = (p: { x: number; y: number }) =>
-        !this.globeActive ||
-        (p.x - this.w / 2) ** 2 + (p.y - this.h / 2) ** 2 <= R * R + 1;
-      const strokePaths = (list: Array<Array<{ x: number; y: number }>>) => {
-        ctx.beginPath();
-        for (const sub of list) {
-          if (sub.length < 2) continue;
-          ctx.moveTo(sub[0].x, sub[0].y);
-          for (let i = 1; i < sub.length; i++) ctx.lineTo(sub[i].x, sub[i].y);
-        }
-      };
-
-      ctx.save();
-
-      // 底层：整条线
-      strokePaths(clipPaths(pts));
-      this.applyDash(ctx, r.dash);
-      ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
-      const lineAlpha = showProgress ? 0.22 : r.flow ? 0.62 : 0.68;
-      // R6.3：白色衬底先描一遍——压在密集省界上，线才不会断成虚虚线
-      ctx.strokeStyle = "rgba(255,255,255,0.75)";
-      ctx.lineWidth = r.width + 2.4;
-      ctx.stroke();
-      ctx.strokeStyle = this.hexA(rc, lineAlpha);
-      ctx.lineWidth = r.width;
-      ctx.stroke();
-
-      // 播放中/拖动到路线区间内：已走过的部分实心覆盖 + 尾段高亮 + 头部光斑
-      if (showProgress && playing > 0.001) {
-        ctx.setLineDash([]);
-        const walked = slicePolyline(pts, 0, playing);
-        // ① 已走过：中饱和，别抢头部的亮度
-        if (walked.length > 1) {
-          strokePaths(clipPaths(walked));
-          ctx.strokeStyle = this.hexA(rc, 0.62);
-          ctx.lineWidth = r.width + 0.4;
-          ctx.stroke();
-        }
-        // ② 尾段（最后 18%）：沿线渐变，制造“正在推进”的方向感
-        const tail = slicePolyline(walked.length > 1 ? walked : pts, 0.82, 1);
-        if (tail.length > 1) {
-          const a0 = tail[0];
-          const a1 = tail[tail.length - 1];
-          const g = ctx.createLinearGradient(a0.x, a0.y, a1.x, a1.y);
-          g.addColorStop(0, this.hexA(rc, 0));
-          g.addColorStop(1, this.hexA(rc, 1));
-          strokePaths(clipPaths(tail));
-          ctx.strokeStyle = g;
-          ctx.lineWidth = r.width + 1.1;
-          ctx.stroke();
-        }
-        // ③ 头部：径向光斑 + 白芯（只在生长途中，走完就收）
-        const head = walked[walked.length - 1];
-        if (head && inDisk(head) && playing < 0.999) {
-          const R0 = 10 + r.width * 2.4;
-          const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, R0);
-          glow.addColorStop(0, this.hexA(rc, 0.75));
-          glow.addColorStop(0.45, this.hexA(rc, 0.28));
-          glow.addColorStop(1, this.hexA(rc, 0));
-          ctx.fillStyle = glow;
-          ctx.beginPath();
-          ctx.arc(head.x, head.y, R0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.beginPath();
-          ctx.arc(head.x, head.y, 3.4, 0, Math.PI * 2);
-          ctx.fillStyle = "#ffffff";
-          ctx.fill();
-          ctx.lineWidth = 1.6;
-          ctx.strokeStyle = rc;
-          ctx.stroke();
-        }
-      }
-
-      // 箭头（球模式箭头在球面外就不画）
-      ctx.setLineDash([]);
-      const tail = pts[pts.length - 1];
-      const before = pts[pts.length - 2] || pts[0];
-      // R6.2：箭头尺寸随线宽（原来写死 7，粗线细头看着像两根东西），
-      // 填充 alpha 与线一致
-      const headSize = 5 + r.width * 2.2;
-      const headColor = this.hexA(rc, lineAlpha);
-      if ((r.arrow === "end" || r.arrow === "both") && inDisk(tail)) {
-        this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), headColor, headSize);
-      }
-      if ((r.arrow === "both" || r.arrow === "start") && inDisk(pts[0])) {
-        const second = pts[1] || tail;
-        this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), headColor, headSize);
-      }
-
-      ctx.restore();
+  /** 栈序交错（16 号 PS 结构 · 地基②）：点模式把点线合并成一棵 z 序栈逐行画。
+   *  聚合模式（气泡）维持「线先气泡后」——气泡本来就该压线；
+   *  点模式下显式 stackOrder（面板拖行写入）绝对优先，缺省秩与旧顺序
+   *  逐像素一致（路线整体在下、标点按索引在上），本批不改观感。 */
+  private drawStack(ctx: CanvasRenderingContext2D) {
+    const places = this.visiblePlaces();
+    const tier = this.effectiveTier(places);
+    if (!(tier === 0 || this.player?.playing || this.year != null)) {
+      this.drawRoutes(ctx);
+      this.drawMarkers(ctx);
+      return;
     }
+    this.tickActFx();
+    const routes = this.routesForDraw(this.plugin.index.routes.filter((r) => !this.routeHidden(r)));
+    if (routes.length && !this.exportingFrames) this.ensureFlow();
+    const so = this.plugin.settings.stackOrder;
+    const items = mergeStack(
+      routes,
+      places,
+      (r, i) => so?.[r.path] ?? i,
+      (p, i) => so?.[p.id] ?? MARKER_BASE + i
+    );
+    // 点模式簿记（与 drawMarkers 的点分支同款）：气泡表清空、直方图归零
+    this.lastMarkerInfo = {
+      mode: places.length ? "idle" : "empty",
+      drawn: 0,
+      clusters: 0,
+      tier: 0,
+      ungrouped: 0,
+      alphaHist: [0, 0, 0, 0, 0, 0],
+    };
+    this.bubbles = [];
+    for (const it of items) {
+      if (it.kind === 0) {
+        this.drawOneRoute(ctx, it.ref as FangyuRoute);
+      } else {
+        const p = it.ref as Place;
+        // 静态图版按「当年是否存世」判断（与 drawMarkers 点分支同款）
+        if (this.stillExport && this.year != null && !this.aliveAt(p, this.year)) continue;
+        this.drawPoint(ctx, p, this.project(p));
+      }
+    }
+  }
+
+  /** 单条路线的完整绘制（衬底/进度/箭头/流动）。独立成函数供栈序交错调用——
+   *  批②起点线按 z 穿插，路线不再「整层垫底」。 */
+  private drawOneRoute(ctx: CanvasRenderingContext2D, r: FangyuRoute) {
+    const rc = this.routeColor(r);
+    let anchors = r.stops.map((s) => this.project(s));
+    // 球模式：丢掉背面的停靠点——横跨球面的路线会断成几截，各自成线
+    // （区域路线大多不跨 limb；跨了断线也比穿球画弦直观）
+    if (this.globeActive) anchors = anchors.filter((a) => a.visible !== false);
+    if (anchors.length < 2) return;
+    const pts = this.routePolyline(r.stops, r.curve, anchors);
+    // trace 角色：挂靠本层的路线不用逐条点「▶」——时间轴一选年份就自动
+    // 按播放头生长/回退（inSpan 判区间，无日期路线不受影响）
+    // 随播放头生长：新字段 routeTrace，兼容旧档的 role: trace
+    const rl = this.dockLayerOfRoute(r);
+    const traceActive = this.year != null && !!(rl?.routeTrace ?? (rl?.role === "trace"));
+    const isActive = this.activeRoute === r.path || traceActive;
+    const isLegacy = !!this.routePlay && this.routePlay.path === r.path;
+    const playing = isActive ? this.routeProgress(r, this.year) : isLegacy ? this.routePlay!.progress : 0;
+    // 只有播放头确实落在路线区间内才切到「生长」形态；拖到区间外恢复整条线
+    const spanEnd = r.start != null ? (r.end != null && r.end > r.start ? r.end : r.start + 1) : null;
+    const inSpan =
+      isActive && this.year != null && spanEnd != null && this.year >= r.start! - 1e-9 && this.year <= spanEnd + 1e-9;
+    const showProgress = inSpan || isLegacy;
+
+    // 球模式：整条折线裁进球面圆盘——停靠点全在正面也不代表安全，
+    // 停得远的段贴着球缘走，贝塞尔鼓包会冲出球面画到纸面上
+    const R = globeRadius(this.zoom);
+    const clipPaths = (list: Array<{ x: number; y: number }>) =>
+      this.globeActive
+        ? clipPolylineToDisk(list, this.w / 2, this.h / 2, R)
+        : [list];
+    const inDisk = (p: { x: number; y: number }) =>
+      !this.globeActive ||
+      (p.x - this.w / 2) ** 2 + (p.y - this.h / 2) ** 2 <= R * R + 1;
+    const strokePaths = (list: Array<Array<{ x: number; y: number }>>) => {
+      ctx.beginPath();
+      for (const sub of list) {
+        if (sub.length < 2) continue;
+        ctx.moveTo(sub[0].x, sub[0].y);
+        for (let i = 1; i < sub.length; i++) ctx.lineTo(sub[i].x, sub[i].y);
+      }
+    };
+
+    ctx.save();
+
+    // 底层：整条线
+    strokePaths(clipPaths(pts));
+    this.applyDash(ctx, r.dash);
+    ctx.lineDashOffset = r.flow && !this.exportingFrames ? -this.flowPhase * r.flow : 0;
+    const lineAlpha = showProgress ? 0.22 : r.flow ? 0.62 : 0.68;
+    // R6.3：白色衬底先描一遍——压在密集省界上，线才不会断成虚虚线
+    ctx.strokeStyle = "rgba(255,255,255,0.75)";
+    ctx.lineWidth = r.width + 2.4;
+    ctx.stroke();
+    ctx.strokeStyle = this.hexA(rc, lineAlpha);
+    ctx.lineWidth = r.width;
+    ctx.stroke();
+
+    // 播放中/拖动到路线区间内：已走过的部分实心覆盖 + 尾段高亮 + 头部光斑
+    if (showProgress && playing > 0.001) {
+      ctx.setLineDash([]);
+      const walked = slicePolyline(pts, 0, playing);
+      // ① 已走过：中饱和，别抢头部的亮度
+      if (walked.length > 1) {
+        strokePaths(clipPaths(walked));
+        ctx.strokeStyle = this.hexA(rc, 0.62);
+        ctx.lineWidth = r.width + 0.4;
+        ctx.stroke();
+      }
+      // ② 尾段（最后 18%）：沿线渐变，制造“正在推进”的方向感
+      const tail = slicePolyline(walked.length > 1 ? walked : pts, 0.82, 1);
+      if (tail.length > 1) {
+        const a0 = tail[0];
+        const a1 = tail[tail.length - 1];
+        const g = ctx.createLinearGradient(a0.x, a0.y, a1.x, a1.y);
+        g.addColorStop(0, this.hexA(rc, 0));
+        g.addColorStop(1, this.hexA(rc, 1));
+        strokePaths(clipPaths(tail));
+        ctx.strokeStyle = g;
+        ctx.lineWidth = r.width + 1.1;
+        ctx.stroke();
+      }
+      // ③ 头部：径向光斑 + 白芯（只在生长途中，走完就收）
+      const head = walked[walked.length - 1];
+      if (head && inDisk(head) && playing < 0.999) {
+        const R0 = 10 + r.width * 2.4;
+        const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, R0);
+        glow.addColorStop(0, this.hexA(rc, 0.75));
+        glow.addColorStop(0.45, this.hexA(rc, 0.28));
+        glow.addColorStop(1, this.hexA(rc, 0));
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, R0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, 3.4, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = rc;
+        ctx.stroke();
+      }
+    }
+
+    // 箭头（球模式箭头在球面外就不画）
+    ctx.setLineDash([]);
+    const tail = pts[pts.length - 1];
+    const before = pts[pts.length - 2] || pts[0];
+    // R6.2：箭头尺寸随线宽（原来写死 7，粗线细头看着像两根东西），
+    // 填充 alpha 与线一致
+    const headSize = 5 + r.width * 2.2;
+    const headColor = this.hexA(rc, lineAlpha);
+    if ((r.arrow === "end" || r.arrow === "both") && inDisk(tail)) {
+      this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), headColor, headSize);
+    }
+    if ((r.arrow === "both" || r.arrow === "start") && inDisk(pts[0])) {
+      const second = pts[1] || tail;
+      this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), headColor, headSize);
+    }
+
+    ctx.restore();
   }
 
   /** 组内显示顺序：routeOrder 大的在上（后画、压住下面的） */
@@ -5791,8 +5840,7 @@ private gridBreath(): number {
       ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
       ctx.clip();
       this.drawGlobe(ctx);
-      this.drawRoutes(ctx);
-      this.drawMarkers(ctx);
+      this.drawStack(ctx);
       ctx.restore();
       this.drawEngagements(ctx);
       this.drawMood(ctx);
@@ -5806,8 +5854,7 @@ private gridBreath(): number {
     else if (this.basemap === "online") this.drawTiles(ctx);
     else this.drawOutline(ctx);
 
-    this.drawRoutes(ctx);
-    this.drawMarkers(ctx);
+    this.drawStack(ctx);
     this.drawEngagements(ctx);
     this.drawMood(ctx);
     this.drawHud(ctx);
@@ -6831,10 +6878,7 @@ private gridBreath(): number {
     paintScaleBar(ctx, this.frame(), this.center.lat, alignRight);
   }
   private drawMarkers(ctx: CanvasRenderingContext2D) {
-    // 演出记录过期即清（播放/拖动驱动的帧也要走这里，不能只靠自驱 rAF）
-    const nowMs = performance.now();
-    if (this.actEnter && !poseLive(this.actEnter, nowMs)) this.actEnter = null;
-    if (this.actExit && !exitPoseLive(this.actExit, nowMs)) this.actExit = null;
+    this.tickActFx();
     const places = this.visiblePlaces();
     this.lastMarkerInfo = {
       mode: places.length ? "idle" : "empty",
@@ -8286,6 +8330,13 @@ private gridBreath(): number {
   }
 
   // ---------- 分镜引擎（2026-10-25 批次②）：播放/拖动进幕区间 = 自动切幕 ----------
+
+  /** 演出记录过期即清（播放/拖动驱动的帧也要走这里，不能只靠自驱 rAF） */
+  private tickActFx() {
+    const nowMs = performance.now();
+    if (this.actEnter && !poseLive(this.actEnter, nowMs)) this.actEnter = null;
+    if (this.actExit && !exitPoseLive(this.actExit, nowMs)) this.actExit = null;
+  }
 
   /** 演出驱动（③/④）：入场/出场窗口内每帧重绘，结束自停。
    *  失活即停——后台 leaf 的 rAF 不许同步重绘（2026-10-25 卡死根因）；

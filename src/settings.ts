@@ -102,6 +102,9 @@ export interface FangyuSettings {
   customIcons?: import("./map/icons").CustomIcon[];
   /** 路线在组内的显示顺序：值大 = 更靠上 = 后画（压住下面的）。缺省按索引顺序 */
   routeOrder?: Record<string, number>;
+  /** 栈序（16 号 PS 结构地基②）：元素 id（标点 place.id / 路线 path）→ 显式 z 值。
+   *  面板拖行写入；小 = 先画 = 在下。缺省走 legacy 秩（路线整体在下、标点按索引在上）。 */
+  stackOrder?: Record<string, number>;
   /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
   basemapMode: "outline" | "online";
   tileStyle: string;
