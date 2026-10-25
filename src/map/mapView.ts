@@ -3506,7 +3506,8 @@ export class FangyuMapView extends ItemView {
       svg.appendChild(path);
       glyph.appendChild(svg);
       pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
-      pr.createSpan({ cls: "fy-n", text: `${route.stops.length} 站${route.start != null ? ` · ${formatSpan(route.start, route.end)}` : ""}${route.missing ? ` · 缺${route.missing}` : ""}` });
+      const rmeta = pr.createSpan({ cls: "fy-n", text: `${route.stops.length} 站${route.start != null ? ` · ${formatSpan(route.start, route.end)}` : ""}${route.missing ? ` · 缺${route.missing}` : ""}` });
+      rmeta.title = `${route.stops.length} 个站${route.start != null ? ` · 生长区间 ${formatSpan(route.start, route.end)}` : ""}`;
       pr.onclick = () => {
         // 选中路线（状态栏连线件/属性面板随之切路线模式）+ 取景到全线
         this.focusRoutePath(route);
@@ -3529,7 +3530,10 @@ export class FangyuMapView extends ItemView {
       const dot = glyph.createSpan({ cls: "fy-row-pin" });
       dot.style.background = pp.style?.color ?? this.colorOfPlace(pp);
       pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
-      if (pp.start != null) pr.createSpan({ cls: "fy-n", text: formatSpan(pp.start, pp.end) });
+      if (pp.start != null) {
+        const span = pr.createSpan({ cls: "fy-n", text: formatSpan(pp.start, pp.end) });
+        span.title = `存在区间：${formatSpan(pp.start, pp.end)}（笔记的「存在:」字段）`;
+      }
       pr.onclick = () => {
         this.select(pp);
         this.animateTo({ lng: pp.gLng, lat: pp.gLat }, Math.max(this.zoom, 8), 420);
@@ -3690,7 +3694,7 @@ export class FangyuMapView extends ItemView {
     box.className = "fy-layer-thumb";
     const g = document.createElement("div");
     g.className = "fy-shape-g fy-layer-thumb-g is-" + (l.style.shape || "circle");
-    const px = Math.max(5, Math.min(11, Math.round(3 + (l.style.size ?? 5) * 0.7)));
+    const px = Math.max(6, Math.min(14, Math.round(4 + (l.style.size ?? 5) * 0.9)));
     g.style.width = `${px}px`;
     g.style.height = `${px}px`;
     g.style.background = c;

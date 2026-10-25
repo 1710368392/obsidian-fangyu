@@ -2373,14 +2373,14 @@
 .fy-layer-item .fy-eye svg { width: 12px; height: 12px; }
 .fy-layer-item .fy-n { margin-left: auto; flex: 0 0 auto; font-size: 9px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .fy-thumb {
-  flex: 0 0 26px; width: 26px; height: 20px; border-radius: 3px;
+  flex: 0 0 32px; width: 32px; height: 24px; border-radius: 3px;
   background: var(--background-primary); border: 1px solid var(--background-modifier-border);
   display: flex; align-items: center; justify-content: center;
   overflow: hidden; box-sizing: border-box;
 }
-.fy-thumb svg { width: 20px; height: 12px; display: block; }
+.fy-thumb svg { width: 26px; height: 16px; display: block; }
 .fy-row-pin {
-  width: 9px; height: 9px; display: inline-block;
+  width: 11px; height: 11px; display: inline-block;
   border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
   border: 1px solid rgba(255, 255, 255, 0.85);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
@@ -2539,8 +2539,8 @@
 /* 行内缩略图（PS 式）：小方块里画这层真实的形状 + 颜色 + 大小 */
 .fy-layer-thumb {
   flex: 0 0 auto;
-  width: 26px;
-  height: 20px;
+  width: 32px;
+  height: 24px;
   border-radius: 3px;
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
