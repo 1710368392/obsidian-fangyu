@@ -1098,6 +1098,7 @@ export class FangyuMapView extends ItemView {
       app: v.app,
       get dock() { return v.dock; },
       get selected() { return v.selected; },
+      set selected(x: Place | null) { v.selected = x; },
       get soloItemId() { return v.soloItemId; },
       set soloItemId(x: string | null) { v.soloItemId = x; },
       get segSel() { return v.segSel; },
