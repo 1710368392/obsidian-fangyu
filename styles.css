@@ -3675,3 +3675,18 @@
   padding-left: 8px;
   border-left: 1px solid color-mix(in srgb, var(--background-modifier-border) 70%, transparent);
 }
+
+/* ---------- 新建地点/新建路线弹窗：尺寸与抽屉修复 ---------- */
+/* fy-lsel-pop 的 is-hidden 此前没有规则——抽屉从打开起就常驻可见（收不起） */
+.fy-lsel-pop.is-hidden {
+  display: none;
+}
+/* 弹窗宽度：图标网格会把模态撑到满屏，规范到两行网格的合理宽度 */
+.modal:has(.fy-newplace) {
+  width: min(860px, 94vw);
+  max-width: min(860px, 94vw);
+}
+.fy-newplace .fy-icon-tile {
+  width: 46px;
+  height: 46px;
+}
