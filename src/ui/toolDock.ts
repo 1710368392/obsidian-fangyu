@@ -9,12 +9,17 @@ import type { Place } from "../index/placeIndex";
 
 /* ---------------------------------------------------------------------------
  * 图标栏宽度（2026-10-26）
- * 26 = 图标 18 + 两侧各 4px。原来 46（两侧各 14px），用户反馈留白过多。
+ * 30 = 图标 24 + 两侧各 3px。原来 46（两侧各 14px），用户反馈留白过多。
  * 上限 220 保留，那是「拖宽显示工具名」的空间。
  * 注意：宽度是 JS 写的内联样式，CSS 改不动 —— 想调只能改这里。
+ * --fy-rail-w 也要跟着写：overlay 的右边界靠它贴住栏/面板（见 setRightColWidth）。
  * ------------------------------------------------------------------------- */
 const RAIL_W_DEFAULT = 30;
 const RAIL_W_MAX = 220;
+/** 面板最小宽度：图层行（眼睛/缩略图/名字/计数/独显/锁）实测 211px，
+ *  加上内边距与滚动条，低于 240 会裁掉右侧控件（180 时实测裁 22px）。 */
+const PANEL_W_MIN = 240;
+const PANEL_W_DEFAULT = 300;
 /** 历史默认值：46（最初）/ 26（上一轮）。设置里若还存着这两个值，视同「没调过」 */
 const RAIL_W_LEGACY = 46;
 const RAIL_W_LEGACY2 = 26;
@@ -262,16 +267,17 @@ export class ToolDock {
     if (s.mode === "collapsed") {
       let opened = false;
       for (const sl of s.slots) {
-        if (sl.floating) continue;
-        if (sl.open) {
-          if (opened) sl.open = false;
-          else opened = true;
-        }
+        if (sl.floating || !sl.open) continue;
+        // 钉住的浮窗不占「同屏一个」的名额：允许钉住的面板与另一个并排
+        // （否则点新图标时新面板会被这条不变式立刻关掉，看起来像点了没反应）
+        if (sl.pinned) continue;
+        if (opened) sl.open = false;
+        else opened = true;
       }
     }
     // 钳制与 divider/CSS 对齐；展开态上限跟随窗口（拖动时再按实时宽度收），
     // 收起态上限 220（够显出工具名）
-    s.panelW = Math.min(2000, Math.max(180, s.panelW || 300));
+    s.panelW = Math.min(2000, Math.max(PANEL_W_MIN, s.panelW || PANEL_W_DEFAULT));
     s.railW = this.ensureRailW(s);
     if (!s.heights) s.heights = {};
     this.lastFlyId = null;
@@ -302,21 +308,24 @@ export class ToolDock {
     // （≥92px 显示工具名，对标 PS 的可调宽面板栏）
     const bodyW = this.host.mapWrap.parentElement?.clientWidth ?? this.host.w;
     // 留 6px 让分隔条还能抓到（零宽分隔条的命中区向地图侧扩 6px）
-    const panelMax = Math.max(180, bodyW - 6);
-    const panelW = Math.min(panelMax, Math.max(180, s.panelW || 300));
+    const panelMax = Math.max(PANEL_W_MIN, bodyW - 6);
+    const panelW = Math.min(panelMax, Math.max(PANEL_W_MIN, s.panelW || PANEL_W_DEFAULT));
     this.dockPanelEl!.style.flex = `0 0 ${panelW}px`;
     const railW = this.ensureRailW(s);
     this.railEl!.style.width = `${railW}px`;
     this.railEl!.style.flex = `0 0 ${railW}px`;
     this.railEl!.classList.toggle("is-wide", railW >= 92);
+    // overlay 的右边界 = 当前右列（收起=图标栏 / 展开=面板列）的左缘
+    this.setRightColWidth(expanded ? panelW : railW);
     this.railEl!.style.display = expanded ? "none" : "flex";
     this.dockPanelEl!.style.display = expanded ? "flex" : "none";
     // 分隔条两态都在：展开态调面板宽度，收起态调图标栏宽度
     this.dividerEl!.style.display = "";
     if (expanded) {
       // 只收走停靠槽的浮窗（.floating 是浮动单元的，留着）；收起态则由
-      // renderCollapsedDock 全量重建（含浮动单元）
-      this.dockOverlayEl.querySelectorAll(".fy-flywin:not(.floating)").forEach((n) => n.remove());
+      // renderCollapsedDock 全量重建（含浮动单元）。
+      // 停靠浮窗现在挂在 slotbox 里，不在 overlay —— 只查 overlay 会留下隐藏的旧 DOM
+      this.host.contentEl.querySelectorAll(".fy-flywin:not(.floating)").forEach((n) => n.remove());
       this.renderExpandedPanels();
     } else {
       this.dockOverlayEl.querySelectorAll(".fy-flywin, .fy-floaticon").forEach((n) => n.remove());
@@ -515,6 +524,35 @@ export class ToolDock {
       winParent.appendChild(win);
     });
     this.flywinAnimSlot = null;
+    this.layoutDockedFlywins();
+  }
+
+  /** 多个停靠浮窗同时打开（钉住 + 另一个）时，后开的向左让位，避免互相盖住。
+   *  只在纵向确实重叠时才错开；错开后仍保证不越过视图左缘。 */
+  private layoutDockedFlywins(): void {
+    const wins = Array.from(
+      this.railEl!.querySelectorAll<HTMLElement>(".fy-slotbox > .fy-flywin")
+    );
+    const placed: Array<{ l: number; r: number; t: number; b: number }> = [];
+    for (const win of wins) {
+      win.style.transform = "";
+      const r = win.getBoundingClientRect();
+      let shift = 0;
+      for (let guard = 0; guard < 8; guard++) {
+        const l = r.left - shift;
+        const rr = r.right - shift;
+        const hit = placed.some((p) => rr > p.l && l < p.r && r.bottom > p.t && r.top < p.b);
+        if (!hit) break;
+        shift += r.width + 8;
+        const maxShift = Math.max(0, r.left - 4);
+        if (shift >= maxShift) {
+          shift = maxShift;
+          break;
+        }
+      }
+      if (shift) win.style.transform = `translateX(-${shift}px)`;
+      placed.push({ l: r.left - shift, r: r.right - shift, t: r.top, b: r.bottom });
+    }
   }
 
   /** 浮窗拉伸把手（PS 式）：右缘贴栏、上缘贴按钮——只能往左拖宽、往下拖高。
@@ -539,7 +577,10 @@ export class ToolDock {
         const y0 = ev.clientY;
         const move = (e: PointerEvent) => {
           if (dir === "w" || dir === "sw") {
-            const w = Math.max(220, Math.min(w0 + (x0 - e.clientX), Math.max(230, rightEdge - 8)));
+            const w = Math.max(
+              PANEL_W_MIN,
+              Math.min(w0 + (x0 - e.clientX), Math.max(PANEL_W_MIN, rightEdge - 8))
+            );
             slot.flyW = Math.round(w);
             win.dataset.wantW = String(slot.flyW); // 同步给「贴栏」逻辑，别用旧的期望宽
             win.style.width = w + "px";
@@ -795,8 +836,14 @@ export class ToolDock {
     });
   }
 
-  /** 栏宽迁移（只跑一次）：老设置里的 46 视同「没调过」，跟到新默认 26。
-   *  迁移后打标记，之后用户手动拖到 46 就保留 46 —— 否则松手会弹回 26。 */
+  /** overlay 的右边界靠这个变量贴住右列左缘：
+   *  收起 = 图标栏宽，展开 = 面板列宽。栏/面板变宽时同步，浮动单元才不会钻进栏底。 */
+  private setRightColWidth(w: number): void {
+    this.host.mapWrap.parentElement?.style.setProperty("--fy-rail-w", `${w}px`);
+  }
+
+  /** 栏宽迁移（只跑一次）：老设置里的 46 视同「没调过」，跟到新默认 30。
+   *  迁移后打标记，之后用户手动拖到 46 就保留 46 —— 否则松手会弹回 30。 */
   private ensureRailW(s: { railW?: number; railWv3?: boolean }): number {
     if (!s.railWv3) {
       s.railW = clampRailW(s.railW, true);
@@ -812,7 +859,7 @@ export class ToolDock {
     const s = this.host.plugin.settings.toolDock;
     this.dividerEl!.title = "拖动调整宽度（展开=面板宽度，收起=图标栏宽度）；双击恢复默认";
     this.dividerEl!.addEventListener("dblclick", () => {
-      if (s.mode === "expanded") s.panelW = 300;
+      if (s.mode === "expanded") s.panelW = PANEL_W_DEFAULT;
       else s.railW = RAIL_W_DEFAULT;
       void this.host.plugin.saveSettings();
       this.renderDock();
@@ -825,17 +872,19 @@ export class ToolDock {
         const bodyR = this.host.mapWrap.parentElement!.getBoundingClientRect();
         if (expanded) {
           // 展开态：想拉多宽拉多宽，最大铺满整个视图（只留 6px 让分隔条可抓）
-          const max = Math.max(180, bodyR.width - 6);
-          const w = Math.min(max, Math.max(180, bodyR.right - e.clientX));
+          const max = Math.max(PANEL_W_MIN, bodyR.width - 6);
+          const w = Math.min(max, Math.max(PANEL_W_MIN, bodyR.right - e.clientX));
           s.panelW = w;
           this.dockPanelEl!.style.flex = `0 0 ${w}px`;
+          this.setRightColWidth(w);
         } else {
-          // 收起态：26（图标一点点余量）~ 220（够显工具名）
+          // 收起态：30（图标一点点余量）~ 220（够显工具名）
           const w = Math.min(RAIL_W_MAX, Math.max(RAIL_W_DEFAULT, bodyR.right - e.clientX));
           s.railW = w;
           this.railEl!.style.width = `${w}px`;
           this.railEl!.style.flex = `0 0 ${w}px`;
           this.railEl!.classList.toggle("is-wide", w >= 92);
+          this.setRightColWidth(w);
           // 栏在变宽，停靠浮窗必须同步左移/收窄——否则原地不动被栏压住
           this.syncDockedFlywinsToRail();
         }
@@ -1145,7 +1194,9 @@ export class ToolDock {
       if (sl.floating || !sl.open || sl.pinned) return;
       sl.open = false;
       closed = true;
-      this.dockOverlayEl.querySelectorAll(`.fy-flywin[data-slot="${i}"]`).forEach((n) => n.remove());
+      // 停靠浮窗挂在 slotbox 里（不在 overlay），只查 overlay 会漏掉它，
+      // 导致按下另一个图标时旧面板还留在屏上直到松手
+      this.host.contentEl.querySelectorAll(`.fy-flywin[data-slot="${i}"]`).forEach((n) => n.remove());
     });
     if (closed) this.saveToolDock();
   }

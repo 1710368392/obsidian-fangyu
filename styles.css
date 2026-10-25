@@ -70,9 +70,10 @@
 
 /* ---------- 右侧工具坞：图标仓库 ---------- */
 .fy-toolrail {
-  /* 2026-10-26 再收一档：容器 24 + 图标 18 = 两侧各 3px（原来 34+16=9px） */
-  flex: 0 0 24px;
-  width: 24px;
+  /* 2026-10-26 再收一档：容器 30 + 图标 24 = 两侧各 3px（原来 34+16=9px）。
+     实际宽度由 JS 写内联样式；这里只给未挂载前的默认值，跟 --fy-rail-w 同一个数。 */
+  flex: 0 0 var(--fy-rail-w, 30px);
+  width: var(--fy-rail-w, 30px);
   background: var(--background-secondary);
   border-left: 1px solid var(--background-modifier-border);
   display: flex;
@@ -393,21 +394,23 @@
 
 /* 浮窗淡入：只有开合 transition 才放（切标签/排序等全量重渲染不闪，
    见 renderCollapsedDock 的 fy-flyin）；减少动效时禁用 */
-.fy-flywin.flyin {
+.fy-flywin.fy-flyin {
+  /* 用 translate 而不是 transform：多面板错位用内联 transform，
+     两者叠加时不会互相覆盖 */
   animation: fyFlyIn 0.12s ease-out;
 }
 @keyframes fyFlyIn {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    translate: 0 4px;
   }
   to {
     opacity: 1;
-    transform: none;
+    translate: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fy-flywin.flyin {
+  .fy-flywin.fy-flyin {
     animation: none;
   }
 }
@@ -731,6 +734,9 @@
    不加 .fy-toolrail 前缀压不住——否则常态就是一块灰底（2026-10-23 用户反馈） */
 .fy-toolrail .fy-railmode {
   margin-bottom: 4px;
+  /* Obsidian 的 button 默认 padding 是 4px 12px：24px 的按钮只剩 0 宽内容区，
+     SVG 被 flex 压成 0px —— 展开按钮整个隐形（2026-10-26 实测） */
+  padding: 0;
   color: var(--text-faint);
   background: transparent;
   border: none;
@@ -4099,7 +4105,7 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
  * ========================================================================== */
 :root,
 .fangyu-view {
-  --fy-rail-w: 34px;
+  --fy-rail-w: 30px;
   --fy-edge: 18px;
 }
 .fy-dock-overlay .fy-flywin:not(.floating) {
@@ -4123,7 +4129,7 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   top: 0 !important;
   bottom: 0 !important;
   left: 0 !important;
-  right: calc(var(--fy-rail-w, 34px) + var(--fy-edge, 18px)) !important;
+  right: calc(var(--fy-rail-w, 30px) + var(--fy-edge, 18px)) !important;
   width: auto !important;
 }
 .fy-dock-overlay .fy-flywin:not(.floating) {
@@ -4165,6 +4171,15 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   left: auto !important;
   /* top 由 JS 按按钮的 offsetTop 设（相对栏），见 renderCollapsedDock */
   margin-right: 0;
+}
+
+/* 停靠态 = 畸形窗口：右侧与栏焊死。圆角 + 右描边会在接缝处露出地图、
+   投下第二道阴影，看着仍像两个独立窗口（2026-10-26 截图核对）。 */
+.fangyu-view .fy-slotbox > .fy-flywin:not(.floating) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+  box-shadow: -6px 4px 26px rgba(0, 0, 0, 0.18);
 }
 
 
