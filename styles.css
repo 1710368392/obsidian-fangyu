@@ -2367,7 +2367,11 @@
   font-size: 11.5px; color: var(--text-normal);
 }
 .fy-layer-item:hover { background: var(--background-modifier-hover); }
-.fy-layer-item.is-sel { background: var(--background-modifier-hover); }
+/* 选中项：比组头面包屑更强的一层（accent 底 + 左侧强调条） */
+.fy-layer-item.is-sel {
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  box-shadow: inset 2px 0 0 0 var(--interactive-accent);
+}
 .fy-layer-item .fy-eye { width: 16px; height: 16px; padding: 0; flex: 0 0 16px; }
 .fy-layer-item .fy-eye svg { width: 12px; height: 12px; }
 .fy-layer-item .fy-n { margin-left: auto; flex: 0 0 auto; font-size: 9px; color: var(--text-faint); font-variant-numeric: tabular-nums; }

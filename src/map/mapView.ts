@@ -3513,8 +3513,13 @@ export class FangyuMapView extends ItemView {
     // 从地图/路线面板选过来的：把这一行滚进视野，别让人自己找
     if (this.focusLayerScroll) {
       this.focusLayerScroll = false;
-      const sel = this.layersEl.querySelector(".fy-layer-row.is-sel") as HTMLElement | null;
-      sel?.scrollIntoView({ block: "nearest" });
+      // 先滚到选中项（比组头更具体），没有再滚到组头
+      const item = this.layersEl.querySelector(".fy-layer-item.is-sel") as HTMLElement | null;
+      if (item) item.scrollIntoView({ block: "nearest" });
+      else {
+        const sel = this.layersEl.querySelector(".fy-layer-row.is-sel") as HTMLElement | null;
+        sel?.scrollIntoView({ block: "nearest" });
+      }
     }
 
     // 底部图标条（PS 式）：动作作用于选中层
