@@ -24,6 +24,8 @@ import {
   PAPER,
   RIM,
   SEA,
+  applyPaletteTheme,
+  paletteTheme,
 } from "./palette";
 import { lineUnit } from "./units";
 import { loadOutline, Outline } from "./outline";
@@ -127,6 +129,19 @@ export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
  *  open 是两种形态共享的开关状态：收起形态 = 浮窗显示；展开形态 = 内容展开（否则只剩标题条）。
  *  fx/fy 是收起形态特有的浮窗位置；heights（在 toolDock 上）是展开形态特有的面板高度。 */
 const PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
+/** 蓝图模式下图层只用蓝色的八档深浅 —— 图纸不靠彩色区分图层（2026-10-26） */
+const PALETTE_BLUEPRINT = [
+  "#1B3FA0",
+  "#2E56B8",
+  "#4169C8",
+  "#557CD2",
+  "#6B8FDA",
+  "#83A2E2",
+  "#9BB7E9",
+  "#B4CBF0",
+];
+/** 当前图层配色：跟着图面主题走 */
+const layerPalette = () => (paletteTheme() === "blueprint" ? PALETTE_BLUEPRINT : PALETTE);
 
 /** 消失后留一抹灰影，而不是彻底消失——历史不该被擦掉 */
 const GHOST_ALPHA = 0.16;
@@ -1511,6 +1526,7 @@ export class FangyuMapView extends ItemView {
       get interactions() { return v.interactions; },
       get hiddenRoutes() { return v.hiddenRoutes; },
       get layerColors() { return v.layerColors; },
+      refreshLayerColors: () => v.assignColors(),
       get currentWorld() { return v.currentWorld; },
       get basemap() { return v.basemap; },
       get globeActive() { return v.globeActive; },
@@ -1617,14 +1633,16 @@ export class FangyuMapView extends ItemView {
     const names = this.plugin.index.stats.layers.length
       ? this.plugin.index.stats.layers.map((l) => l.name)
       : Array.from(new Set(this.plugin.index.places.map((p) => p.layer)));
-    names.forEach((name, i) => this.layerColors.set(name, PALETTE[i % PALETTE.length]));
+    const pal = layerPalette();
+    names.forEach((name, i) => this.layerColors.set(name, pal[i % pal.length]));
   }
 
   private colorOf(layer: string): string {
     let c = this.layerColors.get(layer);
     if (!c) {
       // 视图可能先于索引就绪，这里按需补色，避免整张图全灰
-      c = PALETTE[this.layerColors.size % PALETTE.length];
+      const pal = layerPalette();
+      c = pal[this.layerColors.size % pal.length];
       this.layerColors.set(layer, c);
     }
     return c;

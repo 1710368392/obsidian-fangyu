@@ -11,16 +11,37 @@ import type { TileLayer } from "../map/tileLayer";
 import type { MarkerInfo } from "../map/render/marks";
 import type { LayerPanel } from "../ui/layerPanel";
 import { clamp } from "../geo/mercator";
+import { applyPaletteTheme } from "../map/palette";
 import { globeRadius } from "../map/globe";
 import { formatSpan } from "../geo/year";
 import { countryZh } from "../map/countryNames";
 import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "./png";
-import { PLATE_SERIF, captionForYear, ellipsize, figureLabel, niceScaleKm, plateFileName, plateLayout, safeFileName, sheetLayout, stampNow } from "./plate";
+import {
+  PLATE_SERIF,
+  captionForYear,
+  ellipsize,
+  figureLabel,
+  niceScaleKm,
+  plateFileName,
+  plateLayout,
+  platePalette,
+  safeFileName,
+  sheetLayout,
+  stampNow,
+  type PlateTheme,
+} from "./plate";
 import {
   PLATE_INSET,
+  drawBlueprintFrame,
+  drawBlueprintLegend,
+  drawBlueprintMasthead,
+  drawBlueprintTitleBlock,
+  drawBlueprintZones,
+  drawCompassRose,
   drawLegend,
   drawPlateNorth,
   drawPlateScaleBar,
+  drawRulerScaleBar,
   layoutLegend,
   plateGfxFont,
   scaleBarMaxPx,
@@ -81,6 +102,8 @@ export interface ExportHost {
   interactions: number;
   hiddenRoutes: Set<string>;
   layerColors: Map<string, string>;
+  /** 重算图层配色：图面主题切换后必须调，否则颜色停在上一套 */
+  refreshLayerColors(): void;
   currentWorld: string;
   basemap: "outline" | "online";
   globeActive: boolean;
@@ -164,6 +187,15 @@ export class Exporters {
     return path;
   }
 
+  /** 图版页脚的出处行：底图来源 */
+  private creditLine(): string {
+    return this.host.currentWorld
+      ? "底图：自有图片"
+      : this.host.basemap === "outline"
+      ? "边界数据：DataV.GeoAtlas"
+      : "底图：© 高德地图";
+  }
+
   /**
    * 把地图按目标尺寸离屏重绘一遍，返回画布与这一帧的相机参数。
    *
@@ -188,6 +220,8 @@ export class Exporters {
     cam?: { center: { lng: number; lat: number }; zoom: number } | null;
     /** 保留 10m 缓存不扔（拼版循环用）：每格重新 parse 5.7MB JSON 是主要耗时 */
     keepHiResCache?: boolean;
+    /** 图面配色：blueprint = 技术图纸（海淡蓝 / 陆近白 / 界线全蓝） */
+    palette?: "classic" | "blueprint";
   }): Promise<{
     canvas: HTMLCanvasElement;
     zoom: number;
@@ -209,6 +243,12 @@ export class Exporters {
     const saveYear = this.host.year;
     const saveCenter = { ...this.host.center };
     const saveZoom = this.host.zoom;
+
+    // 图面配色（2026-10-26）：蓝图模式下海/陆/界线/注记全换成一个蓝的深浅，
+    // 图层色也换成八档蓝阶 —— 依赖图面主题的还有 layerColors 缓存，必须重算
+    const paletteMode = opts.palette ?? "classic";
+    applyPaletteTheme(paletteMode);
+    this.host.refreshLayerColors();
 
     this.host.ctx = octx;
     this.host.w = opts.mapW;
@@ -280,6 +320,8 @@ export class Exporters {
       // 中间被 clamp 一次，拼版第 2 格起就换了尺度（踩过）
       this.host.center = saveCenter;
       this.host.zoom = saveZoom;
+      applyPaletteTheme("classic");
+      this.host.refreshLayerColors();
       // 还原屏幕底图：导出前屏幕用的什么就回什么。10m 缓存只在屏幕不在用时才扔
       if (screenWorld?.precision === 10) {
         this.host.world = screenWorld;
@@ -299,6 +341,8 @@ export class Exporters {
       this.host.year = saveYear;
       this.host.center = saveCenter;
       this.host.zoom = saveZoom;
+      applyPaletteTheme("classic");
+      this.host.refreshLayerColors();
       this.host.world = screenWorld;
       throw e;
     }
@@ -330,11 +374,15 @@ export class Exporters {
       opts.year ?? this.host.year
     );
     const figNo = figureLabel(this.host.plugin.index.plateNo, opts.figSub ?? null);
-    const { W, H, M, mapX, mapY, mapW, mapH, capY, legendY } = plateLayout({
+    const theme = (st.plateTheme ?? "blueprint") as PlateTheme;
+    const layout = plateLayout({
       portrait: national ? false : !st.plateLandscape,
       legend: st.plateLegend,
-      caption: !!caption,
+      // 蓝图版把图注当成标题下的 lede，页脚不再单独留一行
+      caption: theme === "blueprint" ? false : !!caption,
+      theme,
     });
+    const { W, H, M, mapX, mapY, mapW, mapH, capY, legendY } = layout;
     // 批量导出按给定年份出图；画完必须还原，不能把屏幕上的时间轴带走。
     const year = opts.year ?? this.host.year;
     const savedYear = this.host.year;
@@ -347,7 +395,7 @@ export class Exporters {
     const saveCenter = { ...this.host.center };
     const saveZoom = this.host.zoom;
     const fit: "focus" | "national" | "points" = hasFocus ? "focus" : national ? "national" : "points";
-    const frame = await this.renderMapFrame({ mapW, mapH, S, year, fit });
+    const frame = await this.renderMapFrame({ mapW, mapH, S, year, fit, palette: theme });
     const off = frame.canvas;
     this.host.center = saveCenter;
     this.host.zoom = saveZoom;
@@ -358,24 +406,142 @@ export class Exporters {
     plate.height = Math.round(H * S);
     const p = plate.getContext("2d");
     if (!p) throw new Error("无法创建图版画布");
-    // 之后所有绘制照旧用 CSS px 坐标，由这一层缩放落到设备像素
+    // 之后所有绘制用 CSS px 坐标，由这一层缩放落到设备像素
     p.scale(S, S);
 
-    p.fillStyle = "#fbfaf6";
-    p.fillRect(0, 0, W, H);
-    p.drawImage(off, mapX, mapY, mapW, mapH);
-    p.strokeStyle = "#cfc7b8";
-    p.lineWidth = 1.5;
-    p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
+    // 主题调色板：绘制端只认 P.xxx，不写死颜色（2026-10-26 UI 焕新）
+    const P = platePalette(theme);
 
-    // 「地图的身份证」：比例尺 + 指北针，印在图内右下 / 右上。
-    // 球面与平面是两套尺度公式：
-    //  · 平面/墨卡托：每像素公里 = 111.32·cos(纬度) / (256·2^z/360)
-    //  · 球面正交：球心处 1px = 6371 / R 公里（R = 球半径像素，见 globe.globeRadius）
-    {
-      const kmPerPx = frame.globe
-        ? 6371 / globeRadius(frame.zoom)
-        : (111.32 * Math.cos((frame.centerLat * Math.PI) / 180)) / ((256 * Math.pow(2, frame.zoom)) / 360);
+    // 纸底
+    p.fillStyle = P.paper;
+    p.fillRect(0, 0, W, H);
+
+    // 图框 / 分区标（先画，地图压上去也盖不到边角）
+    if (theme === "blueprint") {
+      drawBlueprintFrame(p, layout, P);
+      drawBlueprintZones(p, layout, P);
+    }
+
+    // 地图本体
+    p.drawImage(off, mapX, mapY, mapW, mapH);
+    p.strokeStyle = theme === "blueprint" ? P.line : "#cfc7b8";
+    p.lineWidth = theme === "blueprint" ? 0.75 : 1.5;
+    p.strokeRect(mapX + 0.4, mapY + 0.4, mapW - 0.8, mapH - 0.8);
+
+    // 标题链：用户指定 > 图片世界 > 聚焦对象（国/省）> 中国
+    const focusName = focus.country
+      ? (focus.country === "中国" ? "中国" : countryZh(focus.country)) +
+        (focus.admin1 && focus.admin1 !== "全部" ? `·${focus.admin1}` : "")
+      : "";
+    const title = opts.title || this.host.currentWorld || focusName || "中国";
+
+    // 「存 N 处」按画面上真有的算（隐藏层的点不画，别报进来）
+    const vis = this.host.visiblePlaces();
+    const n = vis.filter((pl) => year == null || this.host.aliveAt(pl, year)).length;
+    const yearText = year == null ? "全部年代" : this.host.yearText(year);
+    const now = new Date();
+    const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const credit = this.creditLine();
+
+    // 尺度：平面 111.32·cos(纬度)；球面球心 6371/R
+    const kmPerPx = frame.globe
+      ? 6371 / globeRadius(frame.zoom)
+      : (111.32 * Math.cos((frame.centerLat * Math.PI) / 180)) / ((256 * Math.pow(2, frame.zoom)) / 360);
+    // 比例分母：1 CSS px 对应纸上 paperMm/W 毫米，同一 px 又是 kmPerPx 公里 → 分母 = km×1e6 / mmPerPx
+    const paperMm = layout.portrait ? 210 : 297;
+    const scaleDenom =
+      isFinite(kmPerPx) && kmPerPx > 0
+        ? Math.round((kmPerPx * 1e6) / (paperMm / W) / 1000) * 1000
+        : null;
+
+    if (theme === "blueprint") {
+      // ── 页眉：eyebrow / 主标题 / lede（=图注）/ 右上元信息 / 分隔线
+      drawBlueprintMasthead(p, layout, P, {
+        title,
+        eyebrow: `SHEET ${String(this.host.plugin.index.plateNo ?? 1).padStart(2, "0")} · ${yearText}`,
+        lede: caption,
+        figNo,
+        yearText,
+        count: n,
+        date: iso,
+        scaleDenom,
+      });
+
+      // ── 图内：刻度比例尺（右下）/ 罗盘（右上）/ 读数（左下）
+      const nice = niceScaleKm(kmPerPx, scaleBarMaxPx(mapW));
+      if (nice) {
+        drawRulerScaleBar(p, {
+          right: mapX + mapW - 34,
+          bottom: mapY + mapH - 42,
+          km: nice.km,
+          px: nice.px,
+          font: `10px ${P.mono}`,
+          color: P.accent,
+        });
+      }
+      drawCompassRose(p, {
+        cx: mapX + mapW - 54,
+        cy: mapY + 54,
+        r: 26,
+        color: P.accent,
+        faint: P.faint,
+        mono: P.mono,
+      });
+      p.textAlign = "left";
+      p.textBaseline = "alphabetic";
+      p.fillStyle = P.dim;
+      p.font = `9px ${P.mono}`;
+      p.fillText(
+        `LAT ${frame.cam.center.lat.toFixed(5)}  LNG ${frame.cam.center.lng.toFixed(5)}  Z ${frame.zoom.toFixed(2)}  ${frame.globe ? "ORTHO" : "MERC"}`,
+        mapX + 16,
+        mapY + mapH - 18
+      );
+
+      // ── 图例（符号方块 + 名称 + 计数）+ 图签
+      if (st.plateLegend) {
+        const counts = new Map<string, number>();
+        for (const pl of vis) counts.set(pl.layer, (counts.get(pl.layer) ?? 0) + 1);
+        drawBlueprintLegend(
+          p,
+          layout,
+          P,
+          [...this.host.layerColors].map(([name, color]) => ({ name, color, count: counts.get(name) ?? 0 }))
+        );
+      }
+      drawBlueprintTitleBlock(p, layout, P, {
+        title,
+        eyebrow: "",
+        lede: "",
+        figNo,
+        yearText,
+        count: n,
+        date: iso,
+        scaleDenom,
+      });
+
+      // ── 出处（图签左侧，极淡）
+      p.textAlign = "left";
+      p.fillStyle = P.dim;
+      p.font = `8px ${P.mono}`;
+      p.fillText(credit, M, layout.H - layout.M - 6);
+    } else {
+      const serif = PLATE_SERIF;
+      p.textAlign = "left";
+      p.textBaseline = "alphabetic";
+      p.fillStyle = "#2f2b25";
+      p.font = `500 54px ${serif}`;
+      p.fillText(title, M, M + 62);
+
+      p.fillStyle = "#8a8172";
+      p.font = `24px ${serif}`;
+      p.fillText(`${yearText} · 存 ${n} 处`, M, M + 102);
+
+      p.textAlign = "right";
+      p.fillStyle = "#a89f8c";
+      p.font = `20px ${serif}`;
+      p.fillText("方舆 制", W - M, M + 62);
+
+      // 比例尺 + 指北针
       const nice = niceScaleKm(kmPerPx, scaleBarMaxPx(mapW));
       if (nice) {
         drawPlateScaleBar(p, {
@@ -383,85 +549,49 @@ export class Exporters {
           bottom: mapY + mapH - PLATE_INSET,
           km: nice.km,
           px: nice.px,
-          font: plateGfxFont(PLATE_SERIF),
+          font: plateGfxFont(serif),
         });
       }
-    }
-    drawPlateNorth(p, {
-      cx: mapX + mapW - PLATE_INSET - 16,
-      cy: mapY + PLATE_INSET + 22,
-      font: plateGfxFont(PLATE_SERIF, 17),
-    });
+      drawPlateNorth(p, {
+        cx: mapX + mapW - PLATE_INSET - 16,
+        cy: mapY + PLATE_INSET + 22,
+        font: plateGfxFont(serif, 17),
+      });
 
-    const serif = PLATE_SERIF;
-    // 标题链：用户指定 > 图片世界 > 聚焦对象（国/省）> 中国
-    const focusName = focus.country
-      ? (focus.country === "中国" ? "中国" : countryZh(focus.country)) +
-        (focus.admin1 && focus.admin1 !== "全部" ? `·${focus.admin1}` : "")
-      : "";
-    const title = opts.title || this.host.currentWorld || focusName || "中国";
-    p.textAlign = "left";
-    p.textBaseline = "alphabetic";
-    p.fillStyle = "#2f2b25";
-    p.font = `500 54px ${serif}`;
-    p.fillText(title, M, M + 62);
+      // 图注 + 图号（地图正下方，图例之上）
+      if (caption || figNo) {
+        p.textAlign = "left";
+        p.textBaseline = "alphabetic";
+        let cx = M;
+        if (figNo) {
+          p.font = `600 24px ${serif}`;
+          p.fillStyle = "#2f2b25";
+          p.fillText(figNo, cx, capY);
+          cx += p.measureText(figNo).width + 20;
+        }
+        if (caption) {
+          p.font = `24px ${serif}`;
+          p.fillStyle = "#5f5a50";
+          p.fillText(ellipsize(caption, W - M - cx, (s2) => p.measureText(s2).width), cx, capY);
+        }
+      }
 
-    // 「存 N 处」按画面上真有的算（隐藏层的点不画，别报进来）
-    const vis = this.host.visiblePlaces();
-    const n = vis.filter((pl) => year == null || this.host.aliveAt(pl, year)).length;
-    const sub = `${year == null ? "全部年代" : this.host.yearText(year)} · 存 ${n} 处`;
-    p.fillStyle = "#8a8172";
-    p.font = `24px ${serif}`;
-    p.fillText(sub, M, M + 102);
+      if (st.plateLegend) {
+        const font = `20px ${serif}`;
+        p.font = font;
+        const lay = layoutLegend(
+          [...this.host.layerColors].map(([name, color]) => ({ name, color })),
+          (s2) => p.measureText(s2).width,
+          { x: M, y: legendY, width: W - M * 2, lineHeight: 34, maxLines: 2 }
+        );
+        drawLegend(p, lay, font, W - M);
+      }
 
-    p.textAlign = "right";
-    p.fillStyle = "#a89f8c";
-    p.font = `20px ${serif}`;
-    p.fillText("方舆 制", W - M, M + 62);
-
-    // 图注 + 图号：印在地图正下方（图例之上）。这是「能印」缺的最后一块——
-    // 有比例尺有指北针有图例，但读者不知道这是哪张图。
-    if (caption || figNo) {
       p.textAlign = "left";
-      p.textBaseline = "alphabetic";
-      let cx = M;
-      if (figNo) {
-        p.font = `600 24px ${serif}`;
-        p.fillStyle = "#2f2b25";
-        p.fillText(figNo, cx, capY);
-        cx += p.measureText(figNo).width + 20;
-      }
-      if (caption) {
-        p.font = `24px ${serif}`;
-        p.fillStyle = "#5f5a50";
-        const avail = W - M - cx;
-        p.fillText(ellipsize(caption, avail, (s) => p.measureText(s).width), cx, capY);
-      }
+      p.fillStyle = "#a89f8c";
+      p.font = `17px ${serif}`;
+      p.fillText(`${credit} · ${iso}`, M, H - M + 10);
     }
-
-    if (st.plateLegend) {
-      // 图例改多行（原来一行放不下就直接 break，读者会以为图层只有前几个）。
-      // 最多两行，剩下的折成「等 N 项」——页脚 200px 只够两行 + 出处那一行。
-      const ly = legendY;
-      const font = `20px ${serif}`;
-      p.font = font; // 先设字体，后面 measureText 才是真实宽度
-      const lay = layoutLegend(
-        [...this.host.layerColors].map(([name, color]) => ({ name, color })),
-        (s) => p.measureText(s).width,
-        { x: M, y: ly, width: W - M * 2, lineHeight: 34, maxLines: 2 }
-      );
-      drawLegend(p, lay, font, W - M);
-    }
-
-    p.textAlign = "left";
-    p.fillStyle = "#a89f8c";
-    p.font = `17px ${serif}`;
-    const credit = this.host.currentWorld
-      ? "底图：自有图片"
-      : this.host.basemap === "outline"
-      ? "边界数据：DataV.GeoAtlas"
-      : "底图：© 高德地图";
-    p.fillText(`${credit} · ${new Date().toISOString().slice(0, 10)}`, M, H - M + 10);
 
     const buf = dataUrlPngBytes(plate.toDataURL("image/png"));
 

@@ -174,6 +174,8 @@ export interface FangyuSettings {
   plateLandscape: boolean;
   /** 图版：显示图例 */
   plateLegend: boolean;
+  /** 图版风格（2026-10-26）：blueprint = 技术图纸（图框/分区/图签/刻度尺）；classic = 经典纸质 */
+  plateTheme: "blueprint" | "classic";
   /** 图版导出倍率（1–3）：2 = A4 横版 388dpi（默认）；3 ≈ 580dpi，内存约 100MB，谨慎用 */
   plateScale: number;
   /** 按图层画图标（关闭则一律圆点） */
@@ -224,6 +226,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   layerGroups: [],
   plateLandscape: false,
   plateLegend: true,
+  plateTheme: "blueprint",
   plateScale: 2,
   markerIcons: true,
   closeFlywinOnCanvasClick: false,

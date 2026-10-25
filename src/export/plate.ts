@@ -2,14 +2,71 @@
  *
  *  纯计算，不碰 canvas —— 批量导出只需要换年份，版式必须保持一致，
  *  所以把这几个数字单独放一处，避免两张图版因为算法漂移对不齐。
+ *
+ *  两种主题（2026-10-26）：
+ *    blueprint 技术图纸：图框 / 分区标 / 图签 / 网格标注 / 刻度比例尺
+ *    classic   经典纸质：原来那套装裱留白 + 衬线标题
  */
 
+export type PlateTheme = "blueprint" | "classic";
+
+/** 图版调色板：绘制端只认这些名字，不写死颜色 */
+export interface PlatePalette {
+  /** 纸底 */
+  paper: string;
+  /** 主文字 */
+  ink: string;
+  /** 次级文字 */
+  dim: string;
+  /** 强调 / 主线条 */
+  accent: string;
+  /** 辅助线（图框、分隔） */
+  line: string;
+  /** 更淡的线（网格、内框） */
+  faint: string;
+  /** 面积填充（陆地） */
+  wash: string;
+  serif: string;
+  sans: string;
+  mono: string;
+}
+
+export function platePalette(theme: PlateTheme): PlatePalette {
+  if (theme === "blueprint") {
+    return {
+      paper: "#F7F8FB",
+      ink: "#10151F",
+      dim: "#8A93A6",
+      accent: "#1B3FA0",
+      line: "rgba(27,63,160,0.42)",
+      faint: "rgba(27,63,160,0.17)",
+      wash: "rgba(27,63,160,0.045)",
+      serif: PLATE_SERIF,
+      sans: '-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif',
+      mono: '"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace',
+    };
+  }
+  return {
+    paper: "#fbfaf6",
+    ink: "#2f2b25",
+    dim: "#8a8172",
+    accent: "#2f2b25",
+    line: "#cfc7b8",
+    faint: "rgba(207,199,184,0.55)",
+    wash: "#f8f6f0",
+    serif: PLATE_SERIF,
+    sans: '-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif',
+    mono: '"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace',
+  };
+}
+
 export interface PlateLayout {
+  theme: PlateTheme;
   portrait: boolean;
   /** 整幅宽高（px，1× 输出尺寸） */
   W: number;
   H: number;
-  /** 页边距 */
+  /** 页边距（版心到纸边） */
   M: number;
   headH: number;
   footH: number;
@@ -22,12 +79,69 @@ export interface PlateLayout {
   capY: number;
   /** 图例基线 */
   legendY: number;
+  /** 图框内缩（blueprint 才有；classic 为 0） */
+  frameInset: number;
+  /** 分区标字号与位置（blueprint） */
+  zoneBand: number;
+  /** 图签（blueprint）：左上角 + 尺寸 */
+  tbX: number;
+  tbY: number;
+  tbW: number;
+  tbH: number;
 }
 
-export function plateLayout(opts: { portrait: boolean; legend: boolean; caption?: boolean }): PlateLayout {
+export function plateLayout(opts: {
+  portrait: boolean;
+  legend: boolean;
+  caption?: boolean;
+  theme?: PlateTheme;
+}): PlateLayout {
+  const theme = opts.theme ?? "classic";
   const portrait = opts.portrait;
   const W = portrait ? 1600 : 2263;
   const H = portrait ? 2263 : 1600;
+
+  if (theme === "blueprint") {
+    // 技术图纸：外框贴边 20，双线内框再内缩 7；内容再让 17 —— 合计版心 44
+    const frameInset = 20;
+    const M = frameInset + 24; // 44
+    const headH = 176;
+    const CAP_H = opts.caption ? 52 : 0;
+    const footH = (opts.legend ? 176 : 96) + CAP_H;
+    const mapX = M;
+    const mapY = M + headH;
+    const mapW = W - M * 2;
+    const mapH = H - mapY - M - footH;
+    const capY = mapY + mapH + 34;
+    const legendY = mapY + mapH + (opts.caption ? 86 : 44);
+    // 图签固定右下：宽 440，高 108，落在页脚区右侧
+    const tbW = 440;
+    const tbH = 108;
+    const tbX = W - M - tbW;
+    const tbY = H - M - tbH;
+    return {
+      theme,
+      portrait,
+      W,
+      H,
+      M,
+      headH,
+      footH,
+      mapX,
+      mapY,
+      mapW,
+      mapH,
+      capY,
+      legendY,
+      frameInset,
+      zoneBand: frameInset + 6,
+      tbX,
+      tbY,
+      tbW,
+      tbH,
+    };
+  }
+
   const M = 96;
   const headH = 150;
   // 图注是地图正下方的一行，占 46px（含与图例之间的空隙）；
@@ -40,7 +154,27 @@ export function plateLayout(opts: { portrait: boolean; legend: boolean; caption?
   const mapH = H - mapY - M - footH;
   const capY = mapY + mapH + 44;
   const legendY = mapY + mapH + (opts.caption ? 90 : 58);
-  return { portrait, W, H, M, headH, footH, mapX, mapY, mapW, mapH, capY, legendY };
+  return {
+    theme,
+    portrait,
+    W,
+    H,
+    M,
+    headH,
+    footH,
+    mapX,
+    mapY,
+    mapW,
+    mapH,
+    capY,
+    legendY,
+    frameInset: 0,
+    zoneBand: 0,
+    tbX: 0,
+    tbY: 0,
+    tbW: 0,
+    tbH: 0,
+  };
 }
 
 /** 图版用衬线体，和地图上的无衬线拉开层次 */
