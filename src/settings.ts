@@ -219,7 +219,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
       { tools: ["levels"] },
     ],
     panelW: 300,
-    railW: 22,
+    railW: 26,
     heights: {},
   },
   layers: [],

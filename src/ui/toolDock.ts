@@ -7,6 +7,23 @@ import type { Outline } from "../map/outline";
 import type { WorldAdmin1, WorldOutline } from "../map/worldOutline";
 import type { Place } from "../index/placeIndex";
 
+/* ---------------------------------------------------------------------------
+ * 图标栏宽度（2026-10-26）
+ * 26 = 图标 18 + 两侧各 4px。原来 46（两侧各 14px），用户反馈留白过多。
+ * 上限 220 保留，那是「拖宽显示工具名」的空间。
+ * 注意：宽度是 JS 写的内联样式，CSS 改不动 —— 想调只能改这里。
+ * ------------------------------------------------------------------------- */
+const RAIL_W_DEFAULT = 26;
+const RAIL_W_MAX = 220;
+/** 旧版本的默认值：设置里若还存着 46，视同「没调过」，跟到新默认 */
+const RAIL_W_LEGACY = 46;
+
+function clampRailW(raw: number | undefined): number {
+  const v = raw ?? RAIL_W_DEFAULT;
+  const eff = v === RAIL_W_LEGACY ? RAIL_W_DEFAULT : v;
+  return Math.min(RAIL_W_MAX, Math.max(RAIL_W_DEFAULT, eff));
+}
+
 export type ToolDockSlot = {
   tools: string[];
   open?: boolean;
@@ -251,7 +268,7 @@ export class ToolDock {
     // 钳制与 divider/CSS 对齐；展开态上限跟随窗口（拖动时再按实时宽度收），
     // 收起态上限 220（够显出工具名）
     s.panelW = Math.min(2000, Math.max(180, s.panelW || 300));
-    s.railW = Math.min(80, Math.max(22, s.railW ?? 22));
+    s.railW = clampRailW(s.railW);
     if (!s.heights) s.heights = {};
     this.lastFlyId = null;
     // 两态共享的 open：从未动过的槽按 defFold 给默认（defFold 工具默认收起），用户动过的不碰
@@ -275,23 +292,6 @@ export class ToolDock {
    *  浮动单元（图标+浮窗）原样留在画布上——PS 的浮动面板也是拖出去就自己浮着，
    *  不因为坞展开而被收回（2026-10-23 用户实拍反馈） */
   renderDock() {
-    try {
-      this.renderDockInner();
-    } catch (e: any) {
-      // 拖动改宽后重渲染若抛错，整条栏会空掉（图标全消失）——落盘便于定位
-      try {
-        void this.host.plugin.app.vault.adapter.write(
-          `${this.host.plugin.app.vault.configDir}/plugins/fangyu/dock-error.txt`,
-          String(e?.stack || e)
-        );
-      } catch {
-        /* ignore */
-      }
-      throw e;
-    }
-  }
-
-  private renderDockInner() {
     const s = this.host.plugin.settings.toolDock;
     const expanded = s.mode === "expanded";
     // 两种形态都能拖宽：展开态 = 面板区宽度（最大铺满视图），收起态 = 图标栏宽度
@@ -301,7 +301,7 @@ export class ToolDock {
     const panelMax = Math.max(180, bodyW - 6);
     const panelW = Math.min(panelMax, Math.max(180, s.panelW || 300));
     this.dockPanelEl!.style.flex = `0 0 ${panelW}px`;
-    const railW = Math.min(80, Math.max(22, s.railW ?? 22));
+    const railW = clampRailW(s.railW);
     this.railEl!.style.width = `${railW}px`;
     this.railEl!.style.flex = `0 0 ${railW}px`;
     this.railEl!.classList.toggle("is-wide", railW >= 92);
@@ -797,7 +797,7 @@ export class ToolDock {
     this.dividerEl!.title = "拖动调整宽度（展开=面板宽度，收起=图标栏宽度）；双击恢复默认";
     this.dividerEl!.addEventListener("dblclick", () => {
       if (s.mode === "expanded") s.panelW = 300;
-      else s.railW = 22;
+      else s.railW = RAIL_W_DEFAULT;
       void this.host.plugin.saveSettings();
       this.renderDock();
     });
@@ -814,9 +814,8 @@ export class ToolDock {
           s.panelW = w;
           this.dockPanelEl!.style.flex = `0 0 ${w}px`;
         } else {
-          // 收起态：22（图标贴边）~ 220（够显工具名）。
-          // 原来下限写死 46，而栏现在默认 22 —— 一拖就被撑回 46，看起来就是「拖不动」。
-          const w = Math.min(80, Math.max(22, bodyR.right - e.clientX));
+          // 收起态：46（图标一点点余量）~ 220（够显工具名）
+          const w = Math.min(220, Math.max(46, bodyR.right - e.clientX));
           s.railW = w;
           this.railEl!.style.width = `${w}px`;
           this.railEl!.style.flex = `0 0 ${w}px`;
