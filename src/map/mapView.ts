@@ -76,6 +76,7 @@ import { StyleBarCtx, renderStyleBar } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
 import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
 import { RoutesRenderCtx, renderEngagements, renderRoute, renderRoutes } from "./render/routes";
+import { Interaction, InteractionHost } from "./interaction";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -264,7 +265,6 @@ export class FangyuMapView extends ItemView {
   private dragMode: "none" | "pan" | "place" = "none";
   private draggingPlace: Place | null = null;
   private dragCoord: { lat: number; lng: number } | null = null;
-  private pinned = false;
 
   private timeBar?: HTMLElement;
   private timeRange?: HTMLInputElement;
@@ -392,6 +392,7 @@ export class FangyuMapView extends ItemView {
     this.panel = new LayerPanel(this.layerPanelHost());
     this.propsPanel = new PropsPanel(this.propsPanelHost());
     this.dock = new ToolDock(this.dockHost(), body);
+    this.interaction = new Interaction(this.interactionHost());
     // 隐藏本叶子的 view-header（返回/前进 + 笔记标题 + 更多选项 那行）
     // —— 状态栏与 ⋯ 菜单已接管其职责；切到别的页签不受影响
     const viewHeader = (this as unknown as { headerEl?: HTMLElement }).headerEl
@@ -991,6 +992,9 @@ export class FangyuMapView extends ItemView {
   private panel?: LayerPanel;
   /** 属性面板 / 图标库 / 建点建线弹窗：实现搬到 ui/propsPanel.ts */
   private propsPanel?: PropsPanel;
+  /** 画布交互 + 预览卡 + 预览面板：实现搬到 map/interaction.ts */
+  private interaction?: Interaction;
+
   private buildStatusBar(root: HTMLElement) {
     this.statusBar = new StatusBar(root, {
       model: () => this.statusModel(),
@@ -1315,6 +1319,86 @@ export class FangyuMapView extends ItemView {
       syncLevelBtns: () => v.syncLevelBtns(),
       applyCamera: (y) => v.applyCamera(y),
       zoomBy: (d) => v.zoomBy(d),
+    };
+  }
+
+  /** 交互模块的 host 适配层：指针状态与选区留在视图，字段用 getter/setter 转发。 */
+  private interactionHost(): InteractionHost {
+    const v = this;
+    return {
+      plugin: v.plugin,
+      app: v.app,
+      component: v,
+      get canvas() { return v.canvas; },
+      get mapWrap() { return v.mapWrap; },
+      get hudEl() { return v.hudEl; },
+      get panel() { return v.panel; },
+      get propsPanel() { return v.propsPanel; },
+      get dock() { return v.dock; },
+      get w() { return v.w; },
+      get zoom() { return v.zoom; },
+      set zoom(x: number) { v.zoom = x; },
+      minZoom: v.minZoom,
+      maxZoom: v.maxZoom,
+      get center() { return v.center; },
+      set center(x: { lng: number; lat: number }) { v.center = x; },
+      get year() { return v.year; },
+      get currentWorld() { return v.currentWorld; },
+      get globeActive() { return v.globeActive; },
+      get selected() { return v.selected; },
+      set selected(x: Place | null) { v.selected = x; },
+      get previewEl() { return v.previewEl; },
+      get bubbles() { return v.bubbles; },
+      get dragging() { return v.dragging; },
+      set dragging(x: boolean) { v.dragging = x; },
+      get moved() { return v.moved; },
+      set moved(x: boolean) { v.moved = x; },
+      get lastPointer() { return v.lastPointer; },
+      set lastPointer(x: ScreenPoint) { v.lastPointer = x; },
+      get dragMode() { return v.dragMode; },
+      set dragMode(x: "none" | "pan" | "place") { v.dragMode = x; },
+      get draggingPlace() { return v.draggingPlace; },
+      set draggingPlace(x: Place | null) { v.draggingPlace = x; },
+      get dragCoord() { return v.dragCoord; },
+      set dragCoord(x: { lat: number; lng: number } | null) { v.dragCoord = x; },
+      get rotating() { return v.rotating; },
+      set rotating(x: boolean) { v.rotating = x; },
+      get interactions() { return v.interactions; },
+      set interactions(x: number) { v.interactions = x; },
+      get connectMode() { return v.connectMode; },
+      set connectMode(x: boolean) { v.connectMode = x; },
+      get routeSketch() { return v.routeSketch; },
+      set routeSketch(x: { from: Place; mouse: { x: number; y: number } | null } | null) { v.routeSketch = x; },
+      get stopsPick() { return v.stopsPick; },
+      set stopsPick(x: boolean) { v.stopsPick = x; },
+      get sketchStops() { return v.sketchStops; },
+      set sketchStops(x: SketchStop[] | null) { v.sketchStops = x; },
+      get mapPick() { return v.mapPick; },
+      set mapPick(x: { hint: string; cb: (lng: number, lat: number) => void } | null) { v.mapPick = x; },
+      get mapPickBarEl() { return v.mapPickBarEl; },
+      set mapPickBarEl(x: HTMLElement | null) { v.mapPickBarEl = x; },
+      get selectedLayerId() { return v.selectedLayerId; },
+      set selectedLayerId(x: string | null) { v.selectedLayerId = x; },
+      get selectedRoutePath() { return v.selectedRoutePath; },
+      set selectedRoutePath(x: string | null) { v.selectedRoutePath = x; },
+      get focusLayerScroll() { return v.focusLayerScroll; },
+      set focusLayerScroll(x: boolean) { v.focusLayerScroll = x; },
+      unproject: (sx, sy) => v.unproject(sx, sy),
+      project: (pt) => v.project(pt),
+      visiblePlaces: () => v.visiblePlaces(),
+      effectiveTier: (places) => v.effectiveTier(places),
+      layerOf: (p) => v.layerOf(p),
+      invalidate: () => v.invalidate(),
+      updateStatus: (force?: boolean) => v.updateStatus(force),
+      syncGridBtn: () => v.syncGridBtn(),
+      animateTo: (center, zoom, ms) => v.animateTo(center, zoom, ms),
+      fitToPlaces: (places, animate) => v.fitToPlaces(places, animate),
+      commitPlaceCoord: (p, lat, lng) => v.commitPlaceCoord(p, lat, lng),
+      openNewPlaceModal: (lat, lng) => v.openNewPlaceModal(lat, lng),
+      refreshTracks: () => v.refreshTracks(),
+      aliveAt: (p, y) => v.aliveAt(p, y),
+      yearText: (y) => v.yearText(y),
+      colorOf: (layer) => v.colorOf(layer),
     };
   }
 
@@ -2812,496 +2896,40 @@ private gridBreath(): number {
   // ---------- 交互 ----------
 
   private bindEvents() {
-    const c = this.canvas;
-
-    c.addEventListener("pointerdown", (ev: PointerEvent) => {
-      if (ev.button !== 0) return;
-      const rect = c.getBoundingClientRect();
-      const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
-
-      // Alt（或 ⌇ 连线模式）+ 标记 = 连线草稿（从此点拖到另一标记，松开弹新建路线）
-      if (hit && (ev.altKey || this.connectMode)) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.connectMode = false;
-        this.updateStatus(true);
-        this.routeSketch = { from: hit, mouse: null };
-        this.invalidate();
-        return;
-      }
-
-      // 点画布空白 = 完成一次交互：按设置让浮窗让位（Q2 拍板默认不关，设置里可开）
-      if (!hit && this.plugin.settings.closeFlywinOnCanvasClick) this.dock!.closeAllFlywins();
-
-      this.dragging = true;
-      this.moved = false;
-      this.lastPointer = { x: ev.clientX, y: ev.clientY };
-      this.dragMode = hit ? "place" : "pan";
-      this.draggingPlace = hit;
-      this.dragCoord = hit ? { lat: hit.gLat, lng: hit.gLng } : null;
-      c.setPointerCapture(ev.pointerId);
-      c.addClass("is-dragging");
-    });
-
-    c.addEventListener("pointermove", (ev: PointerEvent) => {
-      const rect = c.getBoundingClientRect();
-      const mx = ev.clientX - rect.left;
-      const my = ev.clientY - rect.top;
-      if (this.routeSketch) {
-        this.routeSketch.mouse = { x: mx, y: my };
-        this.invalidate();
-        return;
-      }
-
-      if (!this.dragging) {
-        // 悬停在标记上时给个抓手提示 + 标点预览卡（frontmatter `预览: 悬停`）
-        const over = this.hitTest(mx, my);
-        c.toggleClass("is-over-marker", !!over);
-        this.updateCard(over);
-        return;
-      }
-
-      const dx = ev.clientX - this.lastPointer.x;
-      const dy = ev.clientY - this.lastPointer.y;
-      if (Math.abs(dx) + Math.abs(dy) > 2) this.moved = true;
-      if (this.moved) this.interactions++;
-      this.lastPointer = { x: ev.clientX, y: ev.clientY };
-
-      if (this.dragMode === "place" && this.draggingPlace) {
-        // 拖标记：只改临时坐标，松手才写库
-        const p = this.unproject(mx, my);
-        if (!p) return; // 球模式拖出球面外：没有地理意义，忽略
-        this.dragCoord = { lat: p.lat, lng: p.lng };
-        this.hudEl.setText(
-          `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} · 松手写回笔记`
-        );
-        this.invalidate();
-        return;
-      }
-
-      if (this.globeActive) {
-        // 球模式拖拽 = 旋转相机（内容跟手，和平面拖拽同一手感）
-        const c = rotateCamera(this.center, dx, dy, globeRadius(this.zoom));
-        this.center = { lng: c.lng, lat: c.lat };
-        this.rotating = true; // R5.2：拖拽降级，松手补全量
-        this.invalidate();
-        return;
-      }
-
-      const z = Math.round(this.zoom);
-      const scale = Math.pow(2, this.zoom - z);
-      const wx = lngToWorldX(this.center.lng, z) - dx / scale;
-      const wy = latToWorldY(this.center.lat, z) - dy / scale;
-      // 归一化经度：向东拖过 180° 中心落到 -179°，地图继续而不是撞到边界
-      this.center = { lng: wrapLng(worldXToLng(wx, z)), lat: worldYToLat(wy, z) };
-      this.invalidate();
-    });
-
-    const end = (ev: PointerEvent) => {
-      // 连线草稿收线：松手在另一个标记上 → 新建路线（两站已引用填好）
-      if (this.routeSketch) {
-        const rect = c.getBoundingClientRect();
-        const to = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
-        const from = this.routeSketch.from;
-        this.routeSketch = null;
-        this.invalidate();
-        if (to && to.id !== from.id) {
-          this.propsPanel!.openNewRoute([
-            { ref: from.title, label: from.label || from.title },
-            { ref: to.title, label: to.label || to.title },
-          ]);
-        }
-        return;
-      }
-      // 点选建线：标记 = 引用站，空白 = 坐标站
-      if (this.stopsPick) {
-        const rect = c.getBoundingClientRect();
-        const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
-        if (hit) {
-          this.sketchStops!.push({ ref: hit.title, label: hit.label || hit.title });
-        } else {
-          const p = this.unproject(ev.clientX - rect.left, ev.clientY - rect.top);
-          if (p) {
-            let lng = p.lng;
-            let lat = p.lat;
-            if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
-            this.sketchStops!.push({ ref: undefined, label: `站${this.sketchStops!.length + 1}`, coord: [lat, lng] });
-          }
-        }
-        const n = this.mapPickBarEl?.querySelector(".fy-pickbar-n");
-        if (n) n.setText(String(this.sketchStops!.length));
-        return;
-      }
-      // 地图点选模式（选位置/选站）：单击（没拖动）才触发
-      if (this.mapPick) {
-        const rect = c.getBoundingClientRect();
-        const p = this.unproject(ev.clientX - rect.left, ev.clientY - rect.top);
-        if (p && !this.moved) {
-          const cb = this.mapPick.cb;
-          let lng = p.lng;
-          let lat = p.lat;
-          if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
-          this.propsPanel!.exitMapPick();
-          cb(lng, lat);
-        }
-        return;
-      }
-      if (!this.dragging) return;
-      this.dragging = false;
-      this.rotating = false; // R5.2：松手那一帧就把一级区/省界/省名补回来
-      c.removeClass("is-dragging");
-      try {
-        c.releasePointerCapture(ev.pointerId);
-      } catch (e) {
-        /* ignore */
-      }
-
-      if (this.dragMode === "place" && this.draggingPlace && this.dragCoord && this.moved) {
-        void this.commitPlaceCoord(this.draggingPlace, this.dragCoord.lat, this.dragCoord.lng);
-        this.dragMode = "none";
-        this.draggingPlace = null;
-        this.dragCoord = null;
-        return;
-      }
-
-      this.dragMode = "none";
-      this.draggingPlace = null;
-      this.dragCoord = null;
-      if (!this.moved) this.handleClick(ev);
-      // R5.2：松手必重绘一帧——否则画布停在降级帧上，一级区/省界/省名要等
-      // 下一次交互才补回来
-      this.invalidate();
-    };
-    c.addEventListener("pointerup", end);
-    c.addEventListener("pointercancel", end);
-
-    c.addEventListener("contextmenu", (ev: MouseEvent) => {
-      ev.preventDefault();
-      const rect = c.getBoundingClientRect();
-      // 右键落在标点上 = 标点菜单（换层 / 建一个含它的新层）；
-      // 落在空白处才是地图菜单（在此新建地点 / 复制坐标）
-      const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
-      if (hit) {
-        this.propsPanel!.showPlaceMenu(hit, ev);
-        return;
-      }
-      const p = this.unproject(ev.clientX - rect.left, ev.clientY - rect.top);
-      if (!p) return; // 球模式点在球面外：不给菜单
-      // 图片世界直接用平面坐标；真实地理反算回 WGS-84，避免显示火星坐标
-      let lat = p.lat;
-      let lng = p.lng;
-      if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
-
-      const menu = new Menu();
-      menu.addItem((i) =>
-        i
-          .setTitle("在此新建地点")
-          .setIcon("map-pin")
-          .onClick(() => this.openNewPlaceModal(lat, lng))
-      );
-      menu.addItem((i) =>
-        i
-          .setTitle("复制坐标")
-          .setIcon("clipboard")
-          .onClick(() => {
-            void navigator.clipboard.writeText(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-            new Notice("已复制坐标");
-          })
-      );
-      menu.showAtPosition({ x: ev.clientX, y: ev.clientY });
-    });
-
-    c.addEventListener(
-      "wheel",
-      (ev: WheelEvent) => {
-        ev.preventDefault();
-        const rect = c.getBoundingClientRect();
-        const mx = ev.clientX - rect.left;
-        const my = ev.clientY - rect.top;
-        const before = this.unproject(mx, my);
-        const dz = -ev.deltaY * 0.0022;
-        this.interactions++;
-        this.zoom = clamp(this.zoom + dz, this.minZoom, this.maxZoom);
-        this.syncGridBtn();
-        const after = this.unproject(mx, my);
-        // 光标下的地理点不动：经度偏移走最短差值，跨日界线缩放不会跳一圈
-        // （球模式光标在球面外时 before/after 为 null，跳过校正只缩放）
-        if (before && after) {
-          this.center = {
-            lng: wrapLng(this.center.lng + deltaLng(after.lng, before.lng)),
-            lat: this.center.lat + (before.lat - after.lat),
-          };
-        }
-        this.invalidate();
-      },
-      { passive: false }
-    );
-
-    c.addEventListener("dblclick", (ev: MouseEvent) => {
-      const rect = c.getBoundingClientRect();
-      const mx = ev.clientX - rect.left;
-      const my = ev.clientY - rect.top;
-      const p = this.unproject(mx, my);
-      if (!p) return; // 球模式双击在球面外：不飞
-      this.animateTo(p, clamp(this.zoom + 1.4, this.minZoom, this.maxZoom), 260);
-    });
-  }
-
-  private hitTest(mx: number, my: number): Place | null {
-    if (this.bubbles.length > 0 || this.effectiveTier(this.visiblePlaces()) > 0) return null;
-    const places = this.visiblePlaces();
-    let best: Place | null = null;
-    let bestD = 13;
-    for (const p of places) {
-      // 锁定图层不参与拾取（P0 先接上语义，右键菜单在 P1）
-      if (this.layerOf(p)?.locked) continue;
-      const s = this.project(p);
-      if (s.visible === false) continue; // 球模式背面点不参与拾取
-      const d = Math.hypot(s.x - mx, s.y - my);
-      if (d < bestD) {
-        bestD = d;
-        best = p;
-      }
-    }
-    return best;
-  }
-
-  private handleClick(ev: PointerEvent) {
-    const rect = this.canvas.getBoundingClientRect();
-    const mx = ev.clientX - rect.left;
-    const my = ev.clientY - rect.top;
-
-    // 先判气泡：点省份就钻进去
-    const bubble = this.bubbles.find((b) => Math.hypot(b.x - mx, b.y - my) <= b.r + 4);
-    if (bubble) {
-      this.fitToPlaces(bubble.places);
-      return;
-    }
-
-    const hit = this.hitTest(mx, my);
-    if (!hit && this.pinned) return; // 钉住时点空白不丢预览
-    this.select(hit);
-  }
-
-  // ---------- 标点预览卡（frontmatter `预览:` / `预览层级:`）----------
-  /** 贴在标记上方的一张卡：标题 + 层级/年代 + 笔记开头。
-   *  触发：`预览: 悬停` 鼠标压上去；`预览: 常显` 选中后一直挂着。
-   *  门槛：`预览层级` 决定缩放到哪一级才显示（国 4 / 省 6.6 / 市 9）。 */
-  private mcardEl?: HTMLElement;
-  private mcardPlace: Place | null = null;
-  private noteExcerpt = new Map<string, string>();
-
-  private previewZoomOk(p: Place): boolean {
-    const need = p.previewTier === "国" ? 4 : p.previewTier === "市" ? 9 : 6.6;
-    return this.zoom >= need;
-  }
-
-  /** 谁该显示：悬停优先级最高，其次是「常显」且正被选中的那个 */
-  private updateCard(hovered: Place | null) {
-    const pinned =
-      this.selected && this.selected.preview === "always" && this.previewZoomOk(this.selected)
-        ? this.selected
-        : null;
-    const target = hovered && hovered.preview === "hover" && this.previewZoomOk(hovered) ? hovered : pinned;
-    if (target) this.showCard(target);
-    else this.hideCard();
-  }
-
-  private showCard(p: Place) {
-    const el = this.ensureCard();
-    const changed = this.mcardPlace?.path !== p.path || this.mcardPlace?.label !== p.label;
-    this.mcardPlace = p;
-    el.removeClass("is-hidden");
-    if (changed) {
-      el.empty();
-      el.createDiv({ cls: "fy-mcard-title", text: p.label || p.title });
-      const meta = el.createDiv({ cls: "fy-mcard-meta" });
-      if (p.hierarchy) meta.createSpan({ text: p.hierarchy });
-      const span = formatSpan(p.start, p.end);
-      if (span) meta.createSpan({ cls: "fy-mcard-span", text: span });
-      const body = el.createDiv({ cls: "fy-mcard-body", text: "…" });
-      void this.loadExcerpt(p).then((txt) => {
-        if (this.mcardPlace?.path === p.path) body.setText(txt || "（这篇笔记没有正文）");
-      });
-    }
-    this.syncCardPosition();
-  }
-
-  private hideCard() {
-    this.mcardPlace = null;
-    this.mcardEl?.addClass("is-hidden");
-  }
-
-  /** 每帧重贴：底边中点压在标记上方 14px，上方放不下就翻到下面，横向夹在视口内 */
-  private syncCardPosition() {
-    const el = this.mcardEl;
-    const p = this.mcardPlace;
-    if (!el || !p || el.hasClass("is-hidden")) return;
-    const s = this.project(p);
-    if (!s || s.visible === false) {
-      el.addClass("is-hidden");
-      return;
-    }
-    const w = el.offsetWidth || 232;
-    const h = el.offsetHeight || 80;
-    const left = clamp(s.x - w / 2, 6, Math.max(6, this.w - w - 6));
-    let top = s.y - h - 14;
-    if (top < 6) top = s.y + 16;
-    el.style.left = `${Math.round(left)}px`;
-    el.style.top = `${Math.round(top)}px`;
-  }
-
-  private ensureCard(): HTMLElement {
-    if (!this.mcardEl) this.mcardEl = this.mapWrap.createDiv({ cls: "fy-mcard is-hidden" });
-    return this.mcardEl;
-  }
-
-  /** 笔记开头当摘要：剥 frontmatter / 图片嵌入 / 链接语法，取前 160 字 */
-  private async loadExcerpt(p: Place): Promise<string> {
-    const hit = this.noteExcerpt.get(p.path);
-    if (hit != null) return hit;
-    let text = "";
-    const f = this.app.vault.getAbstractFileByPath(p.path);
-    if (f instanceof TFile) {
-      try {
-        const raw = await this.app.vault.cachedRead(f);
-        text = raw
-          .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "")
-          .replace(/!\[\[[^\]]*\]\]/g, "")
-          .replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_m, a, b) => (b || a))
-          .replace(/^#{1,6}\s*/gm, "")
-          .replace(/[*_`>]/g, "")
-          .replace(/\n{2,}/g, "\n")
-          .trim()
-          .slice(0, 160);
-      } catch {
-        text = "";
-      }
-    }
-    this.noteExcerpt.set(p.path, text);
-    return text;
+    this.interaction!.bindEvents();
   }
 
   select(p: Place | null) {
-    this.selected = p;
-    this.invalidate();
-    this.updateStatus();
-    this.updateCard(null);
-    // 预览浮窗/面板若开着，就地刷新内容
-    this.dock!.refreshToolBody("preview");
-    // 共享选中：点中一个标点 → 分组面板高亮它所在的组、路线面板高亮对应分节。
-    // 点空白（p=null）不清分组选中——PS 里选着图层点画布空白，图层不会掉。
-    if (p) {
-      const l = this.layerOf(p);
-      this.selectedRoutePath = null;
-      this.updateStatus(true);
-      this.selectedLayerId = l?.id ?? null;
-      this.focusLayerScroll = true;
-      this.panel!.renderLayers();
-      this.dock!.refreshToolBody("props");
-      this.refreshTracks();
-    }
+    this.interaction!.select(p);
   }
 
-  /** 选中一个分组：地图 / 分组 / 路线 / 属性 / 轨道 五处一起走 */
+  updateCard(p: Place | null) {
+    this.interaction!.updateCard(p);
+  }
+
+  flyNext() {
+    return this.interaction!.flyNext();
+  }
+
   private focusLayerId(id: string | null) {
-    this.selectedLayerId = id;
-    this.selectedRoutePath = null;
-    this.focusLayerScroll = true;
-    this.panel!.renderLayers();
-    this.dock!.refreshToolBody("props");
-    this.refreshTracks();
+    this.interaction!.focusLayerId(id);
   }
 
-  /** 选中一条路线：顺带选中它挂靠的组 */
   private focusRoutePath(r: FangyuRoute) {
-    this.selectedRoutePath = r.path;
-    const gl = this.plugin.settings.layers.find((l) => l.name === r.layer);
-    this.selectedLayerId = gl?.id ?? null;
-    this.focusLayerScroll = true;
-    this.updateStatus(true);
-    this.panel!.renderLayers();
-    this.dock!.refreshToolBody("props");
-    this.refreshTracks();
+    this.interaction!.focusRoutePath(r);
   }
 
-  /** 选中层的名字（给路线面板的分节高亮用） */
-  private selectedLayerName(): string {
-    const l = this.plugin.settings.layers.find((x) => x.id === this.selectedLayerId);
-    return l?.name ?? "";
-  }
-
-
-  /** 逐个浏览：飞到下一个地点并选中 */
-  private cursor = -1;
-  flyNext(): string | null {
-    const places = this.visiblePlaces();
-    if (places.length === 0) return null;
-    this.cursor = (this.cursor + 1) % places.length;
-    const p = places[this.cursor];
-    this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(11.5, this.zoom), 460);
-    this.select(p);
-    return p.title;
-  }
-
-  /** 预览面板的空态（面板没打开时 previewEl 未挂载，直接跳过） */
   private renderPreviewEmpty() {
-    if (!this.previewEl) return;
-    this.previewEl.empty();
-    this.previewEl.createDiv({ cls: "fy-muted", text: "点击地图上的点，这里显示详情" });
+    this.interaction!.renderPreviewEmpty();
   }
 
-  private async renderPreview(p: Place) {
-    const el = this.previewEl;
-    if (!el) return;
-    el.empty();
+  private renderPreview(p: Place) {
+    return this.interaction!.renderPreview(p);
+  }
 
-    const head = el.createDiv({ cls: "fy-preview-head" });
-    const dot = head.createDiv({ cls: "fy-dot" });
-    dot.style.background = this.colorOf(p.layer);
-    head.createSpan({ cls: "fy-preview-title", text: p.label || p.title });
-
-    const chips = el.createDiv({ cls: "fy-chips" });
-    chips.createSpan({ cls: "fy-chip", text: p.layer });
-    if (p.label && p.label !== p.title) chips.createSpan({ cls: "fy-chip", text: `来自《${p.title}》` });
-    if (p.hierarchy) chips.createSpan({ cls: "fy-chip", text: p.hierarchy });
-    if (p.start != null) {
-      chips.createSpan({ cls: "fy-chip", text: formatSpan(p.start, p.end) });
-    }
-    chips.createSpan({ cls: "fy-chip fy-chip-mono", text: `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` });
-    if (p.crs === "gcj02") chips.createSpan({ cls: "fy-chip", text: "GCJ-02" });
-    if (this.year != null) {
-      const alive = this.aliveAt(p, this.year);
-      chips.createSpan({
-        cls: alive ? "fy-chip fy-chip-ok" : "fy-chip fy-chip-dim",
-        text: alive ? `${this.yearText(this.year)}时存在` : `${this.yearText(this.year)}时尚不存在`,
-      });
-    }
-
-    const body = el.createDiv({ cls: "fy-preview-body markdown-rendered" });
-    const file = this.app.vault.getAbstractFileByPath(p.path);
-    if (file instanceof TFile) {
-      const raw = await this.app.vault.cachedRead(file);
-      const text = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
-      await MarkdownRenderer.render(this.app, text, body, p.path, this);
-    }
-
-    const actions = el.createDiv({ cls: "fy-preview-actions" });
-    const open = actions.createEl("button", { cls: "fy-btn", text: "打开笔记" });
-    open.onclick = () => {
-      if (file instanceof TFile) void this.app.workspace.getLeaf(true).openFile(file);
-    };
-    const focus = actions.createEl("button", { cls: "fy-btn", text: "居中" });
-    focus.onclick = () => this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.zoom, 11), 320);
-    const pin = actions.createEl("button", {
-      cls: this.pinned ? "fy-btn is-active" : "fy-btn",
-      text: this.pinned ? "已钉住" : "钉住",
-    });
-    pin.onclick = () => {
-      this.pinned = !this.pinned;
-      pin.setText(this.pinned ? "已钉住" : "钉住");
-      pin.toggleClass("is-active", this.pinned);
-    };
+  /** 预览卡每帧重贴：DOM 与定位逻辑在交互模块，绘制循环只负责触发 */
+  private syncCardPosition() {
+    this.interaction!.syncCardPosition();
   }
 
   // ---------- 编辑 ----------
