@@ -187,6 +187,11 @@ export class Exporters {
     return path;
   }
 
+  /** 屏幕当前该用哪套图面色板（导出结束要还原到它，不能写死 classic） */
+  private screenPalette(): "blueprint" | "dark" {
+    return document.body.classList.contains("theme-dark") ? "dark" : "blueprint";
+  }
+
   /** 图版页脚的出处行：底图来源 */
   private creditLine(): string {
     return this.host.currentWorld
@@ -320,7 +325,7 @@ export class Exporters {
       // 中间被 clamp 一次，拼版第 2 格起就换了尺度（踩过）
       this.host.center = saveCenter;
       this.host.zoom = saveZoom;
-      applyPaletteTheme("classic");
+      applyPaletteTheme(this.screenPalette());
       this.host.refreshLayerColors();
       // 还原屏幕底图：导出前屏幕用的什么就回什么。10m 缓存只在屏幕不在用时才扔
       if (screenWorld?.precision === 10) {
@@ -341,7 +346,7 @@ export class Exporters {
       this.host.year = saveYear;
       this.host.center = saveCenter;
       this.host.zoom = saveZoom;
-      applyPaletteTheme("classic");
+      applyPaletteTheme(this.screenPalette());
       this.host.refreshLayerColors();
       this.host.world = screenWorld;
       throw e;

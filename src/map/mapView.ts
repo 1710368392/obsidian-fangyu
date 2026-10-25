@@ -140,8 +140,22 @@ const PALETTE_BLUEPRINT = [
   "#9BB7E9",
   "#B4CBF0",
 ];
+/** 深色（红黑）模式下图层只用红阶 —— 与蓝图同样的「一个色系深浅即层级」 */
+const PALETTE_DARK = [
+  "#FF3B5C",
+  "#E63552",
+  "#CC3048",
+  "#B32B3E",
+  "#992634",
+  "#80212A",
+  "#661B20",
+  "#4D1616",
+];
 /** 当前图层配色：跟着图面主题走 */
-const layerPalette = () => (paletteTheme() === "blueprint" ? PALETTE_BLUEPRINT : PALETTE);
+const layerPalette = () => {
+  const t = paletteTheme();
+  return t === "blueprint" ? PALETTE_BLUEPRINT : t === "dark" ? PALETTE_DARK : PALETTE;
+};
 
 /** 消失后留一抹灰影，而不是彻底消失——历史不该被擦掉 */
 const GHOST_ALPHA = 0.16;
@@ -441,6 +455,9 @@ export class FangyuMapView extends ItemView {
 
     this.bindEvents();
     this.registerKeys();
+    // 图面主题跟随 Obsidian 明暗：浅色蓝图 / 深色红黑。切主题时 Obsidian 发 css-change
+    this.syncScreenPalette();
+    this.registerEvent(this.app.workspace.on("css-change", () => this.syncScreenPalette()));
     // 键盘 scope 只在「view 持有焦点」时生效（官方：hotkeys for when the view is in focus）。
     // 实测打开地图后 document.activeElement 是 <body>、viewFocused=false —— 于是 Ctrl+Z /
     // 空格 / 方向键全都没反应，很容易被当成「撤销坏了」。
@@ -1623,6 +1640,19 @@ export class FangyuMapView extends ItemView {
     this.updateTimeBounds();
     this.syncTimeBar();
     this.renderHistory();
+    this.invalidate();
+  }
+
+  /**
+   * 屏幕图面主题：**浅色主题 → 蓝图；深色主题 → 红黑**（2026-10-26 用户指定方向）。
+   * 图版导出另有自己的主题（见设置 plateTheme），导出时会临时切走、结束再切回这里。
+   */
+  private syncScreenPalette() {
+    const want: "blueprint" | "dark" = document.body.classList.contains("theme-dark") ? "dark" : "blueprint";
+    if (paletteTheme() === want) return;
+    applyPaletteTheme(want);
+    this.assignColors();
+    this.panel?.renderLayers();
     this.invalidate();
   }
 

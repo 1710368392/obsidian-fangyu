@@ -3266,62 +3266,105 @@
 }
 
 /* ============================================================================
- * 蓝图主题 · 2026-10-26 UI/UX 大整改
+ * 方舆主题 · 2026-10-26 UI/UX 大整改
  *
- * 做法：**覆盖 Obsidian 语义变量**，而不是逐条改上面 3000 行 —— 现有组件全都
- * 吃 var(--background-primary) / var(--text-normal) 这套，换变量等于整体换肤。
- * 下面只补「图纸语言」特有的部分（线宽、圆角、等宽数字、刻度感）。
+ * 浅色主题 → 蓝图（纸白 + 一个蓝）
+ * 深色主题 → 红黑（近黑 + 绯红）
  *
- * 三条硬规则：
- *   ① 只有线、字、留白 —— 不加阴影、发光、渐变填充
- *   ② 线宽两档：0.5px 辅助 / 1px 主
- *   ③ 一个蓝 #1B3FA0，深浅即主次
+ * 做法：把颜色收进 --fy-* 令牌，再覆盖 Obsidian 语义变量 —— 现有 3000 行样式
+ * 全都吃 var(--background-primary) 这套，换令牌等于整体换肤。
+ * 图面色板在 src/map/palette.ts，两者用同一组色值。
  * ========================================================================== */
 
+/* ---------- 令牌：浅色（蓝图） ---------- */
 .fangyu-view,
 .fy-dock-overlay {
-  /* —— 底色 —— */
-  --background-primary: #f7f8fb;
-  --background-primary-alt: #f4f6fb;
-  --background-secondary: #f1f3f9;
-  --background-secondary-alt: #e9edf6;
-  --background-modifier-form-field: #ffffff;
-  --background-modifier-border: rgba(27, 63, 160, 0.2);
-  --background-modifier-border-hover: rgba(27, 63, 160, 0.34);
-  --background-modifier-border-focus: rgba(27, 63, 160, 0.5);
-  --background-modifier-hover: rgba(27, 63, 160, 0.055);
-  --background-modifier-active-hover: rgba(27, 63, 160, 0.1);
+  --fy-accent: #1b3fa0;
+  --fy-accent-2: #2e56b8;
+  --fy-line: rgba(27, 63, 160, 0.2);
+  --fy-line-strong: rgba(27, 63, 160, 0.34);
+  --fy-line-weak: rgba(27, 63, 160, 0.1);
+  --fy-hover: rgba(27, 63, 160, 0.055);
+  --fy-sel: rgba(27, 63, 160, 0.075);
+  --fy-paper: #f7f8fb;
+  --fy-panel: #f1f3f9;
+  --fy-panel-2: #e9edf6;
+  --fy-ink: #10151f;
+  --fy-dim: #5a6478;
+  --fy-faint: #8a93a6;
 
-  /* —— 文字 —— */
-  --text-normal: #10151f;
-  --text-muted: #5a6478;
-  --text-faint: #8a93a6;
+  --background-primary: var(--fy-paper);
+  --background-primary-alt: #f4f6fb;
+  --background-secondary: var(--fy-panel);
+  --background-secondary-alt: var(--fy-panel-2);
+  --background-modifier-form-field: #ffffff;
+  --background-modifier-border: var(--fy-line);
+  --background-modifier-border-hover: var(--fy-line-strong);
+  --background-modifier-border-focus: var(--fy-line-strong);
+  --background-modifier-hover: var(--fy-hover);
+  --background-modifier-active-hover: rgba(27, 63, 160, 0.1);
+  --text-normal: var(--fy-ink);
+  --text-muted: var(--fy-dim);
+  --text-faint: var(--fy-faint);
   --text-on-accent: #ffffff;
   --text-selection: rgba(27, 63, 160, 0.16);
-  --text-accent: #1b3fa0;
-  --text-accent-hover: #2e56b8;
-
-  /* —— 交互 —— */
-  --interactive-accent: #1b3fa0;
-  --interactive-accent-hover: #2e56b8;
+  --text-accent: var(--fy-accent);
+  --text-accent-hover: var(--fy-accent-2);
+  --interactive-accent: var(--fy-accent);
+  --interactive-accent-hover: var(--fy-accent-2);
   --interactive-accent-rgb: 27, 63, 160;
-  --interactive-normal: #f1f3f9;
-  --interactive-hover: #e9edf6;
-  --interactive-success: #1b3fa0;
-
-  /* —— 分隔 —— */
+  --interactive-normal: var(--fy-panel);
+  --interactive-hover: var(--fy-panel-2);
   --divider-color: rgba(27, 63, 160, 0.14);
-  --tab-outline-color: rgba(27, 63, 160, 0.2);
-  --color-base-00: #f7f8fb;
-  --color-base-10: #f1f3f9;
-  --color-base-20: #e9edf6;
-  --color-base-30: rgba(27, 63, 160, 0.2);
-  --color-base-50: #8a93a6;
-  --color-base-70: #5a6478;
-  --color-base-100: #10151f;
+  --tab-outline-color: var(--fy-line);
 }
 
-/* 图纸里没有圆角：只留 2px，够用且不软化 */
+/* ---------- 令牌：深色（红黑） ---------- */
+body.theme-dark .fangyu-view,
+body.theme-dark .fy-dock-overlay {
+  --fy-accent: #ff3b5c;
+  --fy-accent-2: #ff5f7a;
+  --fy-line: rgba(255, 90, 120, 0.24);
+  --fy-line-strong: rgba(255, 90, 120, 0.42);
+  --fy-line-weak: rgba(255, 90, 120, 0.12);
+  --fy-hover: rgba(255, 59, 92, 0.08);
+  --fy-sel: rgba(255, 59, 92, 0.13);
+  --fy-paper: #08050a;
+  --fy-panel: #0d0810;
+  --fy-panel-2: #140c12;
+  --fy-ink: #f2e4e7;
+  --fy-dim: #a88a92;
+  --fy-faint: #6b5058;
+
+  --background-primary: var(--fy-paper);
+  --background-primary-alt: #0a060d;
+  --background-secondary: var(--fy-panel);
+  --background-secondary-alt: var(--fy-panel-2);
+  --background-modifier-form-field: #100a0e;
+  --background-modifier-border: var(--fy-line);
+  --background-modifier-border-hover: var(--fy-line-strong);
+  --background-modifier-border-focus: var(--fy-line-strong);
+  --background-modifier-hover: var(--fy-hover);
+  --background-modifier-active-hover: var(--fy-sel);
+  --text-normal: var(--fy-ink);
+  --text-muted: var(--fy-dim);
+  --text-faint: var(--fy-faint);
+  --text-on-accent: #ffffff;
+  --text-selection: rgba(255, 59, 92, 0.2);
+  --text-accent: var(--fy-accent);
+  --text-accent-hover: var(--fy-accent-2);
+  --interactive-accent: var(--fy-accent);
+  --interactive-accent-hover: var(--fy-accent-2);
+  --interactive-accent-rgb: 255, 59, 92;
+  --interactive-normal: var(--fy-panel);
+  --interactive-hover: var(--fy-panel-2);
+  --divider-color: var(--fy-line-weak);
+  --tab-outline-color: var(--fy-line);
+}
+
+/* ---------- 图纸语言：形状与字 ---------- */
+
+/* 没有圆角（只留 2px），没有阴影 */
 .fangyu-view .fy-btn,
 .fangyu-view .fy-chip,
 .fangyu-view .fy-layer-row,
@@ -3336,8 +3379,6 @@
 .fy-dock-overlay .fy-rt {
   border-radius: 2px;
 }
-
-/* 图纸里没有阴影 */
 .fangyu-view .fy-dockpanel,
 .fangyu-view .fy-timebar,
 .fangyu-view .fy-empty,
@@ -3345,7 +3386,7 @@
   box-shadow: none;
 }
 
-/* 数字一律等宽 + tabular：读数不跳 */
+/* 数字一律等宽 + tabular */
 .fangyu-view .fy-n,
 .fangyu-view .fy-year,
 .fangyu-view .fy-range,
@@ -3359,148 +3400,146 @@
   letter-spacing: 0.02em;
 }
 
-/* 状态栏：极细下边线，蓝墨字，字距拉开 */
+/* 分隔线一律细 */
 .fangyu-view .fy-timebar {
-  border-top: 1px solid rgba(27, 63, 160, 0.2);
-  background: #f7f8fb;
+  border-top: 1px solid var(--fy-line);
+  background: var(--fy-paper);
 }
-
-/* 分区线：所有分隔都用 0.5px 淡蓝 */
 .fangyu-view .fy-dockhead,
 .fangyu-view .fy-dock-divider {
-  border-color: rgba(27, 63, 160, 0.16);
+  border-color: var(--fy-line-weak);
 }
 
-/* 按钮：幽灵式 —— 1px 蓝边 + 蓝字，悬停才填 */
+/* 按钮：幽灵式 —— 细边 + 强调字，悬停才填 */
 .fangyu-view .fy-btn {
-  border: 1px solid rgba(27, 63, 160, 0.28);
+  border: 1px solid var(--fy-line-strong);
   background: transparent;
-  color: #1b3fa0;
+  color: var(--fy-accent);
   transition: background 120ms, color 120ms, border-color 120ms;
 }
 .fangyu-view .fy-btn:hover {
-  background: #1b3fa0;
-  border-color: #1b3fa0;
-  color: #fff;
+  background: var(--fy-accent);
+  border-color: var(--fy-accent);
+  color: var(--text-on-accent);
 }
 .fangyu-view .fy-btn.is-active,
 .fangyu-view .fy-btn.mod-cta {
-  background: #1b3fa0;
-  border-color: #1b3fa0;
-  color: #fff;
+  background: var(--fy-accent);
+  border-color: var(--fy-accent);
+  color: var(--text-on-accent);
 }
 
-/* 芯片：细线胶囊换成方角细线（蓝图没有胶囊） */
+/* 芯片：切角感靠方角 + 细线，不用胶囊 */
 .fangyu-view .fy-chip {
-  border: 1px solid rgba(27, 63, 160, 0.24);
+  border: 1px solid var(--fy-line);
   background: transparent;
-  color: #1b3fa0;
+  color: var(--fy-accent);
   letter-spacing: 0.06em;
 }
 .fangyu-view .fy-chip:hover {
-  background: rgba(27, 63, 160, 0.07);
+  background: var(--fy-hover);
 }
 .fangyu-view .fy-chip-sel,
 .fangyu-view .fy-chip.is-active {
-  background: #1b3fa0;
-  border-color: #1b3fa0;
-  color: #fff;
+  background: var(--fy-accent);
+  border-color: var(--fy-accent);
+  color: var(--text-on-accent);
 }
 
-/* 图层行：无背景，左侧 2px 竖线标记当前 */
+/* 图层行：透明底 + 细分隔 + 选中左侧竖线 */
 .fangyu-view .fy-layer-row {
-  border-bottom: 0.5px solid rgba(27, 63, 160, 0.08);
+  border-bottom: 0.5px solid var(--fy-line-weak);
   background: transparent;
 }
 .fangyu-view .fy-layer-row:hover {
-  background: rgba(27, 63, 160, 0.04);
+  background: var(--fy-hover);
 }
 .fangyu-view .fy-layer-row.is-sel,
 .fangyu-view .fy-layer-row.is-active {
-  background: rgba(27, 63, 160, 0.07);
-  box-shadow: inset 2px 0 0 #1b3fa0;
+  background: var(--fy-sel);
+  box-shadow: inset 2px 0 0 var(--fy-accent);
 }
 
-/* 地图画布：外框用 0.5px 蓝线收边，像图纸内框 */
+/* 画布外框：0.5px 收边，像图纸内框 */
 .fangyu-view .fy-map-wrap {
-  border: 0.5px solid rgba(27, 63, 160, 0.22);
+  border: 0.5px solid var(--fy-line);
 }
 
-/* HUD：等宽小字 + 蓝左线 */
+/* HUD：等宽小字 + 强调色左线 */
 .fangyu-view .fy-hud {
   font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
   font-size: 10.5px;
   letter-spacing: 0.03em;
-  color: #33405c;
-  background: rgba(247, 248, 251, 0.9);
-  border: 0.5px solid rgba(27, 63, 160, 0.22);
-  border-left: 2px solid #1b3fa0;
+  color: var(--fy-dim);
+  background: var(--fy-paper);
+  border: 0.5px solid var(--fy-line);
+  border-left: 2px solid var(--fy-accent);
   border-radius: 0;
 }
 
-/* 输入框：细线，聚焦加粗 */
+/* 输入类：细线方角，聚焦只换边色 */
 .fangyu-view input[type="text"],
 .fangyu-view input[type="number"],
 .fangyu-view textarea,
 .fangyu-view select,
 .fy-dock-overlay input[type="text"],
 .fy-dock-overlay input[type="number"] {
-  border: 0.5px solid rgba(27, 63, 160, 0.28);
+  border: 0.5px solid var(--fy-line-strong);
   border-radius: 0;
-  background: #fff;
-  color: #10151f;
+  background: var(--background-modifier-form-field);
+  color: var(--fy-ink);
 }
 .fangyu-view input[type="text"]:focus,
 .fangyu-view input[type="number"]:focus,
 .fangyu-view textarea:focus,
 .fangyu-view select:focus {
-  border-color: #1b3fa0;
+  border-color: var(--fy-accent);
   box-shadow: none;
 }
 
-/* 时间轴：刻度尺语言 —— 年份等宽、滑块细线 */
+/* 时间轴：刻度尺语言 */
 .fangyu-view .fy-range {
   height: 22px;
 }
 .fangyu-view .fy-range::-webkit-slider-runnable-track {
   height: 1px;
-  background: rgba(27, 63, 160, 0.35);
+  background: var(--fy-line-strong);
 }
 .fangyu-view .fy-range::-webkit-slider-thumb {
   width: 9px;
   height: 16px;
   border-radius: 1px;
-  background: #1b3fa0;
+  background: var(--fy-accent);
   border: none;
   margin-top: -7.5px;
   box-shadow: none;
 }
 
-/* 浮窗：图签式 —— 细线框 + 标题条 */
+/* 浮窗：图签式 */
 .fy-dock-overlay .fy-flywin {
-  background: #f7f8fb;
-  border: 0.5px solid rgba(27, 63, 160, 0.35);
+  background: var(--fy-paper);
+  border: 0.5px solid var(--fy-line-strong);
 }
 .fy-dock-overlay .fy-flywin > .fy-dockhead,
 .fy-dock-overlay .fy-docktitle {
-  border-bottom: 0.5px solid rgba(27, 63, 160, 0.2);
+  border-bottom: 0.5px solid var(--fy-line);
   letter-spacing: 0.12em;
   font-size: 10px;
-  color: #1b3fa0;
+  color: var(--fy-accent);
 }
 
-/* 工具坞图标：方角 + 细线，选中填蓝 */
+/* 工具坞图标 */
 .fy-dock-overlay .fy-rt {
   border: 0.5px solid transparent;
-  color: #5a6478;
+  color: var(--fy-dim);
 }
 .fy-dock-overlay .fy-rt:hover {
-  border-color: rgba(27, 63, 160, 0.3);
-  color: #1b3fa0;
-  background: rgba(27, 63, 160, 0.05);
+  border-color: var(--fy-line-strong);
+  color: var(--fy-accent);
+  background: var(--fy-hover);
 }
 .fy-dock-overlay .fy-rt.is-active {
-  background: #1b3fa0;
-  color: #fff;
-  border-color: #1b3fa0;
+  background: var(--fy-accent);
+  color: var(--text-on-accent);
+  border-color: var(--fy-accent);
 }

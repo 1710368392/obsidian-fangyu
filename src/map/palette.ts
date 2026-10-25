@@ -13,7 +13,7 @@
  *  不必把十几个文件改成「调对象」。
  */
 
-export type PaletteTheme = "classic" | "blueprint";
+export type PaletteTheme = "classic" | "blueprint" | "dark";
 
 /** 画布纸底（球外那一圈） */
 export let PAPER = "#eeece7";
@@ -73,12 +73,26 @@ const BLUEPRINT = {
   BORDER_ADMIN2: 0.16,
 };
 
+/** 深色主题：红黑 —— 近黑底、红界线、红注记（2026-10-26 用户指定方向） */
+const DARK = {
+  PAPER: "#08050A",
+  SEA: "#120810",
+  LAND: "#1A0C12",
+  COAST_WORLD: "rgba(255,90,120,0.42)",
+  COAST_CN: "#FF3B5C",
+  LABEL_HUE: "255,140,155",
+  RIM: "rgba(255,45,85,0.45)",
+  BORDER_HUE: "255,90,120",
+  BORDER_ADMIN1: 0.3,
+  BORDER_ADMIN2: 0.14,
+};
+
 let current: PaletteTheme = "classic";
 
 /** 切图面色板。图版导出前切 blueprint，导出后务必切回 classic。 */
 export function applyPaletteTheme(theme: PaletteTheme): void {
   current = theme;
-  const t = theme === "blueprint" ? BLUEPRINT : CLASSIC;
+  const t = theme === "blueprint" ? BLUEPRINT : theme === "dark" ? DARK : CLASSIC;
   PAPER = t.PAPER;
   SEA = t.SEA;
   LAND = t.LAND;
