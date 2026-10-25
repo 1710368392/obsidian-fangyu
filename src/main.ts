@@ -60,7 +60,7 @@ export default class FangyuPlugin extends Plugin {
               return e ? { layers: [...e.layers], ms: Math.round(performance.now() - e.at) } : null;
             })(),
           },
-          // 坞与复合的状态快照（排查「设置读了吗」类问题）
+          // 坞的状态快照（排查「设置读了吗」类问题）
           dock: {
             mode: st.toolDock.mode,
             slots: st.toolDock.slots.length,
@@ -75,7 +75,6 @@ export default class FangyuPlugin extends Plugin {
             statusChips: document.querySelectorAll(".fy-status-chips .fy-chip").length,
             styleChips: document.querySelectorAll(".fy-status-styles .fy-style-chip").length,
           },
-          layerComps: (st.layerComps ?? []).map((c) => ({ id: c.id, name: c.name, visible: c.visible.length, year: c.year ?? null, hasView: !!c.view })),
           layers: st.layers.length,
           focus: st.focus,
         };

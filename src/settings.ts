@@ -90,16 +90,6 @@ export interface DockLayerGroup {
   alpha?: number;
 }
 
-export interface LayerComp {
-  id: string;
-  name: string;
-  /** 可见的图层 id */
-  visible: string[];
-  focus?: { country: string; admin1: string } | null;
-  year?: number | null;
-  view?: { center: { lng: number; lat: number }; zoom: number } | null;
-}
-
 export interface FangyuSettings {
   /** 用户图标库（导入的 SVG）：新建地点/图层面板里可选，渲染走同一个注册表 */
   customIcons?: import("./map/icons").CustomIcon[];
@@ -180,9 +170,6 @@ export interface FangyuSettings {
   layers: DockLayer[];
   /** 图层组（P1 用，先落结构） */
   layerGroups: DockLayerGroup[];
-  /** 图层复合：**UI 已移除**（2026-10-25 用户判断鸡肋，与 `幕:` 撞车）。
-   *  字段保留只为读旧档不报错；新代码不要再依赖它。 */
-  layerComps: LayerComp[];
   /** 图版：横版（默认竖版 A4） */
   plateLandscape: boolean;
   /** 图版：显示图例 */
@@ -235,7 +222,6 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   },
   layers: [],
   layerGroups: [],
-  layerComps: [],
   plateLandscape: false,
   plateLegend: true,
   plateScale: 2,
