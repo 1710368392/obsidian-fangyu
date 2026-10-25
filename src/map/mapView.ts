@@ -16,7 +16,7 @@ import { IconPickerModal } from "../ui/iconPickerModal";
 import { moveListBlockItem, setFieldLine } from "../ai/extract";
 import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { TimeTracks, TrackLayer, fmtInterval } from "../ui/timeTracks";
-import { DockLayer, LayerComp, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
+import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { layerMatches, resolveLayerOf } from "./layers";
 import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, MIN_PROVINCE_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, WORLD_LOD_MAX_ZOOM, ZOOM_LOD } from "./lod";
 import {
@@ -2937,8 +2937,6 @@ export class FangyuMapView extends ItemView {
   private openLayerIds = new Set<string>();
   /** 正在行内改名的层（renderLayers 渲染成 input，全选待输入——PS 式） */
   private editingLayerId: string | null = null;
-  /** 正在行内改名的复合 id（双击 chip 进入；与 editingLayerId 同一套交互） */
-  private editingCompId: string | null = null;
 
   // ---------- 撤销覆盖（Ctrl+Z/Y）：面板操作以闭包入栈 ----------
 
@@ -4530,7 +4528,6 @@ export class FangyuMapView extends ItemView {
     const bar = this.layersBarEl;
     if (!bar) return;
     bar.empty();
-    this.renderCompChips(bar);
     const sel = this.selectedLayerId ? this.plugin.settings.layers.find((x) => x.id === this.selectedLayerId) ?? null : null;
     const mk = (icon: string, title: string, fn: () => void, needSel = false) => {
       const b = bar.createEl("button", { cls: "fy-layer-bar-btn", attr: { "aria-label": title } });
@@ -5452,150 +5449,6 @@ export class FangyuMapView extends ItemView {
   // ---------- 图层复合（方案 B·P4，Ⅲ 2026-10-25） ----------
 
   /** 抓当前状态为复合内容（不含 id/name）：可见层 + 聚焦 + 年份 + 取景 */
-  private captureComp(): LayerComp {
-    const s = this.plugin.settings;
-    return {
-      id: "",
-      name: "",
-      visible: s.layers.filter((l) => !l.hidden).map((l) => l.id),
-      focus: { ...s.focus },
-      year: this.year,
-      view: { center: { ...this.center }, zoom: this.zoom },
-    };
-  }
-
-  /** 应用复合的**状态部分**（不碰 UI/通知/年份）——applyComp 与 exportPlate 共用。
-   *  animate=true 给交互版（view 飞过去）；导出版传 false（view 直接落位，
-   *  导出不能动画——失活路径是同步重绘）。年份由调用方管（导出有独立 year 机制）。 */
-  private applyCompState(c: LayerComp, animate = false) {
-    const s = this.plugin.settings;
-    for (const l of s.layers) l.hidden = !c.visible.includes(l.id);
-    s.focus = c.focus ? { ...c.focus } : { country: "", admin1: "" };
-    if (c.view) {
-      if (animate) this.animateTo(c.view.center, c.view.zoom, 420);
-      else {
-        this.center = { ...c.view.center };
-        this.zoom = c.view.zoom;
-      }
-    } else {
-      this.fitToFocus();
-    }
-  }
-
-  /** 应用复合：显隐 → 聚焦+取景（飞行动画）→ 年份。
-   *  view 优先于 fitToFocus——用户存复合时的画面可能手动调过（缩放/平移），
-   *  那才是他要回到的视角；只有没存 view 的老复合才按聚焦取景。 */
-  private applyComp(c: LayerComp, opts: { quiet?: boolean } = {}) {
-    this.applyCompState(c, true);
-    this.setYear(c.year ?? null);
-    this.refreshToolBody("focus");
-    this.syncTimeBar();
-    void this.plugin.saveSettings();
-    this.renderLayers();
-    this.invalidate();
-    if (!opts.quiet) new Notice(`已切换到复合「${c.name}」`);
-  }
-
-  /** 把当前状态存为新复合（名字「复合 N」，双击 chip 改名） */
-  private saveCompAs() {
-    const s = this.plugin.settings;
-    const c = this.captureComp();
-    c.id = `comp-${Date.now().toString(36)}`;
-    c.name = `复合 ${s.layerComps.length + 1}`;
-    s.layerComps.push(c);
-    this.editingCompId = c.id; // 创建即改名（与新建图层同流程）
-    void this.plugin.saveSettings();
-    this.renderLayers();
-    new Notice(`已存为复合「${c.name}」——双击改名，以后点它就回到这个视角`);
-  }
-
-  /** 用当前状态覆盖一个既有复合 */
-  private updateComp(c: LayerComp) {
-    const fresh = this.captureComp();
-    c.visible = fresh.visible;
-    c.focus = fresh.focus;
-    c.year = fresh.year;
-    c.view = fresh.view;
-    void this.plugin.saveSettings();
-    this.renderLayers();
-    new Notice(`复合「${c.name}」已更新为当前状态`);
-  }
-
-  /** 复合 chips 行（图层面板底部、图标条上方）：
-   *  点 = 应用；双击 = 改名；右键 = 更新/改名/删除；尾部 ＋ = 存当前状态 */
-  private renderCompChips(host: HTMLElement) {
-    const s = this.plugin.settings;
-    const row = host.createDiv({ cls: "fy-comp-row" });
-    row.createSpan({ cls: "fy-comp-lbl", text: "复合" });
-    for (const c of s.layerComps) {
-      if (this.editingCompId === c.id) {
-        const input = row.createEl("input", { cls: "fy-comp-name-input", attr: { type: "text" } });
-        input.value = c.name;
-        const commit = (restore: boolean) => {
-          if (!restore) {
-            const nv = input.value.trim();
-            if (nv) c.name = nv;
-          }
-          this.editingCompId = null;
-          void this.plugin.saveSettings();
-          this.renderLayers();
-        };
-        input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-        input.addEventListener("keydown", (ev) => {
-          ev.stopPropagation();
-          if (ev.key === "Enter") commit(false);
-          else if (ev.key === "Escape") commit(true);
-        });
-        setTimeout(() => {
-          input.focus();
-          input.select();
-        }, 0);
-        continue;
-      }
-      const chip = row.createEl("button", {
-        cls: "fy-comp-chip",
-        text: `${c.name}${c.year != null ? ` · ${Math.round(c.year)}` : ""}`,
-        attr: { title: "点我回到这个视角（层显隐 + 聚焦 + 年份 + 取景）" },
-      });
-      chip.onclick = () => this.applyComp(c);
-      chip.ondblclick = (ev) => {
-        ev.stopPropagation();
-        this.editingCompId = c.id;
-        this.renderLayers();
-      };
-      chip.addEventListener("contextmenu", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        new Menu()
-          .addItem((mi) => mi.setTitle("更新为当前状态").setIcon("refresh-cw").onClick(() => this.updateComp(c)))
-          .addItem((mi) =>
-            mi.setTitle("导出此复合的图版").setIcon("image").onClick(() => void this.exportPlate({ comp: c }))
-          )
-          .addItem((mi) =>
-            mi.setTitle("重命名").setIcon("pencil").onClick(() => {
-              this.editingCompId = c.id;
-              this.renderLayers();
-            })
-          )
-          .addSeparator()
-          .addItem((mi) =>
-            mi.setTitle("删除").setIcon("trash-2").onClick(() => {
-              const i = s.layerComps.indexOf(c);
-              if (i >= 0) s.layerComps.splice(i, 1);
-              void this.plugin.saveSettings();
-              this.renderLayers();
-            })
-          )
-          .showAtMouseEvent(ev);
-      });
-    }
-    const add = row.createEl("button", {
-      cls: "fy-comp-add",
-      attr: { title: "存为复合：把当前状态（层显隐 + 聚焦 + 年份 + 取景）存成快照，以后点一下回到这个视角" },
-    });
-    setIcon(add, "camera");
-    add.onclick = () => this.saveCompAs();
-  }
 
   /** F2 世界层 LOD 名单：够宽（≥ LOD_COUNTRY_PX=150px）且可见的外国，
    *  按屏幕宽度取前 MAX_LOD_COUNTRIES 个（点数预算的硬闸）。低于 ZOOM_LOD 不启用。 */
@@ -9625,19 +9478,8 @@ private gridBreath(): number {
    * 导出「图版」：留白 + 标题 + 图例 + 出处。
    * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
    */
-  async exportPlate(opts: { year?: number; title?: string; dir?: string; comp?: LayerComp } = {}): Promise<string> {
+  async exportPlate(opts: { year?: number; title?: string; dir?: string } = {}): Promise<string> {
     const st = this.plugin.settings;
-    // 图层复合（Ⅲ-b）：导出前应用复合状态（显隐/聚焦/取景），导完还原——
-    // 设定集生产线：批量命令按 comps 循环，每张图 = 一个预设视角
-    const comp = opts.comp ?? null;
-    let compSnap: { hidden: Map<string, boolean>; focus: { country: string; admin1: string } } | null = null;
-    if (comp) {
-      compSnap = {
-        hidden: new Map(st.layers.map((l) => [l.id, l.hidden])),
-        focus: { ...st.focus },
-      };
-      this.applyCompState(comp);
-    }
     // 简图模式：等轮廓就绪，否则图版里只有"加载中"
     // （要在排版之前等：全国图版要不要转横版，取决于当前是不是在看全国）
     if (!this.currentWorld && this.basemap === "outline" && !this.outline) {
@@ -9655,10 +9497,9 @@ private gridBreath(): number {
       legend: st.plateLegend,
     });
     // 批量导出按给定年份出图；画完必须还原，不能把屏幕上的时间轴带走。
-    // 复合路径：comp.year ?? null（null = 全部年代，注意 ?? 会把 null 当缺省——这里显式判）
-    const year = comp ? comp.year ?? null : opts.year ?? this.year;
+    const year = opts.year ?? this.year;
     const savedYear = this.year;
-    if (comp || opts.year !== undefined) this.year = year;
+    if (opts.year !== undefined) this.year = year;
 
     const off = document.createElement("canvas");
     // 图版倍率（R4.1）：原来固定 2 倍只当超采样，最后缩回 1× → 2263×1600 ≈ 194dpi，
@@ -9704,22 +9545,7 @@ private gridBreath(): number {
     // fitToFocus 已处理全部聚焦分支：外国=主集群（跨日界/海外属地都对）、
     // 中国省=省界 box、外国一级区=该区 box。
     const vis = this.visiblePlaces();
-    if (comp) {
-      // 复合路径（Ⅲ-b）：状态已在函数头 applyCompState 应用。取景分两种：
-      // 存了 view 的复合 = 直接用它（applyCompState 已落位 center/zoom，那是用户
-      // 当时手动调过的画面）；没存 view 的才按聚焦取景（同 hasFocus 分支的数据就绪逻辑）
-      if (!comp.view) {
-        if (focus.country && focus.country !== "中国") {
-          if (!this.world) await this.ensureWorld();
-          if (focus.admin1 && focus.admin1 !== "全部" && !this.worldAdmin1) {
-            await this.ensureWorldAdmin1();
-          }
-        } else if (!this.outline) {
-          await this.ensureOutline();
-        }
-        this.fitToFocus();
-      }
-    } else if (hasFocus) {
+    if (hasFocus) {
       // 数据就绪再取景：fitToFocus 数据没到位会静默 return，取景就留在原处
       if (focus.country && focus.country !== "中国") {
         if (!this.world) await this.ensureWorld();
@@ -9764,13 +9590,6 @@ private gridBreath(): number {
     }
     this.center = saveCenter;
     this.zoom = saveZoom;
-    // 还原复合前的层显隐与聚焦（相机/年份在上面已还原）——导出是「借状态」，
-    // 不能把用户屏幕上的显隐/聚焦带走
-    if (compSnap) {
-      for (const l of st.layers) l.hidden = compSnap.hidden.get(l.id) ?? false;
-      st.focus = compSnap.focus;
-      void this.plugin.saveSettings();
-    }
     this.invalidate();
 
     const plate = document.createElement("canvas");
@@ -9789,24 +9608,20 @@ private gridBreath(): number {
     p.strokeRect(mapX + 0.5, mapY + 0.5, mapW - 1, mapH - 1);
 
     const serif = PLATE_SERIF;
-    // 标题链：用户指定 > 复合名 > 图片世界 > 聚焦对象（国/省）> 中国。
-    // 复合名排第二——按 comps 批量导出时每张图的标题就是复合名（设定集分册名）
+    // 标题链：用户指定 > 图片世界 > 聚焦对象（国/省）> 中国
     const focusName = focus.country
       ? (focus.country === "中国" ? "中国" : countryZh(focus.country)) +
         (focus.admin1 && focus.admin1 !== "全部" ? `·${focus.admin1}` : "")
       : "";
-    const title = opts.title || comp?.name || this.currentWorld || focusName || "中国";
+    const title = opts.title || this.currentWorld || focusName || "中国";
     p.textAlign = "left";
     p.textBaseline = "alphabetic";
     p.fillStyle = "#2f2b25";
     p.font = `500 54px ${serif}`;
     p.fillText(title, M, M + 62);
 
-    // 「存 N 处」按**画面上真有的**算：复合路径下隐藏层的点不画，别报进来
-    // （图例画的是可见层，副标题报全库存会自相矛盾）
-    const n = vis
-      .filter((p) => (year == null || this.aliveAt(p, year)) && (!comp || !this.layerHiddenOf(p)))
-      .length;
+    // 「存 N 处」按画面上真有的算（隐藏层的点不画，别报进来）
+    const n = vis.filter((pl) => year == null || this.aliveAt(pl, year)).length;
     const sub = `${year == null ? "全部年代" : this.yearText(year)} · 存 ${n} 处`;
     p.fillStyle = "#8a8172";
     p.font = `24px ${serif}`;
@@ -9851,7 +9666,7 @@ private gridBreath(): number {
     if (dir && !(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
     const path = `${dir ? dir + "/" : ""}${plateFileName(title, year)}`;
     await this.app.vault.adapter.writeBinary(path, buf.buffer as ArrayBuffer);
-    if (comp || opts.year !== undefined) {
+    if (opts.year !== undefined) {
       this.year = savedYear;
       this.syncTimeBar();
       this.invalidate();
@@ -9860,39 +9675,11 @@ private gridBreath(): number {
   }
 
   /**
-   * 批量导出图版：两套输入——
-   *  `comps: true`（Ⅲ-b）：按 settings.layerComps 循环，每个复合一张图
-   *   （标题=复合名、层显隐/聚焦/取景/年份全按复合）——**设定集生产线**；
-   *  否则按场景笔记 `图版:` 的年份循环（同一取景只换年代）。
-   *
+   * 批量导出图版：按场景笔记 `图版:` 的年份循环（同一取景只换年代）。
    * 版式由 plateLayout 固定，所以一组图拼进设定集时尺度和图例是对齐的。
+   * （原「按图层复合导出」已随复合功能移除——视角统一由场景笔记的 `幕:` 定义。）
    */
-  async exportPlateBatch(opts: { years?: number[]; title?: string; comps?: boolean } = {}): Promise<string> {
-    if (opts.comps) {
-      const cs = this.plugin.settings.layerComps ?? [];
-      if (!cs.length) {
-        new Notice("方舆：还没有图层复合——在图层面板底部「复合」行点 ＋ 存一个");
-        throw new Error("方舆：layerComps 为空");
-      }
-      const base = (this.plugin.settings.screenshotFolder || "工作区").replace(/\/$/, "");
-      const dir = `${base ? base + "/" : ""}方舆图版-${safeFileName(opts.title || "设定集")}-${stampNow()}`;
-      const saved = this.year;
-      let done = 0;
-      try {
-        for (const c of cs) {
-          await this.exportPlate({ comp: c, dir });
-          done++;
-          this.hudEl?.setText(`图版 ${done}/${cs.length} · ${c.name}`);
-          await new Promise<void>((r) => window.setTimeout(r, 0));
-        }
-      } finally {
-        this.year = saved;
-        this.syncTimeBar();
-        this.invalidate();
-      }
-      new Notice(`方舆：已按 ${done} 个复合导出图版 → ${dir}`);
-      return dir;
-    }
+  async exportPlateBatch(opts: { years?: number[]; title?: string } = {}): Promise<string> {
     const years = opts.years ?? this.plugin.index.plateYears;
     if (!years || !years.length) {
       new Notice("方舆：没有可导出的年份 —— 在场景笔记里写 `图版: [184, 208, 234, 280]` 或 `图版: 每20年`");

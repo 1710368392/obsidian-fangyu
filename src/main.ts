@@ -380,25 +380,6 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
-    this.addCommand({
-      id: "export-plate-comps",
-      name: "按图层复合批量导出图版（设定集）",
-      callback: async () => {
-        const view = await this.ensureView();
-        if (!view) {
-          new Notice("方舆：地图视图创建失败");
-          return;
-        }
-        try {
-          const p = await view.exportPlateBatch({ comps: true });
-          new Notice("方舆：已按复合导出 → " + p);
-        } catch (e: any) {
-          if (String(e?.message || "").includes("layerComps 为空")) return; // 已提示过怎么存
-          console.error("[fangyu] 按复合导出图版失败", e);
-          new Notice("方舆：" + (e?.message || "按复合导出失败，详见控制台"));
-        }
-      },
-    });
 
     this.addCommand({
       id: "export-plates",
