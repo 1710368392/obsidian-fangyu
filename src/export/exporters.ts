@@ -15,7 +15,7 @@ import { globeRadius } from "../map/globe";
 import { formatSpan } from "../geo/year";
 import { countryZh } from "../map/countryNames";
 import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "./png";
-import { PLATE_SERIF, niceScaleKm, plateFileName, plateLayout, safeFileName, stampNow } from "./plate";
+import { PLATE_SERIF, ellipsize, figureLabel, niceScaleKm, plateFileName, plateLayout, safeFileName, stampNow } from "./plate";
 import {
   PLATE_INSET,
   drawLegend,
@@ -168,7 +168,7 @@ export class Exporters {
    * 导出「图版」：留白 + 标题 + 图例 + 出处。
    * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
    */
-  async exportPlate(opts: { year?: number; title?: string; dir?: string } = {}): Promise<string> {
+  async exportPlate(opts: { year?: number; title?: string; dir?: string; figSub?: number } = {}): Promise<string> {
     const st = this.host.plugin.settings;
     // 简图模式：等轮廓就绪，否则图版里只有"加载中"
     // （要在排版之前等：全国图版要不要转横版，取决于当前是不是在看全国）
@@ -182,9 +182,14 @@ export class Exporters {
     const hasFocus = !!(focus.country || focus.admin1);
     const national =
       !this.host.plugin.index.scope && !this.host.currentWorld && this.host.basemap === "outline" && !hasFocus;
-    const { W, H, M, mapX, mapY, mapW, mapH } = plateLayout({
+    // 图注来自场景笔记的 `图注:`（一句话说明）。有图注就把版心让出一行，
+    // 图例会跟着下移——不能把图注画在图例那一行上。
+    const caption = this.host.plugin.index.plateCaption || "";
+    const figNo = figureLabel(this.host.plugin.index.plateNo, opts.figSub ?? null);
+    const { W, H, M, mapX, mapY, mapW, mapH, capY, legendY } = plateLayout({
       portrait: national ? false : !st.plateLandscape,
       legend: st.plateLegend,
+      caption: !!caption,
     });
     // 批量导出按给定年份出图；画完必须还原，不能把屏幕上的时间轴带走。
     const year = opts.year ?? this.host.year;
@@ -362,10 +367,30 @@ export class Exporters {
     p.font = `20px ${serif}`;
     p.fillText("方舆 制", W - M, M + 62);
 
+    // 图注 + 图号：印在地图正下方（图例之上）。这是「能印」缺的最后一块——
+    // 有比例尺有指北针有图例，但读者不知道这是哪张图。
+    if (caption || figNo) {
+      p.textAlign = "left";
+      p.textBaseline = "alphabetic";
+      let cx = M;
+      if (figNo) {
+        p.font = `600 24px ${serif}`;
+        p.fillStyle = "#2f2b25";
+        p.fillText(figNo, cx, capY);
+        cx += p.measureText(figNo).width + 20;
+      }
+      if (caption) {
+        p.font = `24px ${serif}`;
+        p.fillStyle = "#5f5a50";
+        const avail = W - M - cx;
+        p.fillText(ellipsize(caption, avail, (s) => p.measureText(s).width), cx, capY);
+      }
+    }
+
     if (st.plateLegend) {
       // 图例改多行（原来一行放不下就直接 break，读者会以为图层只有前几个）。
       // 最多两行，剩下的折成「等 N 项」——页脚 200px 只够两行 + 出处那一行。
-      const ly = mapY + mapH + 58;
+      const ly = legendY;
       const font = `20px ${serif}`;
       p.font = font; // 先设字体，后面 measureText 才是真实宽度
       const lay = layoutLegend(
@@ -420,8 +445,9 @@ export class Exporters {
     let done = 0;
     try {
       for (const y of years) {
-        await this.exportPlate({ year: y, title, dir });
         done++;
+        // 批量导出自动补子号：`图版编号: 3` → 图 3-1、图 3-2…
+        await this.exportPlate({ year: y, title, dir, figSub: done });
         this.host.hudEl?.setText(`图版 ${done}/${years.length} · ${this.host.yearText(y)}`);
         await new Promise<void>((r) => window.setTimeout(r, 0));
       }

@@ -18,20 +18,29 @@ export interface PlateLayout {
   mapY: number;
   mapW: number;
   mapH: number;
+  /** 图注基线（有图注时才有意义） */
+  capY: number;
+  /** 图例基线 */
+  legendY: number;
 }
 
-export function plateLayout(opts: { portrait: boolean; legend: boolean }): PlateLayout {
+export function plateLayout(opts: { portrait: boolean; legend: boolean; caption?: boolean }): PlateLayout {
   const portrait = opts.portrait;
   const W = portrait ? 1600 : 2263;
   const H = portrait ? 2263 : 1600;
   const M = 96;
   const headH = 150;
-  const footH = opts.legend ? 200 : 100;
+  // 图注是地图正下方的一行，占 46px（含与图例之间的空隙）；
+  // 它在地图之外，所以要从版心高度里扣，而不是压在图例上
+  const CAP_H = opts.caption ? 46 : 0;
+  const footH = (opts.legend ? 200 : 100) + CAP_H;
   const mapX = M;
   const mapY = M + headH;
   const mapW = W - M * 2;
   const mapH = H - mapY - M - footH;
-  return { portrait, W, H, M, headH, footH, mapX, mapY, mapW, mapH };
+  const capY = mapY + mapH + 44;
+  const legendY = mapY + mapH + (opts.caption ? 90 : 58);
+  return { portrait, W, H, M, headH, footH, mapX, mapY, mapW, mapH, capY, legendY };
 }
 
 /** 图版用衬线体，和地图上的无衬线拉开层次 */
@@ -45,6 +54,29 @@ export function safeFileName(s: string): string {
 /** 图版文件名：方舆图版-<标题>[-<年份>年].png */
 export function plateFileName(title: string, year: number | null): string {
   return `方舆图版-${safeFileName(title)}${year == null ? "" : "-" + year + "年"}.png`;
+}
+
+/**
+ * 按可用宽度截断文字，末尾加省略号。
+ * 图注是「一句话」，不换行也不许溢出版心——截断比硬挤好看。
+ */
+export function ellipsize(text: string, maxWidth: number, measure: (s: string) => number): string {
+  if (measure(text) <= maxWidth) return text;
+  const ell = "…";
+  let s = text;
+  while (s.length > 1 && measure(s + ell) > maxWidth) s = s.slice(0, -1);
+  return s + ell;
+}
+
+/**
+ * 图版图号：`图 3-1`。
+ * - 场景笔记写了 `图版编号: 3`，批量导出时第 i 张 → `图 3-i`
+ * - 单张导出没有子号 → `图 3`
+ * - 没写编号 → 返回空串（不印）
+ */
+export function figureLabel(no: number | null, sub: number | null = null): string {
+  if (no == null || !isFinite(no)) return "";
+  return sub == null ? `图 ${no}` : `图 ${no}-${sub}`;
 }
 
 /** 年月日，用于页脚与目录戳 */

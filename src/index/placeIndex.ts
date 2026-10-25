@@ -78,6 +78,10 @@ const LAYER_KEYS = ["分组", "group", "图层", "类别", "layer", "category"];
 const HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
 const EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
 const PLATE_KEYS = ["图版", "plates", "plateYears"];
+/** 图注：印在图版地图下方的一句说明（2026-10-26） */
+const CAPTION_KEYS = ["图注", "caption", "plateCaption"];
+/** 图号：`图版编号: 3` → 图版上用「图 3-1」「图 3-2」 */
+const PLATE_NO_KEYS = ["图版编号", "图号", "plateNo"];
 const SCOPE_KEYS = ["范围", "scope", "folder"];
 const BASEMAP_KEYS = ["底图", "basemap", "image", "地图图片"];
 const FALLBACK_LAYER = "未分类";
@@ -433,6 +437,10 @@ export class PlaceIndex {
   /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
   plateYears: number[] | null = null;
   plateSource = "";
+  /** 场景笔记里的 `图注:`：印在图版地图下方的一句说明 */
+  plateCaption = "";
+  /** 场景笔记里的 `图版编号:`：图版上标「图 3-1」「图 3-2」的章节号 */
+  plateNo: number | null = null;
   /** 场景主控笔记自己的 `存在:`：全局播放时当默认入点/出点，让一场戏能自动停 */
   sceneRange: { start: number; end: number } | null = null;
   sceneSource = "";
@@ -497,6 +505,9 @@ export class PlaceIndex {
       mtime: number;
       scene: boolean;
     }> = [];
+    /** 图注与图号：与 `图版:` 同一套选举规则（场景笔记优先 → 最近修改） */
+    const captionCandidates: Array<{ raw: string; source: string; mtime: number; scene: boolean }> = [];
+    const plateNoCandidates: Array<{ raw: number; source: string; mtime: number; scene: boolean }> = [];
 
     // 地图包是导出物/导入物：里面的副本不该和原库重复计数，
     // 但**正在使用的那个包**要正常索引，否则切不过去
@@ -568,6 +579,25 @@ export class PlaceIndex {
             baseIv.start != null
               ? { start: baseIv.start, end: baseIv.end ?? baseIv.start }
               : null,
+          source: file.path,
+          mtime: file.stat.mtime,
+          scene: isScene,
+        });
+      }
+
+      const capRaw = pick(fm, CAPTION_KEYS);
+      if (capRaw != null && String(capRaw).trim()) {
+        captionCandidates.push({
+          raw: String(capRaw).trim(),
+          source: file.path,
+          mtime: file.stat.mtime,
+          scene: isScene,
+        });
+      }
+      const noRaw = pick(fm, PLATE_NO_KEYS);
+      if (noRaw != null && isFinite(Number(noRaw))) {
+        plateNoCandidates.push({
+          raw: Number(noRaw),
           source: file.path,
           mtime: file.stat.mtime,
           scene: isScene,
@@ -769,6 +799,10 @@ export class PlaceIndex {
       ? parsePlateYears(plateBest.raw, plateBest.range ?? scene.sceneRange)
       : null;
     this.plateSource = plateBest?.source ?? "";
+    const capBest = electPreferred(onlyActive(captionCandidates));
+    this.plateCaption = capBest?.raw ?? "";
+    const noBest = electPreferred(onlyActive(plateNoCandidates));
+    this.plateNo = noBest?.raw ?? null;
     this.sceneSource = scene.sceneSource;
 
     const counts = new Map<string, number>();

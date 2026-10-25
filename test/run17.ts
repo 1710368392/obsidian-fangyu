@@ -1,5 +1,5 @@
 // 图版比例尺与图例排版（D 图版最后一公里）：纯几何，不依赖 canvas
-import { niceScaleKm } from "../src/export/plate";
+import { ellipsize, figureLabel, niceScaleKm, plateLayout } from "../src/export/plate";
 import { layoutLegend, scaleBarMaxPx } from "../src/export/plateGfx";
 
 let pass = 0;
@@ -94,6 +94,45 @@ const measure = (s: string) => s.length * 20; // 每字 20px 的假字体
   const items = ["都邑", "战事"].map((name) => ({ name, color: "#000" }));
   const lay = layoutLegend(items, measure, { x: 500, y: 0, width: 100, lineHeight: 34, maxLines: 2 });
   ok("窄区间会换行", lay.lines === 2);
+}
+
+// ---------- 图注 / 图号 ----------
+{
+  // 不超宽原样返回
+  ok("短图注不截断", ellipsize("三国疆域", 200, (s) => s.length * 20) === "三国疆域");
+  // 超宽截断并加省略号，且总宽不超上限
+  const long = "三国疆域及主要都邑、战事分布（据《三国志》诸传整理）";
+  const out = ellipsize(long, 200, (s) => s.length * 20);
+  ok("长图注被截断", out.length < long.length && out.endsWith("…"));
+  ok("截断后不超宽", out.length * 20 <= 200);
+}
+{
+  ok("图号 3 → 图 3", figureLabel(3) === "图 3");
+  ok("图号 3 子号 2 → 图 3-2", figureLabel(3, 2) === "图 3-2");
+  ok("没有编号就不印", figureLabel(null) === "");
+  ok("非法编号也不印", figureLabel(NaN) === "");
+}
+{
+  // 有图注时版心要让出一行，图例跟着下移 —— 不能画在同一行上
+  const a = plateLayout({ portrait: true, legend: true, caption: false });
+  const b = plateLayout({ portrait: true, legend: true, caption: true });
+  ok("图注让版心矮 46px", a.mapH - b.mapH === 46);
+  // 图例相对「地图底边」多让 32px 给图注；绝对位置反而略微上移，
+  // 因为地图本身矮了 46px —— 这条别写成绝对坐标
+  const gapA = a.legendY - (a.mapY + a.mapH);
+  const gapB = b.legendY - (b.mapY + b.mapH);
+  ok("图例相对地图底边多让 32px", gapB - gapA === 32);
+  ok("图注基线在图例上方", b.capY < b.legendY);
+  ok("图注基线在地图下方", b.capY > b.mapY + b.mapH);
+}
+{
+  // 竖版/横版都放得下：图例两行 + 图注 + 出处不能叠在一起
+  for (const portrait of [true, false]) {
+    const L = plateLayout({ portrait, legend: true, caption: true });
+    const legendSecondLine = L.legendY + 34;
+    const creditY = L.H - L.M + 10;
+    ok(`${portrait ? "竖版" : "横版"}图例第二行不压出处`, legendSecondLine < creditY - 10);
+  }
 }
 
 console.log(`图版比例尺与图例（plate）：${pass} 项通过，${fail} 项失败`);
