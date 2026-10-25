@@ -4180,3 +4180,83 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 body.theme-dark .fangyu-view .fy-toolrail {
   box-shadow: inset 1px 0 0 var(--fy-line);
 }
+
+/* 工具栏内边距收窄（2026-10-26 用户要求）：上下 4 -> 2，图标间距 2 -> 1 */
+.fangyu-view .fy-toolrail {
+  padding: 2px 0 !important;
+  gap: 1px;
+}
+.fangyu-view .fy-slotbox {
+  gap: 1px;
+}
+.fangyu-view .fy-slotbox > .fy-rt:not(:last-child) {
+  margin-bottom: 0;
+}
+/* 组间割断线也收一档，不然整栏还是显松 */
+.fangyu-view .fy-rail-sep {
+  height: 3px;
+}
+
+/* 工具栏左右留白压到 1px（2026-10-26）
+   左右 padding 本来就是 0，剩下的是「图标在容器里居中」的 3px。
+   把容器收到 22、图标放到 20 → 两侧各 1px。
+   点击区靠 ::after 向外扩 10px 补回来，视觉更紧但手不难点。 */
+.fangyu-view .fy-toolrail {
+  padding: 2px 0 !important;
+  /* 宽度交给 JS 内联（拖动伸缩），这里只给初始值与下限 —— 不许 !important */
+  flex: 0 0 auto;
+  width: 22px;
+  min-width: 22px;
+}
+.fangyu-view .fy-rt {
+  width: 22px;
+  height: 22px;
+  position: relative;
+}
+.fangyu-view .fy-rt::after {
+  content: "";
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: -2px;
+  bottom: -2px;
+}
+.fangyu-view .fy-toolrail .fy-rt svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.7;
+}
+
+/* 工具栏零留白（2026-10-26）：栏 20 / 图标 20 —— 图标两边贴边，一像素不剩。
+   CSS 的 padding 不能为负，真要「更紧」只能用负 margin 让图标探出栏外，
+   但那样图标会压到地图上、边缘会"破"，所以先试零留白这一档。 */
+.fangyu-view .fy-toolrail {
+  flex: 0 0 20px !important;
+  width: 20px !important;
+}
+.fangyu-view .fy-rt {
+  width: 20px;
+  height: 23px;
+}
+.fangyu-view .fy-toolrail .fy-rt svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.7;
+}
+
+/* 左右留白再收：栏 24->22，图标 18->20，两侧各 1px
+   **绝不能带 !important** —— 拖动伸缩时 JS 写的是内联 style.width / style.flex，
+   !important 会压过内联，栏就被锁死再也拉不动了（踩过）。 */
+.fangyu-view .fy-toolrail {
+  flex: 0 0 auto;
+  width: 22px;
+  min-width: 22px;
+}
+.fangyu-view .fy-toolrail .fy-rt {
+  width: 22px;
+  height: 22px;
+}
+.fangyu-view .fy-toolrail .fy-rt svg {
+  width: 20px;
+  height: 20px;
+}
