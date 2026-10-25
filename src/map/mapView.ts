@@ -261,8 +261,8 @@ export class FangyuMapView extends ItemView {
   private statusStylesEl?: HTMLElement;
   /** ⌇ 连线模式：点两个标记建线（Alt 拖线的等价点击版） */
   private connectMode = false;
-  /** 栈视图正在拖动的行（批③b）：跨组落点会改归属 */
-  private dragRow: { kind: 0 | 1; id: string; layerName: string; label: string } | null = null;
+  /** 栈视图正在拖动的行（批③b）：跨组落点会改归属；多选拖动时 ids = 整个选集 */
+  private dragRow: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] } | null = null;
   /** 面板多选（Shift/Ctrl+点击）：行 id 集合（标点 place.id / 路线 path） */
   private panelSelIds = new Set<string>();
   /** 单独查看（用户 2026-10-25）：点项 = 只看它（其他点线全隐），再点一次/Esc 退出 */
@@ -2934,14 +2934,63 @@ export class FangyuMapView extends ItemView {
   /** 正在行内改名的复合 id（双击 chip 进入；与 editingLayerId 同一套交互） */
   private editingCompId: string | null = null;
 
-  /** 标点笔记行级补丁：fn 返回 null = 无需改动 */
-  private async patchPlaceNote(path: string, fn: (lines: string[]) => string[] | null) {
+  // ---------- 撤销覆盖（Ctrl+Z/Y）：面板操作以闭包入栈 ----------
+
+  /** 面板操作入撤销栈：undo/redo 各自负责恢复与重放 */
+  private pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void) {
+    this.plugin.history.pushGeneric({ kind: "generic", label, at: Date.now(), undo, redo });
+  }
+
+  /** 影响面板操作的三张设置图快照（层成员含在其中） */
+  private settingsSnap(): string {
+    const s = this.plugin.settings;
+    return JSON.stringify({ stackOrder: s.stackOrder ?? null, rowHidden: s.rowHidden ?? null, layers: s.layers });
+  }
+
+  /** 恢复快照并走一遍成员变化收尾（重建索引 + 全量刷新） */
+  private restoreSettingsSnap(snap: string) {
+    const d = JSON.parse(snap) as {
+      stackOrder: Record<string, number> | null;
+      rowHidden: Record<string, boolean> | null;
+      layers: unknown;
+    };
+    const s = this.plugin.settings;
+    s.stackOrder = d.stackOrder ?? undefined;
+    s.rowHidden = d.rowHidden ?? undefined;
+    s.layers = d.layers as typeof s.layers;
+    this.afterLayerMembershipChange();
+    this.renderLayers();
+    this.updateStatus(true);
+    this.invalidate();
+  }
+
+  /** 整文件原文写回（撤销/重做闭包用：原始字节就是快照） */
+  private async writeRaw(path: string, raw: string) {
+    const f = this.app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof TFile)) return;
+    await this.app.vault.modify(f, raw);
+    await this.plugin.rebuildIndex();
+    this.renderLayers();
+    this.updateStatus(true);
+    this.invalidate();
+  }
+
+  /** 标点笔记行级补丁：fn 返回 null = 无需改动。label 给了就入撤销栈 */
+  private async patchPlaceNote(path: string, fn: (lines: string[]) => string[] | null, label?: string) {
     const f = this.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
     const raw = await this.app.vault.read(f);
     const next = fn(raw.split(/\r?\n/));
     if (!next) return;
-    await this.app.vault.modify(f, next.join("\n"));
+    const after = next.join("\n");
+    await this.app.vault.modify(f, after);
+    if (label) {
+      this.pushOp(
+        label,
+        () => this.writeRaw(path, raw),
+        () => this.writeRaw(path, after)
+      );
+    }
     await this.plugin.rebuildIndex();
     this.renderLayers();
     this.refreshToolBody("props");
@@ -2951,7 +3000,8 @@ export class FangyuMapView extends ItemView {
 
   /** 写标点样式覆盖块（17 号状态栏 / 属性面板共用；null = 删块还原层默认） */
   private writePlaceStyle(p: Place, style: PlaceStyle | null) {
-    void this.patchPlaceNote(p.path, (lines) => spliceStyleBlock(lines, style));
+    const what = style ? `改样式 · ${p.label || p.title}` : `还原样式 · ${p.label || p.title}`;
+    void this.patchPlaceNote(p.path, (lines) => spliceStyleBlock(lines, style), what);
   }
 
   /** 状态栏右侧（17 号）：随选中物变身的情境样式条。左状态右样式，互不侵犯。
@@ -2986,17 +3036,23 @@ export class FangyuMapView extends ItemView {
       el.createSpan({ cls: "fy-style-sep" });
       const hide = el.createSpan({ cls: "fy-style-chip", text: "隐藏" });
       hide.onclick = () => {
+        const before = this.settingsSnap();
         const h = (this.plugin.settings.rowHidden ??= {});
         for (const id of ids) h[id] = true;
+        const after = this.settingsSnap();
         void this.plugin.saveSettings();
+        this.pushOp(`批量隐藏 ${ids.length} 项`, () => this.restoreSettingsSnap(before), () => this.restoreSettingsSnap(after));
         this.renderLayers();
         this.invalidate();
       };
       const show = el.createSpan({ cls: "fy-style-chip", text: "显示" });
       show.onclick = () => {
+        const before = this.settingsSnap();
         const h = this.plugin.settings.rowHidden ?? {};
         for (const id of ids) delete h[id];
+        const after = this.settingsSnap();
         void this.plugin.saveSettings();
+        this.pushOp(`批量显示 ${ids.length} 项`, () => this.restoreSettingsSnap(before), () => this.restoreSettingsSnap(after));
         this.renderLayers();
         this.invalidate();
       };
@@ -3362,7 +3418,8 @@ export class FangyuMapView extends ItemView {
       if (this.editingLayerId === l.id) {
         const input = main.createEl("input", { cls: "fy-layer-name-input", attr: { type: "text" } });
         input.value = l.name;
-        const commit = (restore: boolean) => {
+        const commit = async (restore: boolean) => {
+          const oldName = l.name;
           if (!restore) {
             const nv = input.value.trim();
             if (nv && nv !== l.name) {
@@ -3373,6 +3430,29 @@ export class FangyuMapView extends ItemView {
           }
           this.editingLayerId = null;
           void this.plugin.saveSettings();
+          // 挂靠跟名：层改名后，挂靠在旧名上的路线笔记一起改写
+          if (l.name !== oldName) {
+            const attached = this.plugin.index.routes.filter((r) => r.layer === oldName);
+            const before = this.settingsSnap();
+            const raws: Record<string, string> = {};
+            for (const r of attached) {
+              const f = this.app.vault.getAbstractFileByPath(r.path);
+              if (f instanceof TFile) raws[r.path] = await this.app.vault.read(f);
+            }
+            for (const r of attached) void this.writeRouteField(r.path, ["挂靠", "layer"], l.name);
+            const after = this.settingsSnap();
+            this.pushOp(
+              `重命名图层 → ${l.name}`,
+              async () => {
+                this.restoreSettingsSnap(before);
+                for (const p of Object.keys(raws)) await this.writeRaw(p, raws[p]);
+              },
+              async () => {
+                this.restoreSettingsSnap(after);
+                for (const r of attached) void this.writeRouteField(r.path, ["挂靠", "layer"], l.name);
+              }
+            );
+          }
           this.renderLayers();
           this.refreshToolBody("props");
           this.invalidate();
@@ -3699,6 +3779,60 @@ export class FangyuMapView extends ItemView {
     }, 0);
   }
 
+  /** 「发送至图层…」的层清单（含不挂靠）——路线挂靠与标点移动共用 */
+  private sendToLayerMenu(menu: Menu, includeDetach: boolean, onPick: (name: string | null) => void) {
+    if (includeDetach) {
+      menu.addItem((mi) => mi.setTitle("不挂靠").setIcon("circle-off").onClick(() => onPick(null)));
+    }
+    for (const l of [...this.plugin.settings.layers].sort((a, b) => b.order - a.order)) {
+      menu.addItem((mi) => mi.setTitle(l.name).setIcon("folder").onClick(() => onPick(l.name)));
+    }
+  }
+
+  /** 路线「发送至图层」的落点：写笔记挂靠字段（入撤销栈） */
+  private attachRouteMenuPick(route: FangyuRoute, name: string | null) {
+    const before = this.settingsSnap();
+    void this.writeRouteField(route.path, ["挂靠", "layer"], name, `移动 ${route.name} → ${name || "未挂靠"}`).then(() => {
+      const after = this.settingsSnap();
+      this.pushOp(`移动 ${route.name} → ${name || "未挂靠"}`, () => this.restoreSettingsSnap(before), () => this.restoreSettingsSnap(after));
+      this.renderLayers();
+    });
+  }
+
+  /** 删除标点笔记（系统回收站，可恢复）。多地点条目回笔记里删 */
+  private async trashPlace(p: Place) {
+    if (p.label && p.title && p.label !== p.title) {
+      new Notice("多地点条目请在所属笔记的「地点:」列表里删除");
+      return;
+    }
+    const f = this.app.vault.getAbstractFileByPath(p.path);
+    if (!(f instanceof TFile)) return;
+    if (this.soloItemId === p.id) this.soloItemId = null;
+    if (this.selected?.id === p.id) this.select(null);
+    this.panelSelIds.delete(p.id);
+    await this.app.vault.trash(f, true);
+    new Notice(`「${p.label || p.title}」已移入系统回收站`);
+    await this.plugin.rebuildIndex();
+    this.renderLayers();
+    this.updateStatus(true);
+    this.invalidate();
+  }
+
+  /** 删除路线笔记（系统回收站，可恢复） */
+  private async trashRoute(r: FangyuRoute) {
+    const f = this.app.vault.getAbstractFileByPath(r.path);
+    if (!(f instanceof TFile)) return;
+    if (this.selectedRoutePath === r.path) this.selectedRoutePath = null;
+    if (this.soloItemId === r.path) this.soloItemId = null;
+    this.panelSelIds.delete(r.path);
+    await this.app.vault.trash(f, true);
+    new Notice(`「${r.name}」已移入系统回收站`);
+    await this.plugin.rebuildIndex();
+    this.renderLayers();
+    this.updateStatus(true);
+    this.invalidate();
+  }
+
   /** 图层缩略图的图标菜单（右键缩略图）：更改 / 恢复默认 */
   private layerIconMenu(l: DockLayer, ev: MouseEvent) {
     new Menu()
@@ -3712,8 +3846,11 @@ export class FangyuMapView extends ItemView {
                 this.openNewIcon("", (id) => resolve({ id, name: iconLabel(id) }), () => resolve(null));
               }),
             onPick: (id) => {
+              const before = this.settingsSnap();
               l.icon = id;
+              const after = this.settingsSnap();
               void this.plugin.saveSettings();
+              this.pushOp(`改图层图标 · ${l.name}`, () => this.restoreSettingsSnap(before), () => this.restoreSettingsSnap(after));
               this.renderLayers();
               this.invalidate();
             },
@@ -3722,8 +3859,11 @@ export class FangyuMapView extends ItemView {
       )
       .addItem((mi) =>
         mi.setTitle("恢复默认图标").setIcon("rotate-ccw").onClick(() => {
+          const before = this.settingsSnap();
           delete l.icon;
+          const after = this.settingsSnap();
           void this.plugin.saveSettings();
+          this.pushOp(`恢复图层图标 · ${l.name}`, () => this.restoreSettingsSnap(before), () => this.restoreSettingsSnap(after));
           this.renderLayers();
           this.invalidate();
         })
@@ -3803,10 +3943,14 @@ export class FangyuMapView extends ItemView {
     eye.title = rowHidden ? "显示此行" : "隐藏此行（只藏这一个，组显隐不受影响）";
     eye.onclick = (ev) => {
       ev.stopPropagation();
+      const label = route ? route.name : place!.label || place!.title;
+      const before = this.settingsSnap();
       const h = (s.rowHidden ??= {});
       if (h[id]) delete h[id];
       else h[id] = true;
+      const after = this.settingsSnap();
       void this.plugin.saveSettings();
+      this.pushOp(`${h[id] ? "隐藏" : "显示"} ${label}`, () => this.restoreSettingsSnap(before), () => this.restoreSettingsSnap(after));
       this.renderLayers();
       this.invalidate();
     };
@@ -3854,8 +3998,18 @@ export class FangyuMapView extends ItemView {
         if (this.routePlay?.path === route.path) {
           menu.addItem((mi) => mi.setTitle("停止播放").setIcon("square").onClick(() => this.stopLegacyPlay()));
         }
-        menu.addItem((mi) => mi.setTitle("挂靠到…").setIcon("corner-down-right").onClick(() => this.attachRouteMenu(route, ev)));
+        menu.addItem((mi) =>
+          mi.setTitle("发送至图层…").setIcon("corner-down-right").onClick(() => {
+            const m = new Menu();
+            this.sendToLayerMenu(m, true, (name) => this.attachRouteMenuPick(route, name));
+            m.showAtMouseEvent(ev);
+          })
+        );
         menu.addItem((mi) => mi.setTitle(rowHidden ? "显示此线" : "隐藏此线").setIcon(rowHidden ? "eye" : "eye-off").onClick(() => eye.onclick!(ev)));
+        menu.addSeparator();
+        menu.addItem((mi) =>
+          mi.setTitle("删除（移入系统回收站）").setIcon("trash-2").onClick(() => void this.trashRoute(route))
+        );
         menu.showAtMouseEvent(ev);
       };
     } else {
@@ -3891,6 +4045,33 @@ export class FangyuMapView extends ItemView {
         if (this.panelMultiMaybe(ev, id)) return;
         this.panelItemClick(pr, id, () => this.selectLite(pp));
       };
+      pr.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        const menu = new Menu();
+        menu.addItem((mi) =>
+          mi.setTitle("发送至图层…").setIcon("corner-down-right").onClick(() => {
+            const m = new Menu();
+            this.sendToLayerMenu(m, false, (name) => {
+              if (!name) return;
+              const before = this.settingsSnap();
+              this.movePlaceToLayer(pp, name);
+              const after = this.settingsSnap();
+              this.pushOp(`移动 ${pp.label || pp.title} → ${name}`, () => this.restoreSettingsSnap(before), () => this.restoreSettingsSnap(after));
+              this.renderLayers();
+            });
+            m.showAtMouseEvent(ev);
+          })
+        );
+        menu.addItem((mi) => {
+          mi.setTitle(rowHidden ? "显示" : "隐藏").setIcon(rowHidden ? "eye" : "eye-off");
+          mi.onClick(() => eye.onclick!(ev));
+        });
+        menu.addSeparator();
+        menu.addItem((mi) =>
+          mi.setTitle("删除（移入系统回收站）").setIcon("trash-2").onClick(() => void this.trashPlace(pp))
+        );
+        menu.showAtMouseEvent(ev);
+      };
       pr.ondblclick = (ev) => {
         ev.preventDefault();
         if (pp.label && pp.title && pp.label !== pp.title) {
@@ -3902,9 +4083,11 @@ export class FangyuMapView extends ItemView {
         this.renderLayers();
       };
     }
-    // 拖行（批③b）：落下取邻行 z 中点写 stackOrder；跨组落点顺带改归属
+    // 拖行（批③b）：落下取邻行 z 中点写 stackOrder；跨组落点顺带改归属。
+    // 拖的是多选集里的一项 = 整个多选一起拖（PS 同款）
     pr.ondragstart = (ev) => {
-      this.dragRow = { kind, id, layerName, label: route ? route.name : place!.label || place!.title };
+      const ids = this.panelSelIds.has(id) && this.panelSelIds.size > 1 ? [...this.panelSelIds] : [id];
+      this.dragRow = { kind, id, layerName, label: route ? route.name : place!.label || place!.title, ids };
       ev.dataTransfer?.setData("text/plain", id);
       if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
       pr.addClass("is-dragging");
@@ -3936,7 +4119,7 @@ export class FangyuMapView extends ItemView {
   /** 行落点：与目标行的显示邻域取 z 中点写 stackOrder；跨组顺带改归属。
    *  面板显示序 = z 降序，落下位置换算回画序的邻域再取中点。 */
   private dropRowOn(
-    drag: { kind: 0 | 1; id: string; layerName: string },
+    drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] },
     targetZ: number,
     targetLayerName: string,
     after: boolean,
@@ -3955,36 +4138,41 @@ export class FangyuMapView extends ItemView {
       const below = disp[ti + 1];
       z = below ? (disp[ti].z + below.z) / 2 : disp[disp.length - 1].z - 1;
     }
-    this.moveRowToGroup(drag, targetLayerName);
+    this.moveRowsToGroup(drag, targetLayerName);
+    const snapBefore = this.settingsSnap();
     const so = (this.plugin.settings.stackOrder ??= {});
-    so[drag.id] = z;
+    for (const mid of drag.ids) so[mid] = z;
+    const snapAfter = this.settingsSnap();
     void this.plugin.saveSettings();
+    this.pushOp(`拖动 ${drag.ids.length > 1 ? `${drag.ids.length} 项` : drag.ids.length === 1 ? drag.label : "选区"}`, () => this.restoreSettingsSnap(snapBefore), () => this.restoreSettingsSnap(snapAfter));
     this.renderLayers();
     this.invalidate();
   }
 
   /** 行落进组头：进该组栈顶（z = 组内最高 + 1；空组 = 标点基线） */
-  private dropRowIntoGroup(drag: { kind: 0 | 1; id: string; layerName: string }, layerName: string) {
+  private dropRowIntoGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
     if (!layerName && drag.kind === 1) return;
+    const snapBefore = this.settingsSnap();
+    this.moveRowsToGroup(drag, layerName);
     const layerPlaces = this.plugin.index.places.filter((pp) => this.placeLayer.get(pp.id) === layerName);
     const items = this.stackItemsOf(layerName, layerPlaces, this.routesForDraw(this.routesInGroup(layerName)));
     const top = items.length ? Math.max(...items.map((it) => it.z)) : MARKER_BASE - 1;
-    this.moveRowToGroup(drag, layerName);
     const so = (this.plugin.settings.stackOrder ??= {});
-    so[drag.id] = top + 1;
+    for (const mid of drag.ids) so[mid] = top + 1;
+    const snapAfter = this.settingsSnap();
     void this.plugin.saveSettings();
+    this.pushOp(`移动 ${drag.ids.length > 1 ? `${drag.ids.length} 项` : drag.ids.length === 1 ? drag.label : "选区"} → ${layerName || "未挂靠"}`, () => this.restoreSettingsSnap(snapBefore), () => this.restoreSettingsSnap(snapAfter));
     this.renderLayers();
     this.invalidate();
   }
 
-  /** 跨组拖的归属半边：路线写笔记「挂靠」，标点走成员表手术 */
-  private moveRowToGroup(drag: { kind: 0 | 1; id: string; layerName: string }, layerName: string) {
-    if (drag.layerName === layerName) return;
-    if (drag.kind === 0) {
-      void this.writeRouteField(drag.id, ["挂靠", "layer"], layerName || null);
-    } else {
-      const p = this.plugin.index.places.find((pp) => pp.id === drag.id);
-      if (p) this.movePlaceToLayer(p, layerName);
+  /** 跨组拖的归属半边：路线写笔记「挂靠」，标点走成员表手术（选集内逐个） */
+  private moveRowsToGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
+    for (const mid of drag.ids) {
+      if (mid === drag.id && drag.ids.length > 1) continue; // 目标行自己最后统一处理
+      const place = this.plugin.index.places.find((pp) => pp.id === mid);
+      if (place) this.movePlaceToLayer(place, layerName);
+      else void this.writeRouteField(mid, ["挂靠", "layer"], layerName || null);
     }
   }
 
@@ -4369,26 +4557,27 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 改路线笔记（行级/块级），改完重建索引并刷新三处 */
-  private async patchRouteNote(path: string, fn: (raw: string) => string) {
+  private async patchRouteNote(path: string, fn: (raw: string) => string, label?: string) {
     const f = this.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
     const raw = await this.app.vault.read(f);
     const next = fn(raw);
     if (next === raw) return;
     await this.app.vault.modify(f, next);
+    if (label) this.pushOp(label, () => this.writeRaw(path, raw), () => this.writeRaw(path, next));
     await this.plugin.rebuildIndex();
     this.renderLayers();
     this.refreshToolBody("props");
     this.invalidate();
   }
 
-  private writeRouteField(path: string, keys: string[], value: string | null) {
-    return this.patchRouteNote(path, (raw) => setFieldLine(raw, keys, value));
+  private writeRouteField(path: string, keys: string[], value: string | null, label?: string) {
+    return this.patchRouteNote(path, (raw) => setFieldLine(raw, keys, value), label ?? `路线 · ${keys[0]}`);
   }
 
   private moveStop(path: string, from: number, to: number) {
     void this.patchRouteNote(path, (raw) =>
-      moveListBlockItem(raw, ["停靠", "途经", "stops", "路线点", "站点"], from, to)
+      moveListBlockItem(raw, ["停靠", "途经", "stops", "路线点", "站点"], from, to), "调整站序"
     );
   }
 
@@ -5328,17 +5517,22 @@ export class FangyuMapView extends ItemView {
     const done = this.plugin.history.undoEntries(); // 旧 → 新
     const future = this.plugin.history.redoEntries(); // next-to-redo 在前
     if (!done.length && !future.length) {
-      el.createDiv({ cls: "fy-muted", text: "还没有坐标修改。拖动标记改坐标后，这里可以逐步回退。" });
+      el.createDiv({ cls: "fy-muted", text: "还没有修改记录。拖标记改坐标、面板里改样式/归属/排序后，这里可以逐步回退。" });
       return;
     }
     done.forEach((op, i) => {
       const row = el.createDiv({ cls: "fy-history-row" });
       row.createSpan({ cls: "fy-history-idx", text: String(i + 1) });
-      row.createSpan({ cls: "fy-history-name", text: op.label || op.title });
       row.createSpan({
-        cls: "fy-history-meta",
-        text: `${op.after.lat.toFixed(3)}, ${op.after.lng.toFixed(3)}`,
+        cls: "fy-history-name",
+        text: "title" in op ? op.label || op.title : op.label,
       });
+      if (!("kind" in op)) {
+        row.createSpan({
+          cls: "fy-history-meta",
+          text: `${op.after.lat.toFixed(3)}, ${op.after.lng.toFixed(3)}`,
+        });
+      }
       row.title = `点击回退到第 ${i + 1} 步之后的状态`;
       row.onclick = () => void this.jumpHistoryBack(i);
     });
@@ -5346,7 +5540,7 @@ export class FangyuMapView extends ItemView {
     future.forEach((op, k) => {
       const row = el.createDiv({ cls: "fy-history-row is-redo" });
       row.createSpan({ cls: "fy-history-idx", text: "↷" });
-      row.createSpan({ cls: "fy-history-name", text: op.label || op.title });
+      row.createSpan({ cls: "fy-history-name", text: "title" in op ? op.label || op.title : op.label });
       row.title = `点击连做 ${k + 1} 步重做到这里`;
       row.onclick = () => void this.jumpHistoryForward(k);
     });

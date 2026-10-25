@@ -715,7 +715,13 @@ export default class FangyuPlugin extends Plugin {
   async undoEdit() {
     const op = this.history.takeUndo();
     if (!op) {
-      new Notice("方舆：没有可撤销的坐标修改");
+      new Notice("方舆：没有可撤销的修改");
+      return;
+    }
+    // 面板操作（闭包版）：undo 自己负责恢复与刷新
+    if ("undo" in op) {
+      await op.undo();
+      this.refreshViews();
       return;
     }
     await this.applyEdit(op, "undo");
@@ -724,7 +730,12 @@ export default class FangyuPlugin extends Plugin {
   async redoEdit() {
     const op = this.history.takeRedo();
     if (!op) {
-      new Notice("方舆：没有可重做的坐标修改");
+      new Notice("方舆：没有可重做的修改");
+      return;
+    }
+    if ("redo" in op) {
+      await op.redo();
+      this.refreshViews();
       return;
     }
     await this.applyEdit(op, "redo");
