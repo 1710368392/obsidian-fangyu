@@ -4106,3 +4106,27 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   left: auto !important;
   right: calc(var(--fy-rail-w) + var(--fy-edge)) !important;
 }
+
+/* ============================================================================
+ * 浮窗贴栏 · 终极版（2026-10-26 第四次修，按用户思路：面板与按钮是一体）
+ *
+ * 之前三版都在「给浮窗算 right」，算多少都不对 —— 因为坐标系本身是歪的。
+ * 这次改的是 overlay 自己：它挂在 .fy-body 里，而 .fy-body 有 18px 页边，
+ * 所以把 overlay 的右边缘直接收到「页边 + 图标栏」的位置，
+ * 浮窗只要 right:0 就天然贴住栏左缘 —— 零计算、零漂移。
+ *
+ * 等价于用户说的「面板和按钮是一体的两个形态」：
+ *   overlay 是面板的家，它的右边界 = 栏的左边界。
+ * ========================================================================== */
+.fangyu-view .fy-dock-overlay {
+  position: absolute !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  right: calc(var(--fy-rail-w, 34px) + var(--fy-edge, 18px)) !important;
+  width: auto !important;
+}
+.fy-dock-overlay .fy-flywin:not(.floating) {
+  left: auto !important;
+  right: 0 !important;
+}
