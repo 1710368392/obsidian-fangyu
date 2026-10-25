@@ -165,6 +165,123 @@ export class Exporters {
   }
 
   /**
+   * 把地图按目标尺寸离屏重绘一遍，返回画布与这一帧的相机参数。
+   *
+   * 只负责「取景 + draw + 还原」，不画标题/图例/图注 —— 单张图版与多图拼版都调它，
+   * 两者才会用同一套取景与底图规则（10m 底图、聚焦、全国取景）。
+   *
+   * fit：
+   *   keep     不动相机（拼版里除第一格外都用它，整页同尺度）
+   *   focus    跟随聚焦对象
+   *   national 按中国国界
+   *   points   按全部可见地点
+   *
+   * **不还原 center/zoom**：拼版要靠第一格的取景喂给后面几格，由调用方负责还原。
+   */
+  private async renderMapFrame(opts: {
+    mapW: number;
+    mapH: number;
+    S: number;
+    year: number | null;
+    fit: "keep" | "focus" | "national" | "points";
+  }): Promise<{ canvas: HTMLCanvasElement; zoom: number; centerLat: number; globe: boolean }> {
+    const focus = this.host.plugin.settings.focus;
+    const off = document.createElement("canvas");
+    off.width = Math.max(1, Math.round(opts.mapW * opts.S));
+    off.height = Math.max(1, Math.round(opts.mapH * opts.S));
+    const octx = off.getContext("2d");
+    if (!octx) throw new Error("无法创建离屏画布");
+
+    const saveCtx = this.host.ctx;
+    const saveW = this.host.w;
+    const saveH = this.host.h;
+    const saveDpr = this.host.dpr;
+    const saveYear = this.host.year;
+
+    this.host.ctx = octx;
+    this.host.w = opts.mapW;
+    this.host.h = opts.mapH;
+    this.host.dpr = opts.S;
+    if (opts.year !== saveYear) this.host.year = opts.year;
+
+    // 图版换 10m 底图（全量 land，不是屏幕档）。**还原不能靠 saveWorld**：
+    // 导出过程中 ensureWorld() 可能已经把 10m 写进 this.world（踩过：导出一次后
+    // 屏幕底图永久变成 10m，此后每帧 trace 5311 个环）。导出前先存屏幕正在用的实例。
+    const hiRes = await loadWorldOutline(this.host.app, 10);
+    const screenWorld = this.host.world;
+    if (hiRes) this.host.world = hiRes;
+
+    try {
+      if (opts.fit === "focus") {
+        // 数据就绪再取景：fitToFocus 数据没到位会静默 return，取景就留在原处
+        if (focus.country && focus.country !== "中国") {
+          if (!this.host.world) await this.host.ensureWorld();
+          if (focus.admin1 && focus.admin1 !== "全部" && !this.host.worldAdmin1) {
+            await this.host.ensureWorldAdmin1();
+          }
+        } else if (!this.host.outline) {
+          await this.host.ensureOutline();
+        }
+        this.host.fitToFocus();
+      } else if (opts.fit === "national" && this.host.outline) {
+        const b = this.host.outline.boundsMain ?? this.host.outline.bounds;
+        this.host.fitToPlaces(
+          [
+            { gLat: b.minLat, gLng: b.minLng } as any,
+            { gLat: b.maxLat, gLng: b.maxLng } as any,
+          ],
+          false
+        );
+      } else if (opts.fit === "points") {
+        const vis = this.host.visiblePlaces();
+        if (vis.length) this.host.fitToPlaces(vis, false);
+      }
+
+      // 屏幕那条比例尺会被一并画进离屏画布——落到图版上只有几个像素高，是条读不出的
+      // 「假刻度」。图版会在版心重画一条，这里先关掉。
+      const savedScaleBar = this.host.plugin.settings.outlineScaleBar;
+      this.host.plugin.settings.outlineScaleBar = false;
+      this.host.renderingPlate = true;
+      this.host.stillExport = true;
+      try {
+        this.host.draw();
+      } finally {
+        this.host.stillExport = false;
+        this.host.renderingPlate = false;
+        this.host.plugin.settings.outlineScaleBar = savedScaleBar;
+      }
+
+      const zoom = this.host.zoom;
+      const centerLat = this.host.center.lat;
+      const globe = this.host.globeActive;
+
+      this.host.ctx = saveCtx;
+      this.host.w = saveW;
+      this.host.h = saveH;
+      this.host.dpr = saveDpr;
+      this.host.year = saveYear;
+      // 还原屏幕底图：导出前屏幕用的什么就回什么。10m 缓存只在屏幕不在用时才扔
+      if (screenWorld?.precision === 10) {
+        this.host.world = screenWorld;
+      } else {
+        const restored = await loadWorldOutline(this.host.app, 110);
+        this.host.world = restored ?? screenWorld;
+        dropWorldOutline(10);
+      }
+      return { canvas: off, zoom, centerLat, globe };
+    } catch (e) {
+      // 出错也要把宿主状态还原，否则屏幕会卡在导出态的尺寸上
+      this.host.ctx = saveCtx;
+      this.host.w = saveW;
+      this.host.h = saveH;
+      this.host.dpr = saveDpr;
+      this.host.year = saveYear;
+      this.host.world = screenWorld;
+      throw e;
+    }
+  }
+
+  /**
    * 导出「图版」：留白 + 标题 + 图例 + 出处。
    * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
    */
@@ -200,108 +317,15 @@ export class Exporters {
     const savedYear = this.host.year;
     if (opts.year !== undefined) this.host.year = year;
 
-    const off = document.createElement("canvas");
     // 图版倍率（R4.1）：原来固定 2 倍只当超采样，最后缩回 1× → 2263×1600 ≈ 194dpi，
     // 对 A4 横版不够。现在倍率直接决定成品尺寸（2 → 4526×3200 ≈ 388dpi）
     const S = clamp(st.plateScale ?? 2, 1, 3);
-    off.width = Math.max(1, Math.round(mapW * S));
-    off.height = Math.max(1, Math.round(mapH * S));
-    const octx = off.getContext("2d");
-    if (!octx) throw new Error("无法创建离屏画布");
-
-    const saveCtx = this.host.ctx;
-    const saveW = this.host.w;
-    const saveH = this.host.h;
-    const saveDpr = this.host.dpr;
+    // 取景与离屏重绘统一走 renderMapFrame（拼版也用它，两处必须同源）
     const saveCenter = { ...this.host.center };
     const saveZoom = this.host.zoom;
-
-    this.host.ctx = octx;
-    this.host.w = mapW;
-    this.host.h = mapH;
-    this.host.dpr = S;
-    // 图版换 10m 底图（全量 land，不是屏幕档）。屏幕视图现在 z≥4.8 本来就在
-    // 10m 上（syncWorldPrecision），导出直接复用同一份缓存，导完照常还原；
-    // 屏幕在 110m 档（低缩放）时导出临时拉起 10m、用完即扔。
-    //
-    // **还原不能靠 saveWorld**：saveWorld 采集的是「此刻的 this.world」，而导出
-    // 过程中 ensureWorld() 可能已经把 10m 写进了 this.world（踩过：导出一次后
-    // 屏幕底图永久变成 10m，此后每帧都在 trace 5311 个环）。导出前先把屏幕
-    // 正在用的实例存进 screenWorld，导完按它还原（syncWorldPrecision 在导出
-    // 期间被 renderingPlate/stillExport 拦住，不会中途改 this.world）。
-    const hiRes = await loadWorldOutline(this.host.app, 10);
-    const screenWorld = this.host.world;
-    if (hiRes) this.host.world = hiRes;
-
-    // 图版取景：优先按「全部可见地点」的范围框，这样同一场景的每一张图版
-    // 尺度完全一致，横排拼进设定集不会一张大一张小；一个点都没有才退回整张轮廓
-    // （轮廓含南海诸岛，纵向会被拉长，画面会空掉一半）。
-    // 有范围（场景）时按点取景，一张图版画一个图志；
-    // 全库图版按国界取景——按点取景会把新疆、西藏裁在画外，标题还写着「中国」。
-    // **聚焦态（2026-10-25 修）**：聚焦某国/省时图版取景跟随聚焦。原来聚焦态
-    // 仍走 national 分支按中国 boundsMain 取景，而聚焦态底图只画聚焦对象——
-    // 出来的图版「整幅是海，聚焦对象在画外」（13 号文档记录的缺陷）。
-    // fitToFocus 已处理全部聚焦分支：外国=主集群（跨日界/海外属地都对）、
-    // 中国省=省界 box、外国一级区=该区 box。
-    const vis = this.host.visiblePlaces();
-    if (hasFocus) {
-      // 数据就绪再取景：fitToFocus 数据没到位会静默 return，取景就留在原处
-      if (focus.country && focus.country !== "中国") {
-        if (!this.host.world) await this.host.ensureWorld();
-        if (focus.admin1 && focus.admin1 !== "全部" && !this.host.worldAdmin1) {
-          await this.host.ensureWorldAdmin1();
-        }
-      } else if (!this.host.outline) {
-        await this.host.ensureOutline();
-      }
-      this.host.fitToFocus();
-    } else if (national && this.host.outline) {
-      const b = this.host.outline!.boundsMain ?? this.host.outline!.bounds;
-      this.host.fitToPlaces(
-        [
-          { gLat: b.minLat, gLng: b.minLng } as any,
-          { gLat: b.maxLat, gLng: b.maxLng } as any,
-        ],
-        false
-      );
-    } else if (vis.length) {
-      this.host.fitToPlaces(vis, false);
-    }
-
-    // 屏幕那条比例尺会被一并画进离屏画布——落到图版上只有几个像素高，是条读不出的
-    // 「假刻度」（2026-10-26 之前一直在印）。图版会在下面按版心重画一条，这里先关掉。
-    const savedScaleBar = this.host.plugin.settings.outlineScaleBar;
-    this.host.plugin.settings.outlineScaleBar = false;
-    this.host.renderingPlate = true;
-    this.host.stillExport = true;
-    let plateZoom = this.host.zoom;
-    let plateCenterLat = this.host.center.lat;
-    let plateGlobe = this.host.globeActive;
-    try {
-      this.host.draw();
-      // 图版态的相机与投影：比例尺要按「这一张图」的尺度算，不能用屏幕的
-      plateZoom = this.host.zoom;
-      plateCenterLat = this.host.center.lat;
-      plateGlobe = this.host.globeActive;
-    } finally {
-      this.host.stillExport = false;
-      this.host.renderingPlate = false;
-      this.host.plugin.settings.outlineScaleBar = savedScaleBar;
-    }
-    this.host.ctx = saveCtx;
-    this.host.w = saveW;
-    this.host.h = saveH;
-    this.host.dpr = saveDpr;
-    // 还原屏幕底图：导出前屏幕用的什么就回什么（syncWorldPrecision 每帧会纠偏，
-    // 这里直接还原少一次重载）。10m 缓存只在屏幕不在用的时候扔——z≥4.8 的屏幕
-    // 本来就该驻在 10m 上，扔了下一帧又得重新 parse 5MB JSON
-    if (screenWorld?.precision === 10) {
-      this.host.world = screenWorld;
-    } else {
-      const restored = await loadWorldOutline(this.host.app, 110);
-      this.host.world = restored ?? screenWorld;
-      dropWorldOutline(10);
-    }
+    const fit: "focus" | "national" | "points" = hasFocus ? "focus" : national ? "national" : "points";
+    const frame = await this.renderMapFrame({ mapW, mapH, S, year, fit });
+    const off = frame.canvas;
     this.host.center = saveCenter;
     this.host.zoom = saveZoom;
     this.host.invalidate();
@@ -326,9 +350,9 @@ export class Exporters {
     //  · 平面/墨卡托：每像素公里 = 111.32·cos(纬度) / (256·2^z/360)
     //  · 球面正交：球心处 1px = 6371 / R 公里（R = 球半径像素，见 globe.globeRadius）
     {
-      const kmPerPx = plateGlobe
-        ? 6371 / globeRadius(plateZoom)
-        : (111.32 * Math.cos((plateCenterLat * Math.PI) / 180)) / ((256 * Math.pow(2, plateZoom)) / 360);
+      const kmPerPx = frame.globe
+        ? 6371 / globeRadius(frame.zoom)
+        : (111.32 * Math.cos((frame.centerLat * Math.PI) / 180)) / ((256 * Math.pow(2, frame.zoom)) / 360);
       const nice = niceScaleKm(kmPerPx, scaleBarMaxPx(mapW));
       if (nice) {
         drawPlateScaleBar(p, {
@@ -360,6 +384,7 @@ export class Exporters {
     p.fillText(title, M, M + 62);
 
     // 「存 N 处」按画面上真有的算（隐藏层的点不画，别报进来）
+    const vis = this.host.visiblePlaces();
     const n = vis.filter((pl) => year == null || this.host.aliveAt(pl, year)).length;
     const sub = `${year == null ? "全部年代" : this.host.yearText(year)} · 存 ${n} 处`;
     p.fillStyle = "#8a8172";
