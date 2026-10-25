@@ -57,6 +57,81 @@ export function plateFileName(title: string, year: number | null): string {
 }
 
 /**
+ * 拼版（一页多图）的版式：同一张 A4 上放 N 格，每格一张地图 + 一行「图号 · 年份 · 图注」。
+ *
+ * 关键约束：**整页只有一套取景**。同一场景不同年份要放在一起比，各格尺度必须完全一致，
+ * 否则读者会把「图变小了」误读成「疆域变小了」。
+ *
+ * @param count 格子数（1–4）；1 格时直接走单张图版，不必用这里
+ */
+export interface SheetCell {
+  /** 地图区（左上 + 尺寸） */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 格子说明文字（图号 · 年份 · 图注）的基线 */
+  labelY: number;
+}
+
+export interface SheetLayout {
+  W: number;
+  H: number;
+  M: number;
+  /** 页眉区底部（地图区上沿） */
+  mapTop: number;
+  titleY: number;
+  subY: number;
+  cells: SheetCell[];
+  legendY: number;
+  cols: number;
+  rows: number;
+}
+
+export function sheetLayout(opts: { portrait: boolean; count: number; legend: boolean }): SheetLayout {
+  const portrait = opts.portrait;
+  const W = portrait ? 1600 : 2263;
+  const H = portrait ? 2263 : 1600;
+  const M = 96;
+  const headH = 150;
+  const footH = opts.legend ? 150 : 80;
+  const n = Math.max(1, Math.min(4, opts.count));
+  const cols = n <= 2 ? n : 2;
+  const rows = Math.ceil(n / cols);
+  const gap = 40;
+
+  const mapTop = M + headH;
+  const areaW = W - M * 2;
+  const areaH = H - mapTop - M - footH;
+  const cellW = (areaW - gap * (cols - 1)) / cols;
+  const cellH = (areaH - gap * (rows - 1)) / rows;
+  // 每格底部留一行放说明（图号 · 年份 · 图注）
+  const LABEL_H = 34;
+
+  const cells: SheetCell[] = [];
+  for (let i = 0; i < n; i++) {
+    const c = i % cols;
+    const r = Math.floor(i / cols);
+    const x = M + c * (cellW + gap);
+    const y = mapTop + r * (cellH + gap);
+    cells.push({ x, y, w: cellW, h: cellH - LABEL_H, labelY: y + cellH - 8 });
+  }
+
+  return {
+    W,
+    H,
+    M,
+    mapTop,
+    titleY: M + 62,
+    subY: M + 102,
+    cells,
+    legendY: H - M - (opts.legend ? 40 : 6),
+    cols,
+    rows,
+  };
+}
+
+/**
  * 取某一年的图注。
  *
  * `图注:` 可以写两种形态：

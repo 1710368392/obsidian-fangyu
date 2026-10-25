@@ -15,7 +15,7 @@ import { globeRadius } from "../map/globe";
 import { formatSpan } from "../geo/year";
 import { countryZh } from "../map/countryNames";
 import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "./png";
-import { PLATE_SERIF, captionForYear, ellipsize, figureLabel, niceScaleKm, plateFileName, plateLayout, safeFileName, stampNow } from "./plate";
+import { PLATE_SERIF, captionForYear, ellipsize, figureLabel, niceScaleKm, plateFileName, plateLayout, safeFileName, sheetLayout, stampNow } from "./plate";
 import {
   PLATE_INSET,
   drawLegend,
@@ -184,7 +184,15 @@ export class Exporters {
     S: number;
     year: number | null;
     fit: "keep" | "focus" | "national" | "points";
-  }): Promise<{ canvas: HTMLCanvasElement; zoom: number; centerLat: number; globe: boolean }> {
+    /** 显式指定相机（拼版第 2 格起用它，保证整页同尺度） */
+    cam?: { center: { lng: number; lat: number }; zoom: number } | null;
+  }): Promise<{
+    canvas: HTMLCanvasElement;
+    zoom: number;
+    centerLat: number;
+    globe: boolean;
+    cam: { center: { lng: number; lat: number }; zoom: number };
+  }> {
     const focus = this.host.plugin.settings.focus;
     const off = document.createElement("canvas");
     off.width = Math.max(1, Math.round(opts.mapW * opts.S));
@@ -197,6 +205,8 @@ export class Exporters {
     const saveH = this.host.h;
     const saveDpr = this.host.dpr;
     const saveYear = this.host.year;
+    const saveCenter = { ...this.host.center };
+    const saveZoom = this.host.zoom;
 
     this.host.ctx = octx;
     this.host.w = opts.mapW;
@@ -212,7 +222,10 @@ export class Exporters {
     if (hiRes) this.host.world = hiRes;
 
     try {
-      if (opts.fit === "focus") {
+      if (opts.cam) {
+        this.host.center = { ...opts.cam.center };
+        this.host.zoom = opts.cam.zoom;
+      } else if (opts.fit === "focus") {
         // 数据就绪再取景：fitToFocus 数据没到位会静默 return，取景就留在原处
         if (focus.country && focus.country !== "中国") {
           if (!this.host.world) await this.host.ensureWorld();
@@ -254,12 +267,17 @@ export class Exporters {
       const zoom = this.host.zoom;
       const centerLat = this.host.center.lat;
       const globe = this.host.globeActive;
+      const cam = { center: { ...this.host.center }, zoom: this.host.zoom };
 
       this.host.ctx = saveCtx;
       this.host.w = saveW;
       this.host.h = saveH;
       this.host.dpr = saveDpr;
       this.host.year = saveYear;
+      // 相机也一并还原：不还原的话，下一帧会用「格子的 zoom + 屏幕的尺寸」重绘，
+      // 中间被 clamp 一次，拼版第 2 格起就换了尺度（踩过）
+      this.host.center = saveCenter;
+      this.host.zoom = saveZoom;
       // 还原屏幕底图：导出前屏幕用的什么就回什么。10m 缓存只在屏幕不在用时才扔
       if (screenWorld?.precision === 10) {
         this.host.world = screenWorld;
@@ -268,7 +286,7 @@ export class Exporters {
         this.host.world = restored ?? screenWorld;
         dropWorldOutline(10);
       }
-      return { canvas: off, zoom, centerLat, globe };
+      return { canvas: off, zoom, centerLat, globe, cam };
     } catch (e) {
       // 出错也要把宿主状态还原，否则屏幕会卡在导出态的尺寸上
       this.host.ctx = saveCtx;
@@ -276,6 +294,8 @@ export class Exporters {
       this.host.h = saveH;
       this.host.dpr = saveDpr;
       this.host.year = saveYear;
+      this.host.center = saveCenter;
+      this.host.zoom = saveZoom;
       this.host.world = screenWorld;
       throw e;
     }
@@ -487,6 +507,148 @@ export class Exporters {
     }
     new Notice(`方舆：已导出 ${done} 张图版 → ${dir}`);
     return dir;
+  }
+
+  /**
+   * 导出「拼版」：一页 A4 上放 2–4 张同尺度图版（同一场景不同年份）。
+   *
+   * 为什么要单独做：设定集是「一本」，不是「一堆 PNG」。批量导出的四张图还得自己
+   * 在排版软件里摆，摆完各张尺度还不一定齐。这里整页只取一次景（第一格 fit，
+   * 其余 keep），每格都按同一 zoom/center 重绘 —— 疆域的变化才读得出来。
+   */
+  async exportPlateSheet(opts: { years?: number[]; title?: string; dir?: string } = {}): Promise<string> {
+    const years = (opts.years ?? this.host.plugin.index.plateYears ?? []).slice(0, 4);
+    if (!years.length) {
+      new Notice("方舆：没有可拼版的年份 —— 在场景笔记里写 `图版: [184, 208, 234, 280]`");
+      throw new Error("方舆：图版年份为空");
+    }
+    if (years.length === 1) return this.exportPlate({ year: years[0], title: opts.title, dir: opts.dir });
+
+    const st = this.host.plugin.settings;
+    const focus = st.focus;
+    const hasFocus = !!(focus.country || focus.admin1);
+    const national =
+      !this.host.plugin.index.scope && !this.host.currentWorld && this.host.basemap === "outline" && !hasFocus;
+    const portrait = national ? false : !st.plateLandscape;
+    const L = sheetLayout({ portrait, count: years.length, legend: st.plateLegend });
+    const S = clamp(st.plateScale ?? 2, 1, 3);
+    const serif = PLATE_SERIF;
+
+    const sheet = document.createElement("canvas");
+    sheet.width = Math.round(L.W * S);
+    sheet.height = Math.round(L.H * S);
+    const p = sheet.getContext("2d");
+    if (!p) throw new Error("无法创建拼版画布");
+    p.scale(S, S);
+    p.fillStyle = "#fbfaf6";
+    p.fillRect(0, 0, L.W, L.H);
+
+    const savedYear = this.host.year;
+    const saveCenter = { ...this.host.center };
+    const saveZoom = this.host.zoom;
+    const figBase = this.host.plugin.index.plateNo;
+    const fitFirst: "focus" | "national" | "points" = hasFocus ? "focus" : national ? "national" : "points";
+
+    // 整页一套取景：第一格算出来，后面几格原样喂回去（绝不依赖宿主相机的残留状态）
+    let sheetCam: { center: { lng: number; lat: number }; zoom: number } | null = null;
+
+    try {
+      for (let i = 0; i < years.length; i++) {
+        const y = years[i];
+        const cell = L.cells[i];
+        const frame = await this.renderMapFrame({
+          mapW: cell.w,
+          mapH: cell.h,
+          S,
+          year: y,
+          fit: i === 0 ? fitFirst : "keep",
+          cam: sheetCam,
+        });
+        if (!sheetCam) sheetCam = frame.cam;
+        p.drawImage(frame.canvas, cell.x, cell.y, cell.w, cell.h);
+        p.strokeStyle = "#cfc7b8";
+        p.lineWidth = 1;
+        p.strokeRect(cell.x + 0.5, cell.y + 0.5, cell.w - 1, cell.h - 1);
+
+        // 格子说明：图号 · 年份 · 图注（放不下就截断）
+        const cap = captionForYear(
+          this.host.plugin.index.plateCaption,
+          this.host.plugin.index.plateCaptions,
+          y
+        );
+        const fig = figureLabel(figBase, i + 1);
+        p.textAlign = "left";
+        p.textBaseline = "alphabetic";
+        let lx = cell.x;
+        if (fig) {
+          p.font = `600 17px ${serif}`;
+          p.fillStyle = "#2f2b25";
+          p.fillText(fig, lx, cell.labelY);
+          lx += p.measureText(fig).width + 12;
+        }
+        p.font = `17px ${serif}`;
+        p.fillStyle = "#8a8172";
+        const yt = this.host.yearText(y);
+        const rest = cap ? `${yt} · ${cap}` : yt;
+        p.fillText(ellipsize(rest, cell.x + cell.w - lx, (str) => p.measureText(str).width), lx, cell.labelY);
+
+        this.host.hudEl?.setText(`拼版 ${i + 1}/${years.length} · ${yt}`);
+        await new Promise<void>((r) => window.setTimeout(r, 0));
+      }
+    } finally {
+      this.host.center = saveCenter;
+      this.host.zoom = saveZoom;
+      this.host.year = savedYear;
+      this.host.syncTimeBar();
+      this.host.invalidate();
+    }
+
+    // 页眉
+    const src = this.host.plugin.index.sceneSource || this.host.plugin.index.plateSource;
+    const title = opts.title || (src ? src.split("/").slice(-2, -1)[0] || "图版" : "图版");
+    p.textAlign = "left";
+    p.fillStyle = "#2f2b25";
+    p.font = `500 54px ${serif}`;
+    p.fillText(title, L.M, L.titleY);
+    p.fillStyle = "#8a8172";
+    p.font = `24px ${serif}`;
+    const first = this.host.yearText(years[0]);
+    const last = this.host.yearText(years[years.length - 1]);
+    p.fillText(`${years.length > 1 ? `${first} — ${last}` : first} · ${years.length} 幅`, L.M, L.subY);
+    p.textAlign = "right";
+    p.fillStyle = "#a89f8c";
+    p.font = `20px ${serif}`;
+    p.fillText("方舆 制", L.W - L.M, L.titleY);
+
+    // 页脚：图例（一行）+ 出处
+    if (st.plateLegend) {
+      const legendFont = `17px ${serif}`;
+      p.font = legendFont;
+      p.textAlign = "left";
+      const lay = layoutLegend(
+        [...this.host.layerColors].map(([name, color]) => ({ name, color })),
+        (s2) => p.measureText(s2).width,
+        { x: L.M, y: L.legendY, width: L.W - L.M * 2, lineHeight: 26, maxLines: 1 }
+      );
+      drawLegend(p, lay, legendFont, L.W - L.M);
+    }
+    p.textAlign = "left";
+    p.fillStyle = "#a89f8c";
+    p.font = `14px ${serif}`;
+    const credit = this.host.currentWorld
+      ? "底图：自有图片"
+      : this.host.basemap === "outline"
+      ? "边界数据：DataV.GeoAtlas"
+      : "底图：© 高德地图";
+    p.fillText(`${credit} · ${new Date().toISOString().slice(0, 10)}`, L.M, L.H - L.M + 6);
+
+    const buf = dataUrlPngBytes(sheet.toDataURL("image/png"));
+    const dir = (opts.dir ?? st.screenshotFolder ?? "工作区").replace(/\/$/, "");
+    if (dir && !(await this.host.app.vault.adapter.exists(dir))) await this.host.app.vault.adapter.mkdir(dir);
+    const path = `${dir ? dir + "/" : ""}方舆拼版-${safeFileName(title)}-${stampNow()}.png`;
+    await this.host.app.vault.adapter.writeBinary(path, buf.buffer as ArrayBuffer);
+    new Notice(`方舆：已导出拼版 ${path}`);
+    return path;
   }
 
   /**

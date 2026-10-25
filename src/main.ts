@@ -437,6 +437,33 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "export-plate-sheet",
+      name: "导出拼版（一页多图：按 `图版:` 年份排 2×2 或 1×2）",
+      callback: async () => {
+        const view = await this.ensureView();
+        if (!view) {
+          new Notice("方舆：地图视图创建失败");
+          return;
+        }
+        try {
+          const p = await view.exportPlateSheet();
+          new Notice("方舆：拼版已导出 → " + p);
+        } catch (e: any) {
+          console.error("[fangyu] 拼版导出失败", e);
+          try {
+            await this.app.vault.adapter.write(
+              `${this.app.vault.configDir}/plugins/fangyu/sheet-error.txt`,
+              String(e?.stack || e)
+            );
+          } catch (e2) {
+            /* ignore */
+          }
+          new Notice("方舆：" + (e?.message || "拼版导出失败，详见控制台"));
+        }
+      },
+    });
+
+    this.addCommand({
       id: "export-pack",
       name: "导出地图包（当前场景 → <场景>.fangyu）",
       callback: async () => {

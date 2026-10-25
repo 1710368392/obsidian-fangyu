@@ -3685,6 +3685,10 @@ private gridBreath(): number {
     return this.exporters!.exportPlateBatch(opts);
   }
 
+  async exportPlateSheet(opts: { years?: number[]; title?: string; dir?: string } = {}) {
+    return this.exporters!.exportPlateSheet(opts);
+  }
+
   async exportFrames(opts: { fps?: number; width?: number; height?: number; maxFrames?: number } = {}) {
     return this.exporters!.exportFrames(opts);
   }

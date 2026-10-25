@@ -1,5 +1,5 @@
 // 图版比例尺与图例排版（D 图版最后一公里）：纯几何，不依赖 canvas
-import { captionForYear, ellipsize, figureLabel, niceScaleKm, plateLayout } from "../src/export/plate";
+import { captionForYear, ellipsize, figureLabel, niceScaleKm, plateLayout, sheetLayout } from "../src/export/plate";
 import { layoutLegend, scaleBarMaxPx } from "../src/export/plateGfx";
 
 let pass = 0;
@@ -146,6 +146,44 @@ const measure = (s: string) => s.length * 20; // 每字 20px 的假字体
   ok("共用句在有年份键时被年份键覆盖", captionForYear("共用", { "208": "三分初成" }, 208) === "三分初成");
   ok("year=null 走默认", captionForYear("", byYear, null) === "三国疆域");
   ok("星号也当默认", captionForYear("", { "*": "通稿" }, 999) === "通稿");
+}
+
+// ---------- 拼版版式 ----------
+{
+  const two = sheetLayout({ portrait: false, count: 2, legend: true });
+  ok("2 幅排一行两列", two.cols === 2 && two.rows === 1);
+  ok("2 幅两格同尺寸", two.cells[0].w === two.cells[1].w && two.cells[0].h === two.cells[1].h);
+  ok("2 幅第二格在右边", two.cells[1].x > two.cells[0].x && two.cells[1].y === two.cells[0].y);
+
+  const four = sheetLayout({ portrait: false, count: 4, legend: true });
+  ok("4 幅排 2×2", four.cols === 2 && four.rows === 2);
+  ok("4 幅四格同尺寸", four.cells.every((c) => c.w === four.cells[0].w && c.h === four.cells[0].h));
+  ok("第 3 格换到下一行", four.cells[2].y > four.cells[0].y && four.cells[2].x === four.cells[0].x);
+
+  const three = sheetLayout({ portrait: false, count: 3, legend: true });
+  ok("3 幅是 2 列 2 行", three.cols === 2 && three.rows === 2);
+  ok("3 幅只出 3 格", three.cells.length === 3);
+
+  // 任意格数下：不重叠、都在版心内
+  let okGeom = true;
+  for (const n of [2, 3, 4]) {
+    for (const portrait of [true, false]) {
+      const L = sheetLayout({ portrait, count: n, legend: true });
+      for (const c of L.cells) {
+        if (c.x < L.M - 0.5 || c.x + c.w > L.W - L.M + 0.5) okGeom = false;
+        if (c.y < L.mapTop - 0.5 || c.labelY > L.H - L.M + 0.5) okGeom = false;
+      }
+      for (let i = 0; i < L.cells.length; i++) {
+        for (let j = i + 1; j < L.cells.length; j++) {
+          const a = L.cells[i];
+          const b = L.cells[j];
+          const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+          if (overlap) okGeom = false;
+        }
+      }
+    }
+  }
+  ok("各格不重叠且不出版心", okGeom);
 }
 
 console.log(`图版比例尺与图例（plate）：${pass} 项通过，${fail} 项失败`);
