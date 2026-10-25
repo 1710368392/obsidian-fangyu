@@ -251,7 +251,7 @@ export class ToolDock {
     // 钳制与 divider/CSS 对齐；展开态上限跟随窗口（拖动时再按实时宽度收），
     // 收起态上限 220（够显出工具名）
     s.panelW = Math.min(2000, Math.max(180, s.panelW || 300));
-    s.railW = Math.min(220, Math.max(22, s.railW ?? 22));
+    s.railW = Math.min(80, Math.max(22, s.railW ?? 22));
     if (!s.heights) s.heights = {};
     this.lastFlyId = null;
     // 两态共享的 open：从未动过的槽按 defFold 给默认（defFold 工具默认收起），用户动过的不碰
@@ -301,7 +301,7 @@ export class ToolDock {
     const panelMax = Math.max(180, bodyW - 6);
     const panelW = Math.min(panelMax, Math.max(180, s.panelW || 300));
     this.dockPanelEl!.style.flex = `0 0 ${panelW}px`;
-    const railW = Math.min(220, Math.max(22, s.railW ?? 22));
+    const railW = Math.min(80, Math.max(22, s.railW ?? 22));
     this.railEl!.style.width = `${railW}px`;
     this.railEl!.style.flex = `0 0 ${railW}px`;
     this.railEl!.classList.toggle("is-wide", railW >= 92);
@@ -816,7 +816,7 @@ export class ToolDock {
         } else {
           // 收起态：22（图标贴边）~ 220（够显工具名）。
           // 原来下限写死 46，而栏现在默认 22 —— 一拖就被撑回 46，看起来就是「拖不动」。
-          const w = Math.min(220, Math.max(22, bodyR.right - e.clientX));
+          const w = Math.min(80, Math.max(22, bodyR.right - e.clientX));
           s.railW = w;
           this.railEl!.style.width = `${w}px`;
           this.railEl!.style.flex = `0 0 ${w}px`;
