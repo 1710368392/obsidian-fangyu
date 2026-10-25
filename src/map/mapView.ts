@@ -20,6 +20,8 @@ import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../sett
 import { layerMatches, resolveLayerOf } from "./layers";
 import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, WORLD_LOD_MAX_ZOOM, ZOOM_LOD } from "./lod";
 import {
+  GRID_COARSE,
+  GRID_FINE,
   LAND,
   PAPER,
   RIM,
@@ -2672,12 +2674,50 @@ private gridBreath(): number {
     }
   }
 
+  /** 纸面网格：细格 22 + 粗格 110。画在球之前，所以球自己会把它盖住——
+   *  球缩小时四周露出的就是这张格子纸，而不是一片空白。 */
+  private drawPaperGrid(ctx: CanvasRenderingContext2D) {
+    const w = this.w;
+    const h = this.h;
+    const F = 22;
+    const C = 110;
+    ctx.save();
+    ctx.lineWidth = 0.5;
+    ctx.strokeStyle = GRID_FINE;
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += F) {
+      ctx.moveTo(Math.round(x) + 0.5, 0);
+      ctx.lineTo(Math.round(x) + 0.5, h);
+    }
+    for (let y = 0; y <= h; y += F) {
+      ctx.moveTo(0, Math.round(y) + 0.5);
+      ctx.lineTo(w, Math.round(y) + 0.5);
+    }
+    ctx.stroke();
+
+    ctx.lineWidth = 0.6;
+    ctx.strokeStyle = GRID_COARSE;
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += C) {
+      ctx.moveTo(Math.round(x) + 0.5, 0);
+      ctx.lineTo(Math.round(x) + 0.5, h);
+    }
+    for (let y = 0; y <= h; y += C) {
+      ctx.moveTo(0, Math.round(y) + 0.5);
+      ctx.lineTo(w, Math.round(y) + 0.5);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawCore() {
     const ctx = this.ctx;
     if (!ctx || this.w === 0) return;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, this.w, this.h);
+    // 纸上的网格（球后面那一层）：一次 stroke 画完所有线，别逐条 beginPath
+    this.drawPaperGrid(ctx);
     // 注记计数与占位表每帧清零（在 globe/flat 里画注记时再填）
     this.lastLabelInfo = { provinces: 0, foreign: 0 };
     this.labelPlaced = [];

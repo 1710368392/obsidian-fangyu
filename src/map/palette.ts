@@ -37,6 +37,10 @@ export let labelText = (a: number | string): string => `rgba(${LABEL_HUE},${a})`
 /** 球缘那一圈灰线 */
 export let RIM = "rgba(141,132,116,0.55)";
 
+/** 纸上的网格（球后面那一层）：细格 / 粗格两档 */
+export let GRID_FINE = "rgba(150,142,126,0.10)";
+export let GRID_COARSE = "rgba(150,142,126,0.18)";
+
 /** 一级区/省界描边的色相（classic: 150,142,126）。浓度按场景取——
  *  常规 0.55，市级 0.28，县级/聚焦淡出用 0.22~0.3（就地取，少见档不占名字）。 */
 let BORDER_HUE = "150,142,126";
@@ -54,6 +58,8 @@ const CLASSIC = {
   COAST_CN: "#8d8474",
   LABEL_HUE: "122,114,98",
   RIM: "rgba(141,132,116,0.55)",
+  GRID_FINE: "rgba(150,142,126,0.10)",
+  GRID_COARSE: "rgba(150,142,126,0.18)",
   BORDER_HUE: "150,142,126",
   BORDER_ADMIN1: 0.55,
   BORDER_ADMIN2: 0.28,
@@ -68,6 +74,8 @@ const BLUEPRINT = {
   COAST_CN: "#1B3FA0",
   LABEL_HUE: "27,63,160",
   RIM: "rgba(27,63,160,0.40)",
+  GRID_FINE: "rgba(27,63,160,0.085)",
+  GRID_COARSE: "rgba(27,63,160,0.15)",
   BORDER_HUE: "27,63,160",
   BORDER_ADMIN1: 0.34,
   BORDER_ADMIN2: 0.16,
@@ -82,6 +90,8 @@ const DARK = {
   COAST_CN: "#FF3B5C",
   LABEL_HUE: "255,140,155",
   RIM: "rgba(255,45,85,0.45)",
+  GRID_FINE: "rgba(255,90,120,0.09)",
+  GRID_COARSE: "rgba(255,90,120,0.17)",
   BORDER_HUE: "255,90,120",
   BORDER_ADMIN1: 0.3,
   BORDER_ADMIN2: 0.14,
@@ -100,6 +110,8 @@ export function applyPaletteTheme(theme: PaletteTheme): void {
   COAST_CN = t.COAST_CN;
   LABEL_HUE = t.LABEL_HUE;
   RIM = t.RIM;
+  GRID_FINE = t.GRID_FINE;
+  GRID_COARSE = t.GRID_COARSE;
   BORDER_HUE = t.BORDER_HUE;
   // 派生量要重算：const 时代它们是加载时算好的快照，不重算就会停在旧色
   LABEL_TEXT = `rgba(${LABEL_HUE},0.8)`;

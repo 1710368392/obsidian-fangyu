@@ -3836,7 +3836,12 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   position: fixed;
   left: 6px;
   top: 5px;
-  z-index: 400;
+  z-index: 600;
+  /* 标题栏整条是 Electron 的拖动区（-webkit-app-region: drag），
+     按钮在上面会被吞掉点击 —— 必须显式声明 no-drag 才点得到 */
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  pointer-events: auto !important;
   background: transparent;
   border: none;
   border-radius: 2px;
@@ -3886,27 +3891,8 @@ body.fy-map-active .workspace-left {
   bottom: 104px;
 }
 
-/* ③ 地图区密网格：叠在 canvas 之上当描图纸
-      （canvas 画了纸底，所以网格只能压在上面；用极淡线 + 混合模式让它像印在纸上） */
-.fangyu-view .fy-map-wrap::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, var(--fy-line-weak) 0.5px, transparent 0.5px),
-    linear-gradient(to bottom, var(--fy-line-weak) 0.5px, transparent 0.5px),
-    linear-gradient(to right, var(--fy-line) 0.5px, transparent 0.5px),
-    linear-gradient(to bottom, var(--fy-line) 0.5px, transparent 0.5px);
-  background-size: 22px 22px, 22px 22px, 110px 110px, 110px 110px;
-  opacity: 0.6;
-  mix-blend-mode: multiply;
-}
-body.theme-dark .fangyu-view .fy-map-wrap::after {
-  mix-blend-mode: screen;
-  opacity: 0.35;
-}
+/* ③ 网格已改由 canvas 绘制（drawPaperGrid）——画在球之前，
+      球会把中间盖住，球外露出格子纸。CSS 层不再叠网格，避免盖在球上。 */
 
 /* 浮层（HUD / 比例尺 / 预览卡）要在网格之上 */
 .fangyu-view .fy-hud {
