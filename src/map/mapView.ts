@@ -399,7 +399,6 @@ export class FangyuMapView extends ItemView {
   private timeAlive?: HTMLElement;
   /** null = 不限年代 */
   private basemap: "outline" | "online" = "outline";
-  private routesEl?: HTMLElement;
   /** 导出图版时为 true：跳过画布上的出处文字（图版自己画） */
   private renderingPlate = false;
   /** 静态图版：只画当年存世的点，不留鬼影 */
@@ -946,7 +945,6 @@ export class FangyuMapView extends ItemView {
 
     this.player.toggle();
     this.syncTimeBar();
-    this.renderRoutes();
   }
 
   private stepYear(d: number) {
@@ -1129,7 +1127,6 @@ export class FangyuMapView extends ItemView {
         this.applyCamera(s.year);
         if (s.playing !== this.lastPlaying) {
           this.lastPlaying = s.playing;
-          this.renderRoutes();
         }
         this.syncTimeBar();
         this.invalidate();
@@ -1174,7 +1171,6 @@ export class FangyuMapView extends ItemView {
     icons: { icon: "palette", name: "图标库", defH: 320, minH: 160 },
     preview: { icon: "file-text", name: "预览", defH: 380 },
     history: { icon: "history", name: "历史", defH: 300 },
-    routes: { icon: "route", name: "路线", defH: 220, defFold: true },
     focus: { icon: "crosshair", name: "聚焦", defH: 200 },
     levels: { icon: "mountain", name: "详细度", defH: 180 },
     basemap: { icon: "map", name: "底图", defH: 170 },
@@ -1953,14 +1949,6 @@ export class FangyuMapView extends ItemView {
       this.previewEl = container.createDiv({ cls: "fy-preview" });
       if (this.selected) void this.renderPreview(this.selected);
       else this.renderPreviewEmpty();
-    } else if (id === "routes") {
-      // 路线面板退役（16 号）：清单并入「图层」面板的栈视图，这里只留入口。
-      // renderRoutes 的历史调用方保留（routesEl 不再赋值时自然 no-op）
-      const tip = container.createDiv({ cls: "fy-muted", text: "路线已并入「图层」面板的栈视图——每条线一行，眼睛/归属/站序都在。" });
-      tip.style.padding = "10px 12px";
-      const b = container.createEl("button", { cls: "fy-btn", text: "＋ 新建路线" });
-      b.style.margin = "0 12px";
-      b.onclick = () => this.openNewRoute();
     } else if (id === "history") {
       const row = container.createDiv({ cls: "fy-history-btns" });
       const undo = row.createEl("button", { cls: "fy-btn", text: "↶ 撤销" });
@@ -1988,7 +1976,7 @@ export class FangyuMapView extends ItemView {
 
   /** 该工具的所有打开宿主（浮窗 / 展开面板）就地重渲染 */
   private refreshToolBody(id: string) {
-    if (id === "layers" || id === "routes") this.refreshTracks();
+    if (id === "layers") this.refreshTracks();
     this.mapWrap.querySelectorAll(`.fy-flybody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
     this.dockPanelEl?.querySelectorAll(`.fy-toolbody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
     this.updateStatus();
@@ -2880,7 +2868,6 @@ export class FangyuMapView extends ItemView {
       this.didFit = true;
       this.fitDefaultView();
     }
-    this.renderRoutes();
     this.updateTimeBounds();
     this.syncTimeBar();
     this.renderHistory();
@@ -4018,7 +4005,6 @@ export class FangyuMapView extends ItemView {
     if (next === raw) return;
     await this.app.vault.modify(f, next);
     await this.plugin.rebuildIndex();
-    this.renderRoutes();
     this.renderLayers();
     this.refreshToolBody("props");
     this.invalidate();
@@ -5251,7 +5237,6 @@ export class FangyuMapView extends ItemView {
       this.setYear(r.start);
       this.player.play();
       this.syncTimeBar();
-      this.renderRoutes();
       this.invalidate();
       return;
     }
@@ -5266,7 +5251,6 @@ export class FangyuMapView extends ItemView {
       // 失活时同步重绘会把主线程打满（同 animateTo）：停掉时钟，进度留在断点
       if (!this.isViewActive()) {
         this.routePlay = null;
-        this.renderRoutes();
         this.invalidate();
         return;
       }
@@ -5278,11 +5262,9 @@ export class FangyuMapView extends ItemView {
       else {
         this.routePlay = null;
         this.invalidate();
-        this.renderRoutes();
       }
     };
     this.routePlay.raf = requestAnimationFrame(step);
-    this.renderRoutes();
   }
 
   /** 只停无日期的旧行进时钟，不碰统一播放头 */
@@ -5291,7 +5273,6 @@ export class FangyuMapView extends ItemView {
     cancelAnimationFrame(this.routePlay.raf);
     this.routePlay = null;
     this.invalidate();
-    this.renderRoutes();
   }
 
   stopPlay() {
@@ -5308,7 +5289,6 @@ export class FangyuMapView extends ItemView {
     }
     if (had) {
       this.invalidate();
-      this.renderRoutes();
     }
   }
 
@@ -5966,173 +5946,7 @@ private gridBreath(): number {
     });
   }
 
-  /** 路线面板：按分组分节列路线（只做目录与播放，不做坐标/站序） */
-  private renderRoutes() {
-    const el = this.routesEl;
-    if (!el) return;
-    el.empty();
-    const addBtn = el.createEl("button", { cls: "fy-btn fy-route-add", text: "＋ 新建路线" });
-    addBtn.title = "弹窗建线；也可按住 Alt 从一个标记拖到另一个标记直接连线";
-    addBtn.onclick = () => this.openNewRoute();
-    const all = this.plugin.index.routes;
-    if (all.length === 0) {
-      el.createDiv({ cls: "fy-muted", text: "暂无路线（Alt+拖标记连线 / 点选建线）" });
-      return;
-    }
 
-    const layers = [...this.plugin.settings.layers].sort((a, b) => b.order - a.order);
-    const known = new Set(layers.map((l) => l.name));
-    for (const l of layers) {
-      const rs = this.routesInGroup(l.name);
-      if (rs.length) this.renderRouteSection(el, l.name, l.style.color || this.colorOf(l.name), rs);
-    }
-    // 没挂靠分组的 + 挂在「已不存在的分组名」上的，都归到末节——
-    // 后者原来会整条消失（分组改名/删掉后路线就找不到了）
-    const loose = this.plugin.index.routes.filter((r) => !r.layer || !known.has(r.layer));
-    if (loose.length) this.renderRouteSection(el, "", "#8a9098", loose);
-  }
-
-  private collapsedRouteGroups = new Set<string>();
-
-  private renderRouteSection(el: HTMLElement, layerName: string, color: string, rs: FangyuRoute[]) {
-    const key = layerName || "__loose";
-    const sec = el.createDiv({ cls: "fy-route-sec" });
-    const head = sec.createDiv({ cls: "fy-route-grp" });
-    const cav = head.createSpan({ cls: "cav", text: this.collapsedRouteGroups.has(key) ? "▸" : "▾" });
-    const dot = head.createSpan({ cls: "dot" });
-    dot.style.background = color;
-    head.createSpan({ cls: "nm", text: layerName || "未挂靠" });
-    head.createSpan({ cls: "ct", text: String(rs.length) });
-    if (layerName && layerName === this.selectedLayerName()) head.addClass("is-focus");
-    // 组眼睛：一键隐藏/显示本组全部路线
-    const anyVisible = rs.some((r) => !this.hiddenRoutes.has(r.path));
-    const eye = head.createSpan({ cls: "eye", text: anyVisible ? "◉" : "◌" });
-    eye.title = anyVisible ? `隐藏「${layerName || "未挂靠"}」的全部路线` : `显示「${layerName || "未挂靠"}」的全部路线`;
-    eye.onclick = (ev) => {
-      ev.stopPropagation();
-      for (const r of rs) {
-        if (anyVisible) this.hiddenRoutes.add(r.path);
-        else this.hiddenRoutes.delete(r.path);
-      }
-      this.renderRoutes();
-      this.invalidate();
-    };
-    head.onclick = () => {
-      if (this.collapsedRouteGroups.has(key)) this.collapsedRouteGroups.delete(key);
-      else this.collapsedRouteGroups.add(key);
-      this.renderRoutes();
-    };
-    if (this.collapsedRouteGroups.has(key)) return;
-
-    for (const r of rs) {
-      const row = sec.createDiv({ cls: "fy-route-row" });
-      row.dataset.path = r.path;
-      if (this.hiddenRoutes.has(r.path)) row.addClass("is-off");
-
-      // 组内拖排序 = 组内显示层级（后画的压住先画的）
-      row.draggable = true;
-      row.ondragstart = (ev) => {
-        this.dragRoutePath = r.path;
-        ev.dataTransfer?.setData("text/plain", r.path);
-        if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
-        row.addClass("is-dragging");
-      };
-      row.ondragend = () => {
-        row.removeClass("is-dragging");
-        this.clearRouteDropMarks();
-      };
-      row.ondragover = (ev) => {
-        if (!this.dragRoutePath || this.dragRoutePath === r.path) return;
-        ev.preventDefault();
-        const rect = row.getBoundingClientRect();
-        const after = ev.clientY - rect.top > rect.height / 2;
-        this.clearRouteDropMarks();
-        row.addClass(after ? "is-drop-after" : "is-drop-before");
-      };
-      row.ondrop = (ev) => {
-        ev.preventDefault();
-        const dragPath = this.dragRoutePath;
-        this.clearRouteDropMarks();
-        if (!dragPath || dragPath === r.path) return;
-        const rect = row.getBoundingClientRect();
-        this.moveRoute(dragPath, r.path, ev.clientY - rect.top > rect.height / 2);
-      };
-
-      const cb = row.createEl("input", { type: "checkbox", cls: "fy-route-cb" });
-      cb.checked = !this.hiddenRoutes.has(r.path);
-      cb.onclick = (ev) => {
-        ev.stopPropagation();
-        if (cb.checked) this.hiddenRoutes.delete(r.path);
-        else this.hiddenRoutes.add(r.path);
-        this.renderRoutes();
-        this.invalidate();
-      };
-
-      // 不再放行内色点：260px 里塞不下五个元素，颜色看组头和地图上的线就够
-      row.createSpan({ cls: "fy-route-name", text: r.name });
-
-      const meta = row.createSpan({ cls: "fy-route-meta" });
-      const span = r.start != null ? formatSpan(r.start, r.end) : "无日期";
-      meta.setText(`${r.stops.length}站 · ${span}${r.missing ? ` · 缺${r.missing}` : ""}`);
-      row.title = `${r.name}｜${r.style}｜${r.stops.length} 站｜${span}\n点行 = 取景到整条线；拖动 = 组内排序（决定谁压住谁）`;
-
-      const btn = row.createEl("button", { cls: "fy-btn fy-route-play" });
-      btn.setText(this.isPlaying(r.path) ? "■" : "▶");
-      btn.title = this.isPlaying(r.path) ? "停止" : `播放「${r.name}」`;
-      btn.onclick = (ev) => {
-        ev.stopPropagation();
-        if (this.isPlaying(r.path)) this.stopPlay();
-        else this.playRoute(r.path);
-        this.renderRoutes();
-      };
-
-      if (this.selectedRoutePath === r.path) row.addClass("is-sel");
-      row.onclick = () => {
-        if (this.selectedRoutePath === r.path) {
-          // 再点一次 = 取消选中（分组选中一并清掉）
-          this.focusLayerId(null);
-          return;
-        }
-        this.focusRoutePath(r);
-        if (r.stops.length) {
-          this.fitToPlaces(r.stops.map((st) => ({ gLat: st.gLat, gLng: st.gLng }) as any));
-        }
-      };
-    }
-  }
-
-  private dragRoutePath: string | null = null;
-
-  private clearRouteDropMarks() {
-    this.routesEl?.querySelectorAll(".is-drop-before, .is-drop-after").forEach((n) => {
-      n.classList.remove("is-drop-before", "is-drop-after");
-    });
-  }
-
-  /** 组内拖排序：只允许同组内换位（换组要走「挂靠」字段，另说） */
-  private moveRoute(dragPath: string, targetPath: string, after: boolean) {
-    const all = this.plugin.index.routes;
-    const drag = all.find((r) => r.path === dragPath);
-    const tgt = all.find((r) => r.path === targetPath);
-    if (!drag || !tgt || (drag.layer ?? "") !== (tgt.layer ?? "")) return;
-    const sec = this.routesInGroup(tgt.layer ?? "");
-    const from = sec.findIndex((r) => r.path === dragPath);
-    if (from < 0) return;
-    const [moved] = sec.splice(from, 1);
-    let to = sec.findIndex((r) => r.path === targetPath);
-    if (to < 0) return;
-    if (after) to += 1;
-    sec.splice(to, 0, moved);
-    const st = this.plugin.settings;
-    st.routeOrder = { ...(st.routeOrder ?? {}) };
-    // 列表自上而下 = 显示层级从高到低：顶上给最大 order
-    sec.forEach((r, i) => {
-      st.routeOrder![r.path] = (sec.length - i) * 10;
-    });
-    void this.plugin.saveSettings();
-    this.renderRoutes();
-    this.invalidate();
-  }
 
   // ---------- 渲染 ----------
 
@@ -8118,7 +7932,6 @@ private gridBreath(): number {
       this.selectedLayerId = l?.id ?? null;
       this.focusLayerScroll = true;
       this.renderLayers();
-      this.renderRoutes();
       this.refreshToolBody("props");
       this.refreshTracks();
     }
@@ -8130,7 +7943,6 @@ private gridBreath(): number {
     this.selectedRoutePath = null;
     this.focusLayerScroll = true;
     this.renderLayers();
-    this.renderRoutes();
     this.refreshToolBody("props");
     this.refreshTracks();
   }
@@ -8142,7 +7954,6 @@ private gridBreath(): number {
     this.selectedLayerId = gl?.id ?? null;
     this.focusLayerScroll = true;
     this.updateStatus(true);
-    this.renderRoutes();
     this.renderLayers();
     this.refreshToolBody("props");
     this.refreshTracks();
@@ -9466,7 +9277,6 @@ private gridBreath(): number {
       if (this.player) this.player.degraded = save.degraded;
       this.syncTimeBar();
       this.invalidate();
-      this.renderRoutes();
     }
 
     new Notice(`方舆：已导出 ${written} 帧 → ${folder}`);
