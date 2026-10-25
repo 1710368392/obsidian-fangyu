@@ -70,9 +70,10 @@
 
 /* ---------- 右侧工具坞：图标仓库 ---------- */
 .fy-toolrail {
-  /* 2026-10-26 用户要求：栏收窄到 34，图标本身不收 */
-  flex: 0 0 34px;
-  width: 34px;
+  /* 2026-10-26：用户指出根本原因是「图标两侧留白太多」——
+     容器 34 + 图标 16 = 两侧各 9px。改成容器 26 + 图标 17，两侧各 4.5px */
+  flex: 0 0 26px;
+  width: 26px;
   background: var(--background-secondary);
   border-left: 1px solid var(--background-modifier-border);
   display: flex;
@@ -86,8 +87,8 @@
 }
 
 .fy-rt {
-  width: 34px;
-  height: 26px;
+  width: 26px;
+  height: 24px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -4129,4 +4130,38 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 .fy-dock-overlay .fy-flywin:not(.floating) {
   left: auto !important;
   right: 0 !important;
+}
+
+
+/* 图标本身放大一点，减少两侧留白（原来是 16px 泡在 34px 容器里） */
+.fangyu-view .fy-toolrail .fy-rt svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.6;
+}
+
+
+/* ============================================================================
+ * 方案 A：畸形窗口（2026-10-26）
+ * 每组 = 一个 .fy-slotbox，里面纵向排该组的按钮；面板作为它的绝对定位子元素，
+ * right:100% 贴住盒子左缘。面板与按钮在 DOM 上是父子，物理上不可能错位。
+ * ========================================================================== */
+.fangyu-view .fy-toolrail {
+  overflow: visible !important;   /* 面板要探出栏外，不能被裁 */
+}
+.fangyu-view .fy-slotbox {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+.fangyu-view .fy-slotbox > .fy-flywin {
+  position: absolute !important;
+  right: 100% !important;
+  left: auto !important;
+  top: 0 !important;
+  /* 面板与栏之间不留缝：右边缘与盒子左缘重合 */
+  margin-right: 0;
 }

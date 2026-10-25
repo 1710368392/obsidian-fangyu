@@ -344,6 +344,7 @@ export class ToolDock {
     const mwr = this.host.mapWrap.getBoundingClientRect();
     let dockedRailL = 0; // 停靠态的栏左缘（mapWrap 坐标）：宽度要按它夹取
     s.slots.forEach((slot, i) => {
+      let slotBox: HTMLElement | null = null;
       const active = this.slotActive(slot);
       let ix = 0;
       let iy = 0;
@@ -352,6 +353,11 @@ export class ToolDock {
       if (!slot.floating) {
         // 组与组之间一条割断线（PS 工具栏式）：第一个停靠组前不加线
         if (rail.querySelector(".fy-rt:not(.fy-railmode)")) rail.appendChild(this.makeRailSep());
+        // 【方案 A】每组一个容器：面板与按钮在同一个盒子里（用户说的「畸形窗口」）。
+        // 面板用 right:100% 定位，右边缘 = 盒子左边缘 —— 零计算、不可能错位。
+        slotBox = document.createElement("div");
+        slotBox.className = "fy-slotbox";
+        rail.appendChild(slotBox);
         // 一个工具一个图标、全部常显；同组图标紧挨、组间有线——不用数字徽标。
         // is-cur 只给「浮窗正开着的那一组」的当前工具：否则每组都常亮，
         // 10 个图标 8 个灰底（2026-10-23 用户反馈「很多按钮常态就是灰色」）
@@ -369,7 +375,7 @@ export class ToolDock {
               ? `（同组：${slot.tools.map((x) => ToolDock.TOOLS[x].name).join(" / ")}）`
               : "") +
             " · 点击弹出浮窗；拖到别的图标上并入那一组，拖到空位独立成组，拖出栏 = 脱离成浮动单元";
-          rail.appendChild(t);
+          (slotBox ?? rail).appendChild(t);
         }
         // 浮窗锚定在「组内第一个工具」的图标上——组合面板跟整组按钮一体，
         // 切标签不挪窝（Photoshop 式：工具组的选项面板始终从组顶按钮展开）。
@@ -415,13 +421,22 @@ export class ToolDock {
       const wantW = slot.flyW ?? 264;
       // 停靠态：把面板压进「栏左缘以左」的空间里。栏被拖宽时面板跟着收，
       // 而不是原地不动被栏盖住（2026-10-24 用户：按钮和它的面板是一体的）
-      const flyW = slot.floating ? wantW : Math.min(wantW, Math.max(160, dockedRailL - 8));
+      const flyW = slot.floating ? wantW : Math.min(wantW, Math.max(160, this.host.w - 34));
       /** 这块面板内容的最小高度（图层 150 / 属性 140 / 其他 96） */
       const minH = ToolDock.TOOLS[active].minH ?? 96;
       win.dataset.wantW = String(wantW);
       win.style.width = flyW + "px";
-      win.style.left = Math.max(4, wx) + "px";
-      win.style.top = Math.max(4, Math.min(wy, Math.max(4, this.host.h - 200))) + "px";
+      if (slot.floating || !slotBox) {
+        // 浮动单元：仍用画布坐标（它本来就不属于栏）
+        win.style.position = "absolute";
+        win.style.left = Math.max(4, wx) + "px";
+        win.style.top = Math.max(4, Math.min(wy, Math.max(4, this.host.h - 200))) + "px";
+      } else {
+        // 停靠态：交给 CSS —— right:100% 贴住盒子左缘，top:0 与组内第一个按钮齐平
+        win.style.left = "auto";
+        win.style.right = "";
+        win.style.top = "";
+      }
       this.wireFlywinResize(win, slot, i, minH);
       const tabs = win.createDiv({ cls: "fy-flytabs" + (slot.tools.length === 1 ? " is-single" : "") });
       for (const tid of slot.tools) {
