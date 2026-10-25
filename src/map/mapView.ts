@@ -4,7 +4,7 @@ import type { PlaceStyle } from "../index/placeIndex";
 import { setSegStyle, spliceStyleBlock } from "../index/styleBlock";
 import type { Act, CameraKey, Engagement, EngagementSide, PlaceFx } from "../scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
-import { deltaLng, lngBoxVisible, visibleWorldCopies, wrapLng } from "../geo/wrap";
+import { deltaLng, wrapLng } from "../geo/wrap";
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { gcAngleDeg, gcPointAt } from "../geo/greatcircle";
 import { slicePolyline } from "../geo/polyline";
@@ -18,21 +18,15 @@ import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { TimeTracks, TrackLayer, fmtInterval } from "../ui/timeTracks";
 import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { layerMatches, resolveLayerOf } from "./layers";
-import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, MIN_PROVINCE_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, WORLD_LOD_MAX_ZOOM, ZOOM_LOD } from "./lod";
+import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, WORLD_LOD_MAX_ZOOM, ZOOM_LOD } from "./lod";
 import {
-  BORDER_ADMIN1,
-  BORDER_ADMIN2,
-  COAST_CN,
-  COAST_WORLD,
   LAND,
   PAPER,
   RIM,
   SEA,
-  admin1Border,
 } from "./palette";
 import { lineUnit } from "./units";
 import { loadOutline, Outline } from "./outline";
-import { drawSouthSeaInset } from "./inset";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, dropWorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
 import { visibleAdmin1Countries } from "./admin1";
@@ -73,6 +67,8 @@ import {
 import { trace } from "../util/diagTrace";
 import { ICON_VIEWBOX, customIconList, iconDef, iconForLayer, iconLabel, iconNamesAll, iconPath, setCustomIcons } from "./icons";
 import { renderGlobe } from "./render/globeRender";
+import { renderFlat } from "./render/flatRender";
+import { renderTiles, renderWorldImage, tierForZoom } from "./render/tiles";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -420,9 +416,6 @@ export class FangyuMapView extends ItemView {
   private worldAdmin2: WorldAdmin2 | null = null;
   private worldAdmin2For = "";
   private worldAdmin2Loading = false;
-  /** R5.1 平面省界合并路径（按 outline 对象缓存，换库自动重建） */
-  private mergedProvincePath: Path2D | null = null;
-  private mergedProvinceSrc: Outline | null = null;
   private bubbles: Array<{ x: number; y: number; r: number; key: string; places: Place[] }> = [];
   private lastFit: any = null;
   private interactions = 0;
@@ -6731,68 +6724,84 @@ private gridBreath(): number {
     this.drawHud(ctx);
   }
 
+  /** 在线瓦片：实现搬到 render/tiles.ts */
   private drawTiles(ctx: CanvasRenderingContext2D) {
-    // 高德不提供 512px 高清瓦片，高分屏改为多取一级再缩半画
-    const retinaBoost = this.dpr > 1.1 ? 1 : 0;
-    const z = clamp(Math.round(this.zoom) + retinaBoost, 3, 18);
-    const scale = Math.pow(2, this.zoom - z);
-    const size = TILE * scale;
-    const n = Math.pow(2, z);
-    const originX = lngToWorldX(this.center.lng, z) - this.w / 2 / scale;
-    const originY = latToWorldY(this.center.lat, z) - this.h / 2 / scale;
-
-    const tx0 = Math.floor(originX / TILE);
-    const tx1 = Math.floor((originX + this.w / scale) / TILE);
-    const ty0 = Math.floor(originY / TILE);
-    const ty1 = Math.floor((originY + this.h / scale) / TILE);
-
-    // 动画期间不排新任务，且清掉过期队列，避免快速飞行时队列爆掉
-    const allowLoad = !this.anim;
-    const wanted = new Set<string>();
-
-    let drawn = 0;
-    let missing = 0;
-
-    for (let tx = tx0; tx <= tx1; tx++) {
-      for (let ty = Math.max(0, ty0); ty <= Math.min(n - 1, ty1); ty++) {
-        const wx = ((tx % n) + n) % n;
-        if (allowLoad) wanted.add(`${z}/${wx}/${ty}`);
-        const bmp = this.tiles.get(z, wx, ty, allowLoad);
-        const sx = (tx * TILE - originX) * scale;
-        const sy = (ty * TILE - originY) * scale;
-        if (!bmp) {
-          missing++;
-          ctx.fillStyle = "#e6e3dc";
-          ctx.fillRect(sx, sy, size + 1, size + 1);
-          continue;
-        }
-        ctx.drawImage(bmp, sx, sy, size + 1, size + 1);
-        drawn++;
-      }
-    }
-    this.tiles.prune(wanted);
-    this.lastTileInfo = { z, drawn, missing };
-
-    // 整屏一张都没加载出来：大概率是断网，给个明确提示，别让人以为插件坏了
-    if (drawn === 0 && missing > 0) {
-      const text = "底图加载失败 · 检查网络连接";
-      ctx.font = "13px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const tw = ctx.measureText(text).width;
-      ctx.fillStyle = "rgba(255,255,255,0.86)";
-      ctx.fillRect(this.w / 2 - tw / 2 - 14, this.h / 2 - 16, tw + 28, 32);
-      ctx.fillStyle = "#8a5a2b";
-      ctx.fillText(text, this.w / 2, this.h / 2);
-    }
+    renderTiles(ctx, {
+      w: this.w,
+      h: this.h,
+      dpr: this.dpr,
+      zoom: this.zoom,
+      center: this.center,
+      anim: this.anim,
+      tiles: this.tiles,
+      reportTile: (z, drawn, missing) => {
+        this.lastTileInfo = { z, drawn, missing };
+      },
+    });
   }
 
-  /** 缩放 → 聚合层级（1=国家/大区，2=省，3=市，0=不聚合） */
-  private tierForZoom(z: number): number {
-    if (z < 4.0) return 1;
-    if (z < 6.6) return 2;
-    if (z < 9.5) return 3;
-    return 0;
+  /** 图片世界：实现搬到 render/tiles.ts */
+  private drawWorldImage(ctx: CanvasRenderingContext2D) {
+    renderWorldImage(ctx, {
+      w: this.w,
+      h: this.h,
+      zoom: this.zoom,
+      center: this.center,
+      worldImage: this.worldImage,
+      reportTile: (z, drawn, missing) => {
+        this.lastTileInfo = { z, drawn, missing };
+      },
+    });
+  }
+
+  /** 简图：实现搬到 render/flatRender.ts，这里只装当前帧上下文。 */
+  private drawOutline(ctx: CanvasRenderingContext2D) {
+    renderFlat(ctx, {
+      w: this.w,
+      h: this.h,
+      zoom: this.zoom,
+      unit: this.unit,
+      center: this.center,
+      outline: this.outline,
+      currentWorld: this.currentWorld,
+      world: this.world,
+      worldLoading: this.worldLoading,
+      worldAdmin1: this.worldAdmin1,
+      worldAdmin1Loading: this.worldAdmin1Loading,
+      worldAdmin2: this.worldAdmin2,
+      worldAdmin2For: this.worldAdmin2For,
+      admin2: this.admin2,
+      admin2Loading: this.admin2Loading,
+      admin3: this.admin3,
+      admin3Loading: this.admin3Loading,
+      levels: this.plugin.settings.outlineLevels,
+      focus: this.plugin.settings.focus,
+      rotating: this.rotating,
+      graticuleOn: this.plugin.settings.outlineGraticule,
+      scaleBarOn: this.plugin.settings.outlineScaleBar,
+      labelsOn: this.plugin.settings.outlineLabels,
+      insetOn: this.plugin.settings.outlineInset !== false,
+      ensureOutline: () => void this.ensureOutline(),
+      ensureWorld: () => void this.ensureWorld(),
+      ensureWorldAdmin1: () => void this.ensureWorldAdmin1(),
+      ensureWorldAdmin2: (country) => this.ensureWorldAdmin2(country),
+      ensureAdmin2: () => void this.ensureAdmin2(),
+      ensureAdmin3: () => void this.ensureAdmin3(),
+      landTier: (wd) => this.landTier(wd),
+      lodCountries: (mode, centerLng, halfLng, pxPerDeg, onScreen) =>
+        this.lodCountries(mode, centerLng, halfLng, pxPerDeg, onScreen),
+      centerOnScreen: (lng, lat) => this.centerOnScreen(lng, lat),
+      foreignArea: (country, areaName) => this.foreignArea(country, areaName),
+      drawGraticule: (c) => this.drawGraticule(c),
+      drawScaleBar: (c, alignRight) => this.drawScaleBar(c, alignRight),
+      drawCountryLabels: (c) => this.drawCountryLabels(c),
+      drawProvinceLabels: (c) => this.drawProvinceLabels(c),
+      drawForeignLabels: (c, areas) => this.drawForeignLabels(c, areas),
+      drawWorldForeignLabels: (c) => this.drawWorldForeignLabels(c),
+      reportTile: (z, drawn, missing) => {
+        this.lastTileInfo = { z, drawn, missing };
+      },
+    });
   }
 
   private seg(p: Place, tier: number): string {
@@ -6805,458 +6814,12 @@ private gridBreath(): number {
 
   /** 当前缩放对应的有效层级：这一层没人写就往粗一层退 */
   private effectiveTier(places: Place[]): number {
-    let t = this.tierForZoom(this.zoom);
+    let t = tierForZoom(this.zoom);
     while (t > 0) {
       if (places.some((p) => this.seg(p, t))) return t;
       t--;
     }
     return 0;
-  }
-
-  /** 图片世界：把底图铺在 z=0 的世界平面上，其余渲染逻辑完全复用 */
-  private drawWorldImage(ctx: CanvasRenderingContext2D) {
-    const z = Math.max(0, Math.min(3, Math.round(this.zoom)));
-    const scale = Math.pow(2, this.zoom - z);
-    const size = TILE * Math.pow(2, z) * scale;
-    const originX = lngToWorldX(this.center.lng, z) - this.w / 2 / scale;
-    const originY = latToWorldY(this.center.lat, z) - this.h / 2 / scale;
-    const sx = (0 - originX) * scale;
-    const sy = (0 - originY) * scale;
-
-    ctx.fillStyle = "#1f1d1a";
-    ctx.fillRect(0, 0, this.w, this.h);
-
-    if (this.worldImage) {
-      ctx.drawImage(this.worldImage, sx, sy, size, size);
-    } else {
-      ctx.fillStyle = "#2b2926";
-      ctx.fillRect(sx, sy, size, size);
-      ctx.strokeStyle = "rgba(255,255,255,0.18)";
-      ctx.lineWidth = 1;
-      for (let i = 1; i < 10; i++) {
-        const gx = sx + (size * i) / 10;
-        const gy = sy + (size * i) / 10;
-        ctx.beginPath();
-        ctx.moveTo(gx, sy);
-        ctx.lineTo(gx, sy + size);
-        ctx.moveTo(sx, gy);
-        ctx.lineTo(sx + size, gy);
-        ctx.stroke();
-      }
-      ctx.fillStyle = "rgba(255,255,255,0.5)";
-      ctx.font = "13px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("未配置底图 · 在设置里填图片路径", sx + size / 2, sy + size / 2);
-    }
-
-    ctx.strokeStyle = "rgba(255,255,255,0.25)";
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(sx, sy, size, size);
-    this.lastTileInfo = { z, drawn: this.worldImage ? 1 : 0, missing: 0 };
-  }
-
-  /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
-  private drawOutline(ctx: CanvasRenderingContext2D) {
-    ctx.fillStyle = SEA;
-    ctx.fillRect(0, 0, this.w, this.h);
-
-    const o = this.outline;
-    if (!o) {
-      void this.ensureOutline();
-      ctx.fillStyle = "#8b9098";
-      ctx.font = "13px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("轮廓数据加载中…", this.w / 2, this.h / 2);
-      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
-      return;
-    }
-
-    const scale = Math.pow(2, this.zoom);
-    const ox = this.w / 2 - lngToWorldX(this.center.lng, 0) * scale;
-    const oy = this.h / 2 - latToWorldY(this.center.lat, 0) * scale;
-    // 水平无缝：视口跨世界边界时，几何按 360° 周期补拷贝。
-    // 正常缩放下视口落在一个拷贝内，只画一份，零额外开销
-    const copies = visibleWorldCopies(
-      lngToWorldX(this.center.lng, 0) - this.w / 2 / scale,
-      lngToWorldX(this.center.lng, 0) + this.w / 2 / scale
-    );
-
-    // —— 聚焦：底图只画选中的地域（数据笔记不受影响，那是「图志范围」的事）——
-    const focus = this.plugin.settings.focus;
-    const fc = focus.country;
-    const fa = focus.admin1;
-    const lv = this.plugin.settings.outlineLevels;
-
-    if (fa) {
-      // 聚焦到一级行政区：连国家都不画
-      const prov = this.outline?.provinces.find((p) => p.name === fa);
-      const foreignArea = fc && fc !== "中国" ? this.foreignArea(fc, fa) : undefined;
-      const path = prov?.path ?? foreignArea?.path;
-      if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
-      if (path) {
-        for (const k of copies) {
-          ctx.save();
-          ctx.translate(ox + k * TILE * scale, oy);
-          ctx.scale(scale, scale);
-          ctx.lineJoin = "round";
-          ctx.fillStyle = LAND;
-          ctx.fill(path, "evenodd");
-          ctx.strokeStyle = COAST_CN;
-          ctx.lineWidth = 1.6 * this.unit / scale;
-          ctx.stroke(path);
-          // 省内还想看市/县界：裁剪在省的范围里，省外的不会漏出来
-          if (lv.admin3 && this.admin3) {
-            const pr = this.admin3.find((x) => x.name === fa);
-            if (pr) {
-              ctx.save();
-              ctx.clip(path, "evenodd");
-              ctx.strokeStyle = admin1Border(0.22);
-              ctx.lineWidth = 0.5 * this.unit / scale;
-              ctx.stroke(pr.path);
-              ctx.restore();
-            }
-          }
-          if (lv.admin2) {
-            if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
-            if (this.admin2) {
-              ctx.save();
-              ctx.clip(path, "evenodd");
-              ctx.strokeStyle = admin1Border(0.3);
-              ctx.lineWidth = 0.8 * this.unit / scale;
-              ctx.stroke(this.admin2.path);
-              ctx.restore();
-            }
-          }
-          ctx.restore();
-        }
-      }
-      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
-      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
-      return;
-    }
-
-    if (fc && fc !== "中国") {
-      // 聚焦到外国：只画这个国家
-      const c = this.world?.byName.get(fc);
-      // F2 LOD：聚焦时优先用该国 admin-1 的 10m 环做国土（填充 + 轮廓都细一档），
-      // 不再拿 110m 国家环凑合——数据没到位才退回 110m
-      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
-      const fc1 = this.worldAdmin1?.byCountry.get(fc);
-      const shell = fc1?.areas?.length ? fc1.path : c?.path;
-      if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
-      if (c && shell) {
-        for (const k of copies) {
-          ctx.save();
-          ctx.translate(ox + k * TILE * scale, oy);
-          ctx.scale(scale, scale);
-          ctx.lineJoin = "round";
-          // 国土填充与最外那圈国界分开受开关管（同球模式，见那边注释）：
-          // 关「国」= 不画最外层那圈线；两级全关 = 空白地图
-          if (lv.country || lv.admin1) {
-            ctx.fillStyle = LAND;
-            ctx.fill(shell, "evenodd");
-            if (lv.country) {
-              ctx.strokeStyle = COAST_CN;
-              ctx.lineWidth = 1.6 * this.unit / scale;
-              ctx.stroke(shell);
-            }
-          }
-          if (fc1 && lv.admin1) {
-            ctx.save();
-            ctx.clip(shell, "evenodd");
-            ctx.strokeStyle = "rgba(120,113,98,0.55)";
-            ctx.lineWidth = 1.1 * this.unit / scale;
-            ctx.stroke(fc1.path);
-            ctx.restore();
-          }
-          // 外国二级区：平面走合并 Path2D，一次 stroke
-          if (lv.admin2 && this.zoom >= 5.5) {
-            this.ensureWorldAdmin2(fc);
-            const a2 = this.worldAdmin2For === fc ? this.worldAdmin2 : null;
-            if (a2) {
-              ctx.save();
-              ctx.clip(shell, "evenodd");
-              ctx.strokeStyle = BORDER_ADMIN2;
-              ctx.lineWidth = 0.6 * this.unit / scale;
-              ctx.stroke(a2.path);
-              ctx.restore();
-            }
-          }
-          ctx.restore();
-        }
-        // 外国一级区中文注记（F5）：屏幕空间，copies 循环外画一次；
-        // 与一级区内界同受「省」开关管，再受「省名」开关管
-        if (fc1 && this.plugin.settings.outlineLabels) this.drawForeignLabels(ctx, fc1.areas);
-      }
-      if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
-      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
-      return;
-    }
-    // 不聚焦 或 聚焦中国 → 走常规流程（聚焦中国时不画世界其他国家）
-
-    // 全国尺度下：主图裁到 17.5°N，南海诸岛交给右下角小图。
-    // 不裁的话同一批岛礁会同时出现在主图和小图里，像重影。
-    // 什么时候该有小图：画面足够宽（看得出是全国）且底边已经伸到南海纬度带。
-    // 用 zoom 判断不行——A4 竖版图版的 zoom 比屏幕高，但画面同样是全国。
-    const pxPerDeg = (256 * Math.pow(2, this.zoom)) / 360;
-    const spanLng = this.w / pxPerDeg;
-    const bottomLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / Math.pow(2, this.zoom), 0);
-    const showInset =
-      this.plugin.settings.outlineInset !== false &&
-      !this.currentWorld &&
-      spanLng > 45 &&
-      spanLng < 120 && // 世界视角（跨度几百上千度）不裁，否则整条南半球被切掉
-      bottomLat < 20 &&
-      !fa && // 聚焦到省时不裁不出小图
-      // 中国得真在画面里：跨 180° 后用最短差值判断，中心拖到太平洋时不出小图
-      lngBoxVisible(this.center.lng, spanLng / 2, [
-        o.boundsMain.minLng,
-        o.boundsMain.minLat,
-        o.boundsMain.maxLng,
-        o.boundsMain.maxLat,
-      ]);
-    const cutY = oy + latToWorldY(17.5, 0) * scale;
-
-    if (showInset) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, this.w, Math.max(0, Math.min(this.h, cutY)));
-      ctx.clip();
-    }
-
-    // 详细度全关 = 真正的空白地图：只留底色，点和路线照画
-    const lv0 = this.plugin.settings.outlineLevels;
-    const anyLevel =
-      lv0.continent || lv0.country || lv0.admin1 || lv0.admin2 || lv0.admin3;
-
-    // 世界底：洲（陆地轮廓）与国（国界）。中国另有更精确的一套，画在它上面。
-    // 不设 zoom 上限：z>7 原来整层关掉（默认放大只看中国，外国交给空白），
-    // 2026-10-24 用户反馈外国深层缩放「渲染失效」——视口逐环裁剪让深层缩放
-    // 只 trace 画得见的几环，10m 底图全程跟着画
-    if (!this.currentWorld && !fc && (lv0.continent || lv0.country)) {
-      if (!this.world && !this.worldLoading) void this.ensureWorld();
-      const wd = this.world;
-      if (wd) {
-        // 视口范围，用来裁剪 176 个国家（经度用最短差值，跨日界线的国家不误裁）
-        const halfLng = this.w / 2 / pxPerDeg;
-        const zs = Math.pow(2, this.zoom);
-        const maxLat = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs, 0);
-        const minLat = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs, 0);
-
-        // 陆地不再整份 Path2D 每帧 fill（10m 全份 ~12 万点，光走路径就不够快）：
-        // 用档位环按视口现场拼一条（可见环只有几千点），所有拷贝共用同一条
-        // path——拷贝差异只是 ctx 平移，几何是同一份世界坐标
-        const { rings: landRings, boxes: landBoxes } = this.landTier(wd);
-        const frameLand = new Path2D();
-        if (landBoxes.length === landRings.length) {
-          const pxPerDegEq = (256 * Math.pow(2, this.zoom)) / 360;
-          for (let i = 0; i < landRings.length; i++) {
-            const b = landBoxes[i] as [number, number, number, number];
-            if (!lngBoxVisible(this.center.lng, halfLng, b)) continue;
-            if (b[3] < minLat || b[1] > maxLat) continue;
-            // 亚像素环跳过（同球面：两条边都不可见才跳，短边判会误杀细长岛）
-            if (Math.max(b[2] - b[0], b[3] - b[1]) < 8) {
-              const latEdge = Math.min(Math.abs(b[1]), Math.abs(b[3]));
-              const cosMax = Math.max(0.25, Math.cos(Math.min(88, latEdge) * DEG));
-              const pxLng = (b[2] - b[0]) * pxPerDegEq * cosMax;
-              const pxLat = (b[3] - b[1]) * pxPerDegEq;
-              if (Math.max(pxLng, pxLat) < 1.5) continue;
-            }
-            const ring = landRings[i];
-            for (let j = 0; j * 2 < ring.length; j++) {
-              const x = lngToWorldX(ring[j * 2], 0);
-              // 南极环有真正的 ±90° 顶点，Mercator 会算出 ±Infinity（见 worldOutline.buildRings）
-              const y = latToWorldY(Math.max(-89.9, Math.min(89.9, ring[j * 2 + 1])), 0);
-              if (j === 0) frameLand.moveTo(x, y);
-              else frameLand.lineTo(x, y);
-            }
-            frameLand.closePath();
-          }
-        } else {
-          frameLand.addPath(wd.land);
-        }
-
-        for (const k of copies) {
-          ctx.save();
-          ctx.translate(ox + k * TILE * scale, oy);
-          ctx.scale(scale, scale);
-          ctx.lineJoin = "round";
-          ctx.fillStyle = LAND;
-          ctx.fill(frameLand, "evenodd");
-
-          if (lv0.continent) {
-            // 世界海岸白衬底 + 加粗（同球面）
-            ctx.strokeStyle = "rgba(255,255,255,0.85)";
-            ctx.lineWidth = 2.1 * this.unit / scale;
-            ctx.stroke(frameLand);
-            ctx.strokeStyle = COAST_WORLD;
-            ctx.lineWidth = 1.2 * this.unit / scale;
-            ctx.stroke(frameLand);
-          }
-          if (lv0.country) {
-            ctx.strokeStyle = admin1Border(0.7);
-            ctx.lineWidth = 1.3 * this.unit / scale;
-            // F2 世界层 LOD（平面）：够宽的国家换 10m 抽稀 Path2D（现成的，几乎免费）。
-            // 底图本身已是 10m 时补丁歇菜（与球面同一判据）
-            const lodList = (wd.precision ?? 110) <= 10
-              ? []
-              : this.lodCountries("flat", this.center.lng, halfLng, pxPerDeg, (c) =>
-                  this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)
-                );
-            const lodNames = new Set(lodList.map((c) => c.name));
-            for (const c of wd.countries) {
-              if (lodNames.has(c.name)) continue;
-              // 中国由下面 DataV 分支覆盖（与球面同一跳过理由）
-              if (c.name === "China" && this.outline) continue;
-              const [, b, , y2] = c.box;
-              if (!lngBoxVisible(this.center.lng, halfLng, c.box)) continue;
-              if (y2 < minLat || b > maxLat) continue;
-              ctx.strokeStyle = "rgba(255,255,255,0.8)";
-              ctx.lineWidth = 1.9 * this.unit / scale;
-              ctx.stroke(c.path);
-              ctx.strokeStyle = BORDER_ADMIN1;
-              ctx.lineWidth = 1.3 * this.unit / scale;
-              ctx.stroke(c.path);
-            }
-            for (const c of lodList) {
-              ctx.fillStyle = LAND;
-              ctx.fill(c.midPath, "evenodd");
-              if (lv0.country) {
-                ctx.strokeStyle = "rgba(255,255,255,0.8)";
-                ctx.lineWidth = 1.9 * this.unit / scale;
-                ctx.stroke(c.midPath);
-                ctx.strokeStyle = admin1Border(0.7);
-                ctx.lineWidth = 1.3 * this.unit / scale;
-                ctx.stroke(c.midPath);
-              }
-            }
-          }
-          ctx.restore();
-        }
-      }
-    }
-
-    if (anyLevel) {
-      // 陆地
-      for (const k of copies) {
-        ctx.save();
-        ctx.translate(ox + k * TILE * scale, oy);
-        ctx.scale(scale, scale);
-        ctx.lineJoin = "round";
-        ctx.fillStyle = LAND;
-        ctx.fill(o.all, "evenodd");
-        ctx.restore();
-      }
-    }
-
-    if (this.plugin.settings.outlineGraticule) this.drawGraticule(ctx);
-
-    // 边界：按「详细度」开关决定画哪几层
-    for (const k of copies) {
-      ctx.save();
-      ctx.translate(ox + k * TILE * scale, oy);
-      ctx.scale(scale, scale);
-      ctx.lineJoin = "round";
-
-      if (lv.admin1) {
-        ctx.strokeStyle = BORDER_ADMIN1;
-        ctx.lineWidth = 0.85 * this.unit / scale;
-        // R5.1：合并成一条 Path2D（34 → 1 次 stroke），按 outline 对象缓存
-        if (this.mergedProvinceSrc !== o) {
-          const mp = new Path2D();
-          for (const p of o.provinces) mp.addPath(p.path);
-          this.mergedProvincePath = mp;
-          this.mergedProvinceSrc = o;
-        }
-        ctx.stroke(this.mergedProvincePath!);
-      }
-
-      // 外国一级区界：不用手动聚焦——一国在画面上够大就自动画。
-      // 门槛见 MIN_COUNTRY_PX：世界全景只有大国够格，放大后更多国家「长出来」。
-      if (lv.admin1 && !fc && this.zoom <= 12) {
-        if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
-        if (this.worldAdmin1) {
-          const halfLng = this.w / 2 / pxPerDeg;
-          const list = visibleAdmin1Countries(this.worldAdmin1, "flat", {
-            centerLng: this.center.lng,
-            halfLng,
-            zoom: this.zoom,
-            pxPerDeg,
-          });
-          if (list.length) {
-            ctx.strokeStyle = BORDER_ADMIN1;
-            ctx.lineWidth = 0.85 * this.unit / scale;
-            for (const c of list) ctx.stroke(c.path);
-          }
-        }
-      }
-
-      // 县级：按省分块 + 视口裁剪，只画看得见的省
-      if (lv.admin3 && this.zoom >= 7 && !this.rotating) {
-        if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
-        if (this.admin3) {
-          const halfLng3 = this.w / 2 / pxPerDeg;
-          const zs3 = Math.pow(2, this.zoom);
-          const maxLat3 = worldYToLat(latToWorldY(this.center.lat, 0) - this.h / 2 / zs3, 0);
-          const minLat3 = worldYToLat(latToWorldY(this.center.lat, 0) + this.h / 2 / zs3, 0);
-          ctx.strokeStyle = admin1Border(0.22);
-          ctx.lineWidth = 0.5 * this.unit / scale;
-          for (const pr of this.admin3) {
-            const [, b, , y2] = pr.box;
-            if (!lngBoxVisible(this.center.lng, halfLng3, pr.box)) continue;
-            if (y2 < minLat3 || b > maxLat3) continue;
-            // 分层（对齐外国判宽那套）：省在画面上窄于 MIN_PROVINCE_PX，县界画了也是一团糊
-            if ((pr.box[2] - pr.box[0]) * pxPerDeg < MIN_PROVINCE_PX) continue;
-            ctx.stroke(pr.path);
-          }
-        }
-      }
-
-      // 市级：数据按需下载；缩放小于 5.5 时画了也是糊成一团，直接跳过
-      if (lv.admin2 && this.zoom >= 5.5) {
-        if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
-        if (this.admin2) {
-          ctx.strokeStyle = BORDER_ADMIN2;
-          ctx.lineWidth = 0.6 * this.unit / scale;
-          ctx.stroke(this.admin2.path);
-        }
-      }
-
-      // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
-      if (lv.country) {
-        // 中国海岸：白衬底 3.4→2.6、线 1.7→1.5（R4.2 收敛）——
-        // 强调靠颜色深浅，不靠粗细硬压；与外国海岸 1.0 在 1.0–1.5 汇合
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2.6 * this.unit / scale;
-        ctx.stroke(o.country);
-        ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.5 * this.unit / scale;
-        ctx.stroke(o.country);
-      } else if (lv.admin1) {
-        ctx.strokeStyle = "#a49b8b";
-        ctx.lineWidth = 1.1 * this.unit / scale;
-        ctx.stroke(o.country);
-      }
-      ctx.restore();
-    }
-
-    if (this.plugin.settings.outlineLabels) {
-      this.drawCountryLabels(ctx);
-      if (lv.admin1) this.drawProvinceLabels(ctx);
-      if (lv.admin1 && !fc) this.drawWorldForeignLabels(ctx);
-    }
-
-    if (showInset) ctx.restore();
-
-    // 比例尺在裁剪之外，否则会被一起裁掉；画了南海小图就让到右边，别和小图打架
-    if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx, showInset);
-
-    // 南海诸岛小图：主图裁掉的部分在这里完整出现（国标要求南海必须在图上）
-    if (showInset && lv.country) drawSouthSeaInset(ctx, o, this.w, this.h);
-
-    this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
 
   /** 球模式渲染：整颗地球（正交投影）。实现搬到 render/globeRender.ts，

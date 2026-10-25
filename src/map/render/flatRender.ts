@@ -1,0 +1,471 @@
+import { clamp, latToWorldY, lngToWorldX, TILE, worldYToLat } from "../../geo/mercator";
+import { lngBoxVisible, visibleWorldCopies } from "../../geo/wrap";
+import { OutlineLevels } from "../../settings";
+import { Outline } from "../outline";
+import { Admin2Data, Admin3Province } from "../remoteOutline";
+import { MIN_PROVINCE_PX } from "../lod";
+import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, LAND, SEA, admin1Border } from "../palette";
+import { visibleAdmin1Countries } from "../admin1";
+import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
+import { WorldAdmin2 } from "../worldAdmin2";
+import { drawSouthSeaInset } from "../inset";
+
+/** 平面渲染的只读入口：与 GlobeRenderCtx 同构，只是几何后端换成 Path2D + 世界坐标平移。 */
+export interface FlatRenderCtx {
+  readonly w: number;
+  readonly h: number;
+  readonly zoom: number;
+  readonly unit: number;
+  readonly center: { lng: number; lat: number };
+  readonly outline: Outline | null;
+  readonly currentWorld: string;
+  readonly world: WorldOutline | null;
+  readonly worldLoading: boolean;
+  readonly worldAdmin1: WorldAdmin1 | null;
+  readonly worldAdmin1Loading: boolean;
+  readonly worldAdmin2: WorldAdmin2 | null;
+  readonly worldAdmin2For: string;
+  readonly admin2: Admin2Data | null;
+  readonly admin2Loading: boolean;
+  readonly admin3: Admin3Province[] | null;
+  readonly admin3Loading: boolean;
+  readonly levels: OutlineLevels;
+  readonly focus: { country: string; admin1: string };
+  readonly rotating: boolean;
+  readonly graticuleOn: boolean;
+  readonly scaleBarOn: boolean;
+  readonly labelsOn: boolean;
+  readonly insetOn: boolean;
+  ensureOutline(): void;
+  ensureWorld(): void;
+  ensureWorldAdmin1(): void;
+  ensureWorldAdmin2(country: string): void;
+  ensureAdmin2(): void;
+  ensureAdmin3(): void;
+  landTier(wd: WorldOutline): { rings: number[][]; boxes: number[][] };
+  lodCountries(
+    mode: "flat" | "globe",
+    centerLng: number,
+    halfLng: number,
+    pxPerDeg: number,
+    onScreen: (c: WorldAdmin1Country) => boolean
+  ): WorldAdmin1Country[];
+  centerOnScreen(lng: number, lat: number): boolean;
+  foreignArea(country: string, areaName: string): { area: WorldAdmin1Area; path: Path2D } | null;
+  drawGraticule(ctx: CanvasRenderingContext2D): void;
+  drawScaleBar(ctx: CanvasRenderingContext2D, alignRight?: boolean): void;
+  drawCountryLabels(ctx: CanvasRenderingContext2D): void;
+  drawProvinceLabels(ctx: CanvasRenderingContext2D): void;
+  drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]): void;
+  drawWorldForeignLabels(ctx: CanvasRenderingContext2D): void;
+  reportTile(z: number, drawn: number, missing: number): void;
+}
+
+/** 度 → 弧度（视口粗筛的角距换算用） */
+const DEG = Math.PI / 180;
+
+/** R5.1 平面省界合并路径：按 outline 对象缓存（换库自动重建），34 省 → 1 次 stroke */
+const mergedProvincePaths = new WeakMap<Outline, Path2D>();
+
+/** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
+export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): void {
+  ctx.fillStyle = SEA;
+  ctx.fillRect(0, 0, p.w, p.h);
+
+  const o = p.outline;
+  if (!o) {
+    p.ensureOutline();
+    ctx.fillStyle = "#8b9098";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("轮廓数据加载中…", p.w / 2, p.h / 2);
+    p.reportTile(p.zoom, 1, 0);
+    return;
+  }
+
+  const scale = Math.pow(2, p.zoom);
+  const ox = p.w / 2 - lngToWorldX(p.center.lng, 0) * scale;
+  const oy = p.h / 2 - latToWorldY(p.center.lat, 0) * scale;
+  // 水平无缝：视口跨世界边界时，几何按 360° 周期补拷贝。
+  // 正常缩放下视口落在一个拷贝内，只画一份，零额外开销
+  const copies = visibleWorldCopies(
+    lngToWorldX(p.center.lng, 0) - p.w / 2 / scale,
+    lngToWorldX(p.center.lng, 0) + p.w / 2 / scale
+  );
+
+  // —— 聚焦：底图只画选中的地域（数据笔记不受影响，那是「图志范围」的事）——
+  const focus = p.focus;
+  const fc = focus.country;
+  const fa = focus.admin1;
+  const lv = p.levels;
+
+  if (fa) {
+    // 聚焦到一级行政区：连国家都不画
+    const prov = p.outline?.provinces.find((x) => x.name === fa);
+    const foreignArea = fc && fc !== "中国" ? p.foreignArea(fc, fa) : undefined;
+    const path = prov?.path ?? foreignArea?.path;
+    if (p.graticuleOn) p.drawGraticule(ctx);
+    if (path) {
+      for (const k of copies) {
+        ctx.save();
+        ctx.translate(ox + k * TILE * scale, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = LAND;
+        ctx.fill(path, "evenodd");
+        ctx.strokeStyle = COAST_CN;
+        ctx.lineWidth = 1.6 * p.unit / scale;
+        ctx.stroke(path);
+        // 省内还想看市/县界：裁剪在省的范围里，省外的不会漏出来
+        if (lv.admin3 && p.admin3) {
+          const pr = p.admin3.find((x) => x.name === fa);
+          if (pr) {
+            ctx.save();
+            ctx.clip(path, "evenodd");
+            ctx.strokeStyle = admin1Border(0.22);
+            ctx.lineWidth = 0.5 * p.unit / scale;
+            ctx.stroke(pr.path);
+            ctx.restore();
+          }
+        }
+        if (lv.admin2) {
+          if (!p.admin2 && !p.admin2Loading) p.ensureAdmin2();
+          if (p.admin2) {
+            ctx.save();
+            ctx.clip(path, "evenodd");
+            ctx.strokeStyle = admin1Border(0.3);
+            ctx.lineWidth = 0.8 * p.unit / scale;
+            ctx.stroke(p.admin2.path);
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+      }
+    }
+    if (p.scaleBarOn) p.drawScaleBar(ctx);
+    p.reportTile(p.zoom, 1, 0);
+    return;
+  }
+
+  if (fc && fc !== "中国") {
+    // 聚焦到外国：只画这个国家
+    const c = p.world?.byName.get(fc);
+    // F2 LOD：聚焦时优先用该国 admin-1 的 10m 环做国土（填充 + 轮廓都细一档），
+    // 不再拿 110m 国家环凑合——数据没到位才退回 110m
+    if (!p.worldAdmin1 && !p.worldAdmin1Loading) p.ensureWorldAdmin1();
+    const fc1 = p.worldAdmin1?.byCountry.get(fc);
+    const shell = fc1?.areas?.length ? fc1.path : c?.path;
+    if (p.graticuleOn) p.drawGraticule(ctx);
+    if (c && shell) {
+      for (const k of copies) {
+        ctx.save();
+        ctx.translate(ox + k * TILE * scale, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        // 国土填充与最外那圈国界分开受开关管（同球模式，见那边注释）：
+        // 关「国」= 不画最外层那圈线；两级全关 = 空白地图
+        if (lv.country || lv.admin1) {
+          ctx.fillStyle = LAND;
+          ctx.fill(shell, "evenodd");
+          if (lv.country) {
+            ctx.strokeStyle = COAST_CN;
+            ctx.lineWidth = 1.6 * p.unit / scale;
+            ctx.stroke(shell);
+          }
+        }
+        if (fc1 && lv.admin1) {
+          ctx.save();
+          ctx.clip(shell, "evenodd");
+          ctx.strokeStyle = "rgba(120,113,98,0.55)";
+          ctx.lineWidth = 1.1 * p.unit / scale;
+          ctx.stroke(fc1.path);
+          ctx.restore();
+        }
+        // 外国二级区：平面走合并 Path2D，一次 stroke
+        if (lv.admin2 && p.zoom >= 5.5) {
+          p.ensureWorldAdmin2(fc);
+          const a2 = p.worldAdmin2For === fc ? p.worldAdmin2 : null;
+          if (a2) {
+            ctx.save();
+            ctx.clip(shell, "evenodd");
+            ctx.strokeStyle = BORDER_ADMIN2;
+            ctx.lineWidth = 0.6 * p.unit / scale;
+            ctx.stroke(a2.path);
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+      }
+      // 外国一级区中文注记（F5）：屏幕空间，copies 循环外画一次；
+      // 与一级区内界同受「省」开关管，再受「省名」开关管
+      if (fc1 && p.labelsOn) p.drawForeignLabels(ctx, fc1.areas);
+    }
+    if (p.scaleBarOn) p.drawScaleBar(ctx);
+    p.reportTile(p.zoom, 1, 0);
+    return;
+  }
+  // 不聚焦 或 聚焦中国 → 走常规流程（聚焦中国时不画世界其他国家）
+
+  // 全国尺度下：主图裁到 17.5°N，南海诸岛交给右下角小图。
+  // 不裁的话同一批岛礁会同时出现在主图和小图里，像重影。
+  // 什么时候该有小图：画面足够宽（看得出是全国）且底边已经伸到南海纬度带。
+  // 用 zoom 判断不行——A4 竖版图版的 zoom 比屏幕高，但画面同样是全国。
+  const pxPerDeg = (256 * Math.pow(2, p.zoom)) / 360;
+  const spanLng = p.w / pxPerDeg;
+  const bottomLat = worldYToLat(latToWorldY(p.center.lat, 0) + p.h / 2 / Math.pow(2, p.zoom), 0);
+  const showInset =
+    p.insetOn &&
+    !p.currentWorld &&
+    spanLng > 45 &&
+    spanLng < 120 && // 世界视角（跨度几百上千度）不裁，否则整条南半球被切掉
+    bottomLat < 20 &&
+    !fa && // 聚焦到省时不裁不出小图
+    // 中国得真在画面里：跨 180° 后用最短差值判断，中心拖到太平洋时不出小图
+    lngBoxVisible(p.center.lng, spanLng / 2, [
+      o.boundsMain.minLng,
+      o.boundsMain.minLat,
+      o.boundsMain.maxLng,
+      o.boundsMain.maxLat,
+    ]);
+  const cutY = oy + latToWorldY(17.5, 0) * scale;
+
+  if (showInset) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, p.w, Math.max(0, Math.min(p.h, cutY)));
+    ctx.clip();
+  }
+
+  // 详细度全关 = 真正的空白地图：只留底色，点和路线照画
+  const lv0 = p.levels;
+  const anyLevel =
+    lv0.continent || lv0.country || lv0.admin1 || lv0.admin2 || lv0.admin3;
+
+  // 世界底：洲（陆地轮廓）与国（国界）。中国另有更精确的一套，画在它上面。
+  // 不设 zoom 上限：z>7 原来整层关掉（默认放大只看中国，外国交给空白），
+  // 2026-10-24 用户反馈外国深层缩放「渲染失效」——视口逐环裁剪让深层缩放
+  // 只 trace 画得见的几环，10m 底图全程跟着画
+  if (!p.currentWorld && !fc && (lv0.continent || lv0.country)) {
+    if (!p.world && !p.worldLoading) p.ensureWorld();
+    const wd = p.world;
+    if (wd) {
+      // 视口范围，用来裁剪 176 个国家（经度用最短差值，跨日界线的国家不误裁）
+      const halfLng = p.w / 2 / pxPerDeg;
+      const zs = Math.pow(2, p.zoom);
+      const maxLat = worldYToLat(latToWorldY(p.center.lat, 0) - p.h / 2 / zs, 0);
+      const minLat = worldYToLat(latToWorldY(p.center.lat, 0) + p.h / 2 / zs, 0);
+
+      // 陆地不再整份 Path2D 每帧 fill（10m 全份 ~12 万点，光走路径就不够快）：
+      // 用档位环按视口现场拼一条（可见环只有几千点），所有拷贝共用同一条
+      // path——拷贝差异只是 ctx 平移，几何是同一份世界坐标
+      const { rings: landRings, boxes: landBoxes } = p.landTier(wd);
+      const frameLand = new Path2D();
+      if (landBoxes.length === landRings.length) {
+        const pxPerDegEq = (256 * Math.pow(2, p.zoom)) / 360;
+        for (let i = 0; i < landRings.length; i++) {
+          const b = landBoxes[i] as [number, number, number, number];
+          if (!lngBoxVisible(p.center.lng, halfLng, b)) continue;
+          if (b[3] < minLat || b[1] > maxLat) continue;
+          // 亚像素环跳过（同球面：两条边都不可见才跳，短边判会误杀细长岛）
+          if (Math.max(b[2] - b[0], b[3] - b[1]) < 8) {
+            const latEdge = Math.min(Math.abs(b[1]), Math.abs(b[3]));
+            const cosMax = Math.max(0.25, Math.cos(Math.min(88, latEdge) * DEG));
+            const pxLng = (b[2] - b[0]) * pxPerDegEq * cosMax;
+            const pxLat = (b[3] - b[1]) * pxPerDegEq;
+            if (Math.max(pxLng, pxLat) < 1.5) continue;
+          }
+          const ring = landRings[i];
+          for (let j = 0; j * 2 < ring.length; j++) {
+            const x = lngToWorldX(ring[j * 2], 0);
+            // 南极环有真正的 ±90° 顶点，Mercator 会算出 ±Infinity（见 worldOutline.buildRings）
+            const y = latToWorldY(Math.max(-89.9, Math.min(89.9, ring[j * 2 + 1])), 0);
+            if (j === 0) frameLand.moveTo(x, y);
+            else frameLand.lineTo(x, y);
+          }
+          frameLand.closePath();
+        }
+      } else {
+        frameLand.addPath(wd.land);
+      }
+
+      for (const k of copies) {
+        ctx.save();
+        ctx.translate(ox + k * TILE * scale, oy);
+        ctx.scale(scale, scale);
+        ctx.lineJoin = "round";
+        ctx.fillStyle = LAND;
+        ctx.fill(frameLand, "evenodd");
+
+        if (lv0.continent) {
+          // 世界海岸白衬底 + 加粗（同球面）
+          ctx.strokeStyle = "rgba(255,255,255,0.85)";
+          ctx.lineWidth = 2.1 * p.unit / scale;
+          ctx.stroke(frameLand);
+          ctx.strokeStyle = COAST_WORLD;
+          ctx.lineWidth = 1.2 * p.unit / scale;
+          ctx.stroke(frameLand);
+        }
+        if (lv0.country) {
+          ctx.strokeStyle = admin1Border(0.7);
+          ctx.lineWidth = 1.3 * p.unit / scale;
+          // F2 世界层 LOD（平面）：够宽的国家换 10m 抽稀 Path2D（现成的，几乎免费）。
+          // 底图本身已是 10m 时补丁歇菜（与球面同一判据）
+          const lodList = (wd.precision ?? 110) <= 10
+            ? []
+            : p.lodCountries("flat", p.center.lng, halfLng, pxPerDeg, (c) =>
+                p.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)
+              );
+          const lodNames = new Set(lodList.map((c) => c.name));
+          for (const c of wd.countries) {
+            if (lodNames.has(c.name)) continue;
+            // 中国由下面 DataV 分支覆盖（与球面同一跳过理由）
+            if (c.name === "China" && p.outline) continue;
+            const [, b, , y2] = c.box;
+            if (!lngBoxVisible(p.center.lng, halfLng, c.box)) continue;
+            if (y2 < minLat || b > maxLat) continue;
+            ctx.strokeStyle = "rgba(255,255,255,0.8)";
+            ctx.lineWidth = 1.9 * p.unit / scale;
+            ctx.stroke(c.path);
+            ctx.strokeStyle = BORDER_ADMIN1;
+            ctx.lineWidth = 1.3 * p.unit / scale;
+            ctx.stroke(c.path);
+          }
+          for (const c of lodList) {
+            ctx.fillStyle = LAND;
+            ctx.fill(c.midPath, "evenodd");
+            if (lv0.country) {
+              ctx.strokeStyle = "rgba(255,255,255,0.8)";
+              ctx.lineWidth = 1.9 * p.unit / scale;
+              ctx.stroke(c.midPath);
+              ctx.strokeStyle = admin1Border(0.7);
+              ctx.lineWidth = 1.3 * p.unit / scale;
+              ctx.stroke(c.midPath);
+            }
+          }
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  if (anyLevel) {
+    // 陆地
+    for (const k of copies) {
+      ctx.save();
+      ctx.translate(ox + k * TILE * scale, oy);
+      ctx.scale(scale, scale);
+      ctx.lineJoin = "round";
+      ctx.fillStyle = LAND;
+      ctx.fill(o.all, "evenodd");
+      ctx.restore();
+    }
+  }
+
+  if (p.graticuleOn) p.drawGraticule(ctx);
+
+  // 边界：按「详细度」开关决定画哪几层
+  for (const k of copies) {
+    ctx.save();
+    ctx.translate(ox + k * TILE * scale, oy);
+    ctx.scale(scale, scale);
+    ctx.lineJoin = "round";
+
+    if (lv.admin1) {
+      ctx.strokeStyle = BORDER_ADMIN1;
+      ctx.lineWidth = 0.85 * p.unit / scale;
+      // R5.1：合并成一条 Path2D（34 → 1 次 stroke），按 outline 对象缓存
+      let merged = mergedProvincePaths.get(o);
+      if (!merged) {
+        merged = new Path2D();
+        for (const prov of o.provinces) merged.addPath(prov.path);
+        mergedProvincePaths.set(o, merged);
+      }
+      ctx.stroke(merged);
+    }
+
+    // 外国一级区界：不用手动聚焦——一国在画面上够大就自动画。
+    // 门槛见 MIN_COUNTRY_PX：世界全景只有大国够格，放大后更多国家「长出来」。
+    if (lv.admin1 && !fc && p.zoom <= 12) {
+      if (!p.worldAdmin1 && !p.worldAdmin1Loading) p.ensureWorldAdmin1();
+      if (p.worldAdmin1) {
+        const halfLng = p.w / 2 / pxPerDeg;
+        const list = visibleAdmin1Countries(p.worldAdmin1, "flat", {
+          centerLng: p.center.lng,
+          halfLng,
+          zoom: p.zoom,
+          pxPerDeg,
+        });
+        if (list.length) {
+          ctx.strokeStyle = BORDER_ADMIN1;
+          ctx.lineWidth = 0.85 * p.unit / scale;
+          for (const c of list) ctx.stroke(c.path);
+        }
+      }
+    }
+
+    // 县级：按省分块 + 视口裁剪，只画看得见的省
+    if (lv.admin3 && p.zoom >= 7 && !p.rotating) {
+      if (!p.admin3 && !p.admin3Loading) p.ensureAdmin3();
+      if (p.admin3) {
+        const halfLng3 = p.w / 2 / pxPerDeg;
+        const zs3 = Math.pow(2, p.zoom);
+        const maxLat3 = worldYToLat(latToWorldY(p.center.lat, 0) - p.h / 2 / zs3, 0);
+        const minLat3 = worldYToLat(latToWorldY(p.center.lat, 0) + p.h / 2 / zs3, 0);
+        ctx.strokeStyle = admin1Border(0.22);
+        ctx.lineWidth = 0.5 * p.unit / scale;
+        for (const pr of p.admin3) {
+          const [, b, , y2] = pr.box;
+          if (!lngBoxVisible(p.center.lng, halfLng3, pr.box)) continue;
+          if (y2 < minLat3 || b > maxLat3) continue;
+          // 分层（对齐外国判宽那套）：省在画面上窄于 MIN_PROVINCE_PX，县界画了也是一团糊
+          if ((pr.box[2] - pr.box[0]) * pxPerDeg < MIN_PROVINCE_PX) continue;
+          ctx.stroke(pr.path);
+        }
+      }
+    }
+
+    // 市级：数据按需下载；缩放小于 5.5 时画了也是糊成一团，直接跳过
+    if (lv.admin2 && p.zoom >= 5.5) {
+      if (!p.admin2 && !p.admin2Loading) p.ensureAdmin2();
+      if (p.admin2) {
+        ctx.strokeStyle = BORDER_ADMIN2;
+        ctx.lineWidth = 0.6 * p.unit / scale;
+        ctx.stroke(p.admin2.path);
+      }
+    }
+
+    // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
+    if (lv.country) {
+      // 中国海岸：白衬底 3.4→2.6、线 1.7→1.5（R4.2 收敛）——
+      // 强调靠颜色深浅，不靠粗细硬压；与外国海岸 1.0 在 1.0–1.5 汇合
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2.6 * p.unit / scale;
+      ctx.stroke(o.country);
+      ctx.strokeStyle = COAST_CN;
+      ctx.lineWidth = 1.5 * p.unit / scale;
+      ctx.stroke(o.country);
+    } else if (lv.admin1) {
+      ctx.strokeStyle = "#a49b8b";
+      ctx.lineWidth = 1.1 * p.unit / scale;
+      ctx.stroke(o.country);
+    }
+    ctx.restore();
+  }
+
+  if (p.labelsOn) {
+    p.drawCountryLabels(ctx);
+    if (lv.admin1) p.drawProvinceLabels(ctx);
+    if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
+  }
+
+  if (showInset) ctx.restore();
+
+  // 比例尺在裁剪之外，否则会被一起裁掉；画了南海小图就让到右边，别和小图打架
+  if (p.scaleBarOn) p.drawScaleBar(ctx, showInset);
+
+  // 南海诸岛小图：主图裁掉的部分在这里完整出现（国标要求南海必须在图上）
+  if (showInset && lv.country) drawSouthSeaInset(ctx, o, p.w, p.h);
+
+  p.reportTile(p.zoom, 1, 0);
+}
