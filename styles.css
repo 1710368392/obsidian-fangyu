@@ -3593,3 +3593,58 @@
   color: var(--interactive-accent);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- 状态栏右侧（17 号）：情境样式条 ---------- */
+.fy-status-styles {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 6px;
+}
+.fy-sel-hdr {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10.5px; font-weight: 600; color: var(--text-normal);
+  white-space: nowrap; padding: 1px 8px 1px 6px;
+  background: var(--background-modifier-hover); border-radius: 6px;
+}
+.fy-sel-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.fy-style-line { display: inline-flex; width: 16px; height: 9px; }
+.fy-style-line svg { width: 100%; height: 100%; }
+.fy-style-sep { flex: 0 0 1px; height: 16px; background: var(--background-modifier-border); margin: 0 3px; }
+.fy-style-ctl { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.fy-style-k { font-size: 9.5px; color: var(--text-faint); }
+.fy-style-seg {
+  display: inline-flex; border: 1px solid var(--background-modifier-border);
+  border-radius: 4px; overflow: hidden;
+}
+.fy-style-seg span {
+  padding: 0 6px; font-size: 10px; color: var(--text-muted);
+  border-right: 1px solid var(--background-modifier-border);
+  cursor: pointer; white-space: nowrap;
+}
+.fy-style-seg span:last-child { border-right: none; }
+.fy-style-seg span:hover { color: var(--text-normal); }
+.fy-style-seg span.on { background: var(--interactive-accent); color: var(--text-on-accent); }
+.fy-style-sw { display: inline-flex; gap: 3px; }
+.fy-style-sw i {
+  width: 13px; height: 13px; display: inline-block; border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.15); cursor: pointer;
+}
+.fy-style-sw i.on { outline: 1.5px solid var(--interactive-accent); outline-offset: 1px; }
+.fy-style-range { width: 54px; height: 2px; accent-color: var(--interactive-accent); cursor: pointer; }
+.fy-style-val {
+  font-size: 9.5px; color: var(--text-faint); width: 26px; text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fy-style-chip {
+  font-size: 10px; color: var(--text-muted); background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border); border-radius: 4px;
+  padding: 1px 7px; cursor: pointer; white-space: nowrap;
+}
+.fy-style-chip:hover { color: var(--text-normal); border-color: var(--interactive-accent); }
