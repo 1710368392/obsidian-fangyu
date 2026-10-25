@@ -3204,14 +3204,15 @@ export class FangyuMapView extends ItemView {
             this.invalidate();
           };
           if (route) {
-            const glyph = pr.createSpan({ cls: "fy-row-glyph" });
+            const glyph = pr.createSpan({ cls: "fy-thumb" });
             const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
             svg.setAttribute("viewBox", "0 0 16 8");
+            svg.setAttribute("preserveAspectRatio", "none");
             const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
             path.setAttribute("d", "M1 6 C 6 1, 10 1, 15 4");
             path.setAttribute("fill", "none");
             path.setAttribute("stroke", this.routeColor(route));
-            path.setAttribute("stroke-width", "1.8");
+            path.setAttribute("stroke-width", "1.6");
             svg.appendChild(path);
             glyph.appendChild(svg);
             pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
@@ -3228,8 +3229,8 @@ export class FangyuMapView extends ItemView {
             };
           } else {
             const pp = place!;
-            const glyph = pr.createSpan({ cls: "fy-row-glyph" });
-            const dot = glyph.createSpan({ cls: "fy-row-dot" });
+            const glyph = pr.createSpan({ cls: "fy-thumb" });
+            const dot = glyph.createSpan({ cls: "fy-row-pin" });
             dot.style.background = pp.style?.color ?? this.colorOfPlace(pp);
             pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
             if (pp.start != null) pr.createSpan({ cls: "fy-n", text: formatSpan(pp.start, pp.end) });
@@ -3327,8 +3328,6 @@ export class FangyuMapView extends ItemView {
     const c = l.style.color || this.colorOf(l.filter.type || l.name);
     const box = document.createElement("div");
     box.className = "fy-layer-thumb";
-    box.style.background = `color-mix(in srgb, ${c} 13%, transparent)`;
-    box.style.borderColor = `color-mix(in srgb, ${c} 38%, transparent)`;
     const g = document.createElement("div");
     g.className = "fy-shape-g fy-layer-thumb-g is-" + (l.style.shape || "circle");
     const px = Math.max(5, Math.min(11, Math.round(3 + (l.style.size ?? 5) * 0.7)));
@@ -3426,6 +3425,7 @@ export class FangyuMapView extends ItemView {
     mk("route", "新建连线：弹窗建线；也可在地图上按住 Alt 拖两个标记", () => this.openNewRoute());
     mk("map-pin", "引入标点：把库里已有的标点笔记收进这层", () => this.importPlacesToLayer(this.selectedLayerId!), true);
     mk("file-plus", "在此层新建标点：点地图定位 → 起名，写一篇普通地点笔记", () => this.createPlaceInLayer(this.selectedLayerId!), true);
+    bar.createSpan({ cls: "fy-layer-bar-sp" });
     mk("trash-2", "删除图层（只删层，笔记不动）", () => this.deleteLayer(this.selectedLayerId!), true);
   }
 
