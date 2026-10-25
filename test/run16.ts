@@ -1,0 +1,81 @@
+// 主轴约束（C 手感层 M2/M5）：Shift 拖标记锁水平/垂直，轴带滞回不抽搐
+import { AXIS_HYSTERESIS, constrainToAxis } from "../src/geo/axis";
+
+let pass = 0;
+let fail = 0;
+const ok = (name: string, cond: boolean) => {
+  if (cond) pass++;
+  else {
+    fail++;
+    console.error(`  ✗ ${name}`);
+  }
+};
+
+const O = { x: 100, y: 100 };
+
+// 1) 纯水平：y 归位到起点，横坐标跟手
+{
+  const r = constrainToAxis(O, { x: 250, y: 100 });
+  ok("纯水平锁 h", r.axis === "h");
+  ok("水平时 y 归位", r.y === 100);
+  ok("水平时 x 跟手", r.x === 250);
+}
+
+// 2) 纯垂直：x 归位
+{
+  const r = constrainToAxis(O, { x: 100, y: 260 });
+  ok("纯垂直锁 v", r.axis === "v");
+  ok("垂直时 x 归位", r.x === 100);
+  ok("垂直时 y 跟手", r.y === 260);
+}
+
+// 3) 45°：首判取水平（>= 约定，和 PS 的手感一致：先横后竖）
+{
+  const r = constrainToAxis(O, { x: 150, y: 150 });
+  ok("45° 首判为 h", r.axis === "h");
+}
+
+// 4) 略偏垂直（60 vs 50）：首判就是 v，不锁错
+{
+  const r = constrainToAxis(O, { x: 150, y: 160 });
+  ok("略偏垂直首判为 v", r.axis === "v");
+}
+
+// 5) 滞回：已锁 h，纵向只大 1.4 倍 → 不换轴（避免 45° 附近来回抖）
+{
+  const r = constrainToAxis(O, { x: 150, y: 170 }, "h");
+  ok("滞回内保持 h", r.axis === "h");
+  ok("滞回内 y 仍归位", r.y === 100);
+}
+
+// 6) 滞回：已锁 h，纵向大 1.6 倍 → 允许换到 v
+{
+  const r = constrainToAxis(O, { x: 150, y: 180 }, "h");
+  ok("超滞回换到 v", r.axis === "v");
+  ok("换轴后 x 归位", r.x === 100);
+}
+
+// 7) 反向同样成立：已锁 v，横向 1.6 倍 → 换 h
+{
+  const r = constrainToAxis(O, { x: 180, y: 150 }, "v");
+  ok("v→h 换轴", r.axis === "h");
+}
+
+// 8) 零位移：轴有值但坐标不动（不能把点瞬间弹飞）
+{
+  const r = constrainToAxis(O, { x: 100, y: 100 });
+  ok("零位移不动", r.x === 100 && r.y === 100);
+  ok("零位移仍给轴", r.axis === "h");
+}
+
+// 9) 负方向（往左上拖）：轴判定只看绝对值
+{
+  const r = constrainToAxis(O, { x: 0, y: 95 });
+  ok("负方向水平锁 h", r.axis === "h" && r.y === 100 && r.x === 0);
+}
+
+// 10) 滞回阈值本身是 1.5（防有人改常量忘了同步文档）
+ok("滞回阈值 = 1.5", AXIS_HYSTERESIS === 1.5);
+
+console.log(`主轴约束（axis）：${pass} 项通过，${fail} 项失败`);
+if (fail) process.exit(1);

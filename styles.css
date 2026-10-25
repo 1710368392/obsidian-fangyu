@@ -3710,3 +3710,22 @@
   border-color: var(--interactive-accent);
   outline: none;
 }
+
+/* ============================================================
+ * C 手感层（M2/M5 约束拖拽 + T3 光标反馈）· 2026-10-26
+ * 追加在文件末尾：靠选择器权重与顺序压过前面重复的同名规则。
+ * 约束逻辑在 src/map/interaction.ts 的 pointermove 里（每帧读 shiftKey）。
+ * ============================================================ */
+
+/* 空白处天生「抓手」——一眼就知道地图能拖着走 */
+.fy-canvas {
+  cursor: grab;
+}
+
+/* 连线 / 选点模式 = 准星。落在标记上也是准星：
+   此时点标记的语义是「起一条线」，不是「搬这个点」。 */
+.fy-canvas.is-crosshair,
+.fy-canvas.is-crosshair.is-over-marker,
+.fy-canvas.is-crosshair.is-dragging {
+  cursor: crosshair;
+}
