@@ -63,8 +63,6 @@ import {
   GlobeViewMode,
   clipPolylineToDisk,
   globeBoxOnScreen,
-  globeBoxVisible,
-  globeGraticule,
   globeProject,
   globeRadius,
   globeUnproject,
@@ -74,6 +72,7 @@ import {
 } from "./globe";
 import { trace } from "../util/diagTrace";
 import { ICON_VIEWBOX, customIconList, iconDef, iconForLayer, iconLabel, iconNamesAll, iconPath, setCustomIcons } from "./icons";
+import { renderGlobe } from "./render/globeRender";
 
 /** 幕序号用中文（超过 10 幕退回阿拉伯数字） */
 const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
@@ -167,76 +166,6 @@ const NO_HIDDEN: Set<string> = new Set();
 const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 /** 度 → 弧度（视口粗筛的角距换算用） */
 const DEG = Math.PI / 180;
-/** smoothstep：edge0 > edge1 时是反向区间 */
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-/** 球缘淡出的两道角（度）：≤45° 全显、≥75° 全隐。
- *  原计划写 56/82——按「欧洲正好贴在 82°」设计；实测相机在 111°E 时欧洲大头在
- *  71–77°，82° 才隐等于几乎没隐（欧洲区暗像素只降 12%）。45/75 让肩部（欧洲、
- *  中东边缘）干净收掉，而印度 30.6°、东南亚 24°、日本 22° 仍全显。 */
-const LIMB_FADE_IN = 45;
-const LIMB_FADE_OUT = 75;
-
-/** 图层演出角色（二期图层-路线-播放一体化）的显示文案 */
-const LAYER_ROLE_LABEL: Record<NonNullable<DockLayer["role"]>, string> = {
-  stage: "盘面",
-  event: "事件",
-  trace: "轨迹",
-  note: "注记",
-};
-const LAYER_ROLE_BADGE: Record<NonNullable<DockLayer["role"]>, string> = {
-  stage: "盘",
-  event: "事",
-  trace: "迹",
-  note: "注",
-};
-const LAYER_ROLE_DESC: Record<NonNullable<DockLayer["role"]>, string> = {
-  stage: "常显背景层，不参与播放动效编排",
-  event: "没写动效的点到年份自动爆闪（flash）",
-  trace: "挂靠本层的路线跟随播放头生长",
-  note: "淡入淡出的辅助信息",
-};
-
-/** R3.1 球缘淡出 + R5.1 合并描边：按「国家中心与视线中心夹角」把国家分 5 档，
- *  返回每档的国家环（0 档 = 全隐，留空）。同档合并成一次 stroke——国界 176 国、
- *  外国一级区 71 国，各自从上百次降到 ≤5 次。档差 0.11 alpha，看不出跳变。
- *
- *  keepRing：逐环视口筛（配合 ringBoxes）。俄罗斯一国 1.2 万点，人只看远东时
- *  西伯利亚那几千个环不该跟着进 path——国家级 globeBoxVisible 管不到环。 */
-function limbBuckets(
-  countries: Array<{
-    box: [number, number, number, number];
-    centerLng: number;
-    latMin: number;
-    latMax: number;
-    rings: number[][];
-    ringBoxes?: number[][];
-  }>,
-  cam: GlobeCam,
-  keepRing?: (box: [number, number, number, number]) => boolean
-): number[][][] {
-  const out: number[][][] = [[], [], [], [], [], []];
-  for (const c of countries) {
-    if (!globeBoxVisible(cam, c.box, c.centerLng)) continue;
-    const midLat = (c.latMin + c.latMax) / 2;
-    const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
-    const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
-    const bi = Math.round(fade * 5);
-    if (bi <= 0) continue;
-    if (c.ringBoxes && keepRing) {
-      for (let ri = 0; ri < c.rings.length; ri++) {
-        if (keepRing(c.ringBoxes[ri] as [number, number, number, number])) out[bi].push(c.rings[ri]);
-      }
-    } else {
-      out[bi].push(...c.rings);
-    }
-  }
-  return out;
-}
-
 export class FangyuMapView extends ItemView {
   plugin: FangyuPlugin;
 
@@ -7330,363 +7259,51 @@ private gridBreath(): number {
     this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
   }
 
-  /** 球模式：整颗地球（正交投影）。center/zoom 与平面同语义——
-   *  R = 256·2^z/2π，相机正下方的地面尺度与 Mercator 一致，第三期做
-   *  球↔平面自动过渡时不需要在切换瞬间修正相机。 */
+  /** 球模式渲染：整颗地球（正交投影）。实现搬到 render/globeRender.ts，
+   *  这里只负责把当前帧状态装成只读上下文。 */
   private drawGlobe(ctx: CanvasRenderingContext2D) {
-    const cam = this.globeCam();
-
-    const o = this.outline;
-    if (!o) {
-      void this.ensureOutline();
-      ctx.fillStyle = "#8b9098";
-      ctx.font = "13px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("轮廓数据加载中…", this.w / 2, this.h / 2);
-      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
-      return;
-    }
-
-    const lv = this.plugin.settings.outlineLevels;
-    const focus = this.plugin.settings.focus;
-    const fc = focus.country;
-    const fa = focus.admin1;
-
-    // 聚焦到省：只画它（连国家都不画），与平面模式同一套语义
-    if (fa) {
-      const prov = o.provinces.find((p) => p.name === fa);
-      const foreignArea = fc && fc !== "中国" ? this.foreignArea(fc, fa) : undefined;
-      const rings = prov?.rings ?? foreignArea?.area.rings;
-      if (rings) {
-        ctx.save();
-        ctx.fillStyle = LAND;
-        ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.6 * this.unit;
-        ctx.lineJoin = "round";
-        ctx.beginPath();
-        for (const ring of rings) traceGlobeRing(ctx, ring, cam);
-        ctx.fill("evenodd");
-        ctx.stroke();
-        ctx.restore();
-      }
-      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
-      return;
-    }
-
-    // 聚焦到外国：只画这个国家（球上没有「国界单独一份」的预烘焙，逐环保留）
-    if (fc && fc !== "中国") {
-      const c = this.world?.byName.get(fc);
-      // F2 LOD：聚焦时优先用该国 admin-1 的 10m 环（填充与轮廓都细一档），
-      // 数据没到位才退回 110m 国家环
-      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
-      const fc1 = this.worldAdmin1?.byCountry.get(fc);
-      const shell = fc1?.areas?.length ? fc1.rings : c?.rings;
-      if (c && shell) {
-        ctx.save();
-        ctx.lineJoin = "round";
-        // 国土填充与最外那圈国界分开受开关管（用户 2026-10-24 的需求：法国最外层
-        // 那层直来直去的线想关掉）——关「国」= 不画国界；两级全关 = 空白地图
-        if (lv.country || lv.admin1) {
-          ctx.fillStyle = LAND;
-          ctx.beginPath();
-          for (const ring of shell) traceGlobeRing(ctx, ring, cam);
-          ctx.fill("evenodd");
-          if (lv.country) {
-            ctx.strokeStyle = COAST_CN;
-            ctx.lineWidth = 1.6 * this.unit;
-            // 只描外轮廓：内界随后由一级区那一遍用更轻的线盖上去
-            ctx.stroke();
-          }
-        }
-        if (fc1 && lv.admin1) {
-          // 一级区内界裁在国土里画：沿岸区的环就是海岸线，不裁的话国界上会
-          // 有一圈完整的细线，「关国」也关不干净——裁掉外半圈，最多剩一道细影
-          ctx.save();
-          ctx.beginPath();
-          for (const ring of shell) traceGlobeRing(ctx, ring, cam);
-          ctx.clip();
-          ctx.beginPath();
-          for (const ring of fc1.rings) traceGlobeRing(ctx, ring, cam);
-          ctx.strokeStyle = "rgba(120,113,98,0.55)";
-          ctx.lineWidth = 1.1 * this.unit;
-          ctx.stroke();
-          ctx.restore();
-        }
-        // 外国二级区（admin-2）：与中国「市」同一套门槛（z≥5.5）与样式
-        if (lv.admin2 && this.zoom >= 5.5) {
-          this.ensureWorldAdmin2(fc);
-          const a2 = this.worldAdmin2For === fc ? this.worldAdmin2 : null;
-          if (a2) {
-            ctx.save();
-            ctx.beginPath();
-            for (const ring of shell) traceGlobeRing(ctx, ring, cam);
-            ctx.clip();
-            ctx.beginPath();
-            for (const ring of a2.rings) traceGlobeRing(ctx, ring, cam);
-            ctx.strokeStyle = BORDER_ADMIN2;
-            ctx.lineWidth = 0.6 * this.unit;
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
-        ctx.restore();
-        // 注记：国名（只标聚焦的这国——邻居的陆地没画，名字会飘在空处）→ 一级区名
-        if (this.plugin.settings.outlineLabels) {
-          this.drawCountryLabels(ctx, countryZh(fc));
-          if (fc1 && lv.admin1) this.drawForeignLabels(ctx, fc1.areas);
-        }
-      }
-      this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
-      return;
-    }
-
-    // 世界陆地（洲/国两级）：中国那套更精确，盖在上面。不设 zoom 上限——
-    // z>7 关掉后外国深层缩放只剩 admin1 描边的悬空岸线（2026-10-24 用户反馈），
-    // 视口逐环裁剪让深层缩放的开销可忽略
-    if (lv.continent || lv.country) {
-      if (!this.world && !this.worldLoading) void this.ensureWorld();
-      const wd = this.world;
-      if (wd) {
-        ctx.save();
-        ctx.fillStyle = LAND;
-        ctx.beginPath();
-        // 陆地环用「屏幕档」（10m 数据带 RDP 0.035 的 landLod，视口内点数少 40–60%），
-        // 逐环包围盒先判「在盘面上」再判「在视口内」，视口外/背面的整条跳过；
-        // 屏幕上不足 1.5px 的碎岛环也跳（10m 有几千个这样的礁岛，z5 画了看不见）
-        const { rings: landRings, boxes: landBoxes } = this.landTier(wd);
-        if (landBoxes.length === landRings.length) {
-          const pxPerDegEq = (256 * Math.pow(2, this.zoom)) / 360;
-          for (let i = 0; i < landRings.length; i++) {
-            const b = landBoxes[i] as [number, number, number, number];
-            if (!globeBoxOnScreen(cam, b, undefined, this.w, this.h)) continue;
-            // 亚像素环跳过：两条边换算到屏幕都不足 1.5px 才跳（取 max——高纬度
-            // 细长岛的经度边被 cos 压得很短，纬度边仍有几 px，用短边判会误杀，
-            // 「小岛时有时无」的另一半原因就是它）。跨 8° 以上的大环不跳
-            if (Math.max(b[2] - b[0], b[3] - b[1]) < 8) {
-              const latEdge = Math.min(Math.abs(b[1]), Math.abs(b[3]));
-              const cosMax = Math.max(0.25, Math.cos(Math.min(88, latEdge) * DEG));
-              const pxLng = (b[2] - b[0]) * pxPerDegEq * cosMax;
-              const pxLat = (b[3] - b[1]) * pxPerDegEq;
-              if (Math.max(pxLng, pxLat) < 1.5) continue;
-            }
-            traceGlobeRing(ctx, landRings[i], cam);
-          }
-        } else {
-          for (const ring of landRings) traceGlobeRing(ctx, ring, cam);
-        }
-        ctx.fill("evenodd");
-        if (lv.continent) {
-          // 世界海岸：和中国同一套「贴纸」待遇，细一档（R4.3 + 2026-10-24 加粗）
-          ctx.strokeStyle = "rgba(255,255,255,0.85)";
-          ctx.lineWidth = 2.1 * this.unit;
-          ctx.stroke();
-          ctx.strokeStyle = COAST_WORLD;
-          ctx.lineWidth = 1.2 * this.unit;
-          ctx.stroke();
-        }
-        if (lv.country) {
-          ctx.lineWidth = 0.9 * this.unit;
-          // F2 世界层 LOD：够宽的国家改用 10m 抽稀环（见下方补丁），110m 那遍跳过它们。
-          // 底图本身已是 10m 时补丁自动歇菜（lodCountryNames 内部判 precision）
-          const lodNames = this.lodCountryNames("globe", cam.lng, 90, 0, (c) =>
-            this.centerOnScreen(c.centerLng, (c.latMin + c.latMax) / 2)
-          );
-          // 逐环视口筛：俄罗斯一国 1.2 万点，人只看远东时西伯利亚不进 path
-          const keepRing = (b: [number, number, number, number]) =>
-            globeBoxOnScreen(cam, b, undefined, this.w, this.h);
-          // 中国从世界国界里跳过：10m 中国环上万点，而 DataV 那套（更准）在
-          // 下面中国分支一定画它的海岸与国界——画两遍是纯白烧
-          const skipChina = this.outline !== null;
-          // 球缘淡出（R3.1，国界层）+ 合并描边（R5.1）：176 国 → ≤5 次 stroke
-          const buckets = limbBuckets(
-            wd.countries.filter((c) => !lodNames.has(c.name) && !(skipChina && c.name === "China")),
-            cam,
-            keepRing
-          );
-          for (let i = 1; i < buckets.length; i++) {
-            if (!buckets[i].length) continue;
-            ctx.beginPath();
-            for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
-            // 白衬底（和中国同一套「贴纸」做法，细一档）：压在经纬网/外国内部界上不发虚
-            ctx.strokeStyle = "rgba(255,255,255,0.8)";
-            ctx.lineWidth = 1.9 * this.unit;
-            ctx.stroke();
-            ctx.strokeStyle = admin1Border((0.7 * i) / 5);
-            ctx.lineWidth = 1.3 * this.unit;
-            ctx.stroke();
-          }
-          // 10m 补丁：填充盖住 110m 海岸线，再描真实轮廓（球缘淡出档位同 110m 那套）
-          if (lodNames.size && this.worldAdmin1) {
-            for (const c of this.worldAdmin1.countries) {
-              if (!lodNames.has(c.name)) continue;
-              const midLat = (c.latMin + c.latMax) / 2;
-              const theta = Math.acos(clamp(globeProject(c.centerLng, midLat, cam).z, -1, 1)) * (180 / Math.PI);
-              const fade = smoothstep(LIMB_FADE_OUT, LIMB_FADE_IN, theta);
-              if (fade <= 0.02) continue;
-              ctx.fillStyle = LAND;
-              ctx.beginPath();
-              for (const ring of c.midRings) traceGlobeRing(ctx, ring, cam);
-              ctx.fill("evenodd");
-              // 轮廓：在同一条 path 上描（不重复 trace）。这里是 110m 那遍跳过 LOD 国家
-              // 之后的替代品——不加这段，LOD 国家的国界就只剩省层那条细线，「全覆盖」断档
-              if (lv.country) {
-                ctx.strokeStyle = "rgba(255,255,255,0.8)";
-                ctx.lineWidth = 1.9 * this.unit;
-                ctx.stroke();
-                ctx.strokeStyle = admin1Border(0.7 * fade);
-                ctx.lineWidth = 1.3 * this.unit;
-                ctx.stroke();
-              }
-            }
-          }
-        }
-        ctx.restore();
-      }
-    }
-
-    // 中国陆地（国界环 evenodd：大陆 + 岛屿 + 南海诸岛）
-    if (lv.country || lv.admin1 || lv.admin2 || lv.admin3) {
-      ctx.save();
-      ctx.fillStyle = LAND;
-      ctx.beginPath();
-      for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
-      ctx.fill("evenodd");
-      ctx.restore();
-    }
-
-    // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰
-    if (this.gridFade > 0.004) globeGraticule(ctx, cam, this.gridFade, 0.4, this.gridBreath(), this.unit);
-
-    // 省界（R5.2 拖拽中先不画：松手一帧内补回全量）
-    if (lv.admin1 && !this.rotating) {
-      ctx.save();
-      ctx.strokeStyle = BORDER_ADMIN1;
-      ctx.lineWidth = 0.85 * this.unit;
-      ctx.lineJoin = "round";
-      // R5.1：34 个省的环进同一条 path，一次 stroke
-      ctx.beginPath();
-      for (const p of o.provinces) {
-        for (const ring of p.rings) traceGlobeRing(ctx, ring, cam);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 外国一级区界：与平面同一套门槛——一国在球面上够宽才画它的内部界。
-    // 球面用投影后的横向跨度算：R·cos(lat)·Δλ 就是那一段经度在屏幕上的弧长。
-    if (lv.admin1 && !fc && !this.rotating) {
-      if (!this.worldAdmin1 && !this.worldAdmin1Loading) void this.ensureWorldAdmin1();
-      if (this.worldAdmin1) {
-        // 球面上任一时刻最多看到 ±90° 经度
-        const list = visibleAdmin1Countries(this.worldAdmin1, "globe", {
-          centerLng: cam.lng,
-          halfLng: 90,
-          zoom: this.zoom,
-        });
-        if (list.length) {
-          ctx.save();
-          ctx.lineWidth = 0.85 * this.unit;
-          ctx.lineJoin = "round";
-          // 球缘淡出（R3.1）+ 合并描边（R5.1）：71 国 → ≤5 次 stroke；
-          // 逐环视口筛：这些环同时是各国的岸线段，视口外的陆上段不进 path
-          const buckets = limbBuckets(list, cam, (b) =>
-            globeBoxOnScreen(cam, b, undefined, this.w, this.h)
-          );
-          for (let i = 1; i < buckets.length; i++) {
-            if (!buckets[i].length) continue;
-            ctx.strokeStyle = admin1Border((0.55 * i) / 5);
-            ctx.beginPath();
-            for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-      }
-    }
-
-    // 市界：与平面同一缩放门槛（5.5），球面深层缩放也不再缺界
-    if (lv.admin2 && this.zoom >= 5.5 && !this.rotating) {
-      if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
-      if (this.admin2) {
-        ctx.save();
-        ctx.strokeStyle = BORDER_ADMIN2;
-        ctx.lineWidth = 0.6 * this.unit;
-        ctx.lineJoin = "round";
-        ctx.beginPath();
-        for (const ring of this.admin2.rings) traceGlobeRing(ctx, ring, cam);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    // 县界（球面，⑥）：与平面同一缩放门槛；逐省按屏幕宽度分层——省窄于
-    // MIN_PROVINCE_PX 时县界画了也是一团糊。数据在按需缓存里就有坐标环，
-    // 2026-10-24 起 Admin3Province 保留 rings，球面才画得了（原先只有 Path2D）
-    if (lv.admin3 && this.zoom >= 7 && !this.rotating) {
-      if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
-      if (this.admin3) {
-        ctx.save();
-        ctx.strokeStyle = admin1Border(0.22);
-        ctx.lineWidth = 0.5 * this.unit;
-        ctx.lineJoin = "round";
-        ctx.beginPath();
-        const R = globeRadius(this.zoom);
-        for (const pr of this.admin3) {
-          if (!globeBoxVisible(cam, pr.box, (pr.box[0] + pr.box[2]) / 2)) continue;
-          const midLat = (pr.box[1] + pr.box[3]) / 2;
-          const wpx = (((pr.box[2] - pr.box[0]) * Math.PI) / 180) * R * Math.cos((midLat * Math.PI) / 180);
-          if (wpx < MIN_PROVINCE_PX) continue;
-          // 省中心不在屏上就不 trace：大片省（内蒙/新疆）的 bbox 很容易「碰巧可见」，
-          // 一 trace 就是几万个县界顶点（实测 z7.2 全开 136ms，加这条后大幅回落）
-          if (!this.centerOnScreen((pr.box[0] + pr.box[2]) / 2, midLat)) continue;
-          for (const ring of pr.rings) traceGlobeRing(ctx, ring, cam);
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    // 海岸线：开「国」加粗，只开「省」细描（陆地不悬空）；全关不画
-    if (lv.country || lv.admin1) {
-      ctx.save();
-      ctx.lineJoin = "round";
-      ctx.beginPath();
-      for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
-      if (lv.country) {
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2.6 * this.unit;
-        ctx.stroke();
-        ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.5 * this.unit;
-      } else {
-        ctx.strokeStyle = "#a49b8b";
-        ctx.lineWidth = 1.1 * this.unit;
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 球缘内侧渐暗（R1.3）：径向渐变把球面边缘压暗一档——它同时是「大气」，
-    // 也是球缘糊成格子布的第一道解药（R3 还会按国家淡出）。画在 clip 内，
-    // fillRect 铺满画布但被球盘裁住，所以只压在球面边缘那一圈
-    {
-      const R = globeRadius(this.zoom);
-      const g = ctx.createRadialGradient(this.w / 2, this.h / 2, R * 0.84, this.w / 2, this.h / 2, R);
-      g.addColorStop(0, "rgba(96,110,126,0)");
-      g.addColorStop(1, "rgba(96,110,126,0.16)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, this.w, this.h);
-    }
-
-    // 注记三层（占位优先级：国名 → 中国省名 → 外国一级区名）
-    if (this.plugin.settings.outlineLabels && !this.rotating) {
-      this.drawCountryLabels(ctx);
-      if (lv.admin1) this.drawProvinceLabels(ctx);
-      if (lv.admin1 && !fc) this.drawWorldForeignLabels(ctx);
-    }
-
-    this.lastTileInfo = { z: this.zoom, drawn: 1, missing: 0 };
+    renderGlobe(ctx, {
+      w: this.w,
+      h: this.h,
+      zoom: this.zoom,
+      unit: this.unit,
+      cam: this.globeCam(),
+      outline: this.outline,
+      world: this.world,
+      worldLoading: this.worldLoading,
+      worldAdmin1: this.worldAdmin1,
+      worldAdmin1Loading: this.worldAdmin1Loading,
+      worldAdmin2: this.worldAdmin2,
+      worldAdmin2For: this.worldAdmin2For,
+      admin2: this.admin2,
+      admin2Loading: this.admin2Loading,
+      admin3: this.admin3,
+      admin3Loading: this.admin3Loading,
+      levels: this.plugin.settings.outlineLevels,
+      focus: this.plugin.settings.focus,
+      labelsOn: this.plugin.settings.outlineLabels,
+      rotating: this.rotating,
+      gridFade: this.gridFade,
+      gridBreath: this.gridBreath(),
+      ensureOutline: () => void this.ensureOutline(),
+      ensureWorld: () => void this.ensureWorld(),
+      ensureWorldAdmin1: () => void this.ensureWorldAdmin1(),
+      ensureWorldAdmin2: (country) => this.ensureWorldAdmin2(country),
+      ensureAdmin2: () => void this.ensureAdmin2(),
+      ensureAdmin3: () => void this.ensureAdmin3(),
+      landTier: (wd) => this.landTier(wd),
+      lodCountryNames: (mode, centerLng, halfLng, pxPerDeg, onScreen) =>
+        this.lodCountryNames(mode, centerLng, halfLng, pxPerDeg, onScreen),
+      centerOnScreen: (lng, lat) => this.centerOnScreen(lng, lat),
+      foreignArea: (country, areaName) => this.foreignArea(country, areaName),
+      drawCountryLabels: (c, only) => this.drawCountryLabels(c, only),
+      drawProvinceLabels: (c) => this.drawProvinceLabels(c),
+      drawForeignLabels: (c, areas) => this.drawForeignLabels(c, areas),
+      drawWorldForeignLabels: (c) => this.drawWorldForeignLabels(c),
+      reportTile: (z, drawn, missing) => {
+        this.lastTileInfo = { z, drawn, missing };
+      },
+    });
   }
 
   /** 每 10° 一条，极淡 */
