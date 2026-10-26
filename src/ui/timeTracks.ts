@@ -11,6 +11,7 @@
  */
 import { Place } from "../index/placeIndex";
 import type { FangyuRoute } from "../index/placeIndex";
+import type { Engagement } from "../scene/types";
 
 export interface TrackLayer {
   id: string;
@@ -48,6 +49,38 @@ export interface TracksHost {
 }
 
 const LANE_H = 26;
+
+/** 轨道上的事件刻度（目前是交战命中年）。年份落在轨道范围内才画，
+ *  同年多场合成一格，标题里列全——两条线在同一年会战，不该出现两个叠在一起的 ⚔。 */
+export interface TrackTick {
+  year: number;
+  title: string;
+}
+
+interface TickRoute {
+  engagements?: Engagement[];
+}
+
+export function routeTicks(r: TickRoute): TrackTick[] {
+  const byYear = new Map<number, string[]>();
+  for (const [i, eng] of (r.engagements ?? []).entries()) {
+    if (!eng.sides.length) continue;
+    const year = Math.max(...eng.sides.map((s) => Math.max(s.start, s.end)));
+    const txt = eng.sides
+      .map((s) => {
+        const r0 = s.outcome === "lose" ? "败" : s.outcome === "win" ? "胜" : s.outcome === "draw" ? "和" : "未分";
+        const k = s.kind === "cavalry" ? "骑" : s.kind === "navy" ? "水" : "步";
+        return `${s.name}（${k}·${r0}）`;
+      })
+      .join(" ⚔ ");
+    const list = byYear.get(year) ?? [];
+    list.push(`第 ${i + 1} 场 ${fmtYear(year)}：${txt}`);
+    byYear.set(year, list);
+  }
+  return [...byYear.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([year, titles]) => ({ year, title: titles.join("\n") }));
+}
 
 export class TimeTracks {
   private root: HTMLElement;
@@ -156,7 +189,7 @@ export class TimeTracks {
 
       if (!open) continue;
       for (const p of l.places) this.addLane(l, p.start, p.end, p.label || p.title, l.color, p.path, false, p.id);
-      for (const r of l.routes) this.addLane(l, r.start, r.end, r.name, "var(--fy-route-blue)", r.path, true);
+      for (const r of l.routes) this.addLane(l, r.start, r.end, r.name, "var(--fy-route-blue)", r.path, true, undefined, routeTicks(r));
     }
     this.syncPlayhead();
   }
@@ -169,7 +202,8 @@ export class TimeTracks {
     color: string,
     path: string,
     isRoute: boolean,
-    placeId?: string
+    placeId?: string,
+    ticks: TrackTick[] = []
   ) {
     const { min, max } = this.host.getRange();
     const selected = isRoute ? this.focus.routePath === path : !!placeId && this.focus.placeId === placeId;
@@ -178,6 +212,21 @@ export class TimeTracks {
     h.createSpan({ cls: "fy-trk-name", text: label });
     const lane = this.lanesEl.createDiv({ cls: "fy-trk-lane" });
     lane.style.height = LANE_H + "px";
+    const pct = (v: number) => ((v - min) / (max - min)) * 100;
+    // 事件刻度：年代没设的路线也能有战事（交战自己带年份），所以两个分支都要画
+    const mkTicks = () => {
+      for (const t of ticks) {
+        if (t.year < min || t.year > max) continue;
+        const el = lane.createSpan({ cls: "fy-trk-tick", text: "⚔︎" });
+        el.style.left = pct(t.year) + "%";
+        el.title = `${t.title}\n点一下把播放头挪到这个命中年`;
+        el.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          this.host.setYear(t.year);
+          this.host.focusRoute(path);
+        });
+      }
+    };
 
     if (start == null) {
       // 无时间：灰色占位提示（点它可在图上选中）
@@ -186,10 +235,10 @@ export class TimeTracks {
         const p = l.places.find((x) => x.path === path);
         if (p) this.host.focusPlace(p);
       };
+      mkTicks();
       return;
     }
     const e2 = end != null && end > start ? end : start + 0.5;
-    const pct = (v: number) => ((v - min) / (max - min)) * 100;
     const bar = lane.createDiv({ cls: "fy-trk-bar" + (isRoute ? " is-route" : "") });
     bar.style.left = pct(start) + "%";
     bar.style.width = Math.max(0.7, pct(e2) - pct(start)) + "%";
@@ -214,6 +263,7 @@ export class TimeTracks {
       const p = l.places.find((x) => x.path === path);
       if (p) this.host.focusPlace(p);
     });
+    mkTicks();
   }
 
   /** 播放头位置同步（year 变化时每帧调，便宜） */

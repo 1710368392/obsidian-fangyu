@@ -2000,6 +2000,24 @@
   background: var(--fy-vermillion, #b04a35); pointer-events: none; z-index: 3;
 }
 .fy-trk-undated { font-size: 10px; color: var(--text-faint); position: absolute; left: 8px; top: 6px; cursor: pointer; }
+/* 事件刻度（交战命中年）：压在年代条上，点一下把播放头挪过去看演出。
+   用 U+FE0E 强制文字呈现，否则 Windows 把 ⚔ 画成彩色 emoji，跟纸面 UI 打架 */
+.fy-trk-tick {
+  position: absolute;
+  top: 1px;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 1px 3px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-orange);
+  cursor: pointer;
+  border-radius: 3px;
+}
+.fy-trk-tick:hover {
+  background: color-mix(in srgb, var(--color-orange) 18%, transparent);
+  color: var(--text-normal);
+}
 .fy-tracks-empty { padding: 16px; text-align: center; color: var(--text-muted); font-size: 12px; }
 
 /* ===== 图层：智能层徽标 / 内容展开 ===== */
