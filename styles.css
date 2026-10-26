@@ -382,18 +382,51 @@
   padding: 2px 0 6px;
 }
 
-/* ---------- 收起模式：内容浮窗（顶部 = 同组工具标签） ---------- */
+/* ---------- 收起模式：内容浮窗（顶部 = 同组工具标签） ----------
+ * 图幅卡（2026-10-26 用户在预览器四方案里选定）：浮窗当成一张小图幅——
+ * 直角墨线外框 + 左上/右下裁切标记 + 硬偏移投影（贴纸感，不是弥散阴影）。
+ * 颜色全吃 --fy-* 令牌，浅色=蓝图墨、深色=纸墨夜，与图面同一套。 */
 .fy-flywin {
   position: absolute;
   z-index: 30;
   width: 264px;
+  /* 裁切标记的颜色走变量：钉住时只改这一个值，不必和停靠态的选择器比权重 */
+  --fy-mark: var(--fy-line-strong);
   background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
-  overflow: hidden;
+  border: 1px solid var(--fy-accent);
+  border-radius: 0;
+  /* 硬偏移投影：颜色跟着 --fy-mark 走（钉住转丹朱），方向由 --fy-plate-dx 决定
+     （停靠态朝左、浮动态朝右），免得为两种形态各写一条 box-shadow 比权重 */
+  box-shadow: var(--fy-plate-dx, 2px) 3px 0 var(--fy-mark);
+  /* 裁切标记要探出框外，这里必须是 visible；圆角已为 0，不再需要裁切 */
+  overflow: visible;
   display: flex;
   flex-direction: column;
+}
+
+/* 裁切标记：两角各一个 7px 直角，探出框外 4px（图幅四角的定位线） */
+.fy-flywin::before,
+.fy-flywin::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.fy-flywin::before {
+  left: -4px;
+  top: -4px;
+  border-left: 1px solid var(--fy-mark);
+  border-top: 1px solid var(--fy-mark);
+}
+
+.fy-flywin::after {
+  right: -4px;
+  bottom: -4px;
+  border-right: 1px solid var(--fy-mark);
+  border-bottom: 1px solid var(--fy-mark);
 }
 
 /* 浮窗拉伸把手（PS 式：右缘贴栏、上缘贴按钮，只能往左/往下拖） */
@@ -503,14 +536,18 @@
 .fy-flytabs {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
-  padding: 4px 6px 0;
+  /* 图签栏：标签之间不留缝，靠虚线分隔（与图幅分幅索引同一读法） */
+  gap: 0;
+  padding: 0;
   /* 标签条用 secondary-alt：比内容区（primary）暗一档，文件夹标签的对比才立得住。
      用 secondary 只有 3 级灰差，肉眼等于全白（2026-10-23 用户反馈「没变化」的真因） */
   background: var(--background-secondary-alt);
-  border-bottom: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--fy-accent);
   cursor: grab;
   user-select: none;
+  /* 落差带要从页签底沿探进内容区，得压在槽之上 */
+  position: relative;
+  z-index: 2;
 }
 
 .fy-flygrip {
@@ -525,28 +562,46 @@
   pointer-events: none;
 }
 
-/* 多工具浮窗 = 面板组形态（对标 PS 面板组标签条）：
-   激活标签取**内容区**的底色（primary，纯白）、无边框——纯色块贴到内容上，
-   下沿压过标签条的底线连成一格。PS 的激活态是「融进去」，不是带框 chip */
+/* 多工具浮窗 = 图签上的分幅索引：大写、字距拉开、虚线分隔，激活格顶部一道丹朱压边。
+   不再是 PS 的「文件夹标签融进内容」——那是上一版的方向，图幅卡要说的是「编号格」 */
 .fy-flytab {
-  font-size: 11.5px;
-  padding: 5px 10px 6px;
-  border-radius: 7px 7px 0 0;
-  border: 1px solid transparent;
-  border-bottom: none;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 7px 11px;
+  border-radius: 0;
+  border: none;
+  border-right: 1px dashed var(--fy-line);
   background: transparent;
-  color: var(--text-muted);
+  color: var(--fy-dim);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .fy-flytab.on {
+  position: relative;
   background: var(--background-primary);
-  border-color: transparent;
-  color: var(--text-normal);
-  /* 盖住标签条下边线，与内容区视觉相连；多 1px 内边距补偿位移 */
+  color: var(--fy-accent);
+  /* 2026-10-27 用户否掉了顶沿那道丹朱压边（「按钮上面的红线太丑」）：
+     激活态靠 底色比页签条浅 + 字色转靛蓝 + 下面那条 6px 落差带 就够了。
+     下沿仍压过图签栏底线 1px，与内容区连成一块 */
   margin-bottom: -1px;
-  padding-bottom: 7px;
+  padding-bottom: 8px;
+}
+
+/* 落差过渡带：只在激活页签正下方，宽=页签宽、跟着页签跳；
+   6px 线性下沉（用户在预览器里把曲线拖到匀速，「先缓后急」作废）。
+   pointer-events:none —— 带子不挡页签点击 */
+.fy-flytab.on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 6px;
+  background: linear-gradient(180deg, var(--background-primary) 0, var(--fy-slot) 6px);
+  z-index: 3;
+  pointer-events: none;
 }
 
 .fy-flytab:not(.on):hover {
@@ -554,15 +609,12 @@
   color: var(--text-normal);
 }
 
-/* 单工具浮窗 = 标题栏形态（对标 PS 浮动面板的名字标题栏）：
-   整块与内容区同色、无分隔线（一个实心块，标题只是它的头），名字左对齐加粗。
-   它同时是拖拽抓手——按住拖出去 = 把这个工具拆成浮动单元（wireFlyTab 的剥离手势） */
+/* 单工具浮窗 = 图签栏只有一格（图名行）。仍然保留底线，
+   不再做成「与内容同色的一整块」——图幅必须有图签，单工具也不例外。
+   它同时是拖拽抓手：按住拖出去 = 把这个工具拆成浮动单元（wireFlyTab 的剥离手势） */
 .fy-flytabs.is-single {
-  align-items: center;
-  /* 与主体同底色 + 去掉分隔线：单工具浮窗是"一整块"，不是"标签条 + 内容" */
-  background: var(--background-primary);
-  border-bottom: none;
-  padding: 7px 8px;
+  align-items: stretch;
+  padding: 0;
 }
 
 .fy-flytabs.is-single .fy-flytab {
@@ -572,33 +624,31 @@
   justify-content: flex-start;
   font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.04em;
   color: var(--text-normal);
-  background: transparent;
-  /* 标题栏不是文件夹标签：清掉圆角/边框/负边距 */
-  border: none;
-  border-radius: 0;
-  margin-bottom: 0;
-  padding: 1px 2px;
+  border-right: none;
+  padding: 7px 10px;
 }
 
 .fy-flytabs.is-single .fy-flytab.on {
-  background: transparent;
   color: var(--text-normal);
-  border: none;
   margin-bottom: 0;
+  padding-bottom: 7px;
 }
 
-/* 钉住按钮（Ⅳ·Q-B）：在 ✕ 左边。默认极淡（不打扰），钉上后高亮成主题色 */
+/* 钉住按钮（Ⅳ·Q-B）：贴在图签栏右端，撑满整条高度好点。默认极淡，钉上后转丹朱 */
 .fy-flypin {
   display: inline-flex;
   align-items: center;
-  align-self: center;
-  margin-bottom: 4px;
+  align-self: stretch;
   margin-left: auto;
-  padding: 0 4px;
-  border-radius: 4px;
+  padding: 0 8px;
+  border: none;
+  border-left: 1px dashed var(--fy-line);
+  border-radius: 0;
+  background: transparent;
   color: var(--text-faint);
-  opacity: 0.45;
+  opacity: 0.5;
   cursor: pointer;
   transition: opacity 0.15s, color 0.15s;
 }
@@ -620,37 +670,167 @@
   color: var(--interactive-accent);
 }
 
-/* 钉住的浮窗：标题条给一条主题色顶边，一眼看出「这个不收」 */
+/* 钉住 = 这张图幅「不收」：整框转丹朱、裁切标记跟着变红、图钉本身转色。
+   2026-10-27 用户把图签栏顶上那道丹朱也去了（「按钮上面的红线都去掉」）——
+   整框 + 裁切标记 + 图钉三处已经够认，不需要再在页签上压一道 */
 .fy-flywin.is-pinned {
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2), 0 0 0 1px var(--interactive-accent);
+  --fy-mark: var(--fy-vermillion);
+  border-color: var(--fy-vermillion);
 }
-
-.fy-flywin.is-pinned .fy-flytabs {
-  border-top: 2px solid var(--interactive-accent);
-}
-
-.fy-flyclose {
-  align-self: center;
-  margin-bottom: 4px;
-  margin-left: 2px;
-  color: var(--text-faint);
-  cursor: pointer;
-  padding: 0 4px;
-  border-radius: 4px;
-}
-
 
 .fy-flybody {
-  /* 内容区用 primary（纯白）：标签条的 secondary-alt 与它拉开一档，
-     激活标签（也是 primary）才能真正"融进"内容区 */
-  background: var(--background-primary);
+  /* 内容区是「槽」：比页签条（secondary-alt）再沉一档，口沿压一道内阴影。
+     激活页签仍用 primary（比槽浅），它才是压在槽口上的那片标签——
+     两者的接缝由 .fy-flytab.on::after 那条 6px 落差带接掉（2026-10-27 预览器选定） */
+  background: var(--fy-slot);
+  box-shadow: inset 0 3px 5px var(--fy-slot-inset);
   padding: 8px 10px;
   font-size: 12px;
   max-height: 62vh;
   overflow-y: auto;
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+}
+
+/* ---------- 悬浮式滚动条（2026-10-26）----------
+ * 原生滚动条会吃掉 12px 内容宽，右对齐的列（程度条 + 计数）被整列推走。
+ * 三件事一起才成立：
+ *   1) 轨道透明 + 细杆（10px 槽里靠透明边只露 4px），看起来是浮在边上的一根杆；
+ *   2) scrollbar-gutter: stable —— 槽位恒定，内容多寡不再让布局跳；
+ *   3) margin-right: -10px —— 把槽位挪进容器原有的右内边距里，内容列位置分毫不动。 */
+.fangyu-view ::-webkit-scrollbar,
+.fy-dock-overlay ::-webkit-scrollbar,
+.modal ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+
+.fangyu-view ::-webkit-scrollbar-track,
+.fy-dock-overlay ::-webkit-scrollbar-track,
+.modal ::-webkit-scrollbar-track,
+.fangyu-view ::-webkit-scrollbar-corner,
+.fy-dock-overlay ::-webkit-scrollbar-corner,
+.modal ::-webkit-scrollbar-corner {
+  background: transparent;
+  border: none;
+}
+
+.fangyu-view ::-webkit-scrollbar-thumb,
+.fy-dock-overlay ::-webkit-scrollbar-thumb,
+.modal ::-webkit-scrollbar-thumb {
+  background: var(--background-modifier-border-hover);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 6px;
+}
+
+.fangyu-view ::-webkit-scrollbar-thumb:hover,
+.fy-dock-overlay ::-webkit-scrollbar-thumb:hover,
+.modal ::-webkit-scrollbar-thumb:hover {
+  background: var(--interactive-accent);
+  background-clip: padding-box;
+}
+
+/* 需要「槽位恒定 + 负边距补偿」的容器：
+   2026-10-26 起作废——原生滚动条已被下面的 .fy-vrail 覆盖层取代，
+   再留 gutter 会白占 10px。原生条一旦回来，这条要一起恢复。 */
+
+/* ---------- 竖轨滚动指示（V1，2026-10-26 选定）----------
+ * 挂了覆盖层轨的容器一律隐藏原生条：原生条会吃掉内容宽，
+ * 右对齐的「程度条 + 计数」整列被推走（实测 12px）。 */
+.fangyu-view .fy-layers,
+.fangyu-view .fy-flybody,
+.fangyu-view .fy-dockbody,
+.fy-dock-overlay .fy-layers,
+.fy-dock-overlay .fy-flybody,
+.fy-dock-overlay .fy-dockbody,
+.fy-pick .fy-pick-list {
+  scrollbar-width: none;
+}
+
+.fangyu-view .fy-layers::-webkit-scrollbar,
+.fangyu-view .fy-flybody::-webkit-scrollbar,
+.fangyu-view .fy-dockbody::-webkit-scrollbar,
+.fy-dock-overlay .fy-layers::-webkit-scrollbar,
+.fy-dock-overlay .fy-flybody::-webkit-scrollbar,
+.fy-dock-overlay .fy-dockbody::-webkit-scrollbar,
+.fy-pick .fy-pick-list::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 轨本体：10px 宽，正好落在浮窗右内边距带上 → 压住内容 0px。
+   由 src/ui/scrollRail.ts 挂到最近的定位祖先上，top/height 按滚动盒实测。 */
+.fy-vrail {
+  position: absolute;
+  right: 0;
+  width: 10px;
+  z-index: 5;
+  display: none;
+  pointer-events: none;
+}
+
+.fy-vrail.is-on {
+  display: block;
+}
+
+/* 基线：一条竖线，离右缘 1px */
+.fy-vbase {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 1px;
+  width: 1px;
+  background: var(--background-modifier-border-hover);
+}
+
+/* 梳齿：垂直于基线的横线，向内伸；短齿 4px、长齿 8px 两档 */
+.fy-vcomb {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 2px;
+  width: 8px;
+  background:
+    repeating-linear-gradient(180deg, var(--background-modifier-border) 0 1px, transparent 1px 9px) right top / 4px 100% no-repeat,
+    repeating-linear-gradient(180deg, var(--background-modifier-border-hover) 0 1px, transparent 1px 45px) right top / 8px 100% no-repeat;
+}
+
+/* 播放头：垂直于基线的横杆，20×9，向左出头 10px（2026-10-27 用户在预览器里选 B）
+   —— 不牺牲名字宽度，代价是滑块滑到某一行时会压过该行展开图标的右端 4px，
+   并吃掉那 10px 的点击（图标本体在 1836–1856，点在中心不受影响）。
+   常态蓝、碰到或拖动转丹朱。 */
+.fy-vhead {
+  position: absolute;
+  right: 0;
+  top: var(--fy-vrail-t, 0px);
+  width: 20px;
+  height: 9px;
+  border-radius: 1px;
+  background: var(--interactive-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.fy-vhead:hover,
+.fy-vhead.is-drag {
+  background: var(--fy-vermillion, #b04a35);
+}
+
+/* 轨带预留（V1 落地实测修正）：轨压在右缘 10px 带上，所以挂轨的滚动容器
+   右内边距必须 ≥ 轨宽，否则最右的墨（展开图标 / 计数 / 路径文本）会顶到梳齿底下。
+   .fy-layers 原来只有 4px → 展开图标右缘与轨左缘 clearance = 0px。
+   选择器写成两级，稳定压过后面单级的 .fy-dockbody / .fy-pick-list 规则。 */
+.fangyu-view .fy-layers,
+.fy-dock-overlay .fy-layers,
+.fangyu-view .fy-dockbody,
+.fy-dock-overlay .fy-dockbody,
+.fy-pick .fy-pick-list {
+  padding-right: 10px;
 }
 
 /* ---------- 展开模式：文字面板堆叠 ---------- */
@@ -959,18 +1139,6 @@
 
 .fy-flyhead span:first-child {
   flex: 1;
-}
-
-.fy-flyclose {
-  cursor: pointer;
-  color: var(--text-faint);
-  padding: 0 5px;
-  border-radius: 4px;
-}
-
-.fy-flyclose:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
 }
 
 .fy-flybody {
@@ -2158,6 +2326,10 @@
   flex-direction: column;
   overflow: hidden;
   padding: 0;
+  /* 图层面板里「槽」由这一层出：里面的 top 条与列表都改成透明，
+     口沿那道内阴影才不会被它们盖掉（浮窗与展开形态同一处理） */
+  background: var(--fy-slot);
+  box-shadow: inset 0 3px 5px var(--fy-slot-inset);
 }
 
 /* 顶部两块（PS 的排列）：① 搜索/筛选行 ② 混合模式+不透明度行 */
@@ -3486,6 +3658,11 @@
   --fy-vermillion: #b04a35;
   --fy-brass: #94744a;
   --fy-sage: #5b7d78;
+  /* 内容区「槽」：比页签条（--fy-panel-2 #e9edf6）再往靛蓝里混 8%。
+     今天内容区与页签条同色，所以看着是平的——凹陷感全靠这一档 + 口沿内阴影。
+     预览器实测：ΔL −4.9，正文对比度 13.7:1（AAA）。 */
+  --fy-slot: #d9dfef;
+  --fy-slot-inset: rgba(0, 0, 0, 0.13);
 
   --background-primary: var(--fy-paper);
   --background-primary-alt: #f4f6fb;
@@ -3534,6 +3711,10 @@ body.theme-dark .fy-dock-overlay {
   --fy-vermillion: #d07a64;
   --fy-brass: #c2a26d;
   --fy-sage: #86a9a2;
+  /* 暗色区的 L* 全挤在 13 附近：混黑 8% 只有 −1.2 ΔL，浅图那档等于没做。
+     32% 才拿到 −5.4 ΔL ≈ 浅图 8% 的观感。 */
+  --fy-slot: #14171a;
+  --fy-slot-inset: rgba(0, 0, 0, 0.5);
 
   --background-primary: var(--fy-paper);
   --background-primary-alt: #1e2226;
@@ -3574,14 +3755,13 @@ body.theme-dark .fy-dock-overlay {
 .fangyu-view .fy-empty,
 .fangyu-view .fy-history-row,
 .fangyu-view .fy-props-row,
-.fy-dock-overlay .fy-flywin,
+/* 浮窗不在这一列里：图幅卡要求真直角（0），2px 会让裁切标记和墨线框露馅 */
 .fy-dock-overlay .fy-rt {
   border-radius: 2px;
 }
 .fangyu-view .fy-dockpanel,
 .fangyu-view .fy-timebar,
-.fangyu-view .fy-empty,
-.fy-dock-overlay .fy-flywin {
+.fangyu-view .fy-empty {
   box-shadow: none;
 }
 
@@ -3714,11 +3894,8 @@ body.theme-dark .fy-dock-overlay {
   box-shadow: none;
 }
 
-/* 浮窗：图签式 */
-.fy-dock-overlay .fy-flywin {
-  background: var(--fy-paper);
-  border: 0.5px solid var(--fy-line-strong);
-}
+/* 浮窗的图幅卡外观已收进基级 .fy-flywin（含裁切标记与硬偏移投影），
+   这里不再重复覆盖底色与描边——两处各写一套是上一版的坑 */
 .fy-dock-overlay .fy-flywin > .fy-dockhead,
 .fy-dock-overlay .fy-docktitle {
   border-bottom: 0.5px solid var(--fy-line);
@@ -4368,10 +4545,18 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 /* 停靠态 = 畸形窗口：右侧与栏焊死。圆角 + 右描边会在接缝处露出地图、
    投下第二道阴影，看着仍像两个独立窗口（2026-10-26 截图核对）。 */
 .fangyu-view .fy-slotbox > .fy-flywin:not(.floating) {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+  /* 停靠态右缘与工具栏融合：没有右描边，投影朝左下（离开栏的那一侧）。
+     圆角本来就是 0，这里不再单独清右侧圆角 */
   border-right: none;
-  box-shadow: -6px 4px 26px rgba(0, 0, 0, 0.18);
+  --fy-plate-dx: -2px;
+}
+
+/* 右缘是融合的，纸的「边」只在左侧：把右下那枚裁切标记翻到左下 */
+.fangyu-view .fy-slotbox > .fy-flywin:not(.floating)::after {
+  right: auto;
+  left: -4px;
+  border-right: none;
+  border-left: 1px solid var(--fy-mark);
 }
 
 

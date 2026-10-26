@@ -6,6 +6,8 @@ import { layerMatches } from "../map/layers";
 import { iconLabel, iconNamesAll } from "../map/icons";
 import { MARKER_BASE, mergeStack } from "../map/stack";
 import { IconPickerModal } from "./iconPickerModal";
+import { makeSearchField, stepHits, type SearchField } from "./searchField";
+import { ensureScrollRail, syncScrollRail } from "./scrollRail";
 import type { SketchStop } from "./newRouteModal";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
@@ -447,6 +449,8 @@ export class LayerPanel {
     });
     this.layersNoMatchEl.style.display = "none";
     this.applyLayerFilter();
+    // 层列表是 .fy-layers 自己滚，重绘后必须补一次轨（内容高度变了，播放头位置也要跟着算）
+    ensureScrollRail(this.host.layersEl);
     // 从地图/路线面板选过来的：把这一行滚进视野，别让人自己找
     if (this.host.focusLayerScroll) {
       this.host.focusLayerScroll = false;

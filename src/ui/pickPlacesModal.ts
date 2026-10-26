@@ -6,6 +6,8 @@
  */
 import { App, Modal } from "obsidian";
 import type { Place } from "../index/placeIndex";
+import { makeSearchField, stepHits } from "./searchField";
+import { ensureRailsIn } from "./scrollRail";
 
 export class PickPlacesModal extends Modal {
   private sel = new Set<string>();

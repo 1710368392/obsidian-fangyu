@@ -6,6 +6,7 @@ import type FangyuPlugin from "../main";
 import type { Outline } from "../map/outline";
 import type { WorldAdmin1, WorldOutline } from "../map/worldOutline";
 import type { Place } from "../index/placeIndex";
+import { ensureRailsIn } from "./scrollRail";
 
 /* ---------------------------------------------------------------------------
  * 图标栏宽度（2026-10-26）
@@ -337,6 +338,8 @@ export class ToolDock {
       this.dockOverlayEl.querySelectorAll(".fy-flywin, .fy-floaticon").forEach((n) => n.remove());
       this.renderCollapsedDock();
     }
+    // 覆盖层竖轨：谁在滚就挂谁身上（幂等，已挂的只补 sync）
+    ensureRailsIn(this.host.contentEl);
   }
 
   /** 收起模式：图标栏（栏内槽位）+ 浮动单元（拖出栏外的槽位：图标+浮窗一体）+ 浮窗。
@@ -504,14 +507,6 @@ export class ToolDock {
       pin.onclick = (ev) => {
         ev.stopPropagation();
         slot.pinned = !slot.pinned;
-        this.saveToolDock();
-        this.renderDock();
-      };
-      const close = tabs.createSpan({ cls: "fy-flyclose", text: "✕" });
-      close.title = "关闭浮窗（两种形态共享开/关状态）";
-      close.onclick = () => {
-        slot.open = false;
-        if (this.lastFlyId != null && slot.tools.includes(this.lastFlyId)) this.lastFlyId = null;
         this.saveToolDock();
         this.renderDock();
       };
@@ -995,6 +990,8 @@ export class ToolDock {
     if (id === "layers") this.host.refreshTracks();
     this.host.mapWrap.querySelectorAll(`.fy-flybody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
     this.dockPanelEl?.querySelectorAll(`.fy-toolbody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
+    // 内容换了 → 可滚高度也换了，轨要重挂/重算
+    ensureRailsIn(this.host.contentEl);
     this.host.updateStatus();
   }
 
@@ -1227,7 +1224,7 @@ export class ToolDock {
     const s = this.host.plugin.settings.toolDock;
     let closed = false;
     s.slots.forEach((sl, i) => {
-      // 钉住的槽不被互斥关掉（Ⅳ·Q-B：钉住 = 抗自动关闭，显式 Esc/✕ 照常）
+      // 钉住的槽不被互斥关掉（Ⅳ·Q-B：钉住 = 抗自动关闭，显式 Esc 照常）
       if (sl.floating || !sl.open || sl.pinned) return;
       sl.open = false;
       closed = true;
