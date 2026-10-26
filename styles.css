@@ -2384,7 +2384,7 @@
   display: flex; align-items: center; gap: calc(6px * var(--fy-rs));
   height: calc(24px * var(--fy-rs)); padding: 0 calc(6px * var(--fy-rs)) 0 calc(4px * var(--fy-rs));
   border-radius: 5px; cursor: pointer;
-  font-size: calc(11.5px * var(--fy-rs)); color: var(--text-normal);
+  font-size: 15px; color: var(--text-normal);
 }
 
 /* 「无坐标」成员行：这类笔记算在分组里、但上不了图，列表里给一行灰的让人看得见
@@ -2413,7 +2413,7 @@
   box-shadow: inset 2px 0 0 0 var(--interactive-accent);
 }
 .fy-layer-item .fy-eye { width: calc(16px * var(--fy-rs)); height: calc(16px * var(--fy-rs)); padding: 0; flex: 0 0 calc(16px * var(--fy-rs)); }
-.fy-layer-item .fy-n { margin-left: auto; flex: 0 0 auto; font-size: calc(9px * var(--fy-rs)); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.fy-layer-item .fy-n { margin-left: auto; flex: 0 0 auto; font-size: 15.5px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .fy-thumb {
   flex: 0 0 calc(32px * var(--fy-rs)); width: calc(32px * var(--fy-rs)); height: calc(24px * var(--fy-rs)); border-radius: 3px;
   background: var(--background-primary); border: 1px solid var(--background-modifier-border);
@@ -2431,7 +2431,7 @@
 .fy-layer-item-more { color: var(--text-faint); cursor: default; }
 
 /* 栈视图行（16 号）：行眼 + 点/线小图形 + 隐藏态 */
-.fy-layer-item .fy-eye { width: calc(18px * var(--fy-rs)); height: calc(18px * var(--fy-rs)); padding: 0; flex: 0 0 calc(18px * var(--fy-rs)); }
+.fy-layer-item .fy-eye { width: 20px; height: 20px; padding: 0; flex: 0 0 20px; }
 .fy-layer-item .fy-eye svg { width: calc(12px * var(--fy-rs)); height: calc(12px * var(--fy-rs)); }
 .fy-row-glyph { flex: 0 0 calc(16px * var(--fy-rs)); display: flex; align-items: center; justify-content: center; }
 .fy-row-glyph svg { width: calc(15px * var(--fy-rs)); height: calc(8px * var(--fy-rs)); display: block; }
