@@ -3770,7 +3770,9 @@
 .fy-style-chip:hover { color: var(--text-normal); border-color: var(--interactive-accent); }
 
 /* 图层缩略图 = 图层自己的图标（默认文件夹，右键换） */
-.fy-layer-thumb-ico svg { width: 15px; height: 15px; color: var(--text-muted); }
+/* 15px 是原尺寸；图层图标在 2026-10-27 放大到 64×48（2×），里面的 svg 也要 2× ——
+   只放大白底、图形不变，等于只是多了圈空白 */
+.fy-layer-thumb-ico svg { width: 30px; height: 30px; color: var(--text-muted); }
 .fy-layer-thumb-ico.is-off svg { opacity: 0.4; }
 
 /* 元信息列（栈视图右侧）：站数 chip + 年份列对齐，与点行共用一根分隔线 */
