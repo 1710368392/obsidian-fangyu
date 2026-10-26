@@ -807,6 +807,7 @@ export class FangyuMapView extends ItemView {
       getRange: () => (this.timeMap
         ? { min: this.timeMap.min, max: this.timeMap.max }
         : { min: this.timeMin, max: this.timeMax }),
+      getEvents: () => this.plugin.index.events,
       focusPlace: (p) => {
         this.select(p);
         this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.zoom, 8), 420);
@@ -1122,6 +1123,12 @@ export class FangyuMapView extends ItemView {
       withTime++;
       min = Math.min(min, r.start);
       max = Math.max(max, r.end ?? r.start);
+    }
+    // 事件册的条目同理：只写了事件的库也该有时间轴，事件也不能被裁在范围外
+    for (const e of this.plugin.index.events) {
+      withTime++;
+      min = Math.min(min, e.year);
+      max = Math.max(max, e.end ?? e.year);
     }
     // 镜头关键帧也可能落在地点年代之外
     for (const c of this.plugin.index.camera) {

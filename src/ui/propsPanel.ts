@@ -47,7 +47,7 @@ import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
 import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, setCustomIcons } from "../map/icons";
-import { formatSpan, formatYear } from "../geo/year";
+import { formatSpan, formatYear, formatYearShort } from "../geo/year";
 import { routeLayerOf } from "../map/layers";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
@@ -1337,13 +1337,7 @@ export class PropsPanel {
   }
 
   private fmtIntervalValue(s: number, e: number): string {
-    const fmt = (v: number) => {
-      const y = Math.floor(v + 1e-9);
-      const m = Math.round((v - y) * 12);
-      if (m <= 0) return String(y);
-      if (m >= 12) return String(y + 1);
-      return `${y}-${String(m).padStart(2, "0")}`;
-    };
+    const fmt = (v: number) => formatYearShort(v);
     return e - s <= 0.15 ? fmt(s) : `${fmt(s)}..${fmt(e)}`;
   }
 

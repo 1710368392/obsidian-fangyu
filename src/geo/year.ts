@@ -158,6 +158,17 @@ export function formatYear(y: number): string {
 }
 
 /** 显示一个存在区间；结束若是月份，退到该月月初再显示。 */
+/** 紧凑年份：时间轴标签与 `存在:` 回写用的短写法。
+ *
+ *  月份判定完全复用 formatYear（只有真的落在月界上才写 `YYYY-MM`），
+ *  这里只把 BCE 的「前 221 年 3 月」压成 "-221-03"。
+ *  注意别自己算 `frac * 12` 当月份：解析端是 `月 m → (m-1)/12`，
+ *  少加那个 1 会把 208-07 写成 208-06（时间轴与拖拽回写都踩过）。 */
+export function formatYearShort(v: number): string {
+  const s = formatYear(v);
+  return s.replace(/^前 (\d+) 年(?: (\d+) 月)?$/, (_all, y, mo) => `-${y}${mo ? "-" + String(mo).padStart(2, "0") : ""}`);
+}
+
 export function formatSpan(start: number | null, end: number | null): string {
   if (start == null) return "";
   if (end == null) return `${formatYear(start)} 起`;

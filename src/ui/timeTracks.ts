@@ -12,6 +12,8 @@
 import { Place } from "../index/placeIndex";
 import type { FangyuRoute } from "../index/placeIndex";
 import type { Engagement } from "../scene/types";
+import type { SceneEvent } from "../index/eventBook";
+import { formatYearShort } from "../geo/year";
 
 export interface TrackLayer {
   id: string;
@@ -44,11 +46,15 @@ export interface TracksHost {
   toggleLayer(id: string): void;
   /** 区间回写：改笔记的 存在 字段；返回是否成功 */
   writeInterval(path: string, start: number | null, end: number | null): Promise<boolean>;
+  /** 事件册里的条目（只给时间轴用） */
+  getEvents(): SceneEvent[];
   /** 防抖重建索引 */
   scheduleRebuild(): void;
 }
 
 const LANE_H = 26;
+/** 事件轨借 openGroups 记开合，用一个不会和图层 id 撞车的合成键 */
+const EVENTS_GROUP = "__events__";
 
 /** 轨道上的事件刻度（目前是交战命中年）。年份落在轨道范围内才画，
  *  同年多场合成一格，标题里列全——两条线在同一年会战，不该出现两个叠在一起的 ⚔。 */
@@ -191,7 +197,54 @@ export class TimeTracks {
       for (const p of l.places) this.addLane(l, p.start, p.end, p.label || p.title, l.color, p.path, false, p.id);
       for (const r of l.routes) this.addLane(l, r.start, r.end, r.name, "var(--fy-route-blue)", r.path, true, undefined, routeTicks(r));
     }
+    this.renderEventGroup();
     this.syncPlayhead();
+  }
+
+  /** 事件轨：事件册里的条目，一条一行。点一下把播放头挪过去。
+   *  与分组轨道同一个开合机制（借 openGroups 的一个合成 id）。 */
+  private renderEventGroup() {
+    const events = this.host.getEvents();
+    if (!events.length) return;
+    const { min, max } = this.host.getRange();
+    const open = this.openGroups.has(EVENTS_GROUP);
+    const gh = this.headsEl.createDiv({ cls: "fy-trk-head is-group is-events" });
+    gh.createSpan({ cls: "fy-trk-caret", text: open ? "▾" : "▸" });
+    gh.createSpan({ cls: "fy-trk-ico", text: "◆" });
+    gh.createSpan({ cls: "fy-trk-name", text: "事件" });
+    gh.createSpan({ cls: "fy-trk-n", text: String(events.length) });
+    gh.onclick = () => {
+      if (open) this.openGroups.delete(EVENTS_GROUP);
+      else this.openGroups.add(EVENTS_GROUP);
+      this.refresh(this.layers, this.focus);
+    };
+    if (!open) return;
+    const pct = (v: number) => ((v - min) / (max - min)) * 100;
+    for (const e of events) {
+      const h = this.headsEl.createDiv({ cls: "fy-trk-head is-item is-event" });
+      h.createSpan({ cls: "fy-trk-ico", text: "◆" });
+      h.createSpan({ cls: "fy-trk-name", text: e.name });
+      h.title = [e.name, `${fmtYear(e.year)}${e.end ? "–" + fmtYear(e.end) : ""}`, e.where, e.note].filter(Boolean).join(" · ");
+      const lane = this.lanesEl.createDiv({ cls: "fy-trk-lane" });
+      lane.style.height = LANE_H + "px";
+      const span = e.end != null && e.end > e.year;
+      // 区间事件：细带与标签是两个元素。带按百分比定宽，标签按内容撑开——
+      // 合成一个元素的话，184..189 这种窄带会把文字裁没
+      if (span) {
+        const band = lane.createDiv({ cls: "fy-trk-band" });
+        band.style.left = pct(e.year) + "%";
+        band.style.width = Math.max(0.7, pct(e.end) - pct(e.year)) + "%";
+        band.title = `${e.name} ${fmtYear(e.year)}–${fmtYear(e.end)}`;
+      }
+      const el = lane.createDiv({ cls: "fy-trk-event" + (span ? " is-span" : "") });
+      const label = `${span ? "" : "◆ "}${e.name} ${fmtYear(e.year)}${span ? "–" + fmtYear(e.end) : ""}`;
+      el.setText(label);
+      el.title = e.where ? `${e.name} · ${e.where}` : e.name;
+      el.style.left = pct(e.year) + "%";
+      // 靠右端的事件反向锚定，否则胶囊顶出轨道、把轨道区撑出横向滚动
+      if (!span && pct(e.year) > 88) el.addClass("is-flip");
+      el.addEventListener("click", () => this.host.setYear(e.year));
+    }
   }
 
   private addLane(
@@ -416,11 +469,7 @@ export class TimeTracks {
 
 /** 年显示：整数年直接写；带小数写 YYYY-MM（与解析端对齐） */
 export function fmtYear(v: number): string {
-  const y = Math.floor(v + 1e-9);
-  const m = Math.round((v - y) * 12);
-  if (m <= 0) return String(y);
-  if (m >= 12) return String(y + 1);
-  return `${y}-${String(m).padStart(2, "0")}`;
+  return formatYearShort(v);
 }
 
 export function fmtInterval(s: number, e: number): string {
