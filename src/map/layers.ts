@@ -11,6 +11,22 @@
 import type { DockLayer } from "../settings";
 import type { Place } from "../index/placeIndex";
 
+/** 路线的挂靠层：先按层名，其次按「类型筛选名」（旧档把分组写成类型名的写法）。
+ *  没挂靠、或挂靠名已经找不到层 → null（此时路线不受层的显隐/锁定约束）。 */
+export function routeLayerOf(layers: DockLayer[], layerName?: string): DockLayer | null {
+  if (!layerName) return null;
+  return (
+    layers.find((l) => l.name === layerName) ??
+    layers.find((l) => l.filter.type === layerName) ??
+    null
+  );
+}
+
+/** 挂靠层是否锁定了这条路线（锁定 = 地图上选不中、站点拖不动；面板改样式不受限） */
+export function isRouteLocked(layers: DockLayer[], layerName?: string): boolean {
+  return !!routeLayerOf(layers, layerName)?.locked;
+}
+
 /** 层是否匹配这个点：filter 内各条件是 AND；**没有规则 = 空层，谁也不收**。
  *  显式成员表（members）与规则并存：在表里就算本层（PS 式收纳）。
  *

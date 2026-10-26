@@ -4634,6 +4634,26 @@ body.theme-dark .fangyu-view {
   border-color: var(--interactive-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent), 0 6px 18px rgba(0, 0, 0, 0.22);
 }
+/* 挂靠分组被锁定：编辑条换成琥珀色 + 一把可点的锁，避免出现「看着能拖其实拖不动」 */
+.fangyu-view .fy-route-editbar.is-locked {
+  border-color: var(--color-orange);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-orange) 16%, transparent), 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+.fangyu-view .fy-route-edit-lock {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--color-orange);
+  background: color-mix(in srgb, var(--color-orange) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-orange) 45%, transparent);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.fangyu-view .fy-route-edit-lock:hover {
+  background: color-mix(in srgb, var(--color-orange) 22%, transparent);
+}
+.fangyu-view .fy-route-edit-lock.is-hidden { display: none; }
 .fangyu-view .fy-canvas.is-route-adding { cursor: crosshair !important; }
 .fangyu-view .fy-canvas.is-dragging-route-stop { cursor: grabbing !important; }
 /* ---------- 路线工作室（路线册 + 笔刷库） ---------- */
@@ -4813,6 +4833,24 @@ body.theme-dark .fangyu-view {
   font-size: 10px;
   line-height: 1.8;
 }
+.fy-rs-locked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 5px 7px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--color-orange);
+  background: color-mix(in srgb, var(--color-orange) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-orange) 38%, transparent);
+  border-radius: 6px;
+}
+.fy-rs-locked-t {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fy-rs-locked .fy-btn { flex: none; }
 .fy-rs-empty-title { margin-bottom: 4px; color: var(--text-normal); font-size: 13px; }
 
 .fy-rs-route-head { display: flex; align-items: flex-start; gap: 8px; margin: 2px 0 8px; }

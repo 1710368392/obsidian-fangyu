@@ -36,6 +36,7 @@ import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
 import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, setCustomIcons } from "../map/icons";
 import { formatSpan, formatYear } from "../geo/year";
+import { routeLayerOf } from "../map/layers";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
 import type { LayerPanel } from "./layerPanel";
@@ -66,6 +67,7 @@ export interface PropsPanelHost {
   refresh(): void;
   refreshTracks(): void;
   routeColor(r: FangyuRoute): string;
+  routeLocked(r: FangyuRoute): boolean;
   selectedLayerId: string | null;
   selectedRoutePath: string | null;
   setYear(y: number | null): void;
@@ -493,6 +495,22 @@ export class PropsPanel {
       text: `${route.stops.length} 站 · ${route.bookPath ? "路线册" : "独立笔记"}${route.layer ? " · " + route.layer : ""}`,
     });
 
+    if (this.host.routeLocked(route)) {
+      const ban = body.createDiv({ cls: "fy-rs-locked" });
+      ban.createSpan({ cls: "fy-rs-locked-t", text: `🔒 分组「${route.layer}」已锁定：地图上选不中这条线，站点也拖不动` });
+      const unlock = ban.createEl("button", { cls: "fy-btn fy-btn-mini", text: "解锁" });
+      unlock.onclick = () => {
+        const l = routeLayerOf(this.host.plugin.settings.layers, route.layer);
+        if (!l) return;
+        l.locked = false;
+        void this.host.plugin.saveSettings();
+        this.host.panel.renderLayers();
+        this.host.updateStatus(true);
+        this.host.invalidate();
+        if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
+      };
+    }
+
     const brush = routeBrushById(route.brushId);
     const link = body.createDiv({ cls: "fy-rs-brush-link" });
     const cv = link.createEl("canvas", { cls: "fy-rs-thumb" });
@@ -648,7 +666,7 @@ export class PropsPanel {
       if (st.date) row.createSpan({ cls: "fy-rs-stop-d", text: st.date });
       row.createSpan({ cls: "fy-rs-stop-k", text: st.placeId ? "引用" : "坐标" });
     }
-    box.createDiv({ cls: "fy-rs-stop-hint", text: "站序 / 加站 / 删站在属性面板或地图编辑条里操作。" });
+    box.createDiv({ cls: "fy-rs-stop-hint", text: "站序在属性面板里拖动；加站 / 删站用地图上方的编辑条。" });
   }
 
   private async resetRouteStyle(route: FangyuRoute) {

@@ -18,7 +18,7 @@ import { moveListBlockItem, setFieldLine } from "../ai/extract";
 import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { TimeTracks, TrackLayer, fmtInterval } from "../ui/timeTracks";
 import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
-import { layerMatches, resolveLayerOf } from "./layers";
+import { isRouteLocked, layerMatches, resolveLayerOf, routeLayerOf } from "./layers";
 import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, WORLD_LOD_MAX_ZOOM, ZOOM_LOD } from "./lod";
 import {
   GRID_COARSE,
@@ -1358,6 +1358,7 @@ export class FangyuMapView extends ItemView {
       pushOp: (label, undo, redo) => v.pushOp(label, undo, redo),
       refresh: () => v.refresh(),
       routeColor: (r) => v.routeColor(r),
+      routeLocked: (r) => v.routeLocked(r),
       setYear: (y) => v.setYear(y),
       updateStatus: (force?: boolean) => v.updateStatus(force),
       focusRouteByPath: (path) => {
@@ -1374,9 +1375,7 @@ export class FangyuMapView extends ItemView {
   }
 
   private dockLayerOfRoute(r: FangyuRoute): DockLayer | null {
-    if (!r.layer) return null;
-    const ls = this.plugin.settings.layers;
-    return ls.find((l) => l.name === r.layer) ?? ls.find((l) => l.filter.type === r.layer) ?? null;
+    return routeLayerOf(this.plugin.settings.layers, r.layer);
   }
 
   /** 路线的有效颜色：显式写的 → 笔刷色 → 挂靠图层色 → 风格预设色 */
@@ -1400,6 +1399,18 @@ export class FangyuMapView extends ItemView {
     if (this.plugin.settings.rowHidden?.[r.path]) return true;
     const l = this.dockLayerOfRoute(r);
     return !!l && l.hidden;
+  }
+
+  /** 挂靠图层锁定：和标记一致，不参与拾取/拖动，但面板里的样式改动照旧能改 */
+  private routeLocked(r: FangyuRoute): boolean {
+    return isRouteLocked(this.plugin.settings.layers, r.layer);
+  }
+
+  /** 锁定提示统一走这里；返回 true 表示调用方应当放弃本次操作。 */
+  private warnRouteLocked(r: FangyuRoute): boolean {
+    if (!this.routeLocked(r)) return false;
+    new Notice(`分组「${this.dockLayerOfRoute(r)?.name ?? r.layer}」已锁定：在图层面板点锁后再改这条路线`);
+    return true;
   }
 
   /** 交战演出（路线笔记的 `交战:`）：部队沿路径推进 → 会战冲击 → 败方消散。
@@ -1919,6 +1930,8 @@ export class FangyuMapView extends ItemView {
   private routeEditNameEl?: HTMLElement;
   private routeEditAddEl?: HTMLButtonElement;
   private routeEditDelEl?: HTMLButtonElement;
+  private routeEditLockEl?: HTMLButtonElement;
+  private routeEditHintEl?: HTMLElement;
   private routeEditKey = "";
   private routeEditPath = "";
   /** 下一帧渲染后把选中层滚进视野（点地图上的标点时用） */
@@ -3423,7 +3436,9 @@ private gridBreath(): number {
   }
 
   private routeAt(mx: number, my: number): FangyuRoute | null {
-    const routes = this.routesForDraw(this.plugin.index.routes.filter((r) => !this.routeHidden(r)));
+    const routes = this.routesForDraw(
+      this.plugin.index.routes.filter((r) => !this.routeHidden(r) && !this.routeLocked(r))
+    );
     // 后画的在线上面：倒序找，优先选中看得见的那条
     for (let k = routes.length - 1; k >= 0; k--) {
       const r = routes[k];
@@ -3452,7 +3467,7 @@ private gridBreath(): number {
   /** 只在已选中路线时命中站点手柄；返回 0 基站序。 */
   private routeStopAt(mx: number, my: number): { route: FangyuRoute; index: number } | null {
     const r = this.selectedRouteObj();
-    if (!r) return null;
+    if (!r || this.routeLocked(r)) return null;
     let best = 11;
     let out: { route: FangyuRoute; index: number } | null = null;
     r.stops.forEach((st, i) => {
@@ -3495,6 +3510,22 @@ private gridBreath(): number {
     const bar = this.mapWrap.createDiv({ cls: "fy-route-editbar is-hidden" });
     this.routeEditBar = bar;
     this.routeEditNameEl = bar.createSpan({ cls: "n" });
+    const lock = bar.createEl("button", { cls: "fy-route-edit-lock is-hidden", text: "🔒 分组已锁定 · 解锁" });
+    this.routeEditLockEl = lock;
+    lock.onclick = () => {
+      lock.blur();
+      const r = this.selectedRouteObj();
+      const l = r ? this.dockLayerOfRoute(r) : null;
+      if (!l) return;
+      l.locked = false;
+      void this.plugin.saveSettings();
+      this.panel?.renderLayers();
+      this.dock?.refreshToolBody("routes");
+      this.dock?.refreshToolBody("props");
+      this.syncRouteEditBar();
+      this.invalidate();
+      new Notice(`分组「${l.name}」已解锁`);
+    };
     this.routeEditAddEl = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 加站" });
     this.routeEditAddEl.onclick = () => {
       this.routeEditAddEl?.blur();
@@ -3510,7 +3541,7 @@ private gridBreath(): number {
       exit.blur();
       this.clearRouteSelection();
     };
-    bar.createSpan({ cls: "hint", text: "拖动站点改坐标 · Del 删站 · Esc 退出" });
+    this.routeEditHintEl = bar.createSpan({ cls: "hint", text: "拖动站点改坐标 · Del 删站 · Esc 退出" });
   }
 
   /** 状态栏/选中变化时只改一次 DOM；播放时每帧也不会抖。 */
@@ -3535,19 +3566,32 @@ private gridBreath(): number {
       this.routeAddMode = false;
       this.canvas.removeClass("is-route-adding");
     }
-    const key = [r.path, r.stops.length, this.selectedRouteStop, this.routeAddMode, r.missing].join("|");
+    const key = [r.path, r.stops.length, this.selectedRouteStop, this.routeAddMode, r.missing, this.routeLocked(r)].join("|");
     if (key === this.routeEditKey) return;
     this.routeEditKey = key;
     bar.removeClass("is-hidden");
     bar.toggleClass("is-adding", this.routeAddMode);
+    bar.toggleClass("is-locked", this.routeLocked(r));
     const missing = r.missing ? ` · 缺 ${r.missing}` : "";
     this.routeEditNameEl?.setText(`${r.name} · ${r.stops.length} 站${missing}`);
+    const locked = this.routeLocked(r);
+    this.routeEditLockEl?.toggleClass("is-hidden", !locked);
+    if (this.routeEditHintEl) {
+      this.routeEditHintEl.setText(
+        locked ? "锁定期间不能拖站 / 加删站 · 点「解锁」恢复" : "拖动站点改坐标 · Del 删站 · Esc 退出"
+      );
+    }
+    if (locked && this.routeAddMode) {
+      // 就地退出加站：syncRouteEditBar 里不能再调 exitRouteAddMode（它会回调回来）
+      this.routeAddMode = false;
+      this.canvas.removeClass("is-route-adding");
+    }
     if (this.routeEditAddEl) {
       this.routeEditAddEl.setText(this.routeAddMode ? "取消加站" : "＋ 加站");
-      this.routeEditAddEl.disabled = r.missing > 0;
+      this.routeEditAddEl.disabled = r.missing > 0 || locked;
     }
     if (this.routeEditDelEl) {
-      const can = !r.missing && !this.routeAddMode && this.selectedRouteStop != null && r.stops.length > 2;
+      const can = !locked && !r.missing && !this.routeAddMode && this.selectedRouteStop != null && r.stops.length > 2;
       this.routeEditDelEl.disabled = !can;
       this.routeEditDelEl.setText(this.selectedRouteStop != null ? `删第 ${this.selectedRouteStop + 1} 站` : "删站");
     }
@@ -3556,6 +3600,7 @@ private gridBreath(): number {
   private toggleRouteAddMode() {
     const r = this.selectedRouteObj();
     if (!r) return;
+    if (this.warnRouteLocked(r)) return;
     if (r.missing > 0) {
       new Notice("这条路线有缺站，先在笔记里修好再编辑");
       return;
@@ -3653,6 +3698,7 @@ private gridBreath(): number {
     const r = this.selectedRouteObj();
     const index = this.selectedRouteStop;
     if (!r || index == null) return;
+    if (this.warnRouteLocked(r)) return;
     if (r.missing > 0) {
       new Notice("这条路线有缺站，先在笔记里修好再删站");
       return;
@@ -3807,6 +3853,7 @@ private gridBreath(): number {
     const pts = this.routeScreenPoints(r);
     if (pts.length < 2) return;
     const color = this.routeColor(r);
+    const locked = this.routeLocked(r);
     ctx.save();
     if (this.globeActive) {
       ctx.beginPath();
@@ -3829,6 +3876,11 @@ private gridBreath(): number {
     ctx.stroke();
     ctx.setLineDash([]);
 
+    // 锁定层不给手柄：看起来能拖却拖不动，比不画更糟
+    if (locked) {
+      ctx.restore();
+      return;
+    }
     r.stops.forEach((st, i) => {
       const p = this.project(st);
       if (p.visible === false) return;

@@ -288,7 +288,9 @@ export class LayerPanel {
         void this.host.plugin.saveSettings();
         this.renderLayers();
         this.host.invalidate();
+        this.host.updateStatus(true);
         this.host.dock!.refreshToolBody("props");
+        this.host.dock!.refreshToolBody("routes");
       };
 
       const solo = main.createEl("button", { cls: "fy-solo fy-icon-btn" });
@@ -989,7 +991,15 @@ export class LayerPanel {
           }
         }
         if (route.stops.length < 2) {
-          sub.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "站点不足两站——到属性面板里加站" });
+          const more = sub.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "站点不足两站——点这里选中，用地图上方「＋ 加站」补齐" });
+          more.title = "选中这条路线，地图上方编辑条会出现「＋ 加站」";
+          more.onclick = () => {
+            this.host.selectedRoutePath = route.path;
+            this.host.updateStatus(true);
+            this.host.dock!.refreshToolBody("routes");
+            this.host.invalidate();
+            new Notice("已选中：点地图上方编辑条的「＋ 加站」，再到地图上点标记或空白补站");
+          };
         }
       }
     } else {

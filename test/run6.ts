@@ -1,5 +1,5 @@
 // 第六组单测：图层栈纯逻辑（方案 B P0）——匹配 / B1 归属 / 首次迁移 / 自愈重排
-import { ensureTypeLayers, layerMatches, reorderAutoLayers, resolveLayerOf } from "../src/map/layers";
+import { ensureTypeLayers, isRouteLocked, layerMatches, reorderAutoLayers, resolveLayerOf, routeLayerOf } from "../src/map/layers";
 import type { DockLayer } from "../src/settings";
 import type { Place } from "../src/index/placeIndex";
 
@@ -146,6 +146,23 @@ function layer(over: Partial<DockLayer> & { id: string }): DockLayer {
   ok(ls2[0].order === 6 && ls2[1].order === 5, "stats 里没类型的层沉底");
   // 少于两个 auto 层：什么都不做
   ok(!reorderAutoLayers([layer({ id: "z", order: 1, auto: true })], ["战役"]), "只有一个 auto 层不动");
+}
+
+// 路线的挂靠层与锁定（地图拾取/拖动的前置判断）
+{
+  const ls: DockLayer[] = [
+    layer({ id: "行军", order: 3, filter: { type: "行军" } }),
+    layer({ id: "水战线", name: "水线", order: 5, filter: { type: "水战" }, locked: true }),
+    layer({ id: "空", order: 6, filter: {}, locked: true }),
+  ];
+  ok(routeLayerOf(ls, "水线")?.id === "水战线", "挂靠按层名命中");
+  ok(routeLayerOf(ls, "行军")?.id === "行军", "没同名层时按 filter.type 兜底");
+  ok(routeLayerOf(ls, undefined) === null, "不挂靠 → 没有层");
+  ok(routeLayerOf(ls, "已经删掉的层") === null, "挂靠名找不到层 → null");
+  ok(isRouteLocked(ls, "水线"), "锁定层让挂靠在它上面的路线锁死");
+  ok(!isRouteLocked(ls, "行军"), "未锁定的层不影响路线");
+  ok(!isRouteLocked(ls, undefined), "不挂靠的路线永远可编辑");
+  ok(!isRouteLocked(ls, "已经删掉的层"), "挂靠层被删（找不到层）视为未锁定");
 }
 
 console.log(`图层栈逻辑：${pass} 项通过，${fail} 项失败`);
