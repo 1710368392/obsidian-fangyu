@@ -1285,22 +1285,61 @@
 .fangyu-view,
 .fy-dock-overlay {
   --fy-rs: 1.7;
-  /* 图层图标（文件夹）尺寸：第二行的缩进要按它算，条才能和名字左对齐 */
-  --fy-icon-w: 64px;
-  --fy-icon-h: 48px;
+  /* 图层图标（文件夹）尺寸：B 方案卡头里 36×36，svg 给到 24px
+     （占 2/3，比原来 30/48 更满，小图标也能一眼认出是什么形状） */
+  --fy-icon-w: 36px;
+  --fy-icon-h: 36px;
 }
 
+/* ===== B 方案「卡片分组」：每个分组是一张小图幅 =====
+   直角墨线 + 左上裁切角（和浮窗同一套语言），组内条目作为卡片的身子。 */
 .fy-layer-row {
-  border-radius: 5px;
-  /* 两行结构：① 图标 + 眼睛 + 名字 + 尾部按钮 ② 程度条 + 计数 */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0;
-  /* 上下留白 1px：行高基本由图层图标（64×48）撑起来 */
-  padding: 1px calc(4px * var(--fy-rs));
-  font-size: 12px; /* 名字回到原字号（图标变大、文字不变） */
+  margin: 5px 4px;
+  border: 1px solid var(--fy-line-strong);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--fy-paper) 72%, transparent);
+  padding: 0;
+  font-size: 12px;
   color: var(--text-normal);
   min-height: 0;
+}
+/* 左上裁切角（探出框外 3px，和浮窗那两枚同款） */
+.fy-layer-row::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-left: 1px solid var(--fy-accent);
+  border-top: 1px solid var(--fy-accent);
+  opacity: 0.55;
+  pointer-events: none;
+}
+/* 展开时：行与内容块拼成一张卡（内容块是行的兄弟，靠 :has 去接缝） */
+.fy-layer-row:has(+ .fy-layer-content) {
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+.fy-layer-row.is-sel {
+  border-color: var(--fy-accent);
+  background: color-mix(in srgb, var(--fy-accent) 10%, var(--fy-paper));
+  box-shadow: 2px 2px 0 var(--fy-line-weak);
+}
+/* 虚拟行（未挂靠 / 未收纳）不是真分组：虚线框、去掉裁切角 */
+.fy-layer-row.is-unowned {
+  border-style: dashed;
+  border-color: var(--fy-line);
+  background: transparent;
+  margin-top: 8px;
+  padding-top: 0;
+}
+.fy-layer-row.is-unowned::after {
+  display: none;
 }
 
 /* 图标右侧的两行容器：上行名字、下行程度条 + 计数。
@@ -1318,11 +1357,24 @@
   flex: 0 0 auto; /* 列方向里别让它纵向撑开 */
 }
 /* 第二行：条 + 数字。条保持固定宽（不撑满），数字跟在右边 */
+/* 规模尺：三段档位条，横贯卡片底边（替代原来的百分比实心条） */
 .fy-layer-sub {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
+  padding: 0 8px 6px;
 }
+.fy-scale-seg {
+  flex: 1 1 0;
+  height: 3px;
+  background: var(--fy-line-weak);
+}
+.fy-scale-seg.is-on {
+  opacity: 0.55;
+}
+.fy-scale-seg.is-on:nth-child(1) { background: var(--fy-sage); }
+.fy-scale-seg.is-on:nth-child(2) { background: var(--fy-brass); }
+.fy-scale-seg.is-on:nth-child(3) { background: var(--fy-vermillion); }
 .fangyu-view .fy-layer-row .fy-layer-sub .fy-layer-qty {
   order: 1;
   flex: 0 0 calc(34px * var(--fy-rs));
@@ -1333,10 +1385,9 @@
   order: 2;
 }
 
-/* 首行统一 48px：虚拟行（未挂靠/未收纳）没有图层图标，但也要跟真层行等高，
-   否则一行 34、一行 62，看着像两种东西 */
+/* B 方案：卡头高度由内容决定（图标 36 + 上下 padding），不再强制 48px */
 .fy-layer-main {
-  min-height: 48px;
+  min-height: 0;
 }
 
 .fy-layer-row:hover {
@@ -1356,8 +1407,10 @@
 .fy-layer-main {
   display: flex;
   align-items: center;
-  gap: calc(5px * var(--fy-rs));
+  gap: 8px;
   min-width: 0;
+  min-height: 0;
+  padding: 7px 8px 6px;
 }
 
 .fy-layer-main .fy-eye,
@@ -1399,13 +1452,17 @@
 }
 
 /* 计数：字号压到与程度条同一量级；定宽右对齐，让各行的数字排成一列 */
+/* 数字贴：B 方案里计数是卡头上的一枚小标签，不再是行尾的一串数字 */
 .fy-layer-count {
   flex: 0 0 auto;
-  min-width: 22px;
-  text-align: right;
-  font-size: 9.5px;
-  line-height: 1;
-  color: var(--text-muted);
+  min-width: 20px;
+  text-align: center;
+  padding: 1px 6px;
+  border: 1px solid var(--fy-line);
+  background: var(--fy-paper);
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--fy-dim);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2376,13 +2433,17 @@
   justify-content: flex-end;
   gap: 5px;
 }
+/* 卡片的身子：和上面的行拼成一张卡（左/右/下描边接上），顶部用虚线分缝 */
 .fy-layer-content {
-  border-top: 1px dashed var(--background-modifier-border);
-  padding: calc(1px * var(--fy-rs)) 0 calc(4px * var(--fy-rs)) calc(16px * var(--fy-rs));
+  margin: 0 4px 5px;
+  border: 1px solid var(--fy-line-strong);
+  border-top: 1px dashed var(--fy-line);
+  background: color-mix(in srgb, var(--fy-paper) 45%, transparent);
+  padding: 3px 5px 4px;
 }
 .fy-layer-item {
   display: flex; align-items: center; gap: calc(6px * var(--fy-rs));
-  height: calc(24px * var(--fy-rs)); padding: 0 calc(6px * var(--fy-rs)) 0 calc(4px * var(--fy-rs));
+  height: 32px; padding: 0 6px 0 4px;
   border-radius: 5px; cursor: pointer;
   font-size: 15px; color: var(--text-normal);
 }
@@ -2431,7 +2492,18 @@
 .fy-layer-item-more { color: var(--text-faint); cursor: default; }
 
 /* 栈视图行（16 号）：行眼 + 点/线小图形 + 隐藏态 */
-.fy-layer-item .fy-eye { width: 20px; height: 20px; padding: 0; flex: 0 0 20px; }
+.fy-layer-item .fy-eye { width: 20px; height: 20px; padding: 0; flex: 0 0 20px; background: transparent; border: none; box-shadow: none; }
+
+/* 卡片身子里不再画「白色缩略框」：条目直接露点/线图形，
+   否则每行都像贴了一张小照片，和卡片的墨线语言打架（B 方案 2026-10-27） */
+.fy-layer-item .fy-thumb {
+  border: none;
+  background: transparent;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 18px;
+}
+.fy-layer-item .fy-thumb svg { width: 20px; height: 12px; }
 .fy-layer-item .fy-eye svg { width: calc(12px * var(--fy-rs)); height: calc(12px * var(--fy-rs)); }
 .fy-row-glyph { flex: 0 0 calc(16px * var(--fy-rs)); display: flex; align-items: center; justify-content: center; }
 .fy-row-glyph svg { width: calc(15px * var(--fy-rs)); height: calc(8px * var(--fy-rs)); display: block; }
@@ -3790,7 +3862,7 @@
 /* 图层缩略图 = 图层自己的图标（默认文件夹，右键换） */
 /* 15px 是原尺寸；图层图标在 2026-10-27 放大到 64×48（2×），里面的 svg 也要 2× ——
    只放大白底、图形不变，等于只是多了圈空白 */
-.fy-layer-thumb-ico svg { width: 30px; height: 30px; color: var(--text-muted); }
+.fy-layer-thumb-ico svg { width: 24px; height: 24px; color: var(--text-muted); }
 .fy-layer-thumb-ico.is-off svg { opacity: 0.4; }
 
 /* 元信息列（栈视图右侧）：站数 chip + 年份列对齐，与点行共用一根分隔线 */

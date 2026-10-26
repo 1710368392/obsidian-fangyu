@@ -281,7 +281,8 @@ export class LayerPanel {
         };
       }
       const memberN = layerCount.get(l.id) || 0;
-      body.createSpan({ cls: "fy-layer-count", text: String(memberN) });
+      // B 方案：数字做成「贴」跟在名字后面（卡头一行），不再放到第二行
+      main.createSpan({ cls: "fy-layer-count", text: String(memberN) });
       // 尾部按钮槽：定宽，这样「条 + 数」的右端在每一行都落在同一条竖线上
       // （不包的话，有展开按钮的行比没有的窄 20px，一眼就看出不齐）
       const tail = main.createDiv({ cls: "fy-layer-tail" });
@@ -478,7 +479,7 @@ export class LayerPanel {
         });
       const looseBody = main.createDiv({ cls: "fy-layer-body" });
       looseBody.createSpan({ cls: "fy-layer-name", text: "未挂靠路线" });
-      looseBody.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
+      main.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
       // 空尾槽：让「条 + 数」与上面的真实层行落在同一条竖线上
       main.createDiv({ cls: "fy-layer-tail" });
       if (open) {
@@ -503,7 +504,7 @@ export class LayerPanel {
       });
       const unBody = main.createDiv({ cls: "fy-layer-body" });
       unBody.createSpan({ cls: "fy-layer-name", text: "未收纳标点" });
-      unBody.createSpan({ cls: "fy-layer-count", text: String(unowned) });
+      main.createSpan({ cls: "fy-layer-count", text: String(unowned) });
       const unownedTail = main.createDiv({ cls: "fy-layer-tail" });
       const btn = unownedTail.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
       btn.title = "新建一个分组，把这批点全部收进去";
@@ -590,22 +591,20 @@ export class LayerPanel {
       no.className = "fy-layer-no";
       no.textContent = String(i + 1).padStart(2, "0");
       main.insertBefore(no, main.firstChild);
-      // 程度条（放在计数左边）。类名不叫 fy-layer-bar——那个名字被面板底部的
-      // 图标工具栏占了，同名两套规则叠在一起，改一处两处中（2026-10-26 拆开）
-      const bar = document.createElement("span");
-      bar.className = "fy-layer-qty";
-      const fill = document.createElement("i");
-      fill.style.width = `${Math.max(3, Math.round((counts[i] / max) * 100))}%`;
-      bar.appendChild(fill);
-      // 「程度条 + 计数」占图标右侧的第二行（不跨到图标下面，否则整行被撑高、
-      // 图标的上下留白就不相等了）。宽高固定，不让它自己撑满。
-      const body = row.querySelector<HTMLElement>(".fy-layer-body");
+      // 规模尺（B 方案）：三段档位条，替代原来的百分比实心条。
+      // 点亮几段 = 这一层的条数占「最大层」的比例落在哪一档（≤1/3 / ≤2/3 / 全量），
+      // 精确条数在卡头的数字贴里，尺子只负责「一眼看出量级」。
+      const ratio = counts[i] / max;
+      // 空层（0 项）不该点亮任何一段——否则「0 项」的组也挂着一条彩色尺，读起来像有内容
+      const lit = counts[i] === 0 ? 0 : Math.max(1, Math.min(3, Math.ceil(ratio * 3)));
       const sub = document.createElement("div");
       sub.className = "fy-layer-sub";
-      const cnt = (body ?? main).querySelector(".fy-layer-count");
-      if (cnt) sub.appendChild(cnt);
-      sub.appendChild(bar);
-      (body ?? main).appendChild(sub);
+      for (let k = 0; k < 3; k++) {
+        const seg = document.createElement("i");
+        seg.className = "fy-scale-seg" + (k < lit ? " is-on" : "");
+        sub.appendChild(seg);
+      }
+      row.appendChild(sub);
     });
   }
 
