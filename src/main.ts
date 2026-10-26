@@ -115,6 +115,18 @@ export default class FangyuPlugin extends Plugin {
             // 图层列表的可见结构（排查「展开没反应」这类问题：数内容块比看截图快）
             layerRowTexts: Array.from(document.querySelectorAll(".fy-layer-row")).map((r) => (r.textContent || "").trim()).slice(0, 24),
             layerContentBlocks: document.querySelectorAll(".fy-layer-content").length,
+            // 每一层行 / 行内展开按钮的位置（自动化点选时别再靠截图像素猜）
+            layerRowGeom: Array.from(document.querySelectorAll(".fy-layer-row")).map((r) => {
+              const rr = r.getBoundingClientRect();
+              const c = r.querySelector(".fy-layer-caret")?.getBoundingClientRect();
+              return {
+                name: (r.querySelector(".fy-layer-name")?.textContent || "").trim(),
+                row: [Math.round(rr.left), Math.round(rr.top), Math.round(rr.height)],
+                caret: c ? [Math.round(c.left), Math.round(c.top), Math.round(c.width), Math.round(c.height)] : null,
+              };
+            }),
+            // 每个展开块里的文本摘要（判断某个路线/标点到底有没有列出来）
+            layerContentTexts: Array.from(document.querySelectorAll(".fy-layer-content")).map((c) => (c.textContent || "").replace(/\s+/g, " ").slice(0, 600)),
             styleChips: document.querySelectorAll(".fy-status-styles .fy-style-chip").length,
             // 键盘 scope 只在「view 持有焦点」时生效（Ctrl+Z 不响就是这个条件没满足）
             activeEl: (() => {

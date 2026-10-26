@@ -394,16 +394,64 @@ export class LayerPanel {
         const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === l.id);
         const items = this.stackItemsOf(l.name, layerPlaces, this.host.routesForDraw(this.host.routesInGroup(l.name)));
         // 面板从上往下显示 = z 降序（栈顶在最上，PS 同款）。
-        // 展开先渲染前 60 行防 DOM 爆炸（55 点的层全画没必要）
+        // 展开先渲染前 60 行防 DOM 爆炸（55 点的层全画没必要）。
+        // ⚠ 60 这个上限**只数标点、不数路线**：标点缺省 z = MARKER_BASE(1e9)，永远排在路线前面，
+        //   层里标点一多，路线就被整个挤出前 60 行 —— 表现就是「文件夹里看不到路线」
+        //   （2026-10-27 用户反馈）。路线通常只有几条，全部渲染不影响性能。
         const disp = items.slice().reverse();
         const CAP = 60;
-        for (let k = 0; k < disp.length; k++) {
-          if (k >= CAP) {
-            content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${disp.length - CAP} 项（收起再展开刷新）` });
-            break;
+        let shownPlaces = 0;
+        let hiddenPlaces = 0;
+        let hintEl: HTMLElement | null = null;
+        for (const it of disp) {
+          if (it.kind === 0) {
+            // 路线：无条件列出（保持它在 z 序里的位置）
+            this.renderStackChild(content, it.kind, it.ref, it.z, l.name);
+            continue;
           }
-          const it = disp[k];
-          this.renderStackChild(content, it.kind, it.ref, it.z, l.name);
+          if (shownPlaces < CAP) {
+            shownPlaces++;
+            this.renderStackChild(content, it.kind, it.ref, it.z, l.name);
+          } else {
+            hiddenPlaces++;
+            // 提示条插在「第一个被省略的标点」的位置，不要放到最底下——
+            // 路线排在标点之后，提示条落在最后就等于让人以为「下面什么都没有」
+            if (!hintEl) hintEl = content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "" });
+          }
+        }
+        if (hintEl) hintEl.setText(`… 还有 ${hiddenPlaces} 个标点未列出；路线在下面继续列出`);
+
+        // 行首那个数字 = 成员笔记 ∪ 本层标的点；但**成员不一定挂在这一层**：
+        // 归属规则是「order 最高的匹配层获胜」，同一篇笔记可以同时是好几个组的成员，
+        // 只在最高的那层出现。原来这些既没列出、也没解释，于是「57 个」展开只有 24 行
+        // （2026-10-27 用户反馈）。这里把「成员里没落在这层」的也补成灰行，
+        // 并标明它到底在哪：被更高层拿走的显示 `→ 那个组`，没上图的显示「无坐标」。
+        const assignedPaths = new Set(layerPlaces.map((p) => p.path));
+        const placeByPath = new Map(this.host.plugin.index.places.map((p) => [p.path, p]));
+        const memberRest = [...new Set(l.members ?? [])].filter((path) => !assignedPaths.has(path));
+        let hiddenMembers = 0;
+        for (const path of memberRest) {
+          if (shownPlaces >= CAP) {
+            // 灰行也吃同一个上限，避免几百条成员把面板撑爆
+            hiddenMembers++;
+            continue;
+          }
+          shownPlaces++;
+          const nm = path.split("/").pop()!.replace(/\.md$/, "");
+          const pl = placeByPath.get(path);
+          const ownerId = pl ? this.host.placeLayer.get(pl.id) : undefined;
+          const ownerName = ownerId ? this.host.plugin.settings.layers.find((x) => x.id === ownerId)?.name ?? null : null;
+          const r = content.createDiv({ cls: "fy-layer-item is-nowhere" });
+          r.createSpan({ cls: "fy-nowhere-dot", text: "·" });
+          r.createSpan({ cls: "fy-layer-item-name", text: nm });
+          r.createSpan({ cls: "fy-n", text: ownerName ? `→ ${ownerName}` : "无坐标" });
+          r.title = ownerName
+            ? `${path}\n是本组成员，但按「栈位高者优先」显示在「${ownerName}」里；点一下打开笔记`
+            : `${path}\n没有坐标，不在图上（仍然算在本组）；点一下打开笔记`;
+          r.onclick = () => void this.host.plugin.app.workspace.openLinkText(path, "", false);
+        }
+        if (hiddenMembers) {
+          content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${hiddenMembers} 条成员笔记未列出` });
         }
         if (!items.length) {
           content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "空层——「引入」收标点，或地图 Alt 连线挂路线" });
