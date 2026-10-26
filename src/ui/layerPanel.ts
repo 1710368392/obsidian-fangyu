@@ -411,19 +411,21 @@ export class LayerPanel {
       }
     }
 
-    // 未挂靠路线（16 号的「未挂靠」组）：没有层 / 层名已失效的路线
+    // 未挂靠路线：没有层 / 层名已失效的**路线**（和下面「未收纳」是两类东西，
+    // 所以标签里写明对象——原来只写「未挂靠」，和「未收纳」只差一个字，读起来像同义词）
+
     const loose = this.host.plugin.index.routes.filter((r) => !r.layer || !s.layers.some((l) => l.name === r.layer));
     if (loose.length) {
       const open = this.openLayerIds.has("__loose");
       const row = this.host.layersEl.createDiv({ cls: "fy-layer-row" });
-      row.dataset.name = "未挂靠";
+      row.dataset.name = "未挂靠路线";
       const main = row.createDiv({ cls: "fy-layer-main" });
       this.makeCaret(main, open, "展开未挂靠的路线（拖进某层 = 挂靠）",
         () => {
           if (open) this.openLayerIds.delete("__loose");
           else this.openLayerIds.add("__loose");
         });
-      main.createSpan({ cls: "fy-layer-name", text: "未挂靠" });
+      main.createSpan({ cls: "fy-layer-name", text: "未挂靠路线" });
       main.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
       // 空尾槽：让「条 + 数」与上面的真实层行落在同一条竖线上
       main.createDiv({ cls: "fy-layer-tail" });
@@ -439,7 +441,7 @@ export class LayerPanel {
     if (unowned > 0) {
       const row = this.host.layersEl.createDiv({ cls: "fy-layer-row is-unowned" });
       const main = row.createDiv({ cls: "fy-layer-main" });
-      main.createSpan({ cls: "fy-layer-name", text: "未收纳" });
+      main.createSpan({ cls: "fy-layer-name", text: "未收纳标点" });
       main.createSpan({ cls: "fy-layer-count", text: String(unowned) });
       const unownedTail = main.createDiv({ cls: "fy-layer-tail" });
       const btn = unownedTail.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
@@ -448,7 +450,7 @@ export class LayerPanel {
         const paths = [...new Set(this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).map((p) => p.path))];
         this.host.addLayerWithMembers(paths);
       };
-      row.title = "不属于任何分组的标点（新建/未匹配规则的笔记会落在这里）";
+      row.title = "不属于任何分组的标点（新建 / 未匹配规则的笔记会落在这里）；路线那一摊在上面那行「未挂靠路线」";
     }
 
     // 搜索过滤为空时的提示（默认隐藏）
