@@ -1,4 +1,4 @@
-import { Menu, Modal, Notice, setIcon, TFile } from "obsidian";
+import { Menu, Modal, Notice, parseYaml, setIcon, TFile } from "obsidian";
 import type { App } from "obsidian";
 import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS } from "../index/placeIndex";
 import { DockLayer, OutlineLevels } from "../settings";
@@ -10,6 +10,7 @@ import { appendStopItem, removeStopItem, updateInlineStopCoord, updateInlineStop
 import {
   appendRouteBookItem,
   emptyRouteBook,
+  findRouteItem,
   isRouteBookFrontmatter,
   newRouteId,
   readRouteBook,
@@ -41,6 +42,7 @@ import { NewPlaceModal, NewPlaceData } from "./newPlaceModal";
 import { drawRouteBrushPreview } from "./routeBrushPreview";
 import { RouteBookMigrateModal } from "./routeBookMigrateModal";
 import { MergeRouteModal } from "./mergeRouteModal";
+import { EngagementModal, engagementClashYear } from "./engagementModal";
 import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
@@ -391,6 +393,74 @@ export class PropsPanel {
     new Notice(`已删除笔刷「${brush.name}」`);
   }
 
+  /** 读路线当前的 `交战:` 原文。编排器编辑的是文本 DSL 而不是解析结果——
+   *  手写的 `站@lat,lng` 内联坐标只有原文里还在，从对象回写会把它丢掉。 */
+  private async readEngagementLines(route: FangyuRoute): Promise<string[]> {
+    const src = route.bookPath ?? route.path;
+    const f = this.host.app.vault.getAbstractFileByPath(src);
+    if (!(f instanceof TFile)) return [];
+    const raw = await this.host.app.vault.read(f);
+    let v: unknown;
+    if (route.bookPath) {
+      const doc = readRouteBook(raw);
+      const hit = doc ? findRouteItem(doc, route.id, route.name) : null;
+      v = hit?.item["交战"] ?? hit?.item["engagement"];
+    } else {
+      const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+      if (!m) return [];
+      try {
+        const fm = parseYaml(m[1]) as Record<string, any> | null;
+        v = fm?.["交战"] ?? fm?.engagement;
+      } catch {
+        return [];
+      }
+    }
+    if (v == null || v === "") return [];
+    return (Array.isArray(v) ? v : [v]).map((x) => String(x));
+  }
+
+  private async writeEngagements(route: FangyuRoute, lines: string[]): Promise<boolean> {
+    if (route.bookPath) {
+      return this.editBookRoute(
+        route,
+        (item) => {
+          if (lines.length) item["交战"] = lines;
+          else {
+            delete item["交战"];
+            delete item["engagement"];
+          }
+        },
+        "战事编排"
+      );
+    }
+    // 旧笔记：单行 flow 数组，setFieldLine 只认字符串值
+    const value = lines.length ? `[${lines.map((l) => JSON.stringify(l)).join(", ")}]` : null;
+    return this.editRouteNote(route.path, (raw) => setFieldLine(raw, ["交战", "engagement"], value), "战事编排");
+  }
+
+  /** 打开战事编排器；保存后把播放头挪到最后命中年，演出立刻看得见 */
+  openEngagementEditor(route: FangyuRoute) {
+    void (async () => {
+      const lines = await this.readEngagementLines(route);
+      new EngagementModal(
+        this.host.app,
+        route.name,
+        route.stops.map((s) => s.name),
+        lines,
+        async (next) => {
+          if (!(await this.writeEngagements(route, next))) {
+            new Notice("没写成：内容没变或文件读不到");
+            return;
+          }
+          const year = engagementClashYear(next);
+          if (year != null) this.host.setYear(year);
+          new Notice(next.length ? `战事已保存：${next.length} 场 · Ctrl+Z 可撤销` : "已清空这条路线的战事");
+        },
+        route.start ?? 0
+      ).open();
+    })();
+  }
+
   private async openRouteBook(route?: FangyuRoute | null) {
     const path = route ? (route.bookPath ?? route.path) : await this.ensureRouteBook();
     if (!path) return;
@@ -564,6 +634,7 @@ export class PropsPanel {
     this.renderRouteStyleControls(body, route);
     this.renderRouteStops(body, route);
     this.renderRouteBatch(body, route);
+    this.renderRouteEngagements(body, route);
 
     const foot = body.createDiv({ cls: "fy-rs-foot" });
     const reset = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: this.routeStudioScope == null ? "清空整条覆盖" : "清空段覆盖" });
@@ -719,6 +790,45 @@ export class PropsPanel {
     );
   }
 
+  /** 战事（`交战:`）摘要 + 编排入口。路线册和旧笔记都能编。 */
+  private renderRouteEngagements(body: HTMLElement, route: FangyuRoute) {
+    const list = route.engagements ?? [];
+    const g = body.createDiv({ cls: "fy-rs-group fy-rs-eng" });
+    g.createDiv({ cls: "fy-rs-group-h", text: `战事 · ${list.length}` });
+    for (const [i, eng] of list.entries()) {
+      const clash = Math.max(...eng.sides.map((s) => Math.max(s.start, s.end)));
+      const row = g.createDiv({ cls: "fy-rs-eng-row" });
+      row.createSpan({ cls: "fy-rs-eng-n", text: `第 ${i + 1} 场 · ${clash}` });
+      row.createSpan({
+        cls: "fy-rs-eng-t",
+        text: eng.sides
+          .map((s) => {
+            const r0 = s.outcome === "lose" ? " 败" : s.outcome === "win" ? " 胜" : s.outcome === "draw" ? " 和" : "";
+            const k = s.kind === "cavalry" ? "(骑)" : s.kind === "navy" ? "(水)" : "";
+            const from = s.path[0]?.name ?? "?";
+            const to = s.path[s.path.length - 1]?.name ?? "?";
+            return `${s.name}${k} ${from}→${to}${r0}`;
+          })
+          .join("  ⚔  "),
+      });
+      row.title = `第 ${i + 1} 场命中年 ${clash}；点「编排战事…」改`;
+    }
+    const btns = g.createDiv({ cls: "fy-rs-batch-row" });
+    const open = btns.createEl("button", {
+      cls: "fy-btn fy-btn-mini" + (list.length ? "" : " is-primary"),
+      text: list.length ? "编排战事…" : "＋ 编排战事",
+    });
+    open.onclick = () => this.openEngagementEditor(route);
+    if (list.length) {
+      const clash = Math.max(...list.flatMap((e) => e.sides.map((s) => Math.max(s.start, s.end))));
+      const jump = btns.createEl("button", { cls: "fy-btn fy-btn-mini", text: `跳到 ${clash} 年`, title: "播放头挪到最后一场的命中年，地图上演会战" });
+      jump.onclick = () => this.host.setYear(clash);
+    }
+    if (!list.length) {
+      g.createDiv({ cls: "fy-rs-stop-hint", text: "一方可写成「名 | 甲 > 乙 | 184..188 | 胜 | 骑」，多方用 ; 分隔。" });
+    }
+  }
+
   private async resetRouteStyle(route: FangyuRoute) {
     const seg = this.routeStudioScope;
     if (seg != null) {
@@ -797,9 +907,12 @@ export class PropsPanel {
     spanRow.createSpan({ cls: "fy-props-ro", text: formatSpan(r.start, r.end) || "无" });
     spanRow.title = "改区间请到「轨道」面板拖这条线";
 
-    // 交战演出摘要（只读：要改去笔记的 `交战:`）
+    // 交战摘要（要改去「编排战事…」，那里是填表不是抄 DSL）
     if (r.engagements?.length) {
-      container.createDiv({ cls: "fy-props-sec", text: "交战 · 拖播放头看演出" });
+      const sec = container.createDiv({ cls: "fy-props-sec" });
+      sec.createSpan({ text: `交战 · ${r.engagements.length} 场 · 拖播放头看演出` });
+      const edit = sec.createEl("button", { cls: "fy-btn fy-btn-mini", text: "编排战事…" });
+      edit.onclick = () => this.openEngagementEditor(r);
       for (const eng of r.engagements) {
         const txt = eng.sides
           .map((s) => {

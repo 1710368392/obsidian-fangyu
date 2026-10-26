@@ -31,6 +31,7 @@ import {
   routeBrushById,
 } from "./routeBrushes";
 import { isRouteBookFrontmatter, routeBookItemToRaw, routeItemId } from "./routeBook";
+import { parseEngagements, type EngagementDraft } from "./engagements";
 import type { Engagement, EngagementSide, PlaceFx, PlaceKeyframe, TempoData, CameraKey, RawCameraKey } from "../scene/types";
 
 export interface Place {
@@ -519,47 +520,7 @@ const STOPS_KEYS = ["停靠", "途经", "stops", "路线点", "站点"];
 /** 路线挂靠图层：写了它，路线的颜色/显隐默认跟随那个图层 */
 const ROUTE_LAYER_KEYS = ["挂靠", "分组", "group", "图层", "layer"];
 
-/** `交战:` 解析。一个列表项 = 一场交战，多方用 `;` 分隔，每方四段：
- *    名称 | 站名 > 站名 | 起年..止年 | 胜/败/和
- *  站名支持内联坐标 `站名@lat,lng`（解析阶段再换成真实坐标）。
- *  返回的 side.path 还是字符串，坐标在 resolveRoutes 里按名字索引解析。 */
-function parseEngagements(v: any): Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }> {
-  const list = Array.isArray(v) ? v : v == null || v === "" ? [] : [v];
-  const numOrNull = (x: string | undefined): number | null => {
-    const m = /-?\d+(?:\.\d+)?/.exec((x || "").trim());
-    return m ? parseFloat(m[0]) : null;
-  };
-  const outcome = (x: string | undefined): EngagementSide["outcome"] => {
-    const t = (x || "").trim();
-    if (/败|输|lose/i.test(t)) return "lose";
-    if (/胜|win/i.test(t)) return "win";
-    if (/和|平|draw/i.test(t)) return "draw";
-    return undefined;
-  };
-  const out: Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }> = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const sides: Array<Omit<EngagementSide, "path"> & { path: string[] }> = [];
-    for (const seg of item.split(";")) {
-      const parts = seg.split("|").map((x) => x.trim());
-      if (parts.length < 3) continue;
-      const name = parts[0] || "？";
-      const path = parts[1].split(/>|→|->/).map((x) => x.trim()).filter(Boolean);
-      const a = numOrNull((parts[2] || "").split("..")[0]);
-      const b = numOrNull((parts[2] || "").split("..")[1]);
-      if (!path.length || a == null) continue;
-      const kind: EngagementSide["kind"] = /骑|cavalry|horse/i.test(parts[4] || "")
-        ? "cavalry"
-        : /水|舟|navy|ship/i.test(parts[4] || "")
-          ? "navy"
-          : "infantry";
-      sides.push({ name, path, start: a, end: b ?? a, outcome: outcome(parts[3]), kind });
-    }
-    if (!sides.length) continue;
-    out.push({ sides, clash: Math.max(...sides.map((s) => Math.max(s.end, s.start))) });
-  }
-  return out;
-}
+/** `交战:` 的解析与回写在 index/engagements.ts（编排器与索引共用同一份格式） */
 
 export class PlaceIndex {
   places: Place[] = [];
@@ -645,7 +606,7 @@ export class PlaceIndex {
       segStyles?: RouteSegStyle[];
       start?: number | null;
       end?: number | null;
-      engagements?: Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }>;
+      engagements?: EngagementDraft[];
     }> = [];
     let skipped = 0;
     const tempoCandidates: Array<{ tempo: TempoData; source: string; mtime: number; scene: boolean }> = [];
@@ -1202,7 +1163,7 @@ export function resolveRoutes(
     segStyles?: RouteSegStyle[];
     start?: number | null;
     end?: number | null;
-    engagements?: Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }>;
+    engagements?: EngagementDraft[];
   }>,
   places: Place[]
 ): FangyuRoute[] {
@@ -1398,7 +1359,16 @@ export function resolveRoutes(
               }
               hit = best || undefined;
             }
-            if (hit) path.push({ name: hit.label || stn, lat: hit.lat, lng: hit.lng, gLat: hit.gLat, gLng: hit.gLng });
+            if (hit) {
+              path.push({ name: hit.label || stn, lat: hit.lat, lng: hit.lng, gLat: hit.gLat, gLng: hit.gLng });
+              continue;
+            }
+            // 配不上任何地点笔记时，退一步用**本路线自己的站**：内联坐标站
+            // （`甲 | 34.0, 109.0`）不是地点，但战事常常就跑在这条路线的站上
+            const own = stops.find((s) => s.name === stn || s.name === bare);
+            if (own && Number.isFinite(own.lat) && Number.isFinite(own.lng)) {
+              path.push({ name: own.name, lat: own.lat, lng: own.lng, gLat: own.gLat, gLng: own.gLng });
+            }
           }
           if (path.length) sides.push({ ...side, path });
         }
