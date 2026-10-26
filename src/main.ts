@@ -969,6 +969,9 @@ export default class FangyuPlugin extends Plugin {
   }
 
   async saveSettings() {
+    // 注册表跟着设置走：任何改 customRouteBrushes 的路径（面板、设置页、直接改 data.json 后重载）
+    // 都不该出现「磁盘上一份、内存里一份」——笔刷库的显示与渲染都以注册表为准
+    setCustomRouteBrushes(this.settings.customRouteBrushes);
     await this.saveData(this.settings);
     this.refreshViews();
   }

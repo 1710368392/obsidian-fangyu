@@ -1336,6 +1336,117 @@
   color: var(--text-muted);
 }
 
+/* ---------- 设置页 · 路线笔刷库 ---------- */
+.fy-set-brush {
+  margin: 6px 0 18px;
+}
+.fy-set-brush-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.fy-set-brush-default,
+.fy-set-brush-group,
+.fy-set-brush-paste {
+  height: 28px;
+  font-size: 12px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  color: var(--text-normal);
+}
+.fy-set-brush-default { max-width: 260px; }
+.fy-set-brush-paste { flex: 1 1 200px; min-width: 160px; padding: 0 8px; }
+.fy-set-brush-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+.fy-set-brush-btn:hover { background: var(--background-modifier-hover); }
+.fy-set-brush-btn.is-armed {
+  color: var(--color-red);
+  border-color: var(--color-red);
+}
+.fy-set-brush-empty {
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.fy-set-brush-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 10px;
+}
+.fy-set-brush-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px 9px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+}
+.fy-set-brush-card.is-builtin { background: var(--background-secondary); }
+.fy-set-brush-cv {
+  display: block;
+  width: 100%;
+  height: 38px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--background-primary) 82%, var(--text-muted));
+}
+.fy-set-brush-head { display: flex; align-items: center; min-width: 0; }
+.fy-set-brush-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.fy-set-brush-name-input {
+  width: 100%;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text-normal);
+}
+.fy-set-brush-name-input:hover,
+.fy-set-brush-name-input:focus {
+  background: var(--background-primary);
+  border-color: var(--background-modifier-border);
+}
+.fy-set-brush-meta { display: flex; flex-wrap: wrap; gap: 4px; }
+.fy-set-brush-tag {
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
+  border-radius: 4px;
+}
+.fy-set-brush-tag.is-default {
+  color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+}
+.fy-set-brush-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+.fy-set-brush-group { height: 24px; font-size: 11px; }
+.fy-set-brush-row .fy-set-brush-btn { height: 24px; padding: 0 7px; font-size: 11px; }
+
 /* ---------- P1：拖拽 / 钉住 / 新建弹窗 ---------- */
 .fy-canvas.is-over-marker {
   cursor: move;

@@ -133,19 +133,82 @@ export const BUILTIN_ROUTE_BRUSHES: RouteBrush[] = [
 
 let customBrushes = new Map<string, RouteBrush>();
 
+const clamp = (v: unknown, lo: number, hi: number, fallback: number): number => {
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(hi, Math.max(lo, n));
+};
+
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
+  allowed.includes(v as T) ? (v as T) : fallback;
+
+const DASHES: readonly RouteDash[] = ["solid", "dashed", "dotted", "dashdot", "longdash", "sparse", "custom"];
+const ARROWS: readonly RouteArrow[] = ["end", "start", "both", "none"];
+const ARROW_SHAPES: readonly RouteArrowShape[] = ["tri", "barb", "open", "repeat"];
+const FLOW_MODES: readonly RouteFlowMode[] = ["dash", "particles", "pulse", "none"];
+const TEXTURES: readonly RouteTexture[] = ["none", "rail", "wake", "foot", "ember"];
+
+/** 把任意来源（data.json / 导入的 JSON / 手写）的 spec 夹回可渲染范围。
+ *  目的不是纠错，是**挡毒**：一个 width: 1e6 或 dash: {} 能让整张图重绘抛错。 */
+export function sanitizeRouteBrushSpec(raw: unknown): RouteBrushSpec {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
+  const d = ROUTE_BRUSH_DEFAULTS;
+  const pattern = Array.isArray(o.dashPattern)
+    ? o.dashPattern.slice(0, 8).map((n: unknown) => clamp(n, 0, 200, d.dashPattern[0])).filter((n: number) => n > 0)
+    : [];
+  return {
+    color: safeBrushColor(o.color) ?? d.color,
+    dash: oneOf(o.dash, DASHES, d.dash),
+    dashPattern: pattern.length ? pattern : [...d.dashPattern],
+    width: clamp(o.width, 0.2, 24, d.width),
+    curve: clamp(o.curve, 0, 2, d.curve),
+    taper: clamp(o.taper, 0, 0.9, d.taper),
+    opacity: clamp(o.opacity, 0.05, 1, d.opacity),
+    casing: typeof o.casing === "boolean" ? o.casing : d.casing,
+    glow: clamp(o.glow, 0, 24, d.glow),
+    arrow: oneOf(o.arrow, ARROWS, d.arrow),
+    arrowShape: oneOf(o.arrowShape, ARROW_SHAPES, d.arrowShape),
+    arrowSpacing: clamp(o.arrowSpacing, 0, 240, d.arrowSpacing),
+    flow: clamp(o.flow, 0, 6, d.flow),
+    flowMode: oneOf(o.flowMode, FLOW_MODES, d.flowMode),
+    texture: oneOf(o.texture, TEXTURES, d.texture),
+    label: typeof o.label === "boolean" ? o.label : d.label,
+    stopMarks: typeof o.stopMarks === "boolean" ? o.stopMarks : d.stopMarks,
+  };
+}
+
+/** 一条笔刷的完整校验；缺 id/name/spec 直接判废（返回 null）。 */
+export function sanitizeRouteBrush(raw: unknown): RouteBrush | null {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, any>) : null;
+  if (!o) return null;
+  const id = String(o.id ?? "").trim();
+  const name = String(o.name ?? "").trim();
+  if (!id || !name || !o.spec || typeof o.spec !== "object") return null;
+  return {
+    id,
+    name,
+    group: String(o.group ?? "").trim() || "自定义",
+    builtin: false,
+    spec: sanitizeRouteBrushSpec(o.spec),
+  };
+}
+
+/** 列表校验：丢废条目、按 id 去重（后写的覆盖先写的）。 */
+export function sanitizeRouteBrushList(list: unknown): RouteBrush[] {
+  if (!Array.isArray(list)) return [];
+  const out = new Map<string, RouteBrush>();
+  for (const raw of list) {
+    const b = sanitizeRouteBrush(raw);
+    if (b) out.set(b.id, b);
+  }
+  return [...out.values()];
+}
+
 /** 启动时/设置变更后把用户笔刷灌进注册表；同名 id 以用户笔刷为准。 */
 export function setCustomRouteBrushes(list: RouteBrush[] | undefined): void {
   customBrushes = new Map();
-  for (const item of list || []) {
-    if (item && item.id && item.name && item.spec) {
-      customBrushes.set(item.id, {
-        id: item.id,
-        name: item.name,
-        group: item.group || "自定义",
-        builtin: false,
-        spec: b(item.spec),
-      });
-    }
+  for (const item of sanitizeRouteBrushList(list)) {
+    customBrushes.set(item.id, item);
   }
 }
 
@@ -177,14 +240,15 @@ export function routeBrushSpec(
   return out;
 }
 
-/** 新建自定义笔刷（UI 用；不落盘，调用方负责 saveSettings） */
+/** 新建自定义笔刷（UI 用；不落盘，调用方负责 saveSettings）。
+ *  spec 走同一套消毒：来源可能是手写笔记里解析出来的值，不能假定它可渲染。 */
 export function makeRouteBrush(name: string, spec: RouteBrushSpec): RouteBrush {
   return {
     id: "RB" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
     name: name.trim() || "自定义笔刷",
     group: "自定义",
     builtin: false,
-    spec: b(spec),
+    spec: sanitizeRouteBrushSpec(spec),
   };
 }
 

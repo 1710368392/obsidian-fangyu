@@ -2,6 +2,7 @@ import { App, PluginSettingTab, Setting } from "obsidian";
 import type FangyuPlugin from "./main";
 import { GLOBE_SWITCH_ZOOM, type GlobeViewMode } from "./map/globe";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
+import { renderBrushLibrary } from "./ui/brushLibrary";
 
 /** 一个可切换的底图世界：真实地理，或一张自有图片 */
 export interface WorldDef {
@@ -500,6 +501,19 @@ export class FangyuSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           })
       );
+
+    containerEl.createEl("h3", { text: "路线笔刷库" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text:
+        "笔刷是路线的视觉参数包（线型、箭头、流动、纹理、锥度……）。路线工作室负责「用」，这里负责「管」：改名、换分组、复制、删除、整套导入导出。内置笔刷不可改，想调就先「另存为」。",
+    });
+    const brushBox = containerEl.createDiv({ cls: "fy-set-brush" });
+    const paintBrush = () => {
+      brushBox.empty();
+      renderBrushLibrary(brushBox, { app: this.app, plugin: this.plugin, rerender: paintBrush });
+    };
+    paintBrush();
 
     containerEl.createEl("h3", { text: "诊断" });
 
