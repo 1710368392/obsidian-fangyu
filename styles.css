@@ -429,15 +429,20 @@
   border-bottom: 1px solid var(--fy-mark);
 }
 
-/* 浮窗拉伸把手（PS 式：右缘贴栏、上缘贴按钮，只能往左/往下拖） */
+/* 浮窗拉伸把手（PS 式：右缘贴栏、上缘贴按钮，只能往左/往下拖）。
+   命中区 6px，但**视觉无缝**：平时完全不可见，悬停/拖动只给 1px accent 线——
+   左侧原来悬停会铺一块 6px 蓝色带，看着像面板边上多长出来一条（2026-10-27 改）；
+   下缘早就是这套手感，这里跟上，两边一致。 */
 .fy-rsz {
   position: absolute;
   z-index: 5;
   user-select: none;
+  background: transparent;
 }
-.fy-rsz:hover,
-.fy-rsz.on {
-  background: rgba(59, 130, 246, 0.25);
+/* 左下转角那一格没有边框可点亮，留一档很淡的底色当反馈 */
+.fy-rsz-sw:hover,
+.fy-rsz-sw.on {
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
 }
 .fy-rsz-w {
   left: 0;
@@ -445,6 +450,22 @@
   bottom: 12px;
   width: 6px;
   cursor: ew-resize;
+}
+.fy-rsz-w::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--interactive-accent);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+.fy-rsz-w:hover::after,
+.fy-rsz-w.on::after {
+  opacity: 0.55;
 }
 .fy-rsz-s {
   bottom: 0;
