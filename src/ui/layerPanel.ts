@@ -32,6 +32,7 @@ export interface LayerPanelHost {
   layersEl: HTMLElement;
   layersTopEl: HTMLElement;
   moveStop(path: string, from: number, to: number): void;
+  deleteRoute(route: FangyuRoute): Promise<boolean>;
   openNewIcon(initialName: string, done: (id: string) => void, onCancel?: () => void): void;
   panelSelIds: Set<string>;
   placeLayer: Map<string, string>;
@@ -642,8 +643,19 @@ export class LayerPanel {
     this.host.invalidate();
   }
 
-  /** 删除路线笔记（系统回收站，可恢复） */
+  /** 删除路线：路线册删条目；旧单路线笔记移入系统回收站。 */
   async trashRoute(r: FangyuRoute) {
+    if (r.bookPath) {
+      const ok = await this.host.deleteRoute(r);
+      if (ok) {
+        if (this.host.selectedRoutePath === r.path) this.host.selectedRoutePath = null;
+        if (this.host.soloItemId === r.path) this.host.soloItemId = null;
+        this.host.panelSelIds.delete(r.path);
+        this.host.updateStatus(true);
+        new Notice(`「${r.name}」已从路线册删除（Ctrl+Z 可撤销）`);
+      }
+      return;
+    }
     const f = this.host.app.vault.getAbstractFileByPath(r.path);
     if (!(f instanceof TFile)) return;
     if (this.host.selectedRoutePath === r.path) this.host.selectedRoutePath = null;
@@ -870,6 +882,7 @@ export class LayerPanel {
           const gl = this.host.plugin.settings.layers.find((l) => l.name === route.layer);
           if (gl) this.host.selectedLayerId = gl.id;
           this.host.updateStatus(true);
+          this.host.dock!.refreshToolBody("routes");
         });
       };
       // 双击行空白 = 取景全线；双击**名字** = 改名
@@ -895,7 +908,7 @@ export class LayerPanel {
         menu.addItem((mi) => mi.setTitle(rowHidden ? "显示此线" : "隐藏此线").setIcon(rowHidden ? "eye" : "eye-off").onClick(() => eye.onclick!(ev)));
         menu.addSeparator();
         menu.addItem((mi) =>
-          mi.setTitle("删除（移入系统回收站）").setIcon("trash-2").onClick(() => void this.trashRoute(route))
+          mi.setTitle(route.bookPath ? "删除路线（可撤销）" : "删除（移入系统回收站）").setIcon("trash-2").onClick(() => void this.trashRoute(route))
         );
         menu.showAtMouseEvent(ev);
       };

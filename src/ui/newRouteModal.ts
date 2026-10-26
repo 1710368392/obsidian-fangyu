@@ -56,7 +56,7 @@ export class NewRouteModal extends Modal {
     const row2 = contentEl.createDiv({ cls: "fy-optrow" });
     row2.createSpan({ text: "风格" });
     const styleSel = row2.createEl("select", { cls: "fy-role-select" });
-    for (const s of ["行军", "急行", "撤退", "航行", "驿道", "迁徙", "关系", "影响"]) {
+    for (const s of ["行军", "急行", "进攻", "撤退", "驿道", "水路", "航线", "迁徙", "关系", "影响"]) {
       const o = styleSel.createEl("option", { text: s });
       o.value = s;
     }

@@ -4,12 +4,69 @@ import type { Engagement, EngagementSide } from "../../scene/types";
 import { gcAngleDeg, gcPointAt } from "../../geo/greatcircle";
 import { slicePolyline } from "../../geo/polyline";
 import { clipPolylineToDisk, globeRadius } from "../globe";
+import { HALO_TEXT, ROUTE_CASING } from "../palette";
 import type FangyuPlugin from "../../main";
 
 export interface RoutesScreenPoint {
   x: number;
   y: number;
   visible?: boolean;
+}
+
+interface RouteDrawStyle {
+  color: string;
+  dash: string;
+  dashPattern?: number[];
+  width: number;
+  flow: number;
+  flowMode?: string;
+  taper?: number;
+  opacity?: number;
+  casing?: boolean;
+  glow?: number;
+  arrow?: string;
+  arrowShape?: string;
+  arrowSpacing?: number;
+  texture?: string;
+}
+
+function walkPath(pts: Array<{ x: number; y: number }>, step: number, cb: (x: number, y: number, angle: number, i: number) => void): void {
+  let carry = 0;
+  let index = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 0.001) continue;
+    let d = carry;
+    while (d < len) {
+      const t = d / len;
+      cb(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, Math.atan2(b.y - a.y, b.x - a.x), index++);
+      d += step;
+    }
+    carry = d - len;
+  }
+}
+
+function pointAtRatio(pts: Array<{ x: number; y: number }>, ratio: number): { x: number; y: number; angle: number } | null {
+  if (!pts.length) return null;
+  if (pts.length === 1) return { x: pts[0].x, y: pts[0].y, angle: 0 };
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  if (total <= 0.001) return { x: pts[0].x, y: pts[0].y, angle: 0 };
+  let target = total * Math.max(0, Math.min(1, ratio));
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    if (target <= d || i === pts.length - 1) {
+      const t = d > 0 ? Math.max(0, Math.min(1, target / d)) : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, angle: Math.atan2(b.y - a.y, b.x - a.x) };
+    }
+    target -= d;
+  }
+  const last = pts[pts.length - 1];
+  return { x: last.x, y: last.y, angle: 0 };
 }
 
 /** 平滑折线：两点之间用二次贝塞尔鼓一道弧，曲度 0 = 原折线。
@@ -109,32 +166,23 @@ export class RoutesRenderer {
     return curveRoutePoints(pts, curve);
   }
 
-  applyDash(ctx: CanvasRenderingContext2D, dash: string) {
-    switch (dash) {
-      case "dashed":
-        ctx.setLineDash([9, 6]);
-        ctx.lineCap = "butt";
-        break;
-      case "dotted":
-        ctx.setLineDash([1.5, 5]);
-        ctx.lineCap = "round";
-        break;
-      case "dashdot":
-        ctx.setLineDash([12, 4, 3, 4]);
-        ctx.lineCap = "butt";
-        break;
-      case "longdash":
-        ctx.setLineDash([18, 8]);
-        ctx.lineCap = "butt";
-        break;
-      case "sparse":
-        ctx.setLineDash([2, 10]);
-        ctx.lineCap = "round";
-        break;
-      default:
-        ctx.setLineDash([]);
-        ctx.lineCap = "round";
+  dashArray(style: RouteDrawStyle): number[] {
+    switch (style.dash) {
+      case "dashed": return [9, 6];
+      case "dotted": return [1.5, 5];
+      case "dashdot": return [12, 4, 3, 4];
+      case "longdash": return [18, 8];
+      case "sparse": return [2, 10];
+      case "custom": return style.dashPattern && style.dashPattern.length ? style.dashPattern : [10, 4];
+      default: return [];
     }
+  }
+
+  applyDash(ctx: CanvasRenderingContext2D, style: RouteDrawStyle) {
+    const dash = this.dashArray(style);
+    ctx.setLineDash(dash);
+    ctx.lineDashOffset = 0;
+    ctx.lineCap = style.dash === "dotted" || style.dash === "sparse" ? "round" : "butt";
   }
 
   drawArrowHead(
@@ -143,18 +191,40 @@ export class RoutesRenderer {
     y: number,
     angle: number,
     color: string,
-    size = 7
+    size = 7,
+    shape = "tri"
   ) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    ctx.beginPath();
-    ctx.moveTo(size, 0);
-    ctx.lineTo(-size * 0.55, size * 0.62);
-    ctx.lineTo(-size * 0.55, -size * 0.62);
-    ctx.closePath();
     ctx.fillStyle = color;
-    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    if (shape === "open") {
+      ctx.lineWidth = Math.max(0.9, size * 0.24);
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.55, -size * 0.62);
+      ctx.lineTo(0, 0);
+      ctx.lineTo(-size * 0.55, size * 0.62);
+      ctx.stroke();
+    } else if (shape === "barb") {
+      ctx.beginPath();
+      ctx.moveTo(size, 0);
+      ctx.lineTo(-size * 0.62, size * 0.7);
+      ctx.lineTo(-size * 0.28, 0);
+      ctx.lineTo(-size * 0.62, -size * 0.7);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(size, 0);
+      ctx.lineTo(-size * 0.62, size * 0.62);
+      ctx.lineTo(-size * 0.36, 0);
+      ctx.lineTo(-size * 0.62, -size * 0.62);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -323,7 +393,7 @@ export class RoutesRenderer {
     ctx.closePath();
     ctx.fillStyle = color;
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,.9)";
+    ctx.strokeStyle = HALO_TEXT;
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
@@ -387,39 +457,273 @@ export class RoutesRenderer {
    *  聚合模式（气泡）维持「线先气泡后」——气泡本来就该压线；
    *  点模式下显式 stackOrder（面板拖行写入）绝对优先，缺省秩与旧顺序
    *  逐像素一致（路线整体在下、标点按索引在上），本批不改观感。 */
+  private routeStyle(r: FangyuRoute, seg: number | null): RouteDrawStyle {
+    const so = seg == null ? undefined : r.segStyles?.[seg];
+    return {
+      color: so?.color ?? this.host.routeColor(r),
+      dash: String(so?.dash ?? r.dash ?? "solid"),
+      dashPattern: so?.dashPattern ?? r.dashPattern,
+      width: so?.width ?? r.width ?? 2,
+      flow: so?.flow ?? r.flow ?? 0,
+      flowMode: so?.flowMode ?? r.flowMode ?? "dash",
+      taper: so?.taper ?? r.taper ?? 0,
+      opacity: so?.opacity ?? r.opacity ?? 1,
+      casing: so?.casing ?? r.casing !== false,
+      glow: so?.glow ?? r.glow ?? 0,
+      arrow: so?.arrow ?? r.arrow ?? "end",
+      arrowShape: so?.arrowShape ?? r.arrowShape ?? "tri",
+      arrowSpacing: so?.arrowSpacing ?? r.arrowSpacing ?? 0,
+      texture: so?.texture ?? r.texture ?? "none",
+    };
+  }
+
+  private strokePath(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, width: number, color: string) {
+    if (pts.length < 2) return;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  private drawTapered(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, style: RouteDrawStyle, alpha: number) {
+    if (pts.length < 2) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = style.color;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (let i = 1; i < pts.length; i++) {
+      const t = i / (pts.length - 1);
+      ctx.lineWidth = Math.max(0.55, style.width * (1 - (style.taper || 0) * t));
+      ctx.beginPath();
+      ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+      ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawFlow(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, style: RouteDrawStyle, alpha: number) {
+    if (!style.flow || style.flow <= 0 || style.flowMode === "none") return;
+    if (style.flowMode === "pulse") {
+      const at = pointAtRatio(pts, (this.host.flowPhase * 0.006) % 1);
+      if (!at || !this.inDisk(at)) return;
+      const r = 8 + style.width * 2.2;
+      const grad = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
+      grad.addColorStop(0, this.host.hexA(style.color, 0.55 * alpha));
+      grad.addColorStop(0.45, this.host.hexA(style.color, 0.18 * alpha));
+      grad.addColorStop(1, this.host.hexA(style.color, 0));
+      ctx.save();
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    if (style.flowMode === "dash" && style.dash !== "solid") return;
+    ctx.save();
+    ctx.fillStyle = style.color;
+    const step = style.flowMode === "particles" ? 15 : 25;
+    walkPath(pts, step, (x, y, angle, i) => {
+      if (!this.inDisk({ x, y })) return;
+      const offset = ((this.host.flowPhase * style.flow * 0.22 + i * 7) % 13) - 6.5;
+      const nx = Math.cos(angle + Math.PI / 2) * offset * (style.flowMode === "particles" ? 1 : 0.45);
+      const ny = Math.sin(angle + Math.PI / 2) * offset * (style.flowMode === "particles" ? 1 : 0.45);
+      ctx.globalAlpha = 0.58 * alpha;
+      ctx.beginPath();
+      ctx.arc(x + nx, y + ny, style.flowMode === "particles" ? 1.0 : 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+
+  private drawTexture(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, style: RouteDrawStyle, alpha: number) {
+    if (!style.texture || style.texture === "none") return;
+    ctx.save();
+    ctx.strokeStyle = style.color;
+    ctx.fillStyle = style.color;
+    if (style.texture === "rail") {
+      ctx.globalAlpha = 0.46 * alpha;
+      ctx.lineWidth = 0.85;
+      walkPath(pts, 9, (x, y, angle) => {
+        if (!this.inDisk({ x, y })) return;
+        const nx = Math.cos(angle + Math.PI / 2) * 3.2;
+        const ny = Math.sin(angle + Math.PI / 2) * 3.2;
+        ctx.beginPath();
+        ctx.moveTo(x - nx, y - ny);
+        ctx.lineTo(x + nx, y + ny);
+        ctx.stroke();
+      });
+    } else if (style.texture === "wake") {
+      ctx.globalAlpha = 0.25 * alpha;
+      ctx.lineWidth = 0.9;
+      ctx.setLineDash([3, 7]);
+      ctx.lineDashOffset = -this.host.flowPhase * 0.8;
+      walkPath(pts, 7, (x, y, angle) => {
+        if (!this.inDisk({ x, y })) return;
+        const nx = Math.cos(angle + Math.PI / 2) * 5;
+        const ny = Math.sin(angle + Math.PI / 2) * 5;
+        ctx.beginPath();
+        ctx.moveTo(x + nx, y + ny);
+        ctx.lineTo(x + nx + Math.cos(angle) * 1.4, y + ny + Math.sin(angle) * 1.4);
+        ctx.stroke();
+      });
+    } else if (style.texture === "foot") {
+      ctx.globalAlpha = 0.33 * alpha;
+      walkPath(pts, 13, (x, y, angle, i) => {
+        if (!this.inDisk({ x, y })) return;
+        const side = i % 2 ? 1 : -1;
+        const nx = Math.cos(angle + Math.PI / 2) * side * 2.4;
+        const ny = Math.sin(angle + Math.PI / 2) * side * 2.4;
+        ctx.save();
+        ctx.translate(x + nx, y + ny);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 1.05, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+    } else if (style.texture === "ember") {
+      walkPath(pts, 11, (x, y, angle, i) => {
+        if (!this.inDisk({ x, y })) return;
+        const seed = Math.sin(i * 127.1) * 43758.5453;
+        const rnd = seed - Math.floor(seed);
+        const nx = Math.cos(angle + Math.PI / 2) * (rnd - 0.5) * 9;
+        const ny = Math.sin(angle + Math.PI / 2) * (rnd - 0.5) * 9;
+        ctx.globalAlpha = (0.28 + rnd * 0.38) * alpha;
+        ctx.fillStyle = rnd > 0.55 ? "#e3a06c" : style.color;
+        ctx.beginPath();
+        ctx.arc(x + nx, y + ny, 0.7 + rnd * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    ctx.restore();
+  }
+
+  private drawStyledPath(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, style: RouteDrawStyle, alpha: number) {
+    if (pts.length < 2) return;
+    const a = alpha * (style.opacity ?? 1);
+    const width = Math.max(0.7, style.width);
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    if (style.glow && style.glow > 0) {
+      ctx.save();
+      ctx.globalAlpha = a * 0.17;
+      this.applyDash(ctx, style);
+      this.strokePath(ctx, pts, width + style.glow * 2.1, style.color);
+      ctx.restore();
+    }
+
+    if (style.casing !== false) {
+      ctx.save();
+      ctx.globalAlpha = a * 0.9;
+      this.applyDash(ctx, style);
+      this.strokePath(ctx, pts, width + 2.4, ROUTE_CASING);
+      ctx.restore();
+    }
+
+    if ((style.taper || 0) > 0 && style.dash === "solid") {
+      this.drawTapered(ctx, pts, style, a);
+    } else {
+      ctx.save();
+      ctx.globalAlpha = a;
+      this.applyDash(ctx, style);
+      if (style.flow > 0 && style.flowMode !== "none" && style.dash !== "solid" && !this.host.exportingFrames) {
+        ctx.lineDashOffset = -this.host.flowPhase * style.flow * 0.9;
+      }
+      this.strokePath(ctx, pts, width, style.color);
+      ctx.restore();
+    }
+
+    this.drawFlow(ctx, pts, style, a);
+    this.drawTexture(ctx, pts, style, a);
+    ctx.restore();
+  }
+
+  private drawArrowheads(
+    ctx: CanvasRenderingContext2D,
+    pts: Array<{ x: number; y: number }>,
+    style: RouteDrawStyle,
+    alpha: number,
+    allowEnd = true
+  ) {
+    if (pts.length < 2 || style.arrow === "none") return;
+    const color = this.host.hexA(style.color, alpha);
+    const size = 5 + style.width * 2.2;
+    const shape = style.arrowShape === "repeat" ? "tri" : style.arrowShape || "tri";
+    if ((style.arrowSpacing || 0) > 0 || style.arrowShape === "repeat") {
+      const gap = Math.max(28, style.arrowSpacing || 54);
+      walkPath(pts, gap, (x, y, angle, i) => {
+        if (i === 0 || !this.inDisk({ x, y })) return;
+        this.drawArrowHead(ctx, x, y, angle, color, size * 0.72, "tri");
+      });
+    }
+    if ((style.arrow === "end" || style.arrow === "both") && allowEnd) {
+      const tail = pts[pts.length - 1];
+      const before = pts[pts.length - 2] || pts[0];
+      if (this.inDisk(tail)) {
+        this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), color, size, shape);
+      }
+    }
+    if (style.arrow === "start" || style.arrow === "both") {
+      const head = pts[0];
+      const second = pts[1] || pts[pts.length - 1];
+      if (this.inDisk(head)) {
+        this.drawArrowHead(ctx, head.x, head.y, Math.atan2(head.y - second.y, head.x - second.x), color, size, shape);
+      }
+    }
+  }
+
+  private drawRouteLabel(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, r: FangyuRoute, color: string) {
+    if (!r.label || pts.length < 2) return;
+    const at = pointAtRatio(pts, 0.5);
+    if (!at || !this.inDisk(at)) return;
+    let angle = at.angle;
+    if (Math.cos(angle) < 0) angle += Math.PI;
+    ctx.save();
+    ctx.translate(at.x, at.y);
+    ctx.rotate(angle);
+    ctx.font = '600 10.5px "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = HALO_TEXT;
+    ctx.lineJoin = "round";
+    ctx.strokeText(r.name, 0, -4);
+    ctx.fillStyle = color;
+    ctx.fillText(r.name, 0, -4);
+    ctx.restore();
+  }
+
   drawOneRoute(ctx: CanvasRenderingContext2D, r: FangyuRoute) {
     const rc = this.host.routeColor(r);
     const allAnchors = r.stops.map((s) => this.host.project(s));
     let anchors = allAnchors;
-    // 球模式：丢掉背面的停靠点——横跨球面的路线会断成几截，各自成线
-    // （区域路线大多不跨 limb；跨了断线也比穿球画弦直观）
     if (this.host.globeActive) anchors = anchors.filter((a) => a.visible !== false);
     if (anchors.length < 2) return;
     const pts = this.routePolyline(r.stops, r.curve, anchors);
-    // trace 角色：挂靠本层的路线不用逐条点「▶」——时间轴一选年份就自动
-    // 按播放头生长/回退（inSpan 判区间，无日期路线不受影响）
-    // 随播放头生长：新字段 routeTrace，兼容旧档的 role: trace
     const rl = this.host.dockLayerOfRoute(r);
-    const traceActive = this.host.year != null && !!(rl?.routeTrace ?? (rl?.role === "trace"));
+    const traceActive = this.host.year != null && !!(rl?.routeTrace ?? rl?.role === "trace");
     const isActive = this.host.activeRoute === r.path || traceActive;
     const isLegacy = !!this.host.routePlay && this.host.routePlay.path === r.path;
     const playing = isActive ? this.host.routeProgress(r, this.host.year) : isLegacy ? this.host.routePlay!.progress : 0;
-    // 只有播放头确实落在路线区间内才切到「生长」形态；拖到区间外恢复整条线
     const spanEnd = r.start != null ? (r.end != null && r.end > r.start ? r.end : r.start + 1) : null;
     const inSpan =
       isActive && this.host.year != null && spanEnd != null && this.host.year >= r.start! - 1e-9 && this.host.year <= spanEnd + 1e-9;
     const showProgress = inSpan || isLegacy;
+    const style = this.routeStyle(r, null);
+    const baseAlpha = (showProgress ? 0.22 : r.flow ? 0.62 : 0.68) * (style.opacity ?? 1);
 
-    // 球模式：整条折线裁进球面圆盘——停靠点全在正面也不代表安全，
-    // 停得远的段贴着球缘走，贝塞尔鼓包会冲出球面画到纸面上
     const R = globeRadius(this.host.zoom);
     const clipPaths = (list: Array<{ x: number; y: number }>) =>
-      this.host.globeActive
-        ? clipPolylineToDisk(list, this.host.w / 2, this.host.h / 2, R)
-        : [list];
+      this.host.globeActive ? clipPolylineToDisk(list, this.host.w / 2, this.host.h / 2, R) : [list];
     const inDisk = (p: { x: number; y: number }) =>
-      !this.host.globeActive ||
-      (p.x - this.host.w / 2) ** 2 + (p.y - this.host.h / 2) ** 2 <= R * R + 1;
+      !this.host.globeActive || (p.x - this.host.w / 2) ** 2 + (p.y - this.host.h / 2) ** 2 <= R * R + 1;
     const strokePaths = (list: Array<Array<{ x: number; y: number }>>) => {
       ctx.beginPath();
       for (const sub of list) {
@@ -429,65 +733,28 @@ export class RoutesRenderer {
       }
     };
 
-    ctx.save();
+    const perSeg = !showProgress && (r.segStyles?.some((x) => x && Object.keys(x).length > 0) ?? false);
 
-    const lineAlpha = showProgress ? 0.22 : r.flow ? 0.62 : 0.68;
-      // 逐段样式（`线段样式:`）：静态线按段各画各的（缺键回落整条）；
-      // 播放生长/拖动预览态退回整条线——进度切片与逐段叠加会互相打架
-      const perSeg =
-        !showProgress &&
-        (r.segStyles?.some((x) => x && (x.dash || x.color || x.width != null || x.flow != null)) ?? false);
-      if (!perSeg) {
-        // 底层：整条线
-        strokePaths(clipPaths(pts));
-        this.applyDash(ctx, r.dash);
-        ctx.lineDashOffset = r.flow && !this.host.exportingFrames ? -this.host.flowPhase * r.flow : 0;
-        // R6.3：白色衬底先描一遍——压在密集省界上，线才不会断成虚虚线
-        ctx.strokeStyle = "rgba(255,255,255,0.75)";
-        ctx.lineWidth = r.width + 2.4;
-        ctx.stroke();
-        ctx.strokeStyle = this.host.hexA(rc, lineAlpha);
-        ctx.lineWidth = r.width;
-        ctx.stroke();
-      } else {
-        // 逐段：站 i → 站 i+1 用段样式；段在球面背面整段跳过
-        for (let i = 0; i + 1 < r.stops.length; i++) {
-          const so = r.segStyles![i] ?? {};
-          if (this.host.globeActive && (allAnchors[i].visible === false || allAnchors[i + 1].visible === false)) continue;
-          const segPts = this.routePolyline([r.stops[i], r.stops[i + 1]], r.curve, [allAnchors[i], allAnchors[i + 1]]);
-          const dash = so.dash ?? r.dash;
-          const color = so.color ?? rc;
-          const width = so.width ?? r.width;
-          const flow = so.flow ?? r.flow;
-          for (const sub of clipPaths(segPts)) {
-            if (sub.length < 2) continue;
-            ctx.beginPath();
-            ctx.moveTo(sub[0].x, sub[0].y);
-            for (let k = 1; k < sub.length; k++) ctx.lineTo(sub[k].x, sub[k].y);
-            this.applyDash(ctx, dash);
-            ctx.lineDashOffset = flow && !this.host.exportingFrames ? -this.host.flowPhase * flow : 0;
-            ctx.strokeStyle = "rgba(255,255,255,0.75)";
-            ctx.lineWidth = width + 2.4;
-            ctx.stroke();
-            ctx.strokeStyle = this.host.hexA(color, lineAlpha);
-            ctx.lineWidth = width;
-            ctx.stroke();
-          }
-        }
+    if (!perSeg) {
+      for (const sub of clipPaths(pts)) this.drawStyledPath(ctx, sub, style, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
+    } else {
+      for (let i = 0; i + 1 < r.stops.length; i++) {
+        if (this.host.globeActive && (allAnchors[i].visible === false || allAnchors[i + 1].visible === false)) continue;
+        const segStyle = this.routeStyle(r, i);
+        const segPts = this.routePolyline([r.stops[i], r.stops[i + 1]], r.curve, [allAnchors[i], allAnchors[i + 1]]);
+        for (const sub of clipPaths(segPts)) this.drawStyledPath(ctx, sub, segStyle, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
       }
+    }
 
-    // 播放中/拖动到路线区间内：已走过的部分实心覆盖 + 尾段高亮 + 头部光斑
     if (showProgress && playing > 0.001) {
       ctx.setLineDash([]);
       const walked = slicePolyline(pts, 0, playing);
-      // ① 已走过：中饱和，别抢头部的亮度
       if (walked.length > 1) {
         strokePaths(clipPaths(walked));
         ctx.strokeStyle = this.host.hexA(rc, 0.62);
-        ctx.lineWidth = r.width + 0.4;
+        ctx.lineWidth = style.width + 0.4;
         ctx.stroke();
       }
-      // ② 尾段（最后 18%）：沿线渐变，制造“正在推进”的方向感
       const tail = slicePolyline(walked.length > 1 ? walked : pts, 0.82, 1);
       if (tail.length > 1) {
         const a0 = tail[0];
@@ -497,13 +764,12 @@ export class RoutesRenderer {
         g.addColorStop(1, this.host.hexA(rc, 1));
         strokePaths(clipPaths(tail));
         ctx.strokeStyle = g;
-        ctx.lineWidth = r.width + 1.1;
+        ctx.lineWidth = style.width + 1.1;
         ctx.stroke();
       }
-      // ③ 头部：径向光斑 + 白芯（只在生长途中，走完就收）
       const head = walked[walked.length - 1];
       if (head && inDisk(head) && playing < 0.999) {
-        const R0 = 10 + r.width * 2.4;
+        const R0 = 10 + style.width * 2.4;
         const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, R0);
         glow.addColorStop(0, this.host.hexA(rc, 0.75));
         glow.addColorStop(0.45, this.host.hexA(rc, 0.28));
@@ -522,23 +788,9 @@ export class RoutesRenderer {
       }
     }
 
-    // 箭头（球模式箭头在球面外就不画）
     ctx.setLineDash([]);
-    const tail = pts[pts.length - 1];
-    const before = pts[pts.length - 2] || pts[0];
-    // R6.2：箭头尺寸随线宽（原来写死 7，粗线细头看着像两根东西），
-    // 填充 alpha 与线一致
-    const headSize = 5 + r.width * 2.2;
-    const headColor = this.host.hexA(rc, lineAlpha);
-    if ((r.arrow === "end" || r.arrow === "both") && inDisk(tail)) {
-      this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), headColor, headSize);
-    }
-    if ((r.arrow === "both" || r.arrow === "start") && inDisk(pts[0])) {
-      const second = pts[1] || tail;
-      this.drawArrowHead(ctx, pts[0].x, pts[0].y, Math.atan2(pts[0].y - second.y, pts[0].x - second.x), headColor, headSize);
-    }
-
-    ctx.restore();
+    this.drawArrowheads(ctx, pts, style, baseAlpha, !(showProgress && playing < 0.999));
+    this.drawRouteLabel(ctx, pts, r, rc);
   }
 
   /** 组内显示顺序：routeOrder 大的在上（后画、压住下面的） */

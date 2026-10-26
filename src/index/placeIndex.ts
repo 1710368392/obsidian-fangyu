@@ -20,6 +20,17 @@ import {
   parseTempo,
 } from "../scene/parse";
 import { electPreferred, pickScene } from "../scene/elect";
+import {
+  RouteArrow as BrushArrow,
+  RouteArrowShape,
+  RouteBrushSpec,
+  RouteDash as BrushDash,
+  RouteFlowMode,
+  RouteTexture,
+  ROUTE_BRUSH_DEFAULTS,
+  routeBrushById,
+} from "./routeBrushes";
+import { isRouteBookFrontmatter, routeBookItemToRaw, routeItemId } from "./routeBook";
 import type { Engagement, EngagementSide, PlaceFx, PlaceKeyframe, TempoData, CameraKey, RawCameraKey } from "../scene/types";
 
 export interface Place {
@@ -126,32 +137,114 @@ export interface RouteStop {
   placeId?: string;
 }
 
-export type RouteDash = "solid" | "dashed" | "dotted" | "dashdot" | "longdash" | "sparse";
-export type RouteArrow = "end" | "start" | "both" | "none";
+export type RouteDash = BrushDash;
+export type RouteArrow = BrushArrow;
+export type { RouteArrowShape, RouteFlowMode, RouteTexture, RouteBrushSpec };
 
 /** 线段级样式覆盖（frontmatter `线段样式:` 列表，按序对应 站i→站i+1）。
  *  缺的键回落整条路线的样式——「哪段路不一样」就只写哪段。 */
 export interface RouteSegStyle {
   dash?: RouteDash;
+  dashPattern?: number[];
   color?: string;
   width?: number;
   flow?: number;
+  flowMode?: RouteFlowMode;
+  arrow?: RouteArrow;
+  arrowShape?: RouteArrowShape;
+  arrowSpacing?: number;
+  texture?: RouteTexture;
+  taper?: number;
+  opacity?: number;
+  casing?: boolean;
+  glow?: number;
+  label?: boolean;
+  stopMarks?: boolean;
 }
 
 const SEG_DASH: Record<string, RouteDash> = {
   solid: "solid", 实线: "solid",
   dashed: "dashed", 虚线: "dashed",
   dotted: "dotted", 点线: "dotted",
-  dashdot: "dashdot", 点划线: "dashdot",
+  dashdot: "dashdot", 点划: "dashdot", 点划线: "dashdot",
   longdash: "longdash", 长虚线: "longdash",
-  sparse: "sparse", 疏虚线: "sparse",
+  sparse: "sparse", 疏虚线: "sparse", 疏点: "sparse",
+  custom: "custom", 自定义: "custom", 断线: "custom",
 };
 
-/** 解析 `线段样式:` 列表（Obsidian YAML 产物）。非法键丢弃，缺键回落路线样式 */
+export function numOrUndef(v: any): number | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = Number(v);
+  return isFinite(n) ? n : undefined;
+}
+
+export function boolOrUndef(v: any): boolean | undefined {
+  if (v === true || v === false) return v;
+  if (v === undefined || v === null || v === "") return undefined;
+  const s = String(v).trim().toLowerCase();
+  if (/^(是|true|yes|开|on|1)$/.test(s)) return true;
+  if (/^(否|false|no|关|off|0)$/.test(s)) return false;
+  return undefined;
+}
+
+function dashPatternOf(v: any): number[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) && !String(v).trim()) return undefined;
+  const arr = Array.isArray(v) ? v.map(Number) : String(v).split(/[\s,]+/).map(Number);
+  const clean = arr.filter((n) => Number.isFinite(n) && n >= 0);
+  return clean.length ? clean.map((n) => Math.min(200, n)) : undefined;
+}
+
+function arrowShapeOf(v: any): RouteArrowShape | undefined {
+  const s = toStr(v).toLowerCase();
+  if (!s) return undefined;
+  if (/燕尾|barb/.test(s)) return "barb";
+  if (/空心|open|chevron/.test(s)) return "open";
+  if (/沿线|repeat/.test(s)) return "repeat";
+  if (/三角|tri|箭头/.test(s)) return "tri";
+  return undefined;
+}
+
+function arrowOf(v: any): RouteArrow | undefined {
+  const s = toStr(v).toLowerCase();
+  if (!s) return undefined;
+  if (/无|none/.test(s)) return "none";
+  if (/双向|both/.test(s)) return "both";
+  if (/起点|start/.test(s)) return "start";
+  if (/终点|end/.test(s)) return "end";
+  return undefined;
+}
+
+function flowModeOf(v: any): RouteFlowMode | undefined {
+  const s = toStr(v).toLowerCase();
+  if (!s) return undefined;
+  if (/粒子|particle/.test(s)) return "particles";
+  if (/脉冲|pulse/.test(s)) return "pulse";
+  if (/无|none/.test(s)) return "none";
+  if (/虚线|dash/.test(s)) return "dash";
+  return undefined;
+}
+
+function textureOf(v: any): RouteTexture | undefined {
+  const s = toStr(v).toLowerCase();
+  if (!s) return undefined;
+  if (/枕木|rail/.test(s)) return "rail";
+  if (/航迹|wake/.test(s)) return "wake";
+  if (/足迹|foot/.test(s)) return "foot";
+  if (/火星|ember|fire/.test(s)) return "ember";
+  if (/无|none/.test(s)) return "none";
+  return undefined;
+}
+
+/** 解析 `线段样式:` 列表（Obsidian YAML 产物）。非法键丢弃，缺键回落整条路线。 */
 export function parseSegStyles(raw: unknown): RouteSegStyle[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out: RouteSegStyle[] = [];
   let any = false;
+  const num = (v: any, min: number, max: number) => {
+    const n = numOrUndef(v);
+    return n == null ? undefined : Math.max(min, Math.min(max, n));
+  };
   for (const item of raw) {
     if (!item || typeof item !== "object") {
       out.push({});
@@ -161,12 +254,37 @@ export function parseSegStyles(raw: unknown): RouteSegStyle[] | undefined {
     const seg: RouteSegStyle = {};
     const dash = SEG_DASH[toStr(m["线型"] ?? m["dash"]).toLowerCase()];
     if (dash) seg.dash = dash;
+    const pattern = dashPatternOf(m["线型图案"] ?? m["dashPattern"]);
+    if (seg.dash === "custom") seg.dashPattern = pattern ?? [10, 4];
+    else if (pattern) seg.dashPattern = pattern;
     const color = toStr(m["颜色"] ?? m["color"]);
     if (color && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)) seg.color = color;
-    const width = Number(m["宽"] ?? m["width"]);
-    if (isFinite(width) && width > 0) seg.width = Math.max(0.6, Math.min(8, width));
-    const flow = Number(m["流动"] ?? m["flow"]);
-    if (isFinite(flow) && flow >= 0) seg.flow = Math.min(3, flow);
+    const width = num(m["宽"] ?? m["width"] ?? m["线宽"], 0.6, 8);
+    if (width != null) seg.width = width;
+    const flow = num(m["流动"] ?? m["flow"], 0, 3);
+    if (flow != null) seg.flow = flow;
+    const flowMode = flowModeOf(m["流动方式"] ?? m["flowMode"]);
+    if (flowMode) seg.flowMode = flowMode;
+    const arrow = arrowOf(m["箭头"] ?? m["arrow"]);
+    if (arrow) seg.arrow = arrow;
+    const arrowShape = arrowShapeOf(m["箭头形状"] ?? m["arrowShape"]);
+    if (arrowShape) seg.arrowShape = arrowShape;
+    const spacing = num(m["箭头间距"] ?? m["arrowSpacing"], 0, 160);
+    if (spacing != null) seg.arrowSpacing = spacing;
+    const texture = textureOf(m["纹理"] ?? m["texture"]);
+    if (texture) seg.texture = texture;
+    const taper = num(m["锥度"] ?? m["taper"], 0, 0.9);
+    if (taper != null) seg.taper = taper;
+    const opacity = num(m["透明度"] ?? m["opacity"], 0, 1);
+    if (opacity != null) seg.opacity = opacity;
+    const casing = boolOrUndef(m["衬底"] ?? m["casing"]);
+    if (casing != null) seg.casing = casing;
+    const glow = num(m["发光"] ?? m["glow"], 0, 20);
+    if (glow != null) seg.glow = glow;
+    const label = boolOrUndef(m["标签"] ?? m["label"]);
+    if (label != null) seg.label = label;
+    const stopMarks = boolOrUndef(m["站点标记"] ?? m["stopMarks"]);
+    if (stopMarks != null) seg.stopMarks = stopMarks;
     out.push(seg);
     if (Object.keys(seg).length) any = true;
   }
@@ -182,14 +300,35 @@ export interface FangyuRoute {
   stops: RouteStop[];
   /** 有几站没解析到 */
   missing: number;
-  /** 风格预设：行军 / 航行 / 关系 / 影响 */
+  /** 稳定路线 id（旧路线 = 笔记路径；路线册路线 = 册路径#id） */
+  id: string;
+  /** 路线册路径；旧单路线笔记为空 */
+  bookPath?: string;
+  /** 旧单路线笔记路径；路线册路线为空 */
+  legacyPath?: string;
+  /** 引用的路线笔刷 id */
+  brushId?: string;
+  /** 只记录用户显式覆盖的字段（UI 用来画继承点） */
+  brushOverrides?: Partial<RouteBrushSpec>;
+  /** 风格预设：行军 / 航行 / 关系 / 影响（语义兜底，不替代笔刷） */
   style: string;
   /** 曲度 0–1，0 是直线 */
   curve: number;
   dash: RouteDash;
+  dashPattern?: number[];
   arrow: RouteArrow;
+  arrowShape?: RouteArrowShape;
+  arrowSpacing?: number;
   /** 流动速度倍数，0 = 不动 */
   flow: number;
+  flowMode?: RouteFlowMode;
+  texture?: RouteTexture;
+  taper?: number;
+  opacity?: number;
+  casing?: boolean;
+  glow?: number;
+  label?: boolean;
+  stopMarks?: boolean;
   /** 线宽 */
   width: number;
   /** 存在区间（年）：有了它，路线才跟着播放头生长 */
@@ -480,11 +619,26 @@ export class PlaceIndex {
       title: string;
       name: string;
       stops: any[];
+      id?: string;
+      bookPath?: string;
+      legacyPath?: string;
+      brushId?: string;
       style?: string;
       curve?: number;
       dash?: string;
+      dashPattern?: number[];
       arrow?: string;
+      arrowShape?: string;
+      arrowSpacing?: number;
       flow?: number;
+      flowMode?: string;
+      texture?: string;
+      taper?: number;
+      opacity?: number;
+      casing?: boolean;
+      glow?: number;
+      label?: boolean;
+      stopMarks?: boolean;
       width?: number;
       color?: string;
       layer?: string;
@@ -643,38 +797,86 @@ export class PlaceIndex {
       const pvTier = toStr(pick(fm, ["预览层级", "previewTier"])).trim();
       curPreviewTier = pvTier === "国" || pvTier === "省" || pvTier === "市" ? (pvTier as "国" | "省" | "市") : undefined;
 
-      // 路线笔记：一条路线 = 一篇笔记
-      const routeName = toStr(pick(fm, ROUTE_NAME_KEYS));
-      const rawStops = pick(fm, STOPS_KEYS);
-      if (routeName && Array.isArray(rawStops)) {
-        const num = (v: any) => {
-          const n = Number(v);
-          return isFinite(n) ? n : undefined;
-        };
-        const flowNum = (v: any): number | undefined => {
-          if (v === true || /^(是|true|yes|开)$/i.test(String(v))) return 1;
-          if (v === false || /^(否|false|no|关)$/i.test(String(v))) return 0;
-          const n = Number(v);
-          return isFinite(n) ? n : undefined;
-        };
-        rawRoutes.push({
-          path: file.path,
-          title: file.basename,
-          name: routeName,
-          stops: rawStops,
-          segStyles: parseSegStyles(fm["线段样式"] ?? fm["segStyles"]),
-          style: toStr(pick(fm, ["风格", "style"])) || undefined,
-          curve: num(pick(fm, ["曲度", "curve"])),
-          dash: toStr(pick(fm, ["线型", "dash"])) || undefined,
-          arrow: toStr(pick(fm, ["箭头", "arrow"])) || undefined,
-          flow: flowNum(pick(fm, ["流动", "flow"])),
-          width: num(pick(fm, ["线宽", "width"])),
-          color: toStr(pick(fm, ["路线颜色", "颜色", "color"])) || undefined,
-          layer: toStr(pick(fm, ROUTE_LAYER_KEYS)) || undefined,
-          start: baseIv.start,
-          end: baseIv.end,
-          engagements: parseEngagements(pick(fm, ["交战", "engagement"])),
+      // 路线数据：路线册（一条册多线）优先；旧单路线笔记继续兼容。
+      // 路线册用一个稳定的 id 做身份；旧笔记用笔记路径做 id，避免已有设置键失效。
+      const bookRaw = fm["路线"];
+      const mergedInto = pick(fm, ["路线已并入", "并入路线册", "routeMerged"]);
+      if (isRouteBookFrontmatter(fm) && Array.isArray(bookRaw)) {
+        const used = new Set<string>();
+        bookRaw.forEach((item: any, idx: number) => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) return;
+          const baseId = routeItemId(item) || `r${idx + 1}`;
+          let id = baseId;
+          let n = 2;
+          while (used.has(id)) id = `${baseId}-${n++}`;
+          used.add(id);
+          const raw = routeBookItemToRaw(item, id, file.path, file.basename, idx);
+          if (!raw) return;
+          const exist = parseInterval(raw.exist, true);
+          const explicitStart = numOrUndef(raw.start);
+          const explicitEnd = numOrUndef(raw.end);
+          raw.start = explicitStart ?? exist.start;
+          raw.end = explicitEnd ?? exist.end;
+          raw.segStyles = parseSegStyles(raw.segStyles);
+          raw.engagements = parseEngagements(raw.engagements);
+          raw.curve = numOrUndef(raw.curve);
+          raw.dashPattern = dashPatternOf(raw.dashPattern);
+          raw.arrowSpacing = numOrUndef(raw.arrowSpacing);
+          raw.flow = numOrUndef(raw.flow);
+          raw.taper = numOrUndef(raw.taper);
+          raw.opacity = numOrUndef(raw.opacity);
+          raw.glow = numOrUndef(raw.glow);
+          raw.width = numOrUndef(raw.width);
+          raw.casing = boolOrUndef(raw.casing);
+          raw.label = boolOrUndef(raw.label);
+          raw.stopMarks = boolOrUndef(raw.stopMarks);
+          raw.arrow = arrowOf(raw.arrow);
+          raw.arrowShape = arrowShapeOf(raw.arrowShape);
+          raw.flowMode = flowModeOf(raw.flowMode);
+          raw.texture = textureOf(raw.texture);
+          raw.color = toStr(raw.color) || undefined;
+          raw.layer = toStr(raw.layer) || undefined;
+          raw.style = toStr(raw.style) || undefined;
+          raw.brushId = toStr(raw.brushId) || undefined;
+          rawRoutes.push(raw as any);
         });
+      } else {
+        const routeName = toStr(pick(fm, ROUTE_NAME_KEYS));
+        const rawStops = pick(fm, STOPS_KEYS);
+        if (routeName && Array.isArray(rawStops) && !mergedInto) {
+          rawRoutes.push({
+            path: file.path,
+            title: file.basename,
+            name: routeName,
+            stops: rawStops,
+            id: file.path,
+            legacyPath: file.path,
+            segStyles: parseSegStyles(fm["线段样式"] ?? fm["segStyles"]),
+            style: toStr(pick(fm, ["风格", "style"])) || undefined,
+            brushId: toStr(pick(fm, ["笔刷", "brush"])) || undefined,
+            curve: numOrUndef(pick(fm, ["曲度", "curve"])),
+            dash: toStr(pick(fm, ["线型", "dash"])) || undefined,
+            dashPattern: dashPatternOf(pick(fm, ["线型图案", "dashPattern"])),
+            arrow: toStr(pick(fm, ["箭头", "arrow"])) || undefined,
+            arrowShape: toStr(pick(fm, ["箭头形状", "arrowShape"])) || undefined,
+            arrowSpacing: numOrUndef(pick(fm, ["箭头间距", "arrowSpacing"])),
+            flow: numOrUndef(pick(fm, ["流动", "flow"])),
+            flowMode: toStr(pick(fm, ["流动方式", "flowMode"])) || undefined,
+            texture: toStr(pick(fm, ["纹理", "texture"])) || undefined,
+            taper: numOrUndef(pick(fm, ["锥度", "taper"])),
+            opacity: numOrUndef(pick(fm, ["透明度", "opacity"])),
+            casing: boolOrUndef(pick(fm, ["衬底", "casing"])),
+            glow: numOrUndef(pick(fm, ["发光", "glow"])),
+            label: boolOrUndef(pick(fm, ["标签", "label"])),
+            stopMarks: boolOrUndef(pick(fm, ["站点标记", "stopMarks"])),
+            width: numOrUndef(pick(fm, ["线宽", "width"])),
+            color: toStr(pick(fm, ["路线颜色", "颜色", "color"])) || undefined,
+            layer: toStr(pick(fm, ROUTE_LAYER_KEYS)) || undefined,
+            start: baseIv.start,
+            end: baseIv.end,
+            engagements: parseEngagements(pick(fm, ["交战", "engagement"])),
+          });
+        }
       }
 
       const push = (
@@ -974,6 +1176,30 @@ export function resolveRoutes(
     title: string;
     name: string;
     stops: any[];
+    id?: string;
+    bookPath?: string;
+    legacyPath?: string;
+    brushId?: string;
+    style?: string;
+    curve?: number;
+    dash?: string;
+    dashPattern?: number[];
+    arrow?: string;
+    arrowShape?: string;
+    arrowSpacing?: number;
+    flow?: number;
+    flowMode?: string;
+    texture?: string;
+    taper?: number;
+    opacity?: number;
+    casing?: boolean;
+    glow?: number;
+    label?: boolean;
+    stopMarks?: boolean;
+    width?: number;
+    color?: string;
+    layer?: string;
+    segStyles?: RouteSegStyle[];
     start?: number | null;
     end?: number | null;
     engagements?: Array<{ sides: Array<Omit<EngagementSide, "path"> & { path: string[] }>; clash: number }>;
@@ -1092,13 +1318,53 @@ export function resolveRoutes(
     if (stops.length >= 2 || ((r as any).engagements?.length ?? 0) > 0) {
       const style = toStr((r as any).style) || "行军";
       const preset = ROUTE_PRESETS[style] || ROUTE_PRESETS["行军"];
+      const brushId = toStr((r as any).brushId) || undefined;
+      const brush = routeBrushById(brushId);
+      const baseSpec: RouteBrushSpec = brush
+        ? { ...ROUTE_BRUSH_DEFAULTS, ...brush.spec }
+        : {
+            ...ROUTE_BRUSH_DEFAULTS,
+            curve: preset.curve,
+            dash: preset.dash,
+            arrow: preset.arrow,
+            flow: preset.flow,
+            width: preset.width,
+            color: "auto",
+            label: false,
+            stopMarks: true,
+          };
+      const overrides: Partial<RouteBrushSpec> = {};
+      const setOv = <K extends keyof RouteBrushSpec>(key: K, value: RouteBrushSpec[K] | undefined) => {
+        if (value !== undefined && value !== null && value !== "") overrides[key] = value;
+      };
+      const dashOverride = SEG_DASH[toStr((r as any).dash).toLowerCase()];
+      setOv("dash", dashOverride);
+      setOv("dashPattern", dashPatternOf((r as any).dashPattern));
+      setOv("curve", numOrUndef((r as any).curve));
+      setOv("width", numOrUndef((r as any).width));
+      setOv("flow", numOrUndef((r as any).flow));
+      setOv("taper", numOrUndef((r as any).taper));
+      setOv("opacity", numOrUndef((r as any).opacity));
+      setOv("glow", numOrUndef((r as any).glow));
+      setOv("arrowSpacing", numOrUndef((r as any).arrowSpacing));
+      setOv("arrow", arrowOf((r as any).arrow));
+      setOv("arrowShape", arrowShapeOf((r as any).arrowShape));
+      setOv("flowMode", flowModeOf((r as any).flowMode));
+      setOv("texture", textureOf((r as any).texture));
+      setOv("casing", boolOrUndef((r as any).casing));
+      setOv("label", boolOrUndef((r as any).label));
+      setOv("stopMarks", boolOrUndef((r as any).stopMarks));
+      const explicitColor = toStr((r as any).color) || undefined;
+      if (explicitColor) setOv("color", explicitColor);
+      const spec: RouteBrushSpec = { ...baseSpec, ...overrides };
+
       // 路线时间：笔记自己的「存在」优先；否则用首末站日期。
       // 只写了一站日期时，按站数补一个跨度，避免路线瞬间走完。
       const years = stops.map((s) => s.year).filter((y): y is number => y != null && isFinite(y));
       const derivedStart = years.length ? Math.min(...years) : null;
       const derivedEnd = years.length ? Math.max(...years) : null;
-      let start = r.start ?? derivedStart;
-      let end = r.end ?? derivedEnd;
+      let start = (r as any).start ?? derivedStart;
+      let end = (r as any).end ?? derivedEnd;
       if (start != null && (end == null || end <= start)) end = start + Math.max(1, stops.length - 1);
       // 交战：把每方的站名解析成坐标（站名支持 `站名@lat,lng` 内联）
       const engagements: Engagement[] = [];
@@ -1143,19 +1409,35 @@ export function resolveRoutes(
 
       out.push({
         path: r.path,
+        id: toStr((r as any).id) || r.path,
+        bookPath: toStr((r as any).bookPath) || undefined,
+        legacyPath: toStr((r as any).legacyPath) || undefined,
         title: r.title,
         name: r.name,
-        color: toStr((r as any).color) || undefined,
+        brushId,
+        brushOverrides: Object.keys(overrides).length ? overrides : undefined,
+        color: explicitColor,
         engagements: engagements.length ? engagements : undefined,
         stops,
         missing,
         style,
         segStyles: (r as any).segStyles,
-        curve: (r as any).curve ?? preset.curve,
-        dash: ((r as any).dash as RouteDash) || preset.dash,
-        arrow: ((r as any).arrow as RouteArrow) || preset.arrow,
-        flow: (r as any).flow ?? preset.flow,
-        width: (r as any).width ?? preset.width,
+        curve: spec.curve,
+        dash: spec.dash,
+        dashPattern: spec.dashPattern,
+        arrow: spec.arrow,
+        arrowShape: spec.arrowShape,
+        arrowSpacing: spec.arrowSpacing,
+        flow: spec.flow,
+        flowMode: spec.flowMode,
+        texture: spec.texture,
+        taper: spec.taper,
+        opacity: spec.opacity,
+        casing: spec.casing,
+        glow: spec.glow,
+        label: spec.label,
+        stopMarks: spec.stopMarks,
+        width: spec.width,
         start,
         end,
         layer: toStr((r as any).layer) || undefined,

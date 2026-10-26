@@ -1,7 +1,6 @@
 import { Menu, setIcon } from "obsidian";
 import { FangyuRoute, Place, PlaceStyle } from "../index/placeIndex";
 import { DockLayer } from "../settings";
-import { setSegStyle } from "../index/styleBlock";
 import type FangyuPlugin from "../main";
 
 /** 状态栏右侧情境样式条：高频 6–7 件，全量编辑仍归属性面板。
@@ -20,7 +19,7 @@ export interface StyleBarCtx {
   colorOfPlace(p: Place): string;
   writePlaceStyle(p: Place, style: PlaceStyle | null): void;
   writeRouteField(path: string, keys: string[], value: string | null, label?: string): Promise<void>;
-  patchRouteNote(path: string, fn: (raw: string) => string, label?: string): void;
+  writeSegStyle(path: string, idx: number, patch: Record<string, string | number | null>, label?: string): Promise<void>;
   pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
   settingsSnap(): string;
   restoreSettingsSnap(snap: string): void;
@@ -180,14 +179,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
     const b = route.stops[idx + 1];
     const segSt = route.segStyles?.[idx] ?? {};
     const seg = (patch: Record<string, string | number | null> | null) => {
-      void host.patchRouteNote(
-        route.path,
-        (raw) => {
-          const out = setSegStyle(raw.split(/\r?\n/), idx, patch);
-          return out ? out.join("\n") : raw;
-        },
-        `改线段样式 · ${route.name} 第${idx + 1}段`
-      );
+      if (patch) void host.writeSegStyle(route.path, idx, patch, `改线段样式 · ${route.name} 第${idx + 1}段`);
     };
     const hdr = el.createSpan({ cls: "fy-sel-hdr" });
     const glyph = hdr.createSpan({ cls: "fy-style-line" });

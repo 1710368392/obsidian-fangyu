@@ -4,7 +4,7 @@ import { OutlineLevels } from "../../settings";
 import { Outline } from "../outline";
 import { Admin2Data, Admin3Province } from "../remoteOutline";
 import { MIN_PROVINCE_PX } from "../lod";
-import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, LAND, SEA, admin1Border } from "../palette";
+import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, SEA, admin1Border } from "../palette";
 import { visibleAdmin1Countries } from "../admin1";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
 import { WorldAdmin2 } from "../worldAdmin2";
@@ -299,7 +299,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
 
         if (lv0.continent) {
           // 世界海岸白衬底 + 加粗（同球面）
-          ctx.strokeStyle = "rgba(255,255,255,0.85)";
+          ctx.strokeStyle = HALO;
           ctx.lineWidth = 2.1 * p.unit / scale;
           ctx.stroke(frameLand);
           ctx.strokeStyle = COAST_WORLD;
@@ -324,7 +324,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
             const [, b, , y2] = c.box;
             if (!lngBoxVisible(p.center.lng, halfLng, c.box)) continue;
             if (y2 < minLat || b > maxLat) continue;
-            ctx.strokeStyle = "rgba(255,255,255,0.8)";
+            ctx.strokeStyle = HALO;
             ctx.lineWidth = 1.9 * p.unit / scale;
             ctx.stroke(c.path);
             ctx.strokeStyle = BORDER_ADMIN1;
@@ -335,7 +335,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
             ctx.fillStyle = LAND;
             ctx.fill(c.midPath, "evenodd");
             if (lv0.country) {
-              ctx.strokeStyle = "rgba(255,255,255,0.8)";
+              ctx.strokeStyle = HALO;
               ctx.lineWidth = 1.9 * p.unit / scale;
               ctx.stroke(c.midPath);
               ctx.strokeStyle = admin1Border(0.7);
@@ -439,7 +439,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     if (lv.country) {
       // 中国海岸：白衬底 3.4→2.6、线 1.7→1.5（R4.2 收敛）——
       // 强调靠颜色深浅，不靠粗细硬压；与外国海岸 1.0 在 1.0–1.5 汇合
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = HALO_SOLID;
       ctx.lineWidth = 2.6 * p.unit / scale;
       ctx.stroke(o.country);
       ctx.strokeStyle = COAST_CN;

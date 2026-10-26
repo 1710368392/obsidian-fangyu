@@ -50,6 +50,20 @@ export let BORDER_ADMIN1 = admin1Border(0.55);
 /** 市级界常规档 */
 export let BORDER_ADMIN2 = admin1Border(0.28);
 
+/** 衬底：海岸/界线/注记下面那一层「压住底图」的描边。
+ *  亮纸上是白，夜纸上必须是近黑的墨 —— 沿用白会在炭黑上烧出白筋。 */
+export let HALO = "rgba(255,255,255,0.85)";
+/** 注记描边衬底（比线衬底再实一点，字要压住任何底图） */
+export let HALO_TEXT = "rgba(255,255,255,0.92)";
+/** 实底衬：中国海岸这类要「完全断开海陆」的地方，亮纸用纯白，夜纸用近黑 */
+export let HALO_SOLID = "#ffffff";
+/** 路线衬边（casing）：亮纸白边断开底图，夜纸换成墨边，否则炭黑上会烧出一圈白筋 */
+export let ROUTE_CASING = "rgba(255,255,255,0.75)";
+/** 聚合气泡的盘底 */
+export let HALO_BUBBLE = "rgba(255,255,255,0.9)";
+/** 气泡盘底上的数字与组名 */
+export let BUBBLE_TEXT = "#2c2c2a";
+
 const CLASSIC = {
   PAPER: "#eeece7",
   SEA: "#d6e3ee",
@@ -63,6 +77,12 @@ const CLASSIC = {
   BORDER_HUE: "150,142,126",
   BORDER_ADMIN1: 0.55,
   BORDER_ADMIN2: 0.28,
+  HALO: "rgba(255,255,255,0.85)",
+  HALO_TEXT: "rgba(255,255,255,0.92)",
+  HALO_SOLID: "#ffffff",
+  ROUTE_CASING: "rgba(255,255,255,0.75)",
+  HALO_BUBBLE: "rgba(255,255,255,0.9)",
+  BUBBLE_TEXT: "#2c2c2a",
 };
 
 /** 蓝图：一个蓝的深浅即主次 —— 海极淡蓝、陆近白、界线全蓝、注记蓝 */
@@ -79,22 +99,36 @@ const BLUEPRINT = {
   BORDER_HUE: "27,63,160",
   BORDER_ADMIN1: 0.34,
   BORDER_ADMIN2: 0.16,
+  HALO: "rgba(255,255,255,0.9)",
+  HALO_TEXT: "rgba(255,255,255,0.95)",
+  HALO_SOLID: "#ffffff",
+  ROUTE_CASING: "rgba(255,255,255,0.75)",
+  HALO_BUBBLE: "rgba(255,255,255,0.95)",
+  BUBBLE_TEXT: "#2c2c2a",
 };
 
-/** 深色主题：红黑 —— 近黑底、红界线、红注记（2026-10-26 用户指定方向） */
+/** 深色主题：纸面墨色（2026-10-26 二改）
+ *  旧版「红黑反相」仅适合夜战演出，作为日常底图太刺眼；这里对齐路线工作室
+ *  的暗色纸面：深海蓝灰水、暖黑陆地、冷灰蓝界线与注记，红色只留给路线/演出。 */
 const DARK = {
-  PAPER: "#08050A",
-  SEA: "#120810",
-  LAND: "#1A0C12",
-  COAST_WORLD: "rgba(255,90,120,0.42)",
-  COAST_CN: "#FF3B5C",
-  LABEL_HUE: "255,140,155",
-  RIM: "rgba(255,45,85,0.45)",
-  GRID_FINE: "rgba(255,90,120,0.09)",
-  GRID_COARSE: "rgba(255,90,120,0.17)",
-  BORDER_HUE: "255,90,120",
-  BORDER_ADMIN1: 0.3,
+  PAPER: "#181b1f",
+  SEA: "#131a1f",
+  LAND: "#20262b",
+  COAST_WORLD: "rgba(116,140,155,0.5)",
+  COAST_CN: "#7e97a7",
+  LABEL_HUE: "172,185,194",
+  RIM: "rgba(120,150,165,0.35)",
+  GRID_FINE: "rgba(170,190,200,0.055)",
+  GRID_COARSE: "rgba(170,190,200,0.11)",
+  BORDER_HUE: "118,144,160",
+  BORDER_ADMIN1: 0.28,
   BORDER_ADMIN2: 0.14,
+  HALO: "rgba(24,27,31,0.86)",
+  HALO_TEXT: "rgba(22,26,30,0.92)",
+  HALO_SOLID: "rgba(20,24,28,0.95)",
+  ROUTE_CASING: "rgba(22,26,30,0.92)",
+  HALO_BUBBLE: "rgba(30,34,38,0.92)",
+  BUBBLE_TEXT: "#e9e5da",
 };
 
 let current: PaletteTheme = "classic";
@@ -119,6 +153,12 @@ export function applyPaletteTheme(theme: PaletteTheme): void {
   admin1Border = (a: number) => `rgba(${BORDER_HUE},${a})`;
   BORDER_ADMIN1 = admin1Border(t.BORDER_ADMIN1);
   BORDER_ADMIN2 = admin1Border(t.BORDER_ADMIN2);
+  HALO = t.HALO;
+  HALO_TEXT = t.HALO_TEXT;
+  HALO_SOLID = t.HALO_SOLID;
+  ROUTE_CASING = t.ROUTE_CASING;
+  HALO_BUBBLE = t.HALO_BUBBLE;
+  BUBBLE_TEXT = t.BUBBLE_TEXT;
 }
 
 /** 当前图面主题 */

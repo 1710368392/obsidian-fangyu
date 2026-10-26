@@ -4,7 +4,7 @@ import { Admin2Data, Admin3Province } from "../remoteOutline";
 import { Outline } from "../outline";
 import { GlobeCam, globeBoxOnScreen, globeBoxVisible, globeGraticule, globeProject, globeRadius, traceGlobeRing } from "../globe";
 import { MIN_PROVINCE_PX } from "../lod";
-import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, LAND, admin1Border } from "../palette";
+import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
@@ -259,7 +259,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
       ctx.fill("evenodd");
       if (lv.continent) {
         // 世界海岸：和中国同一套「贴纸」待遇，细一档（R4.3 + 2026-10-24 加粗）
-        ctx.strokeStyle = "rgba(255,255,255,0.85)";
+        ctx.strokeStyle = HALO;
         ctx.lineWidth = 2.1 * p.unit;
         ctx.stroke();
         ctx.strokeStyle = COAST_WORLD;
@@ -290,7 +290,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
           ctx.beginPath();
           for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
           // 白衬底（和中国同一套「贴纸」做法，细一档）：压在经纬网/外国内部界上不发虚
-          ctx.strokeStyle = "rgba(255,255,255,0.8)";
+          ctx.strokeStyle = HALO;
           ctx.lineWidth = 1.9 * p.unit;
           ctx.stroke();
           ctx.strokeStyle = admin1Border((0.7 * i) / 5);
@@ -312,7 +312,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
             // 轮廓：在同一条 path 上描（不重复 trace）。这里是 110m 那遍跳过 LOD 国家
             // 之后的替代品——不加这段，LOD 国家的国界就只剩省层那条细线，「全覆盖」断档
             if (lv.country) {
-              ctx.strokeStyle = "rgba(255,255,255,0.8)";
+              ctx.strokeStyle = HALO;
               ctx.lineWidth = 1.9 * p.unit;
               ctx.stroke();
               ctx.strokeStyle = admin1Border(0.7 * fade);
@@ -435,7 +435,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     ctx.beginPath();
     for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
     if (lv.country) {
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = HALO_SOLID;
       ctx.lineWidth = 2.6 * p.unit;
       ctx.stroke();
       ctx.strokeStyle = COAST_CN;

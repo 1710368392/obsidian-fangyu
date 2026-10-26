@@ -1,4 +1,4 @@
-import { initDiagTrace } from "./util/diagTrace";
+import { initDiagTrace, diagFile } from "./util/diagTrace";
 import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, rewriteCoord, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { PlaceIndex } from "./index/placeIndex";
@@ -7,10 +7,13 @@ import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
 import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai/extract";
 import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
 import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
+import { RouteBookMigrateModal } from "./ui/routeBookMigrateModal";
+import { migrateLegacyRoutes, LegacyRouteCandidate } from "./index/routeBookMigrate";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
 import type { GlobeViewMode } from "./map/globe";
 import { setCustomIcons } from "./map/icons";
+import { setCustomRouteBrushes } from "./index/routeBrushes";
 import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
 
 export default class FangyuPlugin extends Plugin {
@@ -19,8 +22,9 @@ export default class FangyuPlugin extends Plugin {
   history: EditHistory;
 
   async onload() {
-    initDiagTrace(this.app, `${this.app.vault.configDir}/plugins/fangyu`);
     await this.loadSettings();
+    // 档位来自设置，所以必须排在 loadSettings 之后
+    initDiagTrace(this.app, `${this.app.vault.configDir}/plugins/fangyu`, this.settings.diagTrace ?? "lean");
     this.index = new PlaceIndex(this.app);
     this.history = new EditHistory(this.app);
 
@@ -230,6 +234,19 @@ export default class FangyuPlugin extends Plugin {
       callback: () => void this.activateView(),
     });
     this.addCommand({
+      id: "open-route-studio",
+      name: "打开路线工作室",
+      callback: async () => {
+        const v = await this.mapView();
+        v?.openRouteStudio();
+      },
+    });
+    this.addCommand({
+      id: "merge-route-books",
+      name: "整理路线笔记到路线册",
+      callback: () => new RouteBookMigrateModal(this.app, this).open(),
+    });
+    this.addCommand({
       id: "rebuild-index",
       name: "重建地点索引",
       callback: async () => {
@@ -243,9 +260,10 @@ export default class FangyuPlugin extends Plugin {
       name: "导出当前地图截图",
       callback: async () => {
         // REST 触发时命令可能静默挂起：每步落一行进度，卡在哪一步一目了然
+        const prog = await diagFile("export-progress.log");
         const log = (m: string) =>
           this.app.vault.adapter
-            .append(`${this.app.vault.configDir}/plugins/fangyu/last-error.txt`, `${new Date().toISOString()} ${m}\n`)
+            .append(prog, `${new Date().toISOString()} ${m}\n`)
             .catch(() => {});
         await log("export-screenshot 开始");
         try {
@@ -410,7 +428,7 @@ export default class FangyuPlugin extends Plugin {
           console.error("[fangyu] 图版导出失败", e);
           try {
             await this.app.vault.adapter.write(
-              `${this.app.vault.configDir}/plugins/fangyu/plate-error.txt`,
+              await diagFile("plate-error.txt"),
               String(e?.stack || e)
             );
           } catch (e2) {
@@ -438,7 +456,7 @@ export default class FangyuPlugin extends Plugin {
           console.error("[fangyu] 批量图版导出失败", e);
           try {
             await this.app.vault.adapter.write(
-              `${this.app.vault.configDir}/plugins/fangyu/plates-error.txt`,
+              await diagFile("plates-error.txt"),
               String(e?.stack || e)
             );
           } catch (e2) {
@@ -465,7 +483,7 @@ export default class FangyuPlugin extends Plugin {
           console.error("[fangyu] 拼版导出失败", e);
           try {
             await this.app.vault.adapter.write(
-              `${this.app.vault.configDir}/plugins/fangyu/sheet-error.txt`,
+              await diagFile("sheet-error.txt"),
               String(e?.stack || e)
             );
           } catch (e2) {
@@ -556,7 +574,7 @@ export default class FangyuPlugin extends Plugin {
           console.error("[fangyu] 帧序列导出失败", e);
           try {
             await this.app.vault.adapter.write(
-              `${this.app.vault.configDir}/plugins/fangyu/frames-error.txt`,
+              await diagFile("frames-error.txt"),
               String(e?.stack || e)
             );
           } catch (e2) {
@@ -829,7 +847,7 @@ export default class FangyuPlugin extends Plugin {
     // 诊断：把扫描结果落盘，便于排查（不含正文）
     try {
       await this.app.vault.adapter.write(
-        `${this.app.vault.configDir}/plugins/fangyu/last-batch.json`,
+        await diagFile("last-batch.json"),
         JSON.stringify(
           {
             at: new Date().toISOString(),
@@ -926,10 +944,16 @@ export default class FangyuPlugin extends Plugin {
     workspace.revealLeaf(leaf);
   }
 
+  /** 整理旧路线到路线册；传入 candidates 可只整理指定目录（测试/脚本用）。 */
+  async migrateRoutesToBooks(candidates?: LegacyRouteCandidate[]) {
+    return migrateLegacyRoutes(this, candidates);
+  }
+
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
     // 自定义图标进渲染注册表（Path2D 缓存按它清）
     setCustomIcons(this.settings.customIcons);
+    setCustomRouteBrushes(this.settings.customRouteBrushes);
     // 旧版本的层级键名（province/city/county）迁移到中性名（admin1/2/3）
     const lv: any = this.settings.outlineLevels || {};
     if ("province" in lv || "city" in lv || "county" in lv) {

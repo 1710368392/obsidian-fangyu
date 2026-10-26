@@ -1886,7 +1886,7 @@
 .fy-trk-handle-end { right: 0; border-radius: 0 5px 5px 0; }
 .fy-trk-playhead {
   position: absolute; top: 0; bottom: 0; width: 2px;
-  background: var(--text-error, #c65b4e); pointer-events: none; z-index: 3;
+  background: var(--fy-vermillion, #b04a35); pointer-events: none; z-index: 3;
 }
 .fy-trk-undated { font-size: 10px; color: var(--text-faint); position: absolute; left: 8px; top: 6px; cursor: pointer; }
 .fy-tracks-empty { padding: 16px; text-align: center; color: var(--text-muted); font-size: 12px; }
@@ -3299,6 +3299,9 @@
   --fy-ink: #10151f;
   --fy-dim: #5a6478;
   --fy-faint: #8a93a6;
+  --fy-vermillion: #b04a35;
+  --fy-brass: #94744a;
+  --fy-sage: #5b7d78;
 
   --background-primary: var(--fy-paper);
   --background-primary-alt: #f4f6fb;
@@ -3326,28 +3329,33 @@
   --tab-outline-color: var(--fy-line);
 }
 
-/* ---------- 令牌：深色（红黑） ---------- */
+/* ---------- 令牌：深色（纸墨·夜） ----------
+ * 2026-10-26 对标路线工作室原型 [data-theme="night"]：
+ * 中性炭黑底 + 蓝灰强调，红只留给路线与会战，不再整屏红黑反相。 */
 body.theme-dark .fangyu-view,
 body.theme-dark .fy-dock-overlay {
-  --fy-accent: #ff3b5c;
-  --fy-accent-2: #ff5f7a;
-  --fy-line: rgba(255, 90, 120, 0.24);
-  --fy-line-strong: rgba(255, 90, 120, 0.42);
-  --fy-line-weak: rgba(255, 90, 120, 0.12);
-  --fy-hover: rgba(255, 59, 92, 0.08);
-  --fy-sel: rgba(255, 59, 92, 0.13);
-  --fy-paper: #08050a;
-  --fy-panel: #0d0810;
-  --fy-panel-2: #140c12;
-  --fy-ink: #f2e4e7;
-  --fy-dim: #a88a92;
-  --fy-faint: #6b5058;
+  --fy-accent: #8db1c8;
+  --fy-accent-2: #b8d2e2;
+  --fy-line: #3a4148;
+  --fy-line-strong: rgba(141, 177, 200, 0.42);
+  --fy-line-weak: #2f353b;
+  --fy-hover: rgba(141, 177, 200, 0.09);
+  --fy-sel: rgba(141, 177, 200, 0.15);
+  --fy-paper: #181b1f;
+  --fy-panel: #1b1f23;
+  --fy-panel-2: #1e2226;
+  --fy-ink: #e9e5da;
+  --fy-dim: #a7adb4;
+  --fy-faint: #858c94;
+  --fy-vermillion: #d07a64;
+  --fy-brass: #c2a26d;
+  --fy-sage: #86a9a2;
 
   --background-primary: var(--fy-paper);
-  --background-primary-alt: #0a060d;
+  --background-primary-alt: #1e2226;
   --background-secondary: var(--fy-panel);
   --background-secondary-alt: var(--fy-panel-2);
-  --background-modifier-form-field: #100a0e;
+  --background-modifier-form-field: #20242a;
   --background-modifier-border: var(--fy-line);
   --background-modifier-border-hover: var(--fy-line-strong);
   --background-modifier-border-focus: var(--fy-line-strong);
@@ -3356,13 +3364,13 @@ body.theme-dark .fy-dock-overlay {
   --text-normal: var(--fy-ink);
   --text-muted: var(--fy-dim);
   --text-faint: var(--fy-faint);
-  --text-on-accent: #ffffff;
-  --text-selection: rgba(255, 59, 92, 0.2);
-  --text-accent: var(--fy-accent);
+  --text-on-accent: #12181c;
+  --text-selection: rgba(141, 177, 200, 0.22);
+  --text-accent: var(--fy-accent-2);
   --text-accent-hover: var(--fy-accent-2);
   --interactive-accent: var(--fy-accent);
   --interactive-accent-hover: var(--fy-accent-2);
-  --interactive-accent-rgb: 255, 59, 92;
+  --interactive-accent-rgb: 141, 177, 200;
   --interactive-normal: var(--fy-panel);
   --interactive-hover: var(--fy-panel-2);
   --divider-color: var(--fy-line-weak);
@@ -3570,7 +3578,7 @@ body.theme-dark .fy-dock-overlay {
   background-color: var(--fy-paper);
 }
 body.theme-dark .fangyu-view {
-  --fy-fold: rgba(255, 90, 120, 0.05);
+  --fy-fold: rgba(141, 177, 200, 0.045);
 }
 .fangyu-view { --fy-fold: rgba(27, 63, 160, 0.055); }
 
@@ -3598,7 +3606,7 @@ body.theme-dark .fangyu-view {
   line-height: 1;
 }
 .fangyu-view { --fy-watermark: rgba(27, 63, 160, 0.028); }
-body.theme-dark .fangyu-view { --fy-watermark: rgba(255, 90, 120, 0.035); }
+body.theme-dark .fangyu-view { --fy-watermark: rgba(141, 177, 200, 0.05); }
 
 /* 图框：外框 + 内框 */
 .fy-decor-frame {
@@ -3643,7 +3651,7 @@ body.theme-dark .fangyu-view { --fy-watermark: rgba(255, 90, 120, 0.035); }
     radial-gradient(circle at 13px 50%, var(--fy-hole) 3.7px, transparent 4.3px) 0 0 / 26px 68px repeat-y;
 }
 .fangyu-view { --fy-hole: rgba(27, 63, 160, 0.28); }
-body.theme-dark .fangyu-view { --fy-hole: rgba(255, 90, 120, 0.3); }
+body.theme-dark .fangyu-view { --fy-hole: rgba(141, 177, 200, 0.22); }
 
 /* 修订章：淡红印章，旋转 −7°，噪声遮罩做磨损 */
 .fy-decor-stamp {
@@ -3662,7 +3670,7 @@ body.theme-dark .fangyu-view { --fy-hole: rgba(255, 90, 120, 0.3); }
   mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><filter id='m2'><feTurbulence baseFrequency='0.9' numOctaves='3'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='linear' slope='0.88'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23m2)' opacity='0.85'/></svg>");
 }
 .fangyu-view { --fy-stamp: rgba(172, 38, 30, 0.62); }
-body.theme-dark .fangyu-view { --fy-stamp: rgba(255, 70, 90, 0.55); }
+body.theme-dark .fangyu-view { --fy-stamp: rgba(208, 122, 100, 0.6); }
 
 /* 铅笔批注：楷体 + 手绘波浪下划线 */
 .fy-decor-pencil {
@@ -3685,7 +3693,7 @@ body.theme-dark .fangyu-view { --fy-stamp: rgba(255, 70, 90, 0.55); }
 }
 .fangyu-view { --fy-pencil: rgba(58, 64, 78, 0.5); }
 body.theme-dark .fangyu-view {
-  --fy-pencil: rgba(190, 180, 184, 0.42);
+  --fy-pencil: rgba(167, 173, 180, 0.45);
 }
 
 /* 让出页边：内容（地图/面板/时间条）内缩，装饰画在页边上 */
@@ -4201,7 +4209,7 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   --fy-load-shade: rgba(20, 40, 60, 0.15);
 }
 body.theme-dark .fangyu-view {
-  --fy-load-sheen: rgba(255, 235, 240, 0.24);
+  --fy-load-sheen: rgba(214, 232, 240, 0.2);
   --fy-load-shade: rgba(0, 0, 0, 0.38);
 }
 
@@ -4628,3 +4636,364 @@ body.theme-dark .fangyu-view {
 }
 .fangyu-view .fy-canvas.is-route-adding { cursor: crosshair !important; }
 .fangyu-view .fy-canvas.is-dragging-route-stop { cursor: grabbing !important; }
+/* ---------- 路线工作室（路线册 + 笔刷库） ---------- */
+.fy-flybody[data-tool="routes"],
+.fy-toolbody[data-tool="routes"] {
+  padding: 0;
+  overflow: hidden;
+}
+
+.fy-route-studio {
+  height: 100%;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.fy-rs-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px 7px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex: 0 0 auto;
+}
+.fy-rs-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.fy-rs-count {
+  font-size: 9px;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+.fy-rs-head-actions { display: flex; gap: 4px; }
+
+.fy-rs-tabs {
+  display: flex;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex: 0 0 auto;
+}
+.fy-rs-tab {
+  flex: 1;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.fy-rs-tab:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+.fy-rs-tab.is-on { color: var(--text-normal); border-bottom-color: var(--interactive-accent); }
+
+.fy-rs-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 10px 12px;
+}
+
+.fy-rs-search input {
+  width: 100%;
+  height: 27px;
+  padding: 0 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 5px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 10.5px;
+  outline: none;
+}
+.fy-rs-search input:focus { border-color: var(--interactive-accent); }
+.fy-rs-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 8px; }
+.fy-rs-chip {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  cursor: pointer;
+}
+.fy-rs-chip:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+.fy-rs-chip.is-on { background: var(--interactive-accent); color: var(--text-on-accent); border-color: var(--interactive-accent); }
+
+.fy-rs-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.fy-rs-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+  box-shadow: none;
+  text-align: left;
+  cursor: pointer;
+}
+.fy-rs-card:hover { border-color: var(--background-modifier-border-hover); background: var(--background-modifier-hover); }
+.fy-rs-card.is-on { border-color: var(--interactive-accent); box-shadow: 0 0 0 1px var(--interactive-accent) inset; }
+.fy-rs-thumb {
+  width: 100%;
+  height: 42px;
+  display: block;
+  border-radius: 4px;
+  background: var(--background-primary);
+}
+.fy-rs-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 4px;
+  color: var(--text-normal);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-rs-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fy-rs-badge {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 2px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 2px;
+  color: var(--text-faint);
+  font-size: 7.5px;
+  font-weight: 400;
+}
+.fy-rs-meta {
+  margin-top: 1px;
+  color: var(--text-faint);
+  font-size: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-rs-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.fy-rs-hint {
+  padding: 5px 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+.fy-rs-empty {
+  padding: 26px 8px;
+  color: var(--text-faint);
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.8;
+}
+.fy-rs-empty-title { margin-bottom: 4px; color: var(--text-normal); font-size: 13px; }
+
+.fy-rs-route-head { display: flex; align-items: flex-start; gap: 8px; margin: 2px 0 8px; }
+.fy-rs-route-swatch { width: 6px; align-self: stretch; min-height: 34px; border-radius: 3px; flex: 0 0 6px; }
+.fy-rs-route-main { flex: 1; min-width: 0; }
+.fy-rs-route-name {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  outline: none;
+}
+.fy-rs-route-sub { margin-top: 2px; color: var(--text-faint); font-size: 8.5px; }
+
+.fy-rs-brush-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+}
+.fy-rs-brush-link .fy-rs-thumb { width: 72px; height: 38px; flex: 0 0 72px; }
+.fy-rs-brush-info { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.fy-rs-brush-name { width: 100%; color: var(--text-normal); font-size: 11px; font-weight: 600; }
+.fy-rs-brush-sub { width: 100%; color: var(--text-faint); font-size: 8.5px; }
+.fy-rs-brush-info .fy-btn { height: 19px; font-size: 8.5px; }
+
+.fy-rs-scopes { display: flex; flex-wrap: wrap; gap: 3px; margin: 7px 0 5px; }
+.fy-rs-scope {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 9px;
+  cursor: pointer;
+}
+.fy-rs-scope:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+.fy-rs-scope.is-on { border-color: var(--interactive-accent); color: var(--interactive-accent); background: var(--background-modifier-hover); }
+
+.fy-rs-group { margin-top: 8px; padding-top: 3px; border-top: 1px solid var(--background-modifier-border); }
+.fy-rs-group-h {
+  margin: 2px 0 2px;
+  color: var(--text-faint);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.fy-rs-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.fy-rs-field:last-child { border-bottom: 0; }
+.fy-rs-k { width: 48px; flex: 0 0 48px; color: var(--text-muted); font-size: 10px; }
+.fy-rs-ctl { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.fy-rs-ov { width: 4px; height: 4px; flex: 0 0 4px; border-radius: 50%; background: transparent; }
+.fy-rs-ov.is-on { background: var(--interactive-accent); }
+.fy-rs-segbtn {
+  height: 19px;
+  padding: 0 5px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 3px;
+  background: var(--background-primary);
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 8.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fy-rs-segbtn:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+.fy-rs-segbtn.is-on { background: var(--interactive-accent); color: var(--text-on-accent); border-color: var(--interactive-accent); }
+.fy-rs-input {
+  width: 72px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 3px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 9px;
+  outline: none;
+}
+.fy-rs-input:focus { border-color: var(--interactive-accent); }
+
+.fy-rs-stops { margin-top: 10px; padding-top: 3px; border-top: 1px solid var(--background-modifier-border); }
+.fy-rs-stop { display: flex; align-items: center; gap: 5px; height: 22px; font-size: 10px; }
+.fy-rs-stop-i { width: 14px; flex: 0 0 14px; text-align: right; color: var(--text-faint); font-size: 8px; }
+.fy-rs-stop-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-rs-stop-d { color: var(--text-faint); font-size: 8px; }
+.fy-rs-stop-k { padding: 0 2px; border: 1px solid var(--background-modifier-border); border-radius: 2px; color: var(--text-faint); font-size: 7.5px; }
+.fy-rs-stop-hint { margin-top: 3px; color: var(--text-faint); font-size: 8.5px; line-height: 1.5; }
+.fy-flybody[data-tool="routes"] { min-height: 420px; }
+.fy-props-brush-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.fy-migrate-list {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 8px 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--background-modifier-border);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.fy-migrate-group { padding: 6px 0; border-bottom: 1px solid var(--background-modifier-border); }
+.fy-migrate-group:last-child { border-bottom: 0; }
+.fy-migrate-folder { color: var(--text-normal); font-size: 12px; font-weight: 600; }
+.fy-migrate-names { margin-top: 2px; color: var(--text-muted); font-size: 10.5px; line-height: 1.5; }
+.fy-rs-card {
+  height: auto;
+  min-height: 86px;
+  line-height: 1.3;
+  overflow: hidden;
+}
+.fy-rs-ctl .fy-props-seg { flex-wrap: wrap; }
+.fy-rs-ctl .fy-props-seg { width: 100%; min-width: 0; }
+
+/* ============================================================================
+ * 夜模式对齐（2026-10-26）
+ * 图纸令牌之前有一批写死亮色的老规则（白药片按钮、#185fa5、#eeece7 底、
+ * 米色遮罩）。夜模式炭黑底上它们会变成白斑与亮蓝，只在这里按令牌重声明，
+ * 全部前缀 body.theme-dark —— 亮色一套保持原样。
+ * ========================================================================== */
+
+body.theme-dark .fangyu-view .fy-map-wrap { background: var(--fy-paper); }
+
+body.theme-dark .fangyu-view .fy-empty {
+  background: color-mix(in srgb, var(--fy-paper) 88%, transparent);
+  color: var(--fy-ink);
+}
+body.theme-dark .fangyu-view .fy-empty-title { color: var(--fy-ink); }
+body.theme-dark .fangyu-view .fy-empty-code { background: var(--fy-panel-2); color: var(--fy-dim); }
+body.theme-dark .fangyu-view .fy-empty-tip { color: var(--fy-faint); }
+
+body.theme-dark .fangyu-view .fy-chip-sel {
+  background: var(--fy-accent) !important;
+  color: var(--text-on-accent) !important;
+}
+
+body.theme-dark .fangyu-view .fy-time-all,
+body.theme-dark .fangyu-view .fy-time-play,
+body.theme-dark .fangyu-view .fy-time-step,
+body.theme-dark .fangyu-view .fy-time-speed {
+  border: 0.5px solid var(--fy-line-strong);
+  background: transparent;
+  color: var(--fy-accent);
+}
+body.theme-dark .fangyu-view .fy-time-all:hover,
+body.theme-dark .fangyu-view .fy-time-play:hover,
+body.theme-dark .fangyu-view .fy-time-step:hover,
+body.theme-dark .fangyu-view .fy-time-speed:hover { background: var(--fy-hover); }
+body.theme-dark .fangyu-view .fy-time-play.is-on {
+  background: var(--fy-accent);
+  border-color: var(--fy-accent);
+  color: var(--text-on-accent);
+}
+body.theme-dark .fangyu-view .fy-time-step { color: var(--fy-dim); }
+
+body.theme-dark .fangyu-view .fy-range { accent-color: var(--fy-accent); }
+body.theme-dark .fangyu-view .fy-year { color: var(--fy-ink); }
+body.theme-dark .fangyu-view .fy-alive { color: var(--fy-dim); }
+
+body.theme-dark .fangyu-view .fy-chip-ok {
+  background: rgba(134, 169, 162, 0.16);
+  color: #86a9a2;
+}
+body.theme-dark .fangyu-view .fy-chip-dim { color: var(--fy-dim); }

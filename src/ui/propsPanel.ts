@@ -5,10 +5,35 @@ import { DockLayer, OutlineLevels } from "../settings";
 import { LEVEL_LABELS } from "../settings";
 import { NewIconModal } from "./newIconModal";
 import { IconPickerModal } from "./iconPickerModal";
-import { NewRouteModal, SketchStop, routeNoteYaml } from "./newRouteModal";
+import { NewRouteModal, SketchStop } from "./newRouteModal";
+import { appendStopItem, removeStopItem, updateInlineStopCoord, updateInlineStopValue } from "../index/routeStops";
+import {
+  appendRouteBookItem,
+  emptyRouteBook,
+  isRouteBookFrontmatter,
+  newRouteId,
+  readRouteBook,
+  removeRouteBookItem,
+  updateRouteBookItem,
+} from "../index/routeBook";
+import {
+  allRouteBrushes,
+  customRouteBrushList,
+  ROUTE_BRUSH_GROUPS,
+  makeRouteBrush,
+  brushForStyle,
+  RouteBrush,
+  RouteBrushSpec,
+  routeBrushById,
+  ROUTE_BRUSH_DEFAULTS,
+  setCustomRouteBrushes,
+} from "../index/routeBrushes";
 import { NewPlaceModal, NewPlaceData } from "./newPlaceModal";
+import { drawRouteBrushPreview } from "./routeBrushPreview";
+import { RouteBookMigrateModal } from "./routeBookMigrateModal";
 import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
+import { setSegStyle } from "../index/styleBlock";
 import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, setCustomIcons } from "../map/icons";
 import { formatSpan, formatYear } from "../geo/year";
 import type FangyuPlugin from "../main";
@@ -25,6 +50,7 @@ export interface PropsPanelHost {
   canvas: HTMLCanvasElement;
   colorOf(name: string): string;
   connectMode: boolean;
+  focusRouteByPath(path: string | null): void;
   createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string>;
   dock: ToolDock;
   ensureLayerNamed(name: string): DockLayer | null;
@@ -38,6 +64,7 @@ export interface PropsPanelHost {
   plugin: FangyuPlugin;
   pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
   refresh(): void;
+  refreshTracks(): void;
   routeColor(r: FangyuRoute): string;
   selectedLayerId: string | null;
   selectedRoutePath: string | null;
@@ -48,7 +75,38 @@ export interface PropsPanelHost {
   writeRaw(path: string, raw: string): Promise<void>;
 }
 
+const ROUTE_STYLE_KEYS = [
+  "线型", "线型图案", "线宽", "曲度", "箭头", "箭头形状", "箭头间距",
+  "流动", "流动方式", "纹理", "锥度", "透明度", "衬底", "发光", "标签", "站点标记", "路线颜色", "颜色",
+];
+
+function totalOverridesOf(route: FangyuRoute): number {
+  let n = Object.keys(route.brushOverrides ?? {}).length;
+  for (const seg of Object.values(route.segStyles ?? {})) n += Object.keys(seg ?? {}).length;
+  return n;
+}
+
+const SEG_KEY_CN: Record<string, string> = {
+  color: "颜色", width: "宽", dash: "线型", dashPattern: "线型图案", flow: "流动",
+  flowMode: "流动方式", arrow: "箭头", arrowShape: "箭头形状", arrowSpacing: "箭头间距",
+  texture: "纹理", taper: "锥度", opacity: "透明度", casing: "衬底", glow: "发光",
+  label: "标签", stopMarks: "站点标记", curve: "曲度",
+};
+
+const STYLE_KEY_CN: Record<string, string> = {
+  color: "路线颜色", dash: "线型", dashPattern: "线型图案", width: "线宽", curve: "曲度",
+  arrow: "箭头", arrowShape: "箭头形状", arrowSpacing: "箭头间距",
+  flow: "流动", flowMode: "流动方式", texture: "纹理", taper: "锥度",
+  opacity: "透明度", casing: "衬底", glow: "发光", label: "标签", stopMarks: "站点标记",
+};
+
 export class PropsPanel {
+  routeStudioTab: "library" | "current" = "library";
+  private routeStudioFilter = "全部";
+  private routeStudioSearch = "";
+  private routeStudioScope: number | null = null;
+  private routeStudioPath: string | null = null;
+
   constructor(private host: PropsPanelHost) {}
 
   iconOptsForModal() {
@@ -124,6 +182,505 @@ export class PropsPanel {
     add.onclick = () => this.openNewIcon("", () => this.renderIconLib(container));
   }
 
+  /* ═══════════════════════════════════════════════════════════
+     路线工作室：库 / 当前。挂在右侧工具坞「路线」里。
+     ═══════════════════════════════════════════════════════════ */
+
+  private routeStudioEl: HTMLElement | null = null;
+  private routeStudioScroll = 0;
+
+  renderRouteStudio(container: HTMLElement) {
+    container.empty();
+    container.addClass("fy-route-studio");
+    this.routeStudioEl = container;
+    const route = this.routeByPath(this.host.selectedRoutePath);
+    if ((route?.path ?? null) !== this.routeStudioPath) {
+      this.routeStudioPath = route?.path ?? null;
+      this.routeStudioScope = null;
+      this.routeStudioScroll = 0;
+    }
+    if (this.routeStudioScope != null && (!route || this.routeStudioScope >= route.stops.length - 1)) {
+      this.routeStudioScope = null;
+    }
+
+    const head = container.createDiv({ cls: "fy-rs-head" });
+    const title = head.createDiv({ cls: "fy-rs-title" });
+    title.createSpan({ text: "路线工作室" });
+    title.createSpan({ cls: "fy-rs-count", text: `路线 · ${this.host.plugin.index.routes.length} 条` });
+    const actions = head.createDiv({ cls: "fy-rs-head-actions" });
+    const newRoute = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 新路线" });
+    newRoute.onclick = () => this.openNewRoute();
+
+    const tabs = container.createDiv({ cls: "fy-rs-tabs" });
+    for (const [id, label] of [["library", "库"], ["current", "当前"]] as const) {
+      const b = tabs.createEl("button", {
+        cls: "fy-rs-tab" + (this.routeStudioTab === id ? " is-on" : ""),
+        text: label,
+      });
+      b.onclick = () => {
+        this.routeStudioTab = id;
+        this.routeStudioScroll = 0;
+        if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
+      };
+    }
+
+    const body = container.createDiv({ cls: "fy-rs-body" });
+    body.onscroll = () => { this.routeStudioScroll = body.scrollTop; };
+    if (this.routeStudioTab === "library") this.renderRouteLibrary(body, route);
+    else this.renderRouteCurrent(body, route);
+    body.scrollTop = this.routeStudioScroll;
+  }
+
+  private renderRouteLibrary(body: HTMLElement, route: FangyuRoute | null) {
+    if (!route) {
+      const hint = body.createDiv({ cls: "fy-rs-hint" });
+      hint.setText("未选中路线：点一个笔刷，设成新路线的默认笔刷。");
+    }
+    const searchRow = body.createDiv({ cls: "fy-rs-search" });
+    const input = searchRow.createEl("input", {
+      type: "search",
+      attr: { placeholder: "搜索笔刷 · 行军 / 水战 / 自定义" },
+    });
+    input.value = this.routeStudioSearch;
+    const chips = body.createDiv({ cls: "fy-rs-chips" });
+    const grid = body.createDiv({ cls: "fy-rs-grid" });
+    const paint = () => {
+      for (const c of Array.from(chips.children)) {
+        (c as HTMLElement).toggleClass("is-on", (c as HTMLElement).dataset.filter === this.routeStudioFilter);
+      }
+      this.renderRouteBrushGrid(grid, route);
+    };
+    input.oninput = () => {
+      this.routeStudioSearch = input.value;
+      this.renderRouteBrushGrid(grid, route);
+    };
+    const groups = ["全部", ...ROUTE_BRUSH_GROUPS];
+    for (const g of groups) {
+      const b = chips.createEl("button", { cls: "fy-rs-chip" + (this.routeStudioFilter === g ? " is-on" : ""), text: g });
+      b.dataset.filter = g;
+      b.onclick = () => {
+        this.routeStudioFilter = g;
+        paint();
+      };
+    }
+    this.renderRouteBrushGrid(grid, route);
+
+    const foot = body.createDiv({ cls: "fy-rs-foot" });
+    const newBrush = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 当前存为笔刷" });
+    newBrush.disabled = !route;
+    newBrush.onclick = () => route && void this.createBrushFromRoute(route);
+    const openBook = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: "路线册" });
+    openBook.onclick = () => void this.openRouteBook(route);
+    const merge = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: "整理旧路线" });
+    merge.onclick = () => new RouteBookMigrateModal(this.host.app, this.host.plugin).open();
+    const newRoute = foot.createEl("button", { cls: "fy-btn fy-btn-mini is-primary", text: "新建路线" });
+    newRoute.onclick = () => this.openNewRoute();
+  }
+
+  private renderRouteBrushGrid(grid: HTMLElement, route: FangyuRoute | null) {
+    grid.empty();
+    const q = this.routeStudioSearch.trim().toLowerCase();
+    const all = allRouteBrushes();
+    const list = all.filter((b) => {
+      if (this.routeStudioFilter !== "全部" && b.group !== this.routeStudioFilter) return false;
+      return !q || `${b.name} ${b.group}`.toLowerCase().includes(q);
+    });
+    if (!list.length) {
+      grid.createDiv({ cls: "fy-rs-empty", text: "没有匹配的笔刷" });
+      return;
+    }
+    const customIds = new Set(customRouteBrushList().map((b) => b.id));
+    const isUserBrush = (id: string) => customIds.has(id);
+    const defaultId = this.host.plugin.settings.defaultRouteBrushId;
+    for (const brush of list) {
+      const card = grid.createEl("button", {
+        cls: "fy-rs-card" + (route?.brushId === brush.id ? " is-on" : "") + (!route && defaultId === brush.id ? " is-default" : ""),
+        attr: { "aria-label": `应用笔刷 ${brush.name}` },
+      });
+      card.title = `${brush.name} · ${brush.group}${brush.builtin ? "" : " · 自定义"}`;
+      const cv = card.createEl("canvas", { cls: "fy-rs-thumb" });
+      drawRouteBrushPreview(cv, brush, { color: route ? this.host.routeColor(route) : "#8c6d4f", width: 240, height: 80 });
+      const name = card.createDiv({ cls: "fy-rs-name" });
+      name.createSpan({ text: brush.name });
+      if (!route && defaultId === brush.id) name.createSpan({ cls: "fy-rs-badge", text: "默认" });
+      else if (isUserBrush(brush.id)) name.createSpan({ cls: "fy-rs-badge", text: "自定义" });
+      const meta = card.createDiv({ cls: "fy-rs-meta", text: `${brush.group} · ${brush.spec.dash === "custom" ? "断线" : brush.spec.dash === "solid" ? "实线" : brush.spec.dash === "dotted" ? "点线" : brush.spec.dash === "sparse" ? "疏点" : brush.spec.dash === "dashdot" ? "点划" : "虚线"}` });
+      void meta;
+      card.onclick = () => void this.applyRouteBrush(route, brush);
+      if (customIds.has(brush.id)) {
+        card.oncontextmenu = (ev) => {
+          ev.preventDefault();
+          const menu = new Menu();
+          menu.addItem((mi) =>
+            mi.setTitle("删除自定义笔刷").setIcon("trash-2").onClick(() => void this.deleteCustomBrush(brush))
+          );
+          menu.showAtMouseEvent(ev);
+        };
+      }
+    }
+  }
+
+  private async applyRouteBrush(route: FangyuRoute | null, brush: RouteBrush) {
+    if (!route) {
+      this.host.plugin.settings.defaultRouteBrushId = brush.id;
+      await this.host.plugin.saveSettings();
+      this.host.dock.refreshToolBody("routes");
+      new Notice(`新路线默认笔刷：${brush.name}`);
+      return;
+    }
+    this.routeStudioScope = null;
+    const clearKeys = ROUTE_STYLE_KEYS;
+    if (route.bookPath) {
+      await this.editBookRoute(
+        route,
+        (item) => {
+          item["笔刷"] = brush.id;
+          for (const k of clearKeys) delete item[k];
+        },
+        `应用笔刷 · ${brush.name}`
+      );
+    } else {
+      await this.patchRouteNote(
+        route.path,
+        (raw) => {
+          let out = setFieldLine(raw, ["笔刷", "brush"], brush.id);
+          for (const k of clearKeys) out = setFieldLine(out, [k], null);
+          return out;
+        },
+        `应用笔刷 · ${brush.name}`
+      );
+    }
+    this.host.focusRouteByPath(route.path);
+    this.host.dock.refreshToolBody("routes");
+    new Notice(`已应用笔刷「${brush.name}」；整条覆盖已清空，段覆盖保留`);
+  }
+
+  private async createBrushFromRoute(route: FangyuRoute) {
+    const spec = this.routeSpecOf(route, null);
+    const brush = makeRouteBrush(`自定义·${route.name}`, spec);
+    const st = this.host.plugin.settings;
+    st.customRouteBrushes = [...(st.customRouteBrushes ?? []), brush];
+    setCustomRouteBrushes(st.customRouteBrushes);
+    await this.host.plugin.saveSettings();
+    await this.applyRouteBrush(route, brush);
+    this.host.dock.refreshToolBody("routes");
+    new Notice(`已存为笔刷：${brush.name}`);
+  }
+
+  private async deleteCustomBrush(brush: RouteBrush) {
+    const st = this.host.plugin.settings;
+    st.customRouteBrushes = (st.customRouteBrushes ?? []).filter((b) => b.id !== brush.id);
+    if (st.defaultRouteBrushId === brush.id) delete st.defaultRouteBrushId;
+    setCustomRouteBrushes(st.customRouteBrushes);
+    await this.host.plugin.saveSettings();
+    this.host.dock.refreshToolBody("routes");
+    new Notice(`已删除笔刷「${brush.name}」`);
+  }
+
+  private async openRouteBook(route?: FangyuRoute | null) {
+    const path = route ? (route.bookPath ?? route.path) : await this.ensureRouteBook();
+    if (!path) return;
+    const f = this.host.app.vault.getAbstractFileByPath(path);
+    if (f instanceof TFile) await this.host.app.workspace.getLeaf(false).openFile(f);
+  }
+
+  private routeSpecOf(route: FangyuRoute, seg: number | null): RouteBrushSpec {
+    const brush = routeBrushById(route.brushId);
+    const segSt = seg == null ? undefined : route.segStyles?.[seg];
+    const base: RouteBrushSpec = {
+      ...ROUTE_BRUSH_DEFAULTS,
+      ...(brush?.spec ?? {}),
+      color: route.color ?? (brush && brush.spec.color !== "auto" ? brush.spec.color : "auto"),
+      dash: route.dash,
+      dashPattern: route.dashPattern ?? [10, 4],
+      width: route.width,
+      curve: route.curve,
+      arrow: route.arrow,
+      arrowShape: route.arrowShape ?? "tri",
+      arrowSpacing: route.arrowSpacing ?? 0,
+      flow: route.flow,
+      flowMode: route.flowMode ?? "dash",
+      texture: route.texture ?? "none",
+      taper: route.taper ?? 0,
+      opacity: route.opacity ?? 1,
+      casing: route.casing !== false,
+      glow: route.glow ?? 0,
+      label: route.label ?? false,
+      stopMarks: route.stopMarks !== false,
+    };
+    if (segSt) Object.assign(base, segSt);
+    return base;
+  }
+
+  private async writeRouteStyleField(
+    route: FangyuRoute,
+    key: keyof RouteBrushSpec,
+    value: string | number | boolean | number[] | null
+  ) {
+    const seg = this.routeStudioScope;
+    const cn = (seg != null ? SEG_KEY_CN[key] : undefined) ?? STYLE_KEY_CN[key] ?? String(key);
+    const label = `路线样式 · ${cn}`;
+    if (seg != null) {
+      const rawValue =
+        value == null ? null : Array.isArray(value) ? value.join(",") : typeof value === "boolean" ? (value ? "是" : "否") : value;
+      await this.writeSegStyle(route.path, seg, { [cn]: rawValue }, label);
+      return;
+    }
+    if (route.bookPath) {
+      await this.editBookRoute(
+        route,
+        (item) => {
+          if (value == null) delete item[cn];
+          else item[cn] = value;
+          if (key === "dash" && value !== "custom") delete item["线型图案"];
+        },
+        label
+      );
+      return;
+    }
+    await this.patchRouteNote(
+      route.path,
+      (raw) => {
+        const keys = key === "color" ? [cn, "颜色", String(key)] : [cn, String(key)];
+        let out = setFieldLine(raw, keys, value == null ? null : this.yamlValue(value));
+        if (key === "dash" && value !== "custom") out = setFieldLine(out, ["线型图案", "dashPattern"], null);
+        return out;
+      },
+      label
+    );
+  }
+
+  private yamlValue(value: string | number | boolean | number[]): string {
+    if (Array.isArray(value)) return value.join(", ");
+    if (typeof value === "boolean") return value ? "是" : "否";
+    return String(value);
+  }
+
+  private mutateRouteSpec(route: FangyuRoute, key: string, value: number | boolean | string) {
+    if (this.routeStudioScope == null) {
+      (route as any)[key] = value;
+      return;
+    }
+    route.segStyles = route.segStyles ?? [];
+    const cur = route.segStyles[this.routeStudioScope] ?? (route.segStyles[this.routeStudioScope] = {});
+    (cur as any)[key] = value;
+  }
+
+  private renderRouteCurrent(body: HTMLElement, route: FangyuRoute | null) {
+    if (!route) {
+      const empty = body.createDiv({ cls: "fy-rs-empty" });
+      empty.createDiv({ cls: "fy-rs-empty-title", text: "还没有选中路线" });
+      empty.createDiv({ text: "在地图上点一条线，或在图层面板选中一条路线。" });
+      const b = empty.createEl("button", { cls: "fy-btn fy-btn-mini is-primary", text: "新建路线" });
+      b.onclick = () => this.openNewRoute();
+      return;
+    }
+    const head = body.createDiv({ cls: "fy-rs-route-head" });
+    const swatch = head.createDiv({ cls: "fy-rs-route-swatch" });
+    swatch.style.background = this.host.routeColor(route);
+    const main = head.createDiv({ cls: "fy-rs-route-main" });
+    const name = main.createEl("input", { cls: "fy-rs-route-name", type: "text" });
+    name.value = route.name;
+    name.onchange = () => {
+      const v = name.value.trim();
+      if (v && v !== route.name) void this.writeRouteField(route.path, ["名称", "name"], v, "重命名路线");
+    };
+    name.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") name.blur();
+    });
+    main.createDiv({
+      cls: "fy-rs-route-sub",
+      text: `${route.stops.length} 站 · ${route.bookPath ? "路线册" : "独立笔记"}${route.layer ? " · " + route.layer : ""}`,
+    });
+
+    const brush = routeBrushById(route.brushId);
+    const link = body.createDiv({ cls: "fy-rs-brush-link" });
+    const cv = link.createEl("canvas", { cls: "fy-rs-thumb" });
+    drawRouteBrushPreview(
+      cv,
+      brush ?? { id: "local", name: "本地样式", group: "", builtin: true, spec: this.routeSpecOf(route, null) },
+      { color: this.host.routeColor(route), width: 240, height: 80 }
+    );
+    const info = link.createDiv({ cls: "fy-rs-brush-info" });
+    info.createDiv({ cls: "fy-rs-brush-name", text: brush?.name ?? "未链接笔刷" });
+    info.createDiv({
+      cls: "fy-rs-brush-sub",
+      text: brush ? `已链接 · ${totalOverridesOf(route)} 项覆盖` : "使用风格预设 / 路线字段",
+    });
+    const change = info.createEl("button", { cls: "fy-btn fy-btn-mini", text: brush ? "换笔刷" : "选笔刷" });
+    change.onclick = () => {
+      this.routeStudioTab = "library";
+      if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
+    };
+    const open = info.createEl("button", { cls: "fy-btn fy-btn-mini", text: route.bookPath ? "路线册" : "打开笔记" });
+    open.onclick = () => void this.openRouteBook(route);
+
+    const scopeRow = body.createDiv({ cls: "fy-rs-scopes" });
+    const mkScope = (label: string, scope: number | null) => {
+      const b = scopeRow.createEl("button", {
+        cls: "fy-rs-scope" + (this.routeStudioScope === scope ? " is-on" : ""),
+        text: label,
+      });
+      b.onclick = () => {
+        this.routeStudioScope = scope;
+        if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
+      };
+    };
+    mkScope("整条路线", null);
+    for (let i = 0; i < route.stops.length - 1; i++) {
+      mkScope(`段 ${i + 1}`, i);
+    }
+
+    this.renderRouteStyleControls(body, route);
+    this.renderRouteStops(body, route);
+
+    const foot = body.createDiv({ cls: "fy-rs-foot" });
+    const reset = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: this.routeStudioScope == null ? "清空整条覆盖" : "清空段覆盖" });
+    reset.onclick = () => void this.resetRouteStyle(route);
+    const open2 = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: "打开路线册" });
+    open2.onclick = () => void this.openRouteBook(route);
+  }
+
+  private renderRouteStyleControls(body: HTMLElement, route: FangyuRoute) {
+    const seg = this.routeStudioScope;
+    const spec = this.routeSpecOf(route, seg);
+    const ov = seg == null ? (route.brushOverrides ?? {}) : ((route.segStyles?.[seg] as any) ?? {});
+    const hasOv = (key: string) => Object.prototype.hasOwnProperty.call(ov, key);
+
+    const group = (title: string) => {
+      const g = body.createDiv({ cls: "fy-rs-group" });
+      g.createDiv({ cls: "fy-rs-group-h", text: title });
+      return g;
+    };
+    const row = (g: HTMLElement, label: string, key: string) => {
+      const r = g.createDiv({ cls: "fy-rs-field" });
+      r.createSpan({ cls: "fy-rs-k", text: label });
+      const ctl = r.createDiv({ cls: "fy-rs-ctl" });
+      const ovDot = r.createSpan({ cls: "fy-rs-ov" + (hasOv(key) ? " is-on" : "") });
+      void ovDot;
+      return ctl;
+    };
+    const segmented = (g: HTMLElement, key: keyof RouteBrushSpec, label: string, options: Array<[string, string]>) => {
+      const ctl = row(g, label, key);
+      const wrap = ctl.createDiv({ cls: "fy-props-seg" });
+      for (const [text, value] of options) {
+        const b = wrap.createEl("button", { cls: "fy-rs-segbtn" + (String(spec[key]) === value ? " is-on" : ""), text });
+        b.onclick = () => void this.writeRouteStyleField(route, key, value);
+      }
+    };
+    const range = (g: HTMLElement, key: keyof RouteBrushSpec, label: string, min: number, max: number, step: number, fmt: (v: number) => string) => {
+      const ctl = row(g, label, key);
+      const input = ctl.createEl("input", { type: "range", cls: "fy-props-range", attr: { min: String(min), max: String(max), step: String(step) } });
+      input.value = String(spec[key] ?? min);
+      const val = ctl.createSpan({ cls: "fy-props-val", text: fmt(Number(spec[key] ?? min)) });
+      input.oninput = () => {
+        const v = Number(input.value);
+        val.setText(fmt(v));
+        this.mutateRouteSpec(route, key, v);
+        this.host.invalidate();
+      };
+      input.onchange = () => void this.writeRouteStyleField(route, key, Number(input.value));
+    };
+    const toggle = (g: HTMLElement, key: keyof RouteBrushSpec, label: string) => {
+      const ctl = row(g, label, key);
+      const sw = ctl.createDiv({ cls: "fy-switch" + (spec[key] ? " on" : "") });
+      sw.onclick = () => void this.writeRouteStyleField(route, key, !spec[key]);
+    };
+
+    const line = group("线形");
+    segmented(line, "dash", "线型", [["实线", "solid"], ["虚线", "dashed"], ["点线", "dotted"], ["点划", "dashdot"], ["疏点", "sparse"], ["自定义", "custom"]]);
+    if (spec.dash === "custom") {
+      const ctl = row(line, "图案", "dashPattern");
+      const input = ctl.createEl("input", { type: "text", cls: "fy-rs-input" });
+      input.value = (spec.dashPattern ?? [10, 4]).join(",");
+      input.onchange = () => {
+        const arr = input.value.split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+        if (arr.length) void this.writeRouteStyleField(route, "dashPattern", arr);
+      };
+    }
+    range(line, "width", "线宽", 1, 5, 0.1, (v) => v.toFixed(1));
+    if (seg == null) range(line, "curve", "曲率", 0, 0.7, 0.01, (v) => Math.round(v * 100) + "%");
+    range(line, "taper", "锥度", 0, 0.6, 0.05, (v) => Math.round(v * 100) + "%");
+
+    const ink = group("墨色");
+    const colorCtl = row(ink, "颜色", "color");
+    const sw = colorCtl.createDiv({ cls: "fy-props-sw" });
+    const auto = sw.createEl("button", { cls: "fy-props-auto" + (spec.color === "auto" ? " is-on" : ""), text: "自动" });
+    auto.title = "跟随笔刷 / 图层 / 风格色";
+    auto.onclick = () => void this.writeRouteStyleField(route, "color", null);
+    for (const c of PALETTE) {
+      const b = sw.createEl("button", { cls: "fy-props-color" + (String(spec.color).toLowerCase() === c.toLowerCase() ? " is-on" : "") });
+      b.style.background = c;
+      b.title = c;
+      b.onclick = () => void this.writeRouteStyleField(route, "color", c);
+    }
+    toggle(ink, "casing", "衬底");
+    range(ink, "glow", "外发光", 0, 10, 0.5, (v) => v.toFixed(1));
+
+    if (seg == null) {
+      const arrow = group("箭头");
+      segmented(arrow, "arrow", "方向", [["无", "none"], ["终点", "end"], ["起点", "start"], ["双向", "both"]]);
+      segmented(arrow, "arrowShape", "形状", [["三角", "tri"], ["燕尾", "barb"], ["空心", "open"], ["沿线", "repeat"]]);
+      range(arrow, "arrowSpacing", "间距", 0, 72, 6, (v) => (v ? `${v}px` : "端点"));
+    }
+
+    const flow = group("流动");
+    range(flow, "flow", "流速", 0, 3, 0.1, (v) => v.toFixed(1));
+    segmented(flow, "flowMode", "方式", [["虚线", "dash"], ["粒子", "particles"], ["脉冲", "pulse"], ["无", "none"]]);
+    segmented(flow, "texture", "纹理", [["无", "none"], ["枕木", "rail"], ["航迹", "wake"], ["足迹", "foot"], ["火星", "ember"]]);
+    range(flow, "opacity", "透明", 0.2, 1, 0.05, (v) => Math.round(v * 100) + "%");
+
+    if (seg == null) {
+      const marks = group("标注");
+      toggle(marks, "label", "路线标签");
+      toggle(marks, "stopMarks", "站点标记");
+    }
+  }
+
+  private renderRouteStops(body: HTMLElement, route: FangyuRoute) {
+    const box = body.createDiv({ cls: "fy-rs-stops" });
+    box.createDiv({ cls: "fy-rs-group-h", text: `站点 · ${route.stops.length}` });
+    for (let i = 0; i < route.stops.length; i++) {
+      const st = route.stops[i];
+      const row = box.createDiv({ cls: "fy-rs-stop" });
+      row.createSpan({ cls: "fy-rs-stop-i", text: String(i + 1) });
+      row.createSpan({ cls: "fy-rs-stop-n", text: st.name });
+      if (st.date) row.createSpan({ cls: "fy-rs-stop-d", text: st.date });
+      row.createSpan({ cls: "fy-rs-stop-k", text: st.placeId ? "引用" : "坐标" });
+    }
+    box.createDiv({ cls: "fy-rs-stop-hint", text: "站序 / 加站 / 删站在属性面板或地图编辑条里操作。" });
+  }
+
+  private async resetRouteStyle(route: FangyuRoute) {
+    const seg = this.routeStudioScope;
+    if (seg != null) {
+      if (route.bookPath) {
+        await this.editBookRoute(route, (item) => {
+          const key = ["线段样式", "segStyles"].find((k) => Array.isArray(item[k])) ?? "线段样式";
+          const list = Array.isArray(item[key]) ? [...item[key]] : [];
+          list[seg] = {};
+          item[key] = list;
+        }, "清空段覆盖");
+      } else {
+        const empty: Record<string, null> = {};
+        for (const k of ["线型", "颜色", "宽", "流动", "流动方式", "箭头", "箭头形状", "箭头间距", "纹理", "锥度", "透明度", "衬底", "发光"]) empty[k] = null;
+        await this.writeSegStyle(route.path, seg, empty, "清空段覆盖");
+      }
+      return;
+    }
+    if (route.bookPath) {
+      await this.editBookRoute(route, (item) => {
+        for (const k of ROUTE_STYLE_KEYS) delete item[k];
+      }, "清空整条覆盖");
+    } else {
+      await this.patchRouteNote(route.path, (raw) => {
+        let out = raw;
+        for (const k of ROUTE_STYLE_KEYS) out = setFieldLine(out, [k], null);
+        return out;
+      }, "清空整条覆盖");
+    }
+  }
+
   /** 属性面板 · 路线模式：外观（风格 / 挂靠）+ 站序。
    *  坐标归地图、年代归轨道——这里只读，不给第二处编辑入口。 */
   renderRouteProps(container: HTMLElement, r: FangyuRoute) {
@@ -139,13 +696,20 @@ export class PropsPanel {
       return el;
     };
 
-    const styleRow = row("风格");
+    const brush = routeBrushById(r.brushId);
+    const brushRow = row("笔刷");
+    const brushName = brushRow.createSpan({ cls: "fy-props-brush-name", text: brush ? brush.name : "未链接（用旧预设）" });
+    brushName.title = "路线视觉由笔刷决定；在路线工作室里换";
+    const brushBtn = brushRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "路线工作室 →" });
+    brushBtn.onclick = () => this.host.dock!.revealTool("routes");
+
+    const styleRow = row("语义风格");
     const sel = styleRow.createEl("select", { cls: "fy-props-select" });
     const keys = Object.keys(ROUTE_PRESETS);
     if (r.style && !keys.includes(r.style)) keys.unshift(r.style);
     for (const k of keys) sel.createEl("option", { text: k, value: k });
     sel.value = r.style;
-    sel.title = "线型预设（曲度 / 虚实 / 箭头 / 流速 / 线宽一起换）";
+    sel.title = "图例语义与配色兜底；实际线型/箭头/纹理由笔刷决定";
     sel.onchange = () => void this.writeRouteField(r.path, ["风格", "style"], sel.value);
 
     const layRow = row("挂靠");
@@ -238,9 +802,7 @@ export class PropsPanel {
     await this.host.app.vault.modify(f, next);
     if (label) this.host.pushOp(label, () => this.host.writeRaw(path, raw), () => this.host.writeRaw(path, next));
     await this.host.plugin.rebuildIndex();
-    this.host.panel!.renderLayers();
-    this.host.dock!.refreshToolBody("props");
-    this.host.invalidate();
+    this.refreshRouteViews();
   }
 
   /** 路线停靠块的结构化编辑：append/remove/update 返回 null 时绝不落盘。
@@ -258,20 +820,254 @@ export class PropsPanel {
     await this.host.app.vault.modify(f, next);
     if (label) this.host.pushOp(label, () => this.host.writeRaw(path, raw), () => this.host.writeRaw(path, next));
     await this.host.plugin.rebuildIndex();
-    this.host.panel!.renderLayers();
-    this.host.dock!.refreshToolBody("props");
-    this.host.invalidate();
+    this.refreshRouteViews();
     return true;
   }
 
-  writeRouteField(path: string, keys: string[], value: string | null, label?: string) {
-    return this.patchRouteNote(path, (raw) => setFieldLine(raw, keys, value), label ?? `路线 · ${keys[0]}`);
+  /** 路线写回后的统一刷新：图层 / 属性 / 路线工作室 / 轨道 / 画布。
+   *  路线册路线不再按「笔记路径」定位，但这些 UI 都按 route.path 查同一份索引。 */
+  private refreshRouteViews() {
+    this.host.panel!.renderLayers();
+    this.host.dock!.refreshToolBody("props");
+    this.host.dock!.refreshToolBody("routes");
+    this.host.refreshTracks();
+    this.host.updateStatus(true);
+    this.host.invalidate();
   }
 
-  moveStop(path: string, from: number, to: number) {
-    void this.patchRouteNote(path, (raw) =>
-      moveListBlockItem(raw, ["停靠", "途经", "stops", "路线点", "站点"], from, to), "调整站序"
+  private routeByPath(path: string | null): FangyuRoute | null {
+    if (!path) return null;
+    return this.host.plugin.index.routes.find((r) => r.path === path) ?? null;
+  }
+
+  private bookKeyFor(keys: string[]): string {
+    const map: Record<string, string> = {
+      name: "名称", 名称: "名称", route: "名称", title: "名称",
+      style: "风格", 风格: "风格",
+      layer: "挂靠", 挂靠: "挂靠", group: "挂靠", 分组: "挂靠",
+      width: "线宽", 线宽: "线宽",
+      dash: "线型", 线型: "线型",
+      color: "路线颜色", 颜色: "路线颜色", 路线颜色: "路线颜色",
+      arrow: "箭头", 箭头: "箭头",
+      flow: "流动", 流动: "流动",
+      curve: "曲度", 曲度: "曲度",
+      brush: "笔刷", 笔刷: "笔刷",
+    };
+    for (const k of keys) {
+      const hit = map[k] ?? map[k.toLowerCase()];
+      if (hit) return hit;
+    }
+    return keys[0];
+  }
+
+  private stopKeyOf(item: Record<string, any>): string {
+    return ["停靠", "途经", "stops", "路线点", "站点"].find((k) => Array.isArray(item[k])) ?? "停靠";
+  }
+
+  /** 当前场景/目录的路线册；没有就建一篇。 */
+  async ensureRouteBook(): Promise<string | null> {
+    const app = this.host.app;
+    const scope = this.host.plugin.index.scope?.folder ?? this.host.plugin.settings.newNoteFolder ?? "地图场景";
+    const folder = String(scope).replace(/\/$/, "");
+    if (folder && !(await app.vault.adapter.exists(folder))) await app.vault.adapter.mkdir(folder);
+    const existing = app.vault.getMarkdownFiles().find((f) => {
+      const dir = f.path.split("/").slice(0, -1).join("/");
+      if (dir !== folder) return false;
+      return isRouteBookFrontmatter(app.metadataCache.getFileCache(f)?.frontmatter);
+    });
+    if (existing) return existing.path;
+    let path = folder ? `${folder}/路线册.md` : "路线册.md";
+    let i = 2;
+    while (await app.vault.adapter.exists(path)) path = folder ? `${folder}/路线册 ${i++}.md` : `路线册 ${i++}.md`;
+    await app.vault.create(path, emptyRouteBook());
+    return path;
+  }
+
+  private async editBookRoute(
+    route: FangyuRoute,
+    fn: (item: Record<string, any>) => void | boolean,
+    label?: string
+  ): Promise<boolean> {
+    if (!route.bookPath) return false;
+    const f = this.host.app.vault.getAbstractFileByPath(route.bookPath);
+    if (!(f instanceof TFile)) return false;
+    const raw = await this.host.app.vault.read(f);
+    const next = updateRouteBookItem(raw, route.id, fn, route.name);
+    if (!next || next === raw) return false;
+    await this.host.app.vault.modify(f, next);
+    if (label) {
+      this.host.pushOp(
+        label,
+        () => this.host.writeRaw(route.bookPath!, raw),
+        () => this.host.writeRaw(route.bookPath!, next)
+      );
+    }
+    await this.host.plugin.rebuildIndex();
+    this.refreshRouteViews();
+    return true;
+  }
+
+  /** 路线字段写回：路线册写对象字段，旧单路线笔记继续走行级改写。 */
+  async writeRouteField(path: string, keys: string[], value: string | null, label?: string) {
+    const route = this.routeByPath(path);
+    if (route?.bookPath) {
+      const key = this.bookKeyFor(keys);
+      await this.editBookRoute(
+        route,
+        (item) => {
+          if (value == null) delete item[key];
+          else item[key] = value;
+        },
+        label ?? `路线 · ${keys[0]}`
+      );
+      return;
+    }
+    // 旧路线的名字字段是 `路线:`；图层面板仍传 `名称`，这里归一化，顺手修掉改名 bug。
+    const legacyKeys = keys.some((k) => /^(名称|name)$/i.test(k)) ? ["路线", "route"] : keys;
+    await this.patchRouteNote(path, (raw) => setFieldLine(raw, legacyKeys, value), label ?? `路线 · ${keys[0]}`);
+  }
+
+  async moveStop(path: string, from: number, to: number) {
+    const route = this.routeByPath(path);
+    if (route?.bookPath) {
+      await this.editBookRoute(
+        route,
+        (item) => {
+          const key = this.stopKeyOf(item);
+          const arr = item[key];
+          if (!Array.isArray(arr) || from < 0 || from >= arr.length) return false;
+          const [moved] = arr.splice(from, 1);
+          arr.splice(Math.max(0, Math.min(arr.length, to)), 0, moved);
+        },
+        "调整站序"
+      );
+      return;
+    }
+    await this.patchRouteNote(
+      path,
+      (raw) => moveListBlockItem(raw, ["停靠", "途经", "stops", "路线点", "站点"], from, to),
+      "调整站序"
     );
+  }
+
+  /** 逐段样式写回：路线册改 `线段样式` 数组，旧笔记走行级块编辑。 */
+  async writeSegStyle(path: string, idx: number, patch: Record<string, string | number | null>, label?: string) {
+    const route = this.routeByPath(path);
+    if (route?.bookPath) {
+      await this.editBookRoute(
+        route,
+        (item) => {
+          const key = ["线段样式", "segStyles"].find((k) => Array.isArray(item[k])) ?? "线段样式";
+          const list = Array.isArray(item[key]) ? [...item[key]] : [];
+          const cur = list[idx] && typeof list[idx] === "object" ? { ...list[idx] } : {};
+          for (const [k, v] of Object.entries(patch)) {
+            if (v == null || v === "") delete cur[k];
+            else cur[k] = v;
+          }
+          list[idx] = cur;
+          item[key] = list;
+        },
+        label ?? "改线段样式"
+      );
+      return;
+    }
+    await this.patchRouteNote(
+      path,
+      (raw) => {
+        const out = setSegStyle(raw.split(/\r?\n/), idx, patch);
+        return out ? out.join("\n") : raw;
+      },
+      label ?? "改线段样式"
+    );
+  }
+
+  async addRouteStop(route: FangyuRoute, value: string, label = "路线加站"): Promise<boolean> {
+    if (route.bookPath) {
+      return this.editBookRoute(
+        route,
+        (item) => {
+          const key = this.stopKeyOf(item);
+          if (!Array.isArray(item[key])) item[key] = [];
+          item[key].push(value);
+        },
+        label
+      );
+    }
+    return this.editRouteNote(route.path, (raw) => appendStopItem(raw, value), label);
+  }
+
+  async removeRouteStop(route: FangyuRoute, index: number, label = "路线删站"): Promise<boolean> {
+    if (route.bookPath) {
+      return this.editBookRoute(
+        route,
+        (item) => {
+          const key = this.stopKeyOf(item);
+          const arr = item[key];
+          if (!Array.isArray(arr) || index < 0 || index >= arr.length) return false;
+          arr.splice(index, 1);
+        },
+        label
+      );
+    }
+    return this.editRouteNote(route.path, (raw) => removeStopItem(raw, index), label);
+  }
+
+  async updateRouteStopCoord(route: FangyuRoute, index: number, lat: number, lng: number, label = "移动路线站"): Promise<boolean> {
+    if (route.bookPath) {
+      return this.editBookRoute(
+        route,
+        (item) => {
+          const key = this.stopKeyOf(item);
+          const arr = item[key];
+          if (!Array.isArray(arr) || index < 0 || index >= arr.length) return false;
+          const next = updateInlineStopValue(String(arr[index]), lat, lng);
+          if (next == null) return false;
+          arr[index] = next;
+        },
+        label
+      );
+    }
+    return this.editRouteNote(route.path, (raw) => updateInlineStopCoord(raw, index, lat, lng), label);
+  }
+
+  private fmtIntervalValue(s: number, e: number): string {
+    const fmt = (v: number) => {
+      const y = Math.floor(v + 1e-9);
+      const m = Math.round((v - y) * 12);
+      if (m <= 0) return String(y);
+      if (m >= 12) return String(y + 1);
+      return `${y}-${String(m).padStart(2, "0")}`;
+    };
+    return e - s <= 0.15 ? fmt(s) : `${fmt(s)}..${fmt(e)}`;
+  }
+
+  async writeRouteInterval(route: FangyuRoute, s: number, e: number): Promise<boolean> {
+    const value = this.fmtIntervalValue(s, e);
+    if (route.bookPath) {
+      return this.editBookRoute(route, (item) => { item["存在"] = value; }, "路线 · 调整年代");
+    }
+    const f = this.host.app.vault.getAbstractFileByPath(route.path);
+    if (!(f instanceof TFile)) return false;
+    return this.editRouteNote(route.path, (raw) => setFieldLine(raw, ["存在", "存续", "existed", "period", "年代"], value), "路线 · 调整年代");
+  }
+
+  async deleteBookRoute(route: FangyuRoute): Promise<boolean> {
+    if (!route.bookPath) return false;
+    const f = this.host.app.vault.getAbstractFileByPath(route.bookPath);
+    if (!(f instanceof TFile)) return false;
+    const raw = await this.host.app.vault.read(f);
+    const next = removeRouteBookItem(raw, route.id, route.name);
+    if (!next || next === raw) return false;
+    await this.host.app.vault.modify(f, next);
+    this.host.pushOp(
+      `删除路线 ${route.name}`,
+      () => this.host.writeRaw(route.bookPath!, raw),
+      () => this.host.writeRaw(route.bookPath!, next)
+    );
+    this.host.focusRouteByPath(null);
+    await this.host.plugin.rebuildIndex();
+    this.refreshRouteViews();
+    return true;
   }
 
   /** 「属性」面板：选中层的样式工作台（形状/颜色/大小/字号/描边/不透明度）。
@@ -502,24 +1298,46 @@ export class PropsPanel {
     this.host.canvas.removeClass("is-picking");
   }
 
-  /** 生成路线笔记（停靠用 [[引用]] / 内联坐标），写盘后重建索引并打开它 */
+  /** 生成路线：写进当前场景的路线册，而不是一条路线一篇笔记。
+   *  停靠仍用 `[[引用]]` / 内联坐标；写盘后等 metadata 刷新再重建索引并选中新路线。 */
   async createRouteNote(d: { name: string; style: string; layer: string; span: string; stops: SketchStop[] }) {
-    const folder = (this.host.plugin.settings.newNoteFolder || "地图场景").replace(/\/$/, "");
-    if (folder && !(await this.host.app.vault.adapter.exists(folder))) {
-      await this.host.app.vault.adapter.mkdir(folder);
+    const bookPath = await this.ensureRouteBook();
+    if (!bookPath) {
+      new Notice("创建失败：找不到可写的路线册目录");
+      return;
     }
-    const safe = d.name.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "未命名路线";
-    let path = folder ? `${folder}/${safe}.md` : `${safe}.md`;
-    let i = 2;
-    while (await this.host.app.vault.adapter.exists(path)) {
-      path = folder ? `${folder}/${safe} ${i++}.md` : `${safe} ${i++}.md`;
+    const f = this.host.app.vault.getAbstractFileByPath(bookPath);
+    if (!(f instanceof TFile)) {
+      new Notice("创建失败：路线册不可读");
+      return;
     }
-    await this.host.app.vault.create(path, routeNoteYaml(d));
+    const raw = await this.host.app.vault.read(f);
+    const id = newRouteId();
+    const stops = d.stops.map((st) => {
+      if (st.ref) return `[[${st.ref}]]${st.date ? ` | ${st.date}` : ""}`;
+      return `${st.label} | ${st.coord![0].toFixed(4)}, ${st.coord![1].toFixed(4)}${st.date ? ` | ${st.date}` : ""}`;
+    });
+    const item: Record<string, any> = {
+      id,
+      名称: d.name,
+      笔刷: this.host.plugin.settings.defaultRouteBrushId || brushForStyle(d.style),
+      停靠: stops,
+    };
+    if (d.style) item["风格"] = d.style;
+    if (d.layer) item["挂靠"] = d.layer;
+    if (d.span) item["存在"] = d.span;
+    const next = appendRouteBookItem(raw, item);
+    if (!next) {
+      new Notice("创建失败：路线册格式不标准");
+      return;
+    }
+    await this.host.app.vault.modify(f, next);
     await new Promise((r) => window.setTimeout(r, 260));
     await this.host.plugin.rebuildIndex();
-    this.host.dock!.refreshToolBody("routes");
-    this.host.invalidate();
-    new Notice(`已创建路线「${d.name}」（${d.stops.length} 站）`);
+    const created = this.host.plugin.index.routes.find((r) => r.bookPath === bookPath && r.id === id);
+    if (created) this.host.focusRouteByPath(created.path);
+    this.refreshRouteViews();
+    new Notice(`已创建路线「${d.name}」（${d.stops.length} 站，写入路线册）`);
   }
 
   /** PS 式新建（空）图层：直接建出来，名字行内全选待改（默认「新建图层 N」） */

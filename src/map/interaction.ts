@@ -612,6 +612,7 @@ export class Interaction {
     this.host.updateStatus(true);
     this.host.panel.renderLayers();
     this.host.dock.refreshToolBody("props");
+    this.host.dock.refreshToolBody("routes");
     this.host.refreshTracks();
   }
 

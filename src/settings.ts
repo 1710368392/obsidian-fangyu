@@ -1,6 +1,7 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type FangyuPlugin from "./main";
 import { GLOBE_SWITCH_ZOOM, type GlobeViewMode } from "./map/globe";
+import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
 
 /** 一个可切换的底图世界：真实地理，或一张自有图片 */
 export interface WorldDef {
@@ -93,6 +94,10 @@ export interface DockLayerGroup {
 export interface FangyuSettings {
   /** 用户图标库（导入的 SVG）：新建地点/图层面板里可选，渲染走同一个注册表 */
   customIcons?: import("./map/icons").CustomIcon[];
+  /** 用户路线笔刷（新建/复制的笔刷）：路线笔记只存 brush id，渲染走注册表 */
+  customRouteBrushes?: import("./index/routeBrushes").RouteBrush[];
+  /** 新建路线的默认笔刷；空 = 按语义风格自动选 */
+  defaultRouteBrushId?: string;
   /** 路线在组内的显示顺序：值大 = 更靠上 = 后画（压住下面的）。缺省按索引顺序 */
   routeOrder?: Record<string, number>;
   /** 栈序（16 号 PS 结构地基②）：元素 id（标点 place.id / 路线 path）→ 显式 z 值。
@@ -187,10 +192,13 @@ export interface FangyuSettings {
   closeFlywinOnCanvasClick: boolean;
   /** 当前激活的场景笔记路径；空字符串 = 全库一图 */
   activeScene: string;
+  /** 诊断追踪档位：off 不写日志 / lean（默认）只记生命周期 / full 连 draw 级高频事件与调用栈也记 */
+  diagTrace?: DiagLevel;
 }
 
 export const DEFAULT_SETTINGS: FangyuSettings = {
   customIcons: [],
+  customRouteBrushes: [],
   routeOrder: {},
   basemapMode: "outline",
   tileStyle: "8",
@@ -234,6 +242,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   markerIcons: true,
   closeFlywinOnCanvasClick: false,
   activeScene: "",
+  diagTrace: "lean",
 };
 
 export class FangyuSettingTab extends PluginSettingTab {
@@ -488,6 +497,28 @@ export class FangyuSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.screenshotFolder)
           .onChange(async (v) => {
             this.plugin.settings.screenshotFolder = v || "工作区";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    containerEl.createEl("h3", { text: "诊断" });
+
+    new Setting(containerEl)
+      .setName("卡死追踪日志")
+      .setDesc(
+        "写 .obsidian/plugins/fangyu/diag-trace.log（超过 3MB 自动轮转，旧档留一份）。" +
+          "精简=只记开图/重绘入口/切场景/切幕这类生命周期；完整=连每次重绘与调用栈一起记，只在排查卡死时开，日志会长得快。"
+      )
+      .addDropdown((d) =>
+        d
+          .addOption("off", "关闭")
+          .addOption("lean", "精简（默认）")
+          .addOption("full", "完整（含调用栈）")
+          .setValue(this.plugin.settings.diagTrace ?? "lean")
+          .onChange(async (v) => {
+            const lvl = (v === "off" || v === "full" ? v : "lean") as DiagLevel;
+            this.plugin.settings.diagTrace = lvl;
+            setDiagLevel(lvl);
             await this.plugin.saveSettings();
           })
       );

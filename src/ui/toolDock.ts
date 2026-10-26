@@ -85,6 +85,7 @@ export interface DockHost {
   renderPreview(p: Place): Promise<void>;
   renderPreviewEmpty(): void;
   renderPropsBody(container: HTMLElement): void;
+  renderRouteStudio(container: HTMLElement): void;
   renderHistory(): void;
   setBasemap(mode: "outline" | "online"): void;
   setWorld(id: string): void;
@@ -102,6 +103,7 @@ export class ToolDock {
     // 空着也要留出两条标点的位置（PS 同）；其余面板用统一下限
     layers: { icon: "layers", name: "图层", defH: 420, minH: 150 },
     props: { icon: "sliders-horizontal", name: "属性", defH: 300, minH: 140 },
+    routes: { icon: "route", name: "路线", defH: 430, minH: 220 },
     icons: { icon: "palette", name: "图标库", defH: 320, minH: 160 },
     preview: { icon: "file-text", name: "预览", defH: 380 },
     history: { icon: "history", name: "历史", defH: 300 },
@@ -951,6 +953,8 @@ export class ToolDock {
       this.host.renderLayers();
     } else if (id === "props") {
       this.host.renderPropsBody(container);
+    } else if (id === "routes") {
+      this.host.renderRouteStudio(container);
     } else if (id === "icons") {
       this.host.renderIconLib(container);
     } else if (id === "preview") {
@@ -1831,6 +1835,10 @@ export class ToolDock {
       const i = s.slots.findIndex((sl) => sl.tools.includes("layers"));
       if (i >= 0) s.slots.splice(i + 1, 0, slot);
       else s.slots.push(slot);
+    }
+    if (id === "routes") {
+      slot.flyW = slot.flyW ?? 320;
+      slot.flyH = slot.flyH ?? 420;
     }
     slot.open = true;
     slot.active = id;

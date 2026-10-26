@@ -1,3 +1,5 @@
+import { load, dump } from "js-yaml";
+
 export class ItemView {
   leaf: any;
   constructor(leaf: any) {
@@ -287,4 +289,11 @@ export const Platform = {
 export class DataAdapter {}
 export async function requestUrl(): Promise<any> {
   throw new Error("no network in test");
+}
+
+export function parseYaml(yaml: string): any {
+  return load(yaml);
+}
+export function stringifyYaml(obj: any): string {
+  return dump(obj, { lineWidth: -1, noRefs: true });
 }

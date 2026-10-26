@@ -171,7 +171,7 @@ src/
   export/               png（字节+指纹）/ plate（A4 版式）；编排在 mapView
   ui/                   newPlace / newRoute / newIcon / iconPicker / pickPlaces / batchCoord / sceneSwitch / timeTracks
   edit/history.ts       撤销/重做栈
-  util/                 color / str / diagTrace（卡死排查：同步写 diag-trace.log）
+  util/                 color / str / diagTrace（卡死排查：三档追踪 + 3MB 轮转，写 diag-trace.log）
 data/                   中国轮廓 460KB · 世界 110m 271KB · 世界 10m 5.5MB · 外国一级区 3.5MB · 地名库 1.2MB
 ```
 
@@ -191,6 +191,7 @@ npm test            # 逻辑单测（坐标回写 + 地名匹配 + 动画/时间
 
 - `crop_png.py`：按 1:1 裁截图局部再读图（读图工具会缩图导致误判）
 - `tools/freeze-probe*.{mjs,sh,ps1}` + `fangyu:diag-dump` 命令：卡死排查三件套（同步写盘的 diag-trace.log 能留住死亡现场）
+- **诊断落盘约定**：`diag-trace.log` 与 `diag.json` 在插件目录根（探针按这两个路径读，别挪）；导出与加载失败的落盘都在 `<插件目录>/diag/`（`export-progress.log`、`plate/plates/sheet/frames-error.txt`、`outline-error.txt`、`last-batch.json`）。追踪档位设置项三态：关 / 精简（默认，只记生命周期）/ 完整（含每次重绘与调用栈）；日志超 3MB 自动轮转，旧档只留一份 `.1`
 - `make_sanguo.py`：生成三国演示数据（184 黄巾 → 280 归晋），可重复运行
 - `tools/archive/`：历史补丁脚本与 NE 源数据包（`ne-10m-source-2026-10-24.zip`，重建数据管线用）
 

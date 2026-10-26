@@ -5,7 +5,7 @@
  */
 
 import { clamp } from "../geo/mercator";
-import { labelText } from "./palette";
+import { HALO_TEXT, labelText } from "./palette";
 import { lineUnit } from "./units";
 import type { OutlineProvince } from "./outline";
 
@@ -77,7 +77,7 @@ export function drawCountryLabels(
     if (!ok) continue;
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    ctx.strokeStyle = HALO_TEXT;
     ctx.strokeText(it.zh, tx, ty);
     ctx.fillStyle = labelText((0.85 * dim).toFixed(3));
     ctx.fillText(it.zh, tx, ty);
@@ -158,7 +158,7 @@ export function drawForeignLabels(
     // 白描边衬底（R2.3 C4）：压在省界/海岸上也读得清
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(255,255,255,0.82)";
+    ctx.strokeStyle = HALO_TEXT;
     ctx.strokeText(a.zh, tx, ty);
     ctx.fillText(a.zh, tx, ty);
     drawn++;
@@ -324,7 +324,7 @@ export function drawProvinceLabels(
     // 白描边衬底（R2.3 C4）：压在省界/海岸上也读得清（聚合气泡组名早就这么干了）
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(255,255,255,0.82)";
+    ctx.strokeStyle = HALO_TEXT;
     ctx.strokeText(p.short, tx, ty);
     ctx.fillText(p.short, tx, ty);
     drawn++;

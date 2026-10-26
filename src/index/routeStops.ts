@@ -110,3 +110,13 @@ export function updateInlineStopCoord(
   lines[at] = m[1] + (quote ? `${quote}${next}${quote}` : next);
   return lines.join(nl);
 }
+
+/** 只改一条内联坐标站的值（路线册的 stop 是单个字符串，没有行上下文）。
+ *  引用站/坏行返回 null。 */
+export function updateInlineStopValue(value: string, lat: number, lng: number): string | null {
+  const parts = String(value).split("|").map((s) => s.trim());
+  if (parts.length < 2) return null;
+  if (!/^-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?$/.test(parts[1])) return null;
+  parts[1] = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+  return parts.join(" | ");
+}

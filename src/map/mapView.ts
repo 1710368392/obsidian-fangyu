@@ -1,5 +1,6 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf } from "../index/placeIndex";
+import { routeBrushById } from "../index/routeBrushes";
 import type { PlaceStyle } from "../index/placeIndex";
 import { setSegStyle, spliceStyleBlock } from "../index/styleBlock";
 import type { Act, CameraKey, Engagement, EngagementSide, PlaceFx } from "../scene/types";
@@ -80,7 +81,6 @@ import { StyleBarCtx, renderStyleBar } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
 import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
 import { RoutesRenderCtx, buildRouteScreenPoints, renderEngagements, renderRoute, renderRoutes } from "./render/routes";
-import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { Exporters, ExportHost } from "../export/exporters";
@@ -144,22 +144,33 @@ const PALETTE_BLUEPRINT = [
   "#9BB7E9",
   "#B4CBF0",
 ];
-/** 深色（红黑）模式下图层只用红阶 —— 与蓝图同样的「一个色系深浅即层级」 */
+/** 深色模式下图层用哑色纸面墨色，红色只留给路线/演出 */
 const PALETTE_DARK = [
-  "#FF3B5C",
-  "#E63552",
-  "#CC3048",
-  "#B32B3E",
-  "#992634",
-  "#80212A",
-  "#661B20",
-  "#4D1616",
+  "#c2a26d",
+  "#86a9a2",
+  "#a996bd",
+  "#8db1c8",
+  "#d07a64",
+  "#a7adb4",
+  "#b9a279",
+  "#7e9bb3",
 ];
 /** 当前图层配色：跟着图面主题走 */
 const layerPalette = () => {
   const t = paletteTheme();
   return t === "blueprint" ? PALETTE_BLUEPRINT : t === "dark" ? PALETTE_DARK : PALETTE;
 };
+
+/** 暗色纸面上把路线色提亮一档，避免深褐/深紫糊进陆地；只用于路线，不动图层点色 */
+function lightenHex(hex: string, t = 0.22): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const n = m[1];
+  const r = Math.round(parseInt(n.slice(0, 2), 16) + (255 - parseInt(n.slice(0, 2), 16)) * t);
+  const g = Math.round(parseInt(n.slice(2, 4), 16) + (255 - parseInt(n.slice(2, 4), 16)) * t);
+  const b = Math.round(parseInt(n.slice(4, 6), 16) + (255 - parseInt(n.slice(4, 6), 16)) * t);
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
 
 /** 消失后留一抹灰影，而不是彻底消失——历史不该被擦掉 */
 const GHOST_ALPHA = 0.16;
@@ -309,6 +320,9 @@ export class FangyuMapView extends ItemView {
   private stillExport = false;
   /** 逐帧导出时为 true：路线流动相位固定，保证两次导出帧一致 */
   private exportingFrames = false;
+  /** 上一次同步图面主题时 Obsidian 是否处于深色 —— 每帧比对一次，
+   *  兜住「启动时 theme-dark 还没挂上，css-change 又不再发」的那一帧亮图 */
+  private screenDark = false;
   private outline: Outline | null = null;
   private currentWorld = "";
   /** 已加载的底图标识（世界 id + 图片路径）；变了才重新读图 */
@@ -467,7 +481,7 @@ export class FangyuMapView extends ItemView {
 
     this.bindEvents();
     this.registerKeys();
-    // 图面主题跟随 Obsidian 明暗：浅色蓝图 / 深色红黑。切主题时 Obsidian 发 css-change
+    // 图面主题跟随 Obsidian 明暗：浅色蓝图 / 深色纸墨夜色。切主题时 Obsidian 发 css-change
     this.syncScreenPalette();
     this.registerEvent(this.app.workspace.on("css-change", () => this.syncScreenPalette()));
     // 左侧原生 ribbon：只在方舆地图激活时收起，切走立刻恢复。
@@ -813,7 +827,11 @@ export class FangyuMapView extends ItemView {
         this.refreshTracks();
         this.invalidate();
       },
-      writeInterval: (path, s, e) => this.writePlaceInterval(path, s, e),
+      writeInterval: (path, s, e) => {
+        const route = this.plugin.index.routes.find((r) => r.path === path);
+        if (route) return this.propsPanel!.writeRouteInterval(route, s, e);
+        return this.writePlaceInterval(path, s, e);
+      },
       scheduleRebuild: () => {
         window.clearTimeout(this._trkRebuild);
         this._trkRebuild = window.setTimeout(() => {
@@ -832,6 +850,10 @@ export class FangyuMapView extends ItemView {
   }
 
   private _trkRebuild = 0;
+
+  openRouteStudio() {
+    this.dock?.revealTool("routes");
+  }
 
   toggleTracks() {
     const on = !this.tracks?.visible;
@@ -1289,7 +1311,7 @@ export class FangyuMapView extends ItemView {
       colorOfPlace: (place) => v.colorOfPlace(place),
       writePlaceStyle: (place, st) => { void v.writePlaceStyle(place, st); },
       writeRouteField: (path, keys, value, label) => v.writeRouteField(path, keys, value, label),
-      patchRouteNote: (path, fn, label) => v.patchRouteNote(path, fn, label),
+      writeSegStyle: (path, idx, patch, label) => v.propsPanel!.writeSegStyle(path, idx, patch, label),
       pushOp: (label, undo, redo) => v.pushOp(label, undo, redo),
       settingsSnap: () => v.settingsSnap(),
       restoreSettingsSnap: (snap) => v.restoreSettingsSnap(snap),
@@ -1338,6 +1360,15 @@ export class FangyuMapView extends ItemView {
       routeColor: (r) => v.routeColor(r),
       setYear: (y) => v.setYear(y),
       updateStatus: (force?: boolean) => v.updateStatus(force),
+      focusRouteByPath: (path) => {
+        if (!path) {
+          v.clearRouteSelection();
+          return;
+        }
+        const r = v.plugin.index.routes.find((x) => x.path === path);
+        if (r) v.focusRoutePath(r);
+      },
+      refreshTracks: () => v.refreshTracks(),
       writeRaw: (path, raw) => v.writeRaw(path, raw),
     };
   }
@@ -1348,12 +1379,19 @@ export class FangyuMapView extends ItemView {
     return ls.find((l) => l.name === r.layer) ?? ls.find((l) => l.filter.type === r.layer) ?? null;
   }
 
-  /** 路线的有效颜色：显式写的 → 挂靠图层色 → 风格预设色 */
+  /** 路线的有效颜色：显式写的 → 笔刷色 → 挂靠图层色 → 风格预设色 */
   private routeColor(r: FangyuRoute): string {
-    if (r.color) return r.color;
-    const l = this.dockLayerOfRoute(r);
-    if (l) return l.style.color || this.colorOf(l.filter.type || l.name);
-    return routeColorOf(r.style);
+    let color = routeColorOf(r.style);
+    if (r.color) color = r.color;
+    else {
+      const brush = routeBrushById(r.brushId);
+      if (brush && brush.spec.color !== "auto") color = brush.spec.color;
+      else {
+        const l = this.dockLayerOfRoute(r);
+        if (l) color = l.style.color || this.colorOf(l.filter.type || l.name);
+      }
+    }
+    return document.body.classList.contains("theme-dark") ? lightenHex(color) : color;
   }
 
   /** 路线是否被藏起：面板自己的开关 优先；挂靠图层 hidden 也连带藏（联动即在此） */
@@ -1446,6 +1484,7 @@ export class FangyuMapView extends ItemView {
       invalidate: () => v.invalidate(),
       layerOf: (p) => v.layerOf(p),
       moveStop: (path, from, to) => v.propsPanel!.moveStop(path, from, to),
+      deleteRoute: (route) => v.propsPanel!.deleteBookRoute(route),
       openNewIcon: (name, done, onCancel) => v.propsPanel!.openNewIcon(name, done, onCancel),
       playRoute: (path) => v.playRoute(path),
       pushOp: (label, undo, redo) => v.pushOp(label, undo, redo),
@@ -1511,6 +1550,7 @@ export class FangyuMapView extends ItemView {
       renderPreview: (p) => v.renderPreview(p),
       renderPreviewEmpty: () => v.renderPreviewEmpty(),
       renderPropsBody: (container) => v.propsPanel!.renderPropsBody(container),
+      renderRouteStudio: (container) => v.propsPanel!.renderRouteStudio(container),
       renderHistory: () => v.renderHistory(),
       setBasemap: (mode) => v.setBasemap(mode),
       setWorld: (id) => v.setWorld(id),
@@ -1814,11 +1854,13 @@ export class FangyuMapView extends ItemView {
   }
 
   /**
-   * 屏幕图面主题：**浅色主题 → 蓝图；深色主题 → 红黑**（2026-10-26 用户指定方向）。
+   * 屏幕图面主题：**浅色主题 → 蓝图；深色主题 → 纸墨夜色**（2026-10-26 二改，
+   * 旧「红黑」在炭黑上太刺眼，改为对齐路线工作室夜色的蓝灰纸面）。
    * 图版导出另有自己的主题（见设置 plateTheme），导出时会临时切走、结束再切回这里。
    */
   private syncScreenPalette() {
     const want: "blueprint" | "dark" = document.body.classList.contains("theme-dark") ? "dark" : "blueprint";
+    this.screenDark = want === "dark";
     if (paletteTheme() === want) return;
     applyPaletteTheme(want);
     this.assignColors();
@@ -2782,6 +2824,9 @@ private gridBreath(): number {
     const t0 = performance.now();
     fyDiag.draw++;
     try {
+      if (!this.exportingFrames && this.screenDark !== document.body.classList.contains("theme-dark")) {
+        this.syncScreenPalette();
+      }
       this.drawCore();
     } finally {
       this.lastDrawMs = performance.now() - t0;
@@ -3441,6 +3486,7 @@ private gridBreath(): number {
     this.updateStatus(true);
     this.panel?.renderLayers();
     this.dock?.refreshToolBody("props");
+    this.dock?.refreshToolBody("routes");
     this.refreshTracks();
     this.invalidate();
   }
@@ -3586,16 +3632,17 @@ private gridBreath(): number {
     }
     const oldCount = r.stops.length;
     const path = r.path;
-    const ok = await this.propsPanel!.editRouteNote(path, (raw) => appendStopItem(raw, value), "路线加站");
+    const ok = await this.propsPanel!.addRouteStop(r, value, "路线加站");
     this.exitRouteAddMode();
     if (!ok) {
-      new Notice("加站失败：停靠列表不是简单块列表，先去笔记里整理一下");
+      new Notice("加站失败：这一站的停靠列表格式不支持编辑");
       return;
     }
     this.selectedRoutePath = path;
     this.selectedRouteStop = oldCount;
     this.panel?.renderLayers();
     this.dock?.refreshToolBody("props");
+    this.dock?.refreshToolBody("routes");
     this.syncRouteEditBar();
     this.updateStatus(true);
     this.invalidate();
@@ -3616,15 +3663,16 @@ private gridBreath(): number {
     }
     const path = r.path;
     const name = r.stops[index]?.name ?? "站";
-    const ok = await this.propsPanel!.editRouteNote(path, (raw) => removeStopItem(raw, index), "路线删站");
+    const ok = await this.propsPanel!.removeRouteStop(r, index, "路线删站");
     if (!ok) {
-      new Notice("删站失败：停靠列表不是简单块列表");
+      new Notice("删站失败：这一站的停靠列表格式不支持编辑");
       return;
     }
     this.selectedRoutePath = path;
     this.selectedRouteStop = null;
     this.panel?.renderLayers();
     this.dock?.refreshToolBody("props");
+    this.dock?.refreshToolBody("routes");
     this.syncRouteEditBar();
     this.updateStatus(true);
     this.invalidate();
@@ -3713,17 +3761,14 @@ private gridBreath(): number {
       if (!r || !st) return;
       const lat = st.lat;
       const lng = st.lng;
-      const ok = await this.propsPanel!.editRouteNote(
-        d.path,
-        (raw) => updateInlineStopCoord(raw, d.index, lat, lng),
-        "移动路线站"
-      );
+      const ok = await this.propsPanel!.updateRouteStopCoord(r, d.index, lat, lng, "移动路线站");
       if (!ok) {
         await this.plugin.rebuildIndex();
-        new Notice("移动失败：这一站不是内联坐标写法，或停靠块格式不标准");
+        new Notice("移动失败：这一站不是内联坐标写法，或路线册格式不支持");
       }
       this.selectedRoutePath = d.path;
       this.selectedRouteStop = d.index;
+      this.dock?.refreshToolBody("routes");
       this.syncRouteEditBar();
       this.updateStatus(true);
       this.invalidate();

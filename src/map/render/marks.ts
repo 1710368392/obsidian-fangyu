@@ -3,6 +3,7 @@ import { DockLayer } from "../../settings";
 import { EnterPose } from "../../anim/enter";
 import { AnimProps } from "../../anim/track";
 import { desaturate, withAlpha } from "../../util/color";
+import { BUBBLE_TEXT, HALO_BUBBLE, HALO_TEXT } from "../palette";
 import { drawMarker } from "../marker";
 import { iconDef, iconForLayer, iconPath } from "../icons";
 
@@ -260,7 +261,7 @@ function drawGroups(
     ctx.globalAlpha = op * layerAlpha;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = n > 0 ? "rgba(255,255,255,0.9)" : "rgba(150,148,142,0.25)";
+    ctx.fillStyle = n > 0 ? HALO_BUBBLE : "rgba(150,148,142,0.25)";
     ctx.fill();
     ctx.lineWidth = (n > 0 ? 1.2 : 1) * p.unit;
     ctx.strokeStyle = n > 0 ? withAlpha(color, 0.9) : "rgba(150,148,142,0.5)";
@@ -279,9 +280,9 @@ function drawGroups(
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(255,255,255,0.92)";
+    ctx.strokeStyle = HALO_TEXT;
     ctx.strokeText(key, cx, cy + r + 3);
-    ctx.fillStyle = n > 0 ? "#2c2c2a" : "rgba(90,90,88,0.8)";
+    ctx.fillStyle = n > 0 ? BUBBLE_TEXT : "rgba(90,90,88,0.8)";
     ctx.fillText(key, cx, cy + r + 3);
     ctx.restore();
 

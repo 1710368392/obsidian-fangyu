@@ -1,6 +1,7 @@
 import { App } from "obsidian";
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
 import { wgs84ToGcj02 } from "../geo/gcj02";
+import { diagFile } from "../util/diagTrace";
 
 export interface OutlineProvince {
   name: string;
@@ -172,7 +173,7 @@ export async function loadOutline(app: App): Promise<Outline | null> {
       console.error("[fangyu] 轮廓数据加载失败", e);
       try {
         await app.vault.adapter.write(
-          `${app.vault.configDir}/plugins/fangyu/outline-error.txt`,
+          await diagFile("outline-error.txt"),
           String(e?.stack || e)
         );
       } catch (e2) {
