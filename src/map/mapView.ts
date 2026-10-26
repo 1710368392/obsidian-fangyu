@@ -1359,6 +1359,7 @@ export class FangyuMapView extends ItemView {
       refresh: () => v.refresh(),
       routeColor: (r) => v.routeColor(r),
       routeLocked: (r) => v.routeLocked(r),
+      beginRouteInsertAt: (at) => v.beginRouteInsertAt(at),
       setYear: (y) => v.setYear(y),
       updateStatus: (force?: boolean) => v.updateStatus(force),
       focusRouteByPath: (path) => {
@@ -1912,6 +1913,8 @@ export class FangyuMapView extends ItemView {
   private selectedRouteStop: number | null = null;
   /** 加站模式：下一次地图点击是「加一站」，不是拖动/选中 */
   private routeAddMode = false;
+  /** 加站的落点：null = 追加到尾部；数字 = 插到第 N 站之前（路线册才有这个能力） */
+  private routeAddInsertAt: number | null = null;
   /** 站点手柄拖动：只在内存里预览，松手才写库 */
   private routeStopDrag:
     | {
@@ -3566,7 +3569,7 @@ private gridBreath(): number {
       this.routeAddMode = false;
       this.canvas.removeClass("is-route-adding");
     }
-    const key = [r.path, r.stops.length, this.selectedRouteStop, this.routeAddMode, r.missing, this.routeLocked(r)].join("|");
+    const key = [r.path, r.stops.length, this.selectedRouteStop, this.routeAddMode, this.routeAddInsertAt, r.missing, this.routeLocked(r)].join("|");
     if (key === this.routeEditKey) return;
     this.routeEditKey = key;
     bar.removeClass("is-hidden");
@@ -3578,16 +3581,23 @@ private gridBreath(): number {
     this.routeEditLockEl?.toggleClass("is-hidden", !locked);
     if (this.routeEditHintEl) {
       this.routeEditHintEl.setText(
-        locked ? "锁定期间不能拖站 / 加删站 · 点「解锁」恢复" : "拖动站点改坐标 · Del 删站 · Esc 退出"
+        locked
+          ? "锁定期间不能拖站 / 加删站 · 点「解锁」恢复"
+          : this.routeAddInsertAt != null
+            ? `点击标记或空白，插到第 ${this.routeAddInsertAt + 1} 位 · Esc 取消`
+            : "拖动站点改坐标 · Del 删站 · Esc 退出"
       );
     }
     if (locked && this.routeAddMode) {
       // 就地退出加站：syncRouteEditBar 里不能再调 exitRouteAddMode（它会回调回来）
       this.routeAddMode = false;
+      this.routeAddInsertAt = null;
       this.canvas.removeClass("is-route-adding");
     }
     if (this.routeEditAddEl) {
-      this.routeEditAddEl.setText(this.routeAddMode ? "取消加站" : "＋ 加站");
+      this.routeEditAddEl.setText(
+        this.routeAddMode ? (this.routeAddInsertAt != null ? "取消插站" : "取消加站") : "＋ 加站"
+      );
       this.routeEditAddEl.disabled = r.missing > 0 || locked;
     }
     if (this.routeEditDelEl) {
@@ -3606,6 +3616,7 @@ private gridBreath(): number {
       return;
     }
     this.routeAddMode = !this.routeAddMode;
+    this.routeAddInsertAt = null;
     this.canvas.toggleClass("is-route-adding", this.routeAddMode);
     this.syncRouteEditBar();
     this.updateStatus(true);
@@ -3613,9 +3624,33 @@ private gridBreath(): number {
     if (this.routeAddMode) new Notice("点击标记（引用站）或空白（坐标站）追加一站；Esc 取消");
   }
 
+  /** 从路线工作室「在此段插站」进来：进入加站模式，但落点是第 at 站之前。
+   *  插站要同步挪逐段样式的索引，旧笔记路线做不到，先挡在面板层。 */
+  private beginRouteInsertAt(at: number) {
+    const r = this.selectedRouteObj();
+    if (!r) return;
+    if (this.warnRouteLocked(r)) return;
+    if (!r.bookPath) {
+      new Notice("旧「一条一篇」的路线只能尾部加站：按段插入请先整理进路线册");
+      return;
+    }
+    if (r.missing > 0) {
+      new Notice("这条路线有缺站，先在笔记里修好再编辑");
+      return;
+    }
+    this.routeAddMode = true;
+    this.routeAddInsertAt = at;
+    this.canvas.addClass("is-route-adding");
+    this.syncRouteEditBar();
+    this.updateStatus(true);
+    this.invalidate();
+    new Notice(`点击标记或空白，把这一站插到第 ${at + 1} 位；Esc 取消`);
+  }
+
   private exitRouteAddMode() {
     if (!this.routeAddMode) return;
     this.routeAddMode = false;
+    this.routeAddInsertAt = null;
     this.canvas.removeClass("is-route-adding");
     this.syncRouteEditBar();
     this.updateStatus(true);
@@ -3650,6 +3685,7 @@ private gridBreath(): number {
   private async addRouteStopAt(mx: number, my: number, hit: Place | null) {
     const r = this.selectedRouteObj();
     if (!r || !this.routeAddMode) return;
+    const at = this.routeAddInsertAt;
     if (r.missing > 0) {
       this.exitRouteAddMode();
       new Notice("这条路线有缺站，先在笔记里修好再加站");
@@ -3672,26 +3708,26 @@ private gridBreath(): number {
         return;
       }
       const [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
-      value = `新站${r.stops.length + 1} | ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      value = `新站${at != null ? at + 1 : r.stops.length + 1} | ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
       label = "坐标站";
     }
     const oldCount = r.stops.length;
     const path = r.path;
-    const ok = await this.propsPanel!.addRouteStop(r, value, "路线加站");
+    const ok = await this.propsPanel!.addRouteStop(r, value, at != null ? "路线插站" : "路线加站", at);
     this.exitRouteAddMode();
     if (!ok) {
       new Notice("加站失败：这一站的停靠列表格式不支持编辑");
       return;
     }
     this.selectedRoutePath = path;
-    this.selectedRouteStop = oldCount;
+    this.selectedRouteStop = at != null ? Math.min(at, oldCount) : oldCount;
     this.panel?.renderLayers();
     this.dock?.refreshToolBody("props");
     this.dock?.refreshToolBody("routes");
     this.syncRouteEditBar();
     this.updateStatus(true);
     this.invalidate();
-    new Notice(`已加一站：${label}`);
+    new Notice(`${at != null ? "已插入" : "已加"}一站：${label}`);
   }
 
   private async deleteSelectedRouteStop() {

@@ -14,8 +14,17 @@ import {
   newRouteId,
   readRouteBook,
   removeRouteBookItem,
+  routeItemId,
   updateRouteBookItem,
+  writeRouteBook,
 } from "../index/routeBook";
+import {
+  cloneRouteItem,
+  insertStopInItem,
+  mergeRouteItems,
+  reverseRouteItem,
+  splitRouteItem,
+} from "../index/routeOps";
 import {
   allRouteBrushes,
   customRouteBrushList,
@@ -31,6 +40,7 @@ import {
 import { NewPlaceModal, NewPlaceData } from "./newPlaceModal";
 import { drawRouteBrushPreview } from "./routeBrushPreview";
 import { RouteBookMigrateModal } from "./routeBookMigrateModal";
+import { MergeRouteModal } from "./mergeRouteModal";
 import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
@@ -68,6 +78,8 @@ export interface PropsPanelHost {
   refreshTracks(): void;
   routeColor(r: FangyuRoute): string;
   routeLocked(r: FangyuRoute): boolean;
+  /** 进入「按段插站」的地图选点模式：新站插到第 at 位之前 */
+  beginRouteInsertAt(at: number): void;
   selectedLayerId: string | null;
   selectedRoutePath: string | null;
   setYear(y: number | null): void;
@@ -551,6 +563,7 @@ export class PropsPanel {
 
     this.renderRouteStyleControls(body, route);
     this.renderRouteStops(body, route);
+    this.renderRouteBatch(body, route);
 
     const foot = body.createDiv({ cls: "fy-rs-foot" });
     const reset = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: this.routeStudioScope == null ? "清空整条覆盖" : "清空段覆盖" });
@@ -667,6 +680,43 @@ export class PropsPanel {
       row.createSpan({ cls: "fy-rs-stop-k", text: st.placeId ? "引用" : "坐标" });
     }
     box.createDiv({ cls: "fy-rs-stop-hint", text: "站序在属性面板里拖动；加站 / 删站用地图上方的编辑条。" });
+  }
+
+  /** 批量：反向 / 复制 / 合并 走整条；插站 / 拆分 认当前选中的「段 N」作用域。 */
+  private renderRouteBatch(body: HTMLElement, route: FangyuRoute) {
+    const seg = this.routeStudioScope;
+    const book = !!route.bookPath;
+    const g = body.createDiv({ cls: "fy-rs-group fy-rs-batch" });
+    g.createDiv({ cls: "fy-rs-group-h", text: "批量" });
+    const row = g.createDiv({ cls: "fy-rs-batch-row" });
+    const btn = (text: string, title: string, enabled: boolean, run: () => void) => {
+      const b = row.createEl("button", { cls: "fy-btn fy-btn-mini", text, title });
+      b.disabled = !enabled;
+      b.onclick = () => run();
+      return b;
+    };
+    const needBook = "旧「一条一篇」的路线不支持：先用「整理旧路线」并入路线册";
+    btn("反向", book ? "站序整条反过来，逐段样式与箭头方向跟着翻" : needBook, book, () => void this.reverseRoute(route));
+    btn("复制", book ? "在同册里造一条同样式同站点的副本" : needBook, book, () => void this.duplicateRoute(route));
+    btn("合并", book ? "把册里另一条线接到这条尾巴上" : needBook, book, () => this.openMergePicker(route));
+    btn(
+      "在此段插站",
+      seg == null ? "先在上方选一段（段 N = 第 N 站 → 第 N+1 站）" : book ? "到地图上点一个标记或空白处" : needBook,
+      seg != null && book,
+      () => this.host.beginRouteInsertAt(seg + 1)
+    );
+    btn(
+      "在此段拆分",
+      seg == null
+        ? "先在上方选一段"
+        : seg > route.stops.length - 3
+          ? "最后一段拆不出两半：两侧都要留得住站"
+          : book
+            ? "在这一段的终点劈开：前半保住原 id，后半叫「· 后半」"
+            : needBook,
+      seg != null && book && seg <= route.stops.length - 3,
+      () => void this.splitRoute(route, seg + 1)
+    );
   }
 
   private async resetRouteStyle(route: FangyuRoute) {
@@ -925,6 +975,126 @@ export class PropsPanel {
     return true;
   }
 
+  /** 路线册级批量写：一次改整册的路线数组（增/删/改条目），一次写盘 = 一条 Ctrl+Z。
+   *  fn 返回 false = 放弃；返回字符串 = 操作后该选中的路线 id（拆分/合并会造出新 id）。
+   *  返回落盘后的选中 path，null = 没写成。 */
+  private async batchEditBook(
+    route: FangyuRoute,
+    label: string,
+    fn: (items: Record<string, any>[], idx: number) => string | false | void
+  ): Promise<string | null> {
+    if (!route.bookPath) {
+      new Notice("旧「一条一篇」的路线不支持批量操作：先在路线工作室点「整理旧路线」并入路线册");
+      return null;
+    }
+    const f = this.host.app.vault.getAbstractFileByPath(route.bookPath);
+    if (!(f instanceof TFile)) return null;
+    const raw = await this.host.app.vault.read(f);
+    const doc = readRouteBook(raw);
+    if (!doc) return null;
+    const idx = doc.routes.findIndex((it) => routeItemId(it) === route.id);
+    if (idx < 0) return null;
+    const selectId = fn(doc.routes, idx);
+    if (selectId === false) return null;
+    const next = writeRouteBook(doc);
+    if (!next || next === raw) return null;
+    await this.host.app.vault.modify(f, next);
+    this.host.pushOp(
+      label,
+      () => this.host.writeRaw(route.bookPath!, raw),
+      () => this.host.writeRaw(route.bookPath!, next)
+    );
+    await this.host.plugin.rebuildIndex();
+    this.refreshRouteViews();
+    return `${route.bookPath}#${selectId ?? route.id}`;
+  }
+
+  /** 批量操作统一收尾：把选中态挪到新路线上，并刷新工作室 */
+  private async applyRouteBatch(
+    route: FangyuRoute,
+    label: string,
+    fn: (items: Record<string, any>[], idx: number) => string | false | void
+  ) {
+    const path = await this.batchEditBook(route, label, fn);
+    if (!path) return;
+    this.host.selectedRoutePath = path;
+    this.routeStudioScope = null;
+    this.refreshRouteViews();
+    new Notice(`${label}完成 · Ctrl+Z 可撤销`);
+  }
+
+  private async reverseRoute(route: FangyuRoute) {
+    await this.applyRouteBatch(route, "反向路线", (items, idx) => {
+      if (!reverseRouteItem(items[idx])) {
+        new Notice("这条路线不足两站，反向没有意义");
+        return false;
+      }
+      return undefined;
+    });
+  }
+
+  private async duplicateRoute(route: FangyuRoute) {
+    await this.applyRouteBatch(route, "复制路线", (items, idx) => {
+      const copy = cloneRouteItem(items[idx]);
+      items.splice(idx + 1, 0, copy);
+      return String(copy["id"]);
+    });
+  }
+
+  private async splitRoute(route: FangyuRoute, at: number) {
+    await this.applyRouteBatch(route, "拆分路线", (items, idx) => {
+      const tail = splitRouteItem(items[idx], at);
+      if (!tail) {
+        new Notice("两侧都要至少两站：切点选在两站之间");
+        return false;
+      }
+      items.splice(idx + 1, 0, tail);
+      return undefined;
+    });
+  }
+
+  private async mergeRoute(route: FangyuRoute, otherId: string) {
+    await this.applyRouteBatch(route, "合并路线", (items, idx) => {
+      const oi = items.findIndex((it) => routeItemId(it) === otherId);
+      if (oi < 0) return false;
+      const r = mergeRouteItems(items[idx], items[oi]);
+      if (!r) {
+        new Notice("两条线都得至少两站才能合并");
+        return false;
+      }
+      items.splice(oi, 1);
+      new Notice(r.droppedShared ? "首尾同站，已并成一个站" : "两站之间接了一段桥接");
+      return undefined;
+    });
+  }
+
+  private async insertRouteStopAt(route: FangyuRoute, at: number, value: string) {
+    await this.applyRouteBatch(route, "路线插站", (items, idx) => {
+      if (!insertStopInItem(items[idx], at, value)) {
+        new Notice("这条路线的停靠格式不支持插入");
+        return false;
+      }
+      return undefined;
+    });
+  }
+
+  /** 路线册里除自己以外的路线（合并的目标候选） */
+  private mergeCandidates(route: FangyuRoute): Array<{ id: string; name: string; stops: number }> {
+    if (!route.bookPath) return [];
+    return this.host.plugin.index.routes
+      .filter((r) => r.bookPath === route.bookPath && r.path !== route.path)
+      .map((r) => ({ id: r.id ?? "", name: r.name, stops: r.stops.length }));
+  }
+
+  private openMergePicker(route: FangyuRoute) {
+    const list = this.mergeCandidates(route);
+    if (!list.length) {
+      new Notice("同一本路线册里没有别的路线可合并");
+      return;
+    }
+    new MergeRouteModal(this.host.app, route.name, list, (id) => void this.mergeRoute(route, id)).open();
+  }
+
   /** 路线字段写回：路线册写对象字段，旧单路线笔记继续走行级改写。 */
   async writeRouteField(path: string, keys: string[], value: string | null, label?: string) {
     const route = this.routeByPath(path);
@@ -999,7 +1169,12 @@ export class PropsPanel {
     );
   }
 
-  async addRouteStop(route: FangyuRoute, value: string, label = "路线加站"): Promise<boolean> {
+  async addRouteStop(route: FangyuRoute, value: string, label = "路线加站", at?: number | null): Promise<boolean> {
+    if (at != null) {
+      // 插站要同步挪逐段样式的索引，只有路线册做得到
+      await this.insertRouteStopAt(route, at, value);
+      return true;
+    }
     if (route.bookPath) {
       return this.editBookRoute(
         route,

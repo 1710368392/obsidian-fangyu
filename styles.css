@@ -4908,6 +4908,17 @@ body.theme-dark .fangyu-view {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+/* 批量操作行：五个按钮挤不满一行就换行，禁用态靠 tooltip 解释为什么 */
+.fy-rs-batch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+}
+.fy-rs-batch-row .fy-btn[disabled] {
+  opacity: 0.42;
+  cursor: default;
+}
 .fy-rs-field {
   display: flex;
   align-items: center;
