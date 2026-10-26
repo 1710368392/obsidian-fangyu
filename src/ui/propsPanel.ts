@@ -5,6 +5,7 @@ import { DockLayer, OutlineLevels } from "../settings";
 import { LEVEL_LABELS } from "../settings";
 import { NewIconModal } from "./newIconModal";
 import { IconPickerModal } from "./iconPickerModal";
+import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord, updateInlineStopValue } from "../index/routeStops";
 import {
@@ -128,6 +129,8 @@ export class PropsPanel {
   routeStudioTab: "library" | "current" = "library";
   private routeStudioFilter = "全部";
   private routeStudioSearch = "";
+  /** ↑↓ 当前停在第几个命中的笔刷卡（0 基） */
+  private routeBrushPos = 0;
   private routeStudioScope: number | null = null;
   private routeStudioPath: string | null = null;
 
@@ -260,23 +263,28 @@ export class PropsPanel {
       const hint = body.createDiv({ cls: "fy-rs-hint" });
       hint.setText("未选中路线：点一个笔刷，设成新路线的默认笔刷。");
     }
-    const searchRow = body.createDiv({ cls: "fy-rs-search" });
-    const input = searchRow.createEl("input", {
-      type: "search",
-      attr: { placeholder: "搜索笔刷 · 行军 / 水战 / 自定义" },
-    });
-    input.value = this.routeStudioSearch;
     const chips = body.createDiv({ cls: "fy-rs-chips" });
     const grid = body.createDiv({ cls: "fy-rs-grid" });
+    // 搜索框与图层面板同款（刻度尺 + 命中跳转）；网格只放命中的笔刷，
+    // 所以「命中数」就是卡片数，「总数」用全库笔刷数
+    const sf = makeSearchField(body, {
+      placeholder: "搜索笔刷 · 行军 / 水战 / 自定义",
+      cls: "fy-rs-search",
+      onChange: (q) => {
+        this.routeStudioSearch = q;
+        this.routeBrushPos = 0;
+        this.renderRouteBrushGrid(grid, route);
+        sf.report(grid.querySelectorAll(".fy-rs-card").length, allRouteBrushes().length);
+      },
+      onStep: (dir) => this.stepBrushHit(sf, dir, grid),
+    });
+    sf.setValue(this.routeStudioSearch);
     const paint = () => {
       for (const c of Array.from(chips.children)) {
         (c as HTMLElement).toggleClass("is-on", (c as HTMLElement).dataset.filter === this.routeStudioFilter);
       }
       this.renderRouteBrushGrid(grid, route);
-    };
-    input.oninput = () => {
-      this.routeStudioSearch = input.value;
-      this.renderRouteBrushGrid(grid, route);
+      sf.report(grid.querySelectorAll(".fy-rs-card").length, allRouteBrushes().length);
     };
     const groups = ["全部", ...ROUTE_BRUSH_GROUPS];
     for (const g of groups) {
@@ -299,6 +307,21 @@ export class PropsPanel {
     merge.onclick = () => new RouteBookMigrateModal(this.host.app, this.host.plugin).open();
     const newRoute = foot.createEl("button", { cls: "fy-btn fy-btn-mini is-primary", text: "新建路线" });
     newRoute.onclick = () => this.openNewRoute();
+  }
+
+  /** ↑↓ 跳到上/下一个命中的笔刷卡：滚进视野并标一下（不自动应用——应用是点击的事） */
+  private stepBrushHit(sf: SearchField, dir: 1 | -1, grid: HTMLElement) {
+    const cards = Array.from(grid.querySelectorAll<HTMLElement>(".fy-rs-card"));
+    if (!cards.length) return;
+    const i = stepHits(cards, dir, this.routeBrushPos, (el) => {
+      grid.querySelectorAll(".is-hitpos").forEach((n) => n.removeClass("is-hitpos"));
+      el.addClass("is-hitpos");
+      el.scrollIntoView({ block: "nearest" });
+    });
+    if (i >= 0) {
+      this.routeBrushPos = i;
+      sf.setPos(i, cards.length);
+    }
   }
 
   private renderRouteBrushGrid(grid: HTMLElement, route: FangyuRoute | null) {

@@ -2338,46 +2338,137 @@
   display: flex;
   flex-direction: column;
   border-bottom: 1px solid var(--background-modifier-border);
-  background: var(--background-secondary-alt);
+  background: transparent;
 }
 
-.fy-layers-search {
+/* ===== 共用搜索框（刻度尺式，2026-10-26 选定 C）=====
+ * 图层面板「搜索分组」/ 路线工作室「搜索笔刷」/ 选点弹窗「搜索标题」三处同款。
+ * 颜色一律吃 Obsidian 语义变量（弹窗挂在 body 上，拿不到 .fangyu-view 的 --fy-* 令牌），
+ * 只有丹朱这种图幅专有色带兜底值。 */
+.fy-srch {
+  padding: 6px 8px 4px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.fy-srch-box {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+  gap: 6px;
 }
 
-.fy-layers-search-ico {
+.fy-srch-ico {
   display: flex;
   flex: 0 0 auto;
   color: var(--text-faint);
 }
 
-.fy-layers-search-ico svg {
-  width: 12px;
-  height: 12px;
+.fy-srch-ico svg {
+  width: 13px;
+  height: 13px;
 }
 
-.fy-layers-filter {
+/* 后两条是为了压过全局 input[type=text] 的 0.5px 描边（那里没有 .fy-srch） */
+.fy-srch input[type="text"],
+.fangyu-view .fy-srch input[type="text"],
+.fy-dock-overlay .fy-srch input[type="text"] {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 11px;
-  padding: 1px 2px;
+  font-size: 11.5px;
+  padding: 2px 0;
   border: none;
+  border-bottom: 1px solid var(--background-modifier-border-hover);
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
   color: var(--text-normal);
-}
-
-.fy-layers-filter:focus {
-  border: none;
-  box-shadow: none;
   outline: none;
 }
 
-.fy-layers-filter::placeholder {
+.fangyu-view .fy-srch input[type="text"]:focus,
+.fy-dock-overlay .fy-srch input[type="text"]:focus,
+.fy-srch input[type="text"]:focus {
+  border-bottom-color: var(--fy-vermillion, #b04a35);
+  box-shadow: none;
+}
+
+.fy-srch-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.fy-srch-hit {
+  font-size: 9.5px;
+  min-width: 34px;
+  text-align: right;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 0 命中：计数转丹朱，一眼知道「白打了」 */
+.fy-srch.is-zero .fy-srch-hit {
+  color: var(--fy-vermillion, #b04a35);
+}
+
+.fy-srch-step {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 0;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.fy-srch-step:hover {
+  border-color: var(--interactive-accent);
+  color: var(--interactive-accent);
+}
+
+.fy-srch-step svg {
+  width: 11px;
+  height: 11px;
+  pointer-events: none;
+}
+
+/* 刻度带：与底部时间轴同一种语言，亮多少格 = 命中占候选总数的比例 */
+.fy-srch-ruler {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 9px;
+  margin-top: 4px;
+}
+
+.fy-srch-ruler i {
+  flex: 1;
+  height: 3px;
+  background: var(--background-modifier-border);
+}
+
+.fy-srch-ruler i:nth-child(5n + 1) {
+  height: 8px;
+  opacity: 0.7;
+}
+
+.fy-srch-ruler i.lit {
+  background: var(--fy-vermillion, #b04a35);
+  height: 8px;
+}
+
+/* ↑↓ 跳转停在哪儿：给那一格/那一行描一圈丹朱 */
+.is-hitpos {
+  outline: 1.5px solid var(--fy-vermillion, #b04a35);
+  outline-offset: -1.5px;
+}
+
+.fy-srch-input::placeholder {
   color: var(--text-faint);
 }
 
@@ -5095,18 +5186,8 @@ body.theme-dark .fangyu-view {
   padding: 8px 10px 12px;
 }
 
-.fy-rs-search input {
-  width: 100%;
-  height: 27px;
-  padding: 0 8px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 5px;
-  background: var(--background-primary);
-  color: var(--text-normal);
-  font-size: 10.5px;
-  outline: none;
-}
-.fy-rs-search input:focus { border-color: var(--interactive-accent); }
+/* 工作室的搜索框已换成共用组件 .fy-srch（样式集中在那一处），
+   这里不再写 .fy-rs-search input——留着会让它的高度/圆角漏进新组件 */
 .fy-rs-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 8px; }
 .fy-rs-chip {
   height: 20px;

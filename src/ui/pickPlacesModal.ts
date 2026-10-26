@@ -33,7 +33,6 @@ export class PickPlacesModal extends Modal {
     contentEl.addClass("fy-pick");
     contentEl.createEl("div", { cls: "fy-pick-title", text: `引入标点到「${this.opts.layerName}」` });
 
-    const input = contentEl.createEl("input", { cls: "fy-pick-input", attr: { placeholder: "搜索标题 / 路径…" } });
     this.countEl = contentEl.createEl("div", { cls: "fy-pick-count" });
     this.listEl = contentEl.createDiv({ cls: "fy-pick-list" });
 
@@ -42,8 +41,9 @@ export class PickPlacesModal extends Modal {
     for (const p of this.opts.places) if (!byPath.has(p.path)) byPath.set(p.path, p);
     for (const path of this.opts.already) this.sel.add(path);
 
+    let pos = 0;
     const render = () => {
-      const q = input.value.trim().toLowerCase();
+      const q = sf.value().trim().toLowerCase();
       const entries = [...byPath.entries()]
         .filter(([path, p]) => !q || p.title.toLowerCase().includes(q) || path.toLowerCase().includes(q))
         .sort((a, b) => a[1].title.localeCompare(b[1].title, "zh"));
@@ -70,8 +70,35 @@ export class PickPlacesModal extends Modal {
         };
       }
       this.updateCount();
+      sf.report(Math.min(entries.length, 200), byPath.size);
+      ensureRailsIn(contentEl);
     };
-    input.oninput = () => render();
+    // 搜索框与图层面板同款（刻度尺 + 命中跳转）。
+    // 注意：Esc 在这里做不到「先清空再关」——Obsidian 的 Modal 在 document 捕获阶段
+    // 就吃掉 Escape 直接关窗（改动前也是这个行为），组件的 onEscape 分支实际到不了。
+    const sf = makeSearchField(contentEl, {
+      placeholder: "搜索标题 / 路径…",
+      cls: "fy-pick-search",
+      onChange: () => {
+        pos = 0;
+        render();
+      },
+      onStep: (dir) => {
+        const rows = Array.from(this.listEl!.querySelectorAll<HTMLElement>(".fy-pick-row"));
+        const i = stepHits(rows, dir, pos, (el) => {
+          this.listEl!.querySelectorAll(".is-hitpos").forEach((n) => n.removeClass("is-hitpos"));
+          el.addClass("is-hitpos");
+          el.scrollIntoView({ block: "nearest" });
+        });
+        if (i >= 0) {
+          pos = i;
+          sf.setPos(i, rows.length);
+        }
+      },
+      onEscape: () => this.close(),   // 兜底：正常走不到（见上面的注释）
+    });
+    // 组件是追加到 contentEl 的，挪到标题下面、计数上面
+    contentEl.insertBefore(sf.el, this.countEl);
     render();
 
     const btns = contentEl.createDiv({ cls: "fy-pick-btns" });
@@ -82,7 +109,7 @@ export class PickPlacesModal extends Modal {
       this.opts.onConfirm([...this.sel]);
       this.close();
     };
-    setTimeout(() => input.focus(), 50);
+    setTimeout(() => sf.focus(), 50);
   }
 
   private updateCount() {

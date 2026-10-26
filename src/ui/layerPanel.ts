@@ -77,6 +77,10 @@ export class LayerPanel {
 
   /** 图层搜索词（会话内，不落盘；只切行的 display，不重建 DOM） */
   private layerFilter = "";
+  /** 搜索框组件（每次 renderLayers 重建，重渲染后按 layerFilter 回填） */
+  private layerSearch: SearchField | null = null;
+  /** ↑↓ 当前停在第几个命中（0 基） */
+  private layerHitPos = 0;
   /** 「没有匹配的图层」提示（搜索过滤为空时显示） */
   private layersNoMatchEl?: HTMLElement;
   /** 正在拖的图层 id（HTML5 拖拽排序） */
@@ -1204,16 +1208,55 @@ export class LayerPanel {
   applyLayerFilter() {
     const q = this.layerFilter.trim().toLowerCase();
     let shown = 0;
-    this.host.layersEl?.querySelectorAll<HTMLElement>(".fy-layer-row").forEach((row) => {
+    const listEl = this.host.layersEl;
+    // 展开组的内容块是行的**兄弟**：行被过滤掉时内容必须一起藏，
+    // 否则筛剩 1 行仍然溢出、竖轨收不掉
+    const setRow = (row: HTMLElement, on: boolean) => {
+      row.style.display = on ? "" : "none";
+      const next = row.nextElementSibling as HTMLElement | null;
+      if (next && next.parentElement === listEl && next.classList.contains("fy-layer-content"))
+        next.style.display = on ? "" : "none";
+    };
+    listEl?.querySelectorAll<HTMLElement>(".fy-layer-row").forEach((row) => {
       if (row.classList.contains("is-unowned")) {
-        row.style.display = q ? "none" : "";
+        setRow(row, !q);
         return;
       }
       const hit = !q || (row.dataset.name || "").includes(q);
-      row.style.display = hit ? "" : "none";
+      setRow(row, hit);
       if (hit) shown++;
     });
     if (this.layersNoMatchEl) this.layersNoMatchEl.style.display = q && shown === 0 ? "" : "none";
+    syncScrollRail(listEl);
+  }
+
+  /** 当前过滤下可见的层行（虚拟行不算命中，它没有层名可匹配） */
+  private layerHitRows(): HTMLElement[] {
+    const q = this.layerFilter.trim().toLowerCase();
+    if (!q) return [];
+    return Array.from(
+      this.host.layersEl?.querySelectorAll<HTMLElement>(".fy-layer-row") ?? []
+    ).filter((r) => !r.classList.contains("is-unowned") && r.style.display !== "none");
+  }
+
+  private layerHitCount(): number {
+    return this.layerHitRows().length;
+  }
+
+  /** ↑↓ 跳到上/下一个命中的分组：滚进视野 + 选中（与点行的语义一致） */
+  private stepLayerHit(sf: SearchField, dir: 1 | -1) {
+    const rows = this.layerHitRows();
+    if (!rows.length) return;
+    const i = stepHits(rows, dir, this.layerHitPos, (el) => {
+      el.scrollIntoView({ block: "nearest" });
+      const name = el.dataset.name || "";
+      const l = this.host.plugin.settings.layers.find((x) => x.name.toLowerCase() === name);
+      if (l) this.host.focusLayerId(l.id);
+    });
+    if (i >= 0) {
+      this.layerHitPos = i;
+      sf.setPos(i, rows.length);
+    }
   }
 
   clearDropMarks() {
@@ -1266,29 +1309,22 @@ export class LayerPanel {
     const s = this.host.plugin.settings;
     const sel = this.host.selectedLayerId ? s.layers.find((x) => x.id === this.host.selectedLayerId) ?? null : null;
 
-    // ① 搜索行（PS 的「类型」筛选那一行）：按名字过滤列表。
+    // ① 搜索行（刻度尺式共用组件）：按名字过滤列表。
     //    不重建 DOM——只切行的 display，输入框才不会每敲一个字就失焦
-    const search = el.createDiv({ cls: "fy-layers-search" });
-    const sIco = search.createSpan({ cls: "fy-layers-search-ico" });
-    setIcon(sIco, "search");
-    const input = search.createEl("input", {
-      cls: "fy-layers-filter",
-      attr: { type: "text", placeholder: "搜索分组", spellcheck: "false" },
-    });
-    input.value = this.layerFilter;
-    input.oninput = () => {
-      this.layerFilter = input.value;
-      this.applyLayerFilter();
-    };
-    input.onkeydown = (ev) => {
-      ev.stopPropagation();
-      if (ev.key === "Escape") {
-        this.layerFilter = "";
-        input.value = "";
+    const sf = makeSearchField(el, {
+      placeholder: "搜索分组",
+      cls: "fy-layers-search",
+      onChange: (q) => {
+        this.layerFilter = q;
+        this.layerHitPos = 0;
         this.applyLayerFilter();
-        input.blur();
-      }
-    };
+        sf.report(this.layerHitCount(), this.host.plugin.settings.layers.length);
+      },
+      onStep: (dir) => this.stepLayerHit(sf, dir),
+      onEscape: () => sf.input.blur(),
+    });
+    this.layerSearch = sf;
+    sf.setValue(this.layerFilter);
 
     // ② 不透明度那一行（PS 的混合模式槽不再放枚举——动效挪去「属性」面板按参数调）
     const blend = el.createDiv({ cls: "fy-layers-blend" });
