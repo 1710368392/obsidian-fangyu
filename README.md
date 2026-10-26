@@ -259,7 +259,10 @@ node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷�
 - 量几何看三件事：`scrollWidth == clientWidth`（有没有裁切）、元素是否落在容器内、canvas 有没有实际宽度（0 宽是老坑）；
 - 截图读图会被缩小导致误判，用 `crop_png.py` 按 1:1 裁局部再看；
 - Obsidian 1.12 里插件 `Modal` 不在 `app.workspace.modals`、`app.modal` 也关不掉——脚本要关弹窗就给 `.modal` 派发 `Escape`；残留弹窗会污染下一次运行的选择器；
-- 时间轴分组展开态是内存 Set（`TimeTracks.openGroups`），组头上没有 `is-open` 类，看 caret 是 ▸ 还是 ；这类视图态最省事的还原办法是重载插件。
+- 时间轴分组展开态是内存 Set（`TimeTracks.openGroups`），组头上没有 `is-open` 类，看 caret 是 ▸ 还是 ▾ ；这类视图态最省事的还原办法是重载插件。
+- **窗口没在前台时（`document.hidden`）Chrome 把 `setTimeout` 节流到约 1 次/秒、`requestAnimationFrame` 完全停摆**。验证脚本里凡是「循环 + 小睡」的写法都会因此超时（不是插件卡死）：扫状态请**同步跑完再 settle 一次**，永远不要等 rAF。
+- 脚本超时 ≠ 干净：被 kill 的 Node 进程**不会停掉页面里已经跑起来的 async 循环**，它会继续改播放头/选中态。判读状态前先 `deploy-reload` 重载插件，否则快照本身就是脏的。
+- `verify/smoke.mjs` 是整体自检入口（选完所有路线、扫完整个年代区间、切两页工作室、开设置页、查画布非空、还原视图态）。
 
 默认部署目标 `D:/Obsidian/one`，可用环境变量覆盖：`FANGYU_VAULT="D:/别的库" npm run deploy`
 
