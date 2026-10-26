@@ -83,6 +83,28 @@ export default class FangyuPlugin extends Plugin {
             slots: st.toolDock.slots.length,
             openSlots: st.toolDock.slots.filter((s) => s.open).length,
             pinnedSlots: st.toolDock.slots.filter((s) => s.pinned).length,
+            // 每个浮窗 / 浮动图标的位置与归属（排查「图标跟不跟手、贴没贴上」时直接看这里，
+            // 不用再从截图像素反推）。left/top 是内联值，rect 是实际渲染值。
+            geom: (() => {
+              const box = (n: Element) => {
+                const r = n.getBoundingClientRect();
+                const el = n as HTMLElement;
+                return {
+                  slot: el.dataset.slot,
+                  cls: el.className,
+                  left: el.style.left,
+                  top: el.style.top,
+                  rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
+                };
+              };
+              return {
+                wins: Array.from(document.querySelectorAll(".fy-flywin")).map(box),
+                icons: Array.from(document.querySelectorAll(".fy-floaticon")).map(box),
+                // 浮窗落位用的视口尺寸（排查「窗口被夹到顶」时要看这两个数）
+                viewH: (view as unknown as { h?: number })?.h ?? null,
+                overlayH: Math.round(document.querySelector(".fy-dock-overlay")?.getBoundingClientRect().height ?? 0),
+              };
+            })(),
           },
           // UI 探针：拆分后用来确认坞/图层行/状态栏真的渲染出来了
           ui: {

@@ -381,6 +381,10 @@ export class ToolDock {
       this.renderDock();
     };
     const mwr = this.host.mapWrap.getBoundingClientRect();
+    // slot.fx/fy 存的是 **mapWrap 坐标**，但图标与浮窗是挂在这层覆盖层上的 CSS 绝对定位，
+    // 覆盖层的原点并不等于 mapWrap 的原点（视图标题条 + 画布内边距，实测差 42 / 16）。
+    // 不补这一截，图标在屏上就永远比光标「早上偏左」一截——看起来就是拖动不跟手（2026-10-27 定位）。
+    const cOff = this.canvasOffset();
     let dockedRailL = 0; // 停靠态的栏左缘（mapWrap 坐标）：宽度要按它夹取
     s.slots.forEach((slot, i) => {
       let slotBox: HTMLElement | null = null;
@@ -447,8 +451,8 @@ export class ToolDock {
         fi.title = "点它开/关浮窗；拖动移动；拖回工具栏插回";
         // 位置就是 fx/fy 本身（拖拽时也是这个值）——曾经写 +266，重渲染会让图标
         // 往右跳 266px 和浮窗脱开（浮窗在 fx-264，本应贴图标左缘）
-        fi.style.left = ix + "px";
-        fi.style.top = iy + "px";
+        fi.style.left = ix + cOff.x + "px";
+        fi.style.top = iy + cOff.y + "px";
         this.dockOverlayEl.appendChild(fi);
       }
       if (!slot.open) return;
@@ -466,10 +470,12 @@ export class ToolDock {
       win.dataset.wantW = String(wantW);
       win.style.width = flyW + "px";
       if (slot.floating || !slotBox) {
-        // 浮动单元：仍用画布坐标（它本来就不属于栏）
+        // 浮动单元：仍用画布坐标（它本来就不属于栏）。
+        // 左缘要按**真实宽度**算——早先这里用 slot.flyW ?? 264，把面板拉宽到 700 之后
+        // 图标就落在面板中间（2026-10-27 用户反馈）
         win.style.position = "absolute";
-        win.style.left = Math.max(4, wx) + "px";
-        win.style.top = Math.max(4, Math.min(wy, Math.max(4, this.host.h - 200))) + "px";
+        win.style.left = Math.max(4, slot.floating ? this.floatWinLeft(ix, flyW) : wx) + cOff.x + "px";
+        win.style.top = Math.max(4, Math.min(wy, Math.max(4, this.overlayH() - 200))) + cOff.y + "px";
       } else {
         // 停靠态：水平交给 CSS（right:100% 以栏为基准），纵向用按钮的 offsetTop
         win.style.left = "auto";
@@ -554,6 +560,53 @@ export class ToolDock {
       if (shift) win.style.transform = `translateX(-${shift}px)`;
       placed.push({ l: r.left - shift, r: r.right - shift, t: r.top, b: r.bottom });
     }
+  }
+
+  /** 画布坐标系（mapWrap）→ 覆盖层坐标系（dockOverlay）的位移。
+   *  两者原点不重合（视图标题条 + 画布内边距），浮动单元的 fx/fy 是画布坐标，
+   *  而图标/浮窗是覆盖层里的绝对定位，必须补这一截，否则永远「偏左上」= 不跟手。 */
+  private canvasOffset(): { x: number; y: number } {
+    const o = this.dockOverlayEl.getBoundingClientRect();
+    const m = this.host.mapWrap.getBoundingClientRect();
+    return { x: Math.round(m.left - o.left), y: Math.round(m.top - o.top) };
+  }
+
+  /** 纵向可用高度：**不要用 this.host.h** —— 首次渲染时视图还没 resize，它是 0，
+   *  于是 `Math.max(4, h - 200)` 变成 4，所有浮窗一律被夹到画布顶部（2026-10-27 定位到）。
+   *  覆盖层的实测高度才是可信的；两者都没量出来时按 800 兜底。 */
+  private overlayH(): number {
+    const h = this.dockOverlayEl.getBoundingClientRect().height;
+    if (h > 40) return h;
+    return this.host.h > 40 ? this.host.h : 800;
+  }
+
+  /** 浮动单元窗口的左缘：**窗口右缘 = 图标左缘**（面板贴在图标左边）。
+   *  ⚠ 宽度必须传真实宽度：早先渲染与拖拽都写死 264，把面板拉宽到 700+ 之后
+   *  图标就落进面板中间，而且拖完不重渲染会一直错着（2026-10-27 用户反馈）。
+   *  左边实在放不下（图标贴画布左缘）就翻到图标右侧，宁可换边也不让面板盖住图标。 */
+  private floatWinLeft(fx: number, w: number): number {
+    const left = fx - w;
+    if (left >= 4) return left;
+    const ovw = this.dockOverlayEl.getBoundingClientRect().width || 1200;
+    const right = fx + 34 + 6; // 图标宽 34，留 6px 缝
+    return right + w <= ovw - 2 ? right : 4;
+  }
+
+  /** 落到画布时浮动图标的位置：把「在源图标上的抓取点」**按比例**映射到 34px 图标上。
+   *  固定 17（=34/2）在窄栏（24px）只差几个像素，宽栏（图标+文字）松手会横跳几十像素，
+   *  看着就是「拖的时候是一个位置，松手蹦到另一个位置」（2026-10-27 反馈「不跟手」）。 */
+  private floatDropAt(
+    d: { el: HTMLElement; gx?: number; gy?: number },
+    ev: PointerEvent,
+    mwr: { left: number; top: number }
+  ): { fx: number; fy: number } {
+    const r = d.el?.getBoundingClientRect?.();
+    const relX = r && d.gx != null ? d.gx / Math.max(1, r.width) : 0.5;
+    const relY = r && d.gy != null ? d.gy / Math.max(1, r.height) : 0.5;
+    return {
+      fx: Math.max(4, ev.clientX - mwr.left - Math.round(relX * 34)),
+      fy: Math.max(4, ev.clientY - mwr.top - Math.round(relY * 34)),
+    };
   }
 
   /** 浮窗拉伸把手（PS 式）：右缘贴栏、上缘贴按钮——只能往左拖宽、往下拖高。
@@ -935,7 +988,7 @@ export class ToolDock {
       ) as HTMLElement | null;
       if (!anchor) return;
       const r = anchor.getBoundingClientRect();
-      const top = Math.max(4, Math.min(r.top - ovl.top - 4, Math.max(4, this.host.h - 200)));
+      const top = Math.max(4, Math.min(r.top - ovl.top - 4, Math.max(4, this.overlayH() - 200)));
       n.style.top = `${top}px`;
     });
   }
@@ -1305,29 +1358,6 @@ export class ToolDock {
     window.addEventListener("pointercancel", () => this.hideDragGhost());
   }
 
-  /** 栏内工具拖出：这个工具转成只含它的浮动单元（同组的其他工具留在栏内），继续跟手 */
-  detachToolToFloat(d: { idx?: number; tool?: string }, ev: PointerEvent) {
-    const s = this.host.plugin.settings.toolDock;
-    const slot = s.slots[d.idx!];
-    const tool = d.tool;
-    if (!slot || !tool || !slot.tools.includes(tool)) return null;
-    this.takeTool(d.idx!, tool);
-    const mwr = this.host.mapWrap.getBoundingClientRect();
-    const ns: ToolDockSlot = {
-      tools: [tool],
-      open: true,
-      active: tool,
-      floating: true,
-      fx: ev.clientX - mwr.left - 17,
-      fy: ev.clientY - mwr.top - 17,
-    };
-    s.slots.push(ns); // 浮动槽在尾部（不变式）
-    this.saveToolDock();
-    this.renderDock();
-    const fi = this.dockOverlayEl.querySelector(`.fy-floaticon[data-slot="${s.slots.indexOf(ns)}"]`) as HTMLElement | null;
-    return fi;
-  }
-
   /** 从槽里摘掉一个工具；槽空了就删槽。返回被删槽的索引（没删返回 -1） */
   takeTool(slotIdx: number, tool: string): number {
     const s = this.host.plugin.settings.toolDock;
@@ -1378,13 +1408,15 @@ export class ToolDock {
       // （只在最外侧留 4px，别让它整个跑出视图）
       slot.fx = Math.max(4, ev.clientX - mwr.left - (d.gx ?? 0));
       slot.fy = Math.max(4, ev.clientY - mwr.top - (d.gy ?? 0));
-      d.el.style.left = slot.fx + "px";
-      d.el.style.top = slot.fy + "px";
-      // 浮窗贴着图标左缘跟动
+      const off = this.canvasOffset();
+      d.el.style.left = slot.fx + off.x + "px";
+      d.el.style.top = slot.fy + off.y + "px";
+      // 浮窗贴着图标左缘跟动。宽度用**实测值**（面板可能被拉到 700+，写死 264 会让图标陷进面板里）
       const win = this.dockOverlayEl.querySelector(`.fy-flywin[data-slot="${d.idx}"]`) as HTMLElement | null;
       if (win) {
-        win.style.left = Math.max(4, slot.fx! - 264) + "px";
-        win.style.top = Math.max(4, slot.fy! - 4) + "px";
+        const w = win.offsetWidth || slot.flyW || 264;
+        win.style.left = Math.max(4, this.floatWinLeft(slot.fx!, w)) + off.x + "px";
+        win.style.top = Math.max(4, slot.fy! - 4) + off.y + "px";
       }
       // 拖回栏内：插位线；压在别的浮动单元上：粘合预览
       this.clearDragUi();
@@ -1562,13 +1594,14 @@ export class ToolDock {
         // 落到画布上（move 里通常已转成 float 拖拽，这里兜底）：脱离成只含它的浮动单元
         this.takeTool(d.idx!, tool);
         const mwr = this.host.mapWrap.getBoundingClientRect();
+        const at = this.floatDropAt(d, ev, mwr);
         const ns: ToolDockSlot = {
           tools: [tool],
           open: true,
           active: tool,
           floating: true,
-          fx: ev.clientX - mwr.left - 17,
-          fy: ev.clientY - mwr.top - 17,
+          fx: at.fx,
+          fy: at.fy,
         };
         s.slots.push(ns);
         this.saveToolDock();
@@ -1678,7 +1711,11 @@ export class ToolDock {
         }
         return;
       }
-      this.saveToolDock(); // 位置记忆
+      // 位置记忆 + 重渲染：拖动中直接改的是 win.style.left（按实测宽度算），
+      // 松手后让 render 按「窗口右缘 = 图标左缘」重新归一（左边放不下时它会翻到右侧）。
+      // 不重渲染的话，之前写死的 264 会一直留在 DOM 上——图标就卡在面板中间。
+      this.saveToolDock();
+      this.renderDock();
       return;
     }
 
