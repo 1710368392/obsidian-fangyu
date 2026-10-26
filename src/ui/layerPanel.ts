@@ -439,8 +439,16 @@ export class LayerPanel {
     // 未收纳：不属于任何层的点（照常画在图上，颜色兜底）——PS 没有这个概念，
     // 地图上点不能消失，给一行虚拟入口 + 一键建层收编
     if (unowned > 0) {
+      const open = this.openLayerIds.has("__loosePts");
       const row = this.host.layersEl.createDiv({ cls: "fy-layer-row is-unowned" });
+      row.dataset.name = "未收纳标点";
       const main = row.createDiv({ cls: "fy-layer-main" });
+      // 和「未挂靠路线」同构：左边一个展开箭头，展开就是这批标点的真实行
+      // （原来只能「建层收编」，看不见里面有什么 —— 2026-10-27 用户反馈）
+      this.makeCaret(main, open, "展开未收纳的标点（拖进某个分组 = 收进去）", () => {
+        if (open) this.openLayerIds.delete("__loosePts");
+        else this.openLayerIds.add("__loosePts");
+      });
       main.createSpan({ cls: "fy-layer-name", text: "未收纳标点" });
       main.createSpan({ cls: "fy-layer-count", text: String(unowned) });
       const unownedTail = main.createDiv({ cls: "fy-layer-tail" });
@@ -451,6 +459,20 @@ export class LayerPanel {
         this.host.addLayerWithMembers(paths);
       };
       row.title = "不属于任何分组的标点（新建 / 未匹配规则的笔记会落在这里）；路线那一摊在上面那行「未挂靠路线」";
+      if (open) {
+        const content = this.host.layersEl.createDiv({ cls: "fy-layer-content" });
+        const pts = this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id));
+        const items = this.stackItemsOf("", pts, []).slice().reverse();
+        const CAP = 60; // 同层内容：太多行先截断，防 DOM 爆炸
+        for (let k = 0; k < items.length; k++) {
+          if (k >= CAP) {
+            content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${items.length - CAP} 项（收起再展开刷新）` });
+            break;
+          }
+          const it = items[k];
+          this.renderStackChild(content, it.kind, it.ref, it.z, "");
+        }
+      }
     }
 
     // 搜索过滤为空时的提示（默认隐藏）

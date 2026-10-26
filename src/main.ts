@@ -112,6 +112,9 @@ export default class FangyuPlugin extends Plugin {
             layerRows: document.querySelectorAll(".fy-layer-row").length,
             layerItems: document.querySelectorAll(".fy-layer-item").length,
             statusChips: document.querySelectorAll(".fy-status-chips .fy-chip").length,
+            // 图层列表的可见结构（排查「展开没反应」这类问题：数内容块比看截图快）
+            layerRowTexts: Array.from(document.querySelectorAll(".fy-layer-row")).map((r) => (r.textContent || "").trim()).slice(0, 24),
+            layerContentBlocks: document.querySelectorAll(".fy-layer-content").length,
             styleChips: document.querySelectorAll(".fy-status-styles .fy-style-chip").length,
             // 键盘 scope 只在「view 持有焦点」时生效（Ctrl+Z 不响就是这个条件没满足）
             activeEl: (() => {
