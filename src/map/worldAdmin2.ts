@@ -52,12 +52,6 @@ async function readIndex(app: App): Promise<Record<string, string>> {
   return index;
 }
 
-/** 有没有这个国家的二级区数据（面板/日志用，不读大文件） */
-export async function hasWorldAdmin2(app: App, country: string): Promise<boolean> {
-  const idx = await readIndex(app);
-  return !!idx[country];
-}
-
 /** 按国名（NE 的英文名，如 France）读二级区；没有数据返回 null */
 export async function loadWorldAdmin2(app: App, country: string): Promise<WorldAdmin2 | null> {
   const idx = await readIndex(app);

@@ -159,11 +159,6 @@ export function sampleTrack(ct: CompiledTrack, t: number, out?: AnimProps): Anim
   return o;
 }
 
-/** 拖动/跳转后必须调用：游标要复位，否则 sample 会读到错区间 */
-export function resetCursor(ct: CompiledTrack) {
-  for (const p of PROP_KEYS) ct.curves[p].cur = 0;
-}
-
 // ---------- 原语：参数化的关键帧生成器 ----------
 
 export interface AppearOpts {

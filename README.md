@@ -23,6 +23,7 @@
 | **笔刷库** | 路线外观做成可复用的笔刷（线型/箭头/流动/纹理/锥度/衬底/发光），内置 12 个 + 自定义；设置页能改名、换组、导入导出 |
 | **路线工作室** | 工具坞「路线」工具：库 / 当前两页，逐段作用域（整条 vs 段 N），批量操作（反向/复制/拆分/合并/按段插站） |
 | **战事编排** | `交战:` 多方会战，填表式编排；地图上演出部队推进→会战冲击→败方消散，时间轴上有 ⚔ 命中年刻度 |
+| **事件册** | 一个时刻（或区间）加一句说明，不画成路线：`类型: 事件册` 的 `事件:` 数组 → 时间轴「事件」组 → 地图菱形标记 → 填表编辑器 |
 | 路线生长 | 有日期的路线跟着播放头生长；无日期的路线退回独立行进动画 |
 | 节奏与镜头 | 一篇 `类型: 场景` 笔记写 `节奏:` 与 `镜头:`，控制快慢与取景 |
 | 开图加载页 | 首开走完整揭示（纸面曝光 + 波前 + 数据窗），日常开图走短版 |
@@ -115,6 +116,21 @@
 
 **旧写法仍兼容**：一条路线一篇笔记（`类型: 路线`），字段同名。命令「整理路线笔记到路线册」把它们并进各目录的路线册，旧笔记不删、只加 `路线已并入:` 标记，整步可 Ctrl+Z。
 
+**事件册**：只发生一次、没有路径的东西——「208-07 赤壁之战」硬套成两站路线既难看也会污染路线工作室。
+
+```yaml
+---
+类型: 事件册
+事件:
+  - 赤壁之战 | 208-11 | 荆州 | 孙刘火攻，曹公船舰焚尽
+  - 名称: 单刀赴会      # 对象写法，键名中英双认（年/存在/年份、位置/地点、说明/注）
+    年: 215-07
+    位置: 鲁肃
+---
+```
+
+条目格式 `名称 | 年 | 位置 | 说明`，后两段可省；年份写法与 `存在:` 同一套（`208-07` / `前 221` / `184..189`）。位置解析不成地点就返回 null，**不猜坐标**——事件仍进时间轴，只是不上地图。编辑器从时间轴「事件」组的组头「＋」或双击事件行进，也可用命令「编辑事件册」。
+
 **自定义世界**（图片底图）：
 
 ```yaml
@@ -200,43 +216,70 @@
 
 ## 架构
 
-模块全貌与行数见 Obsidian 库 `工作区/方舆/02-架构.md`（**注意：那份截至 2026-10-25，路线系统这一大块还没补进去，先以本文件为准**）。骨架：
+模块全貌、依赖方向与数据流见 Obsidian 库 `工作区/方舆/02-架构.md`（与本文件同步到 2026-10-27）。骨架：
 
 ```
-src/                                约 2.9 万行 / 85 个 ts
-  main.ts               插件入口、命令、批量坐标化流程、fangyu:diag-dump 诊断命令
+src/                                30,150 行 / 90 个 ts（2026-10-27 实测）
+  main.ts               插件入口、26 个命令、批量坐标化流程、fangyu:diag-* 三个诊断命令
   settings.ts           设置页（含笔刷库管理一节）、toolDock/layerOrder 持久化
-  ai/                   extract（frontmatter 行级改写工具）/ gazetteer（离线地名匹配）
-  index/                placeIndex（解析、容错、增量重建、节奏/镜头收集、scope 过滤）
+  ai/                   ⚠ 目录名是历史包袱，里面没有任何 AI：
+                        extract（frontmatter 行级改写工具）/ gazetteer（离线地名匹配）
+  index/                placeIndex（全库扫描 + 容错解析 + scope 过滤 + 停靠站名解析 +
+                        路线预设与样式覆盖；rebuild 每次全量重扫，只有 debounce，没有增量）
                         routeBook（路线册 YAML 读写）/ routeBookMigrate（旧路线整理）
                         routeBrushes（笔刷库 + 数据消毒）/ routeOps（反向/插入/复制/拆分/合并）
                         routeStops（停靠列表的行级改写）/ styleBlock（样式与逐段样式块）
                         engagements（`交战:` 解析 + 回写，编排器与索引共用）
-  scene/                场景数据类型 / scope / elect / YAML 解析
+                        eventBook（`类型: 事件册` YAML + SceneEvent + 位置解析）
+  scene/                场景数据类型 / elect（哪篇场景笔记说了算）
+                        parse（把 metadataCache 已解析的对象归一化，不解析 YAML 文本）
   anim/                 timeMap（播放秒↔世界年）/ player（统一播放头）/ track（关键帧轨道）
-                        enter（切幕入场出场）/ ease / frames
+                        enter（切幕入场出场）/ ease / frames；零 Obsidian 依赖
   geo/                  mercator / year / gcj02 / wrap（经度环绕+主集群）/ polyline / coord
-                        greatcircle（大圆）/ axis（拖拽约束）
-  map/                  mapView（视图全包：渲染+交互+UI+导出编排）
-                        interaction（指针/键盘）/ layers（层匹配与锁定判定纯逻辑）/ stack（栈序合并）
-                        sceneRuntime / camera / lod / units / palette / marker / icons
-                        outline / worldOutline（NE 110m/10m 双精度缓存）/ worldAdmin2 / admin1
-                        countryNames / remoteOutline（按需下载）/ overlay（注记）/ tileLayer
+                        greatcircle（大圆）；零 Obsidian 依赖
+                        axis（Shift 拖拽的射线约束，屏幕空间数学，与地理无关）
+  map/                  mapView（视图全包：建壳 + 纸面装饰 + 键盘/Esc + 时间条 + 面板宿主
+                        + 渲染主循环 + 路线编辑闭环 + 坐标回写；导出侧只构造 Exporters
+                        并做六行转发）
+                        interaction（指针交互 + 预览卡；键盘不在这里）/ layers（层匹配与锁定判定纯逻辑）/ stack（栈序合并）
+                        sceneRuntime（播放头操作 + 分幕引擎）/ camera / lod / units
+                        palette / marker / icons
+                        outline（中国轮廓，GCJ-02 单槽缓存）
+                        worldOutline（世界 110m/10m 双精度缓存 + 一级区加载）
+                        worldAdmin2 / admin1（只判「哪些国家值得画一级区」的筛宽）
+                        countryNames / remoteOutline（中国二三级按需下载，与 world 无关）
+                        overlay（注记 + 经纬网 + 比例尺）/ tileLayer
                         globe（球面投影）/ inset（南海小图）
-                        render/        plan（绘制计划）/ flatRender / globeRender / routes
-                                       marks / labels / tiles
-  pack/                 地图包（.fangyu/）导出导入
-  export/               png（字节+指纹）/ plate（A4 版式）/ plateGfx / exporters（编排在 mapView）
-  ui/                   toolDock（右侧工具坞骨架）/ layerPanel / propsPanel（含路线工作室）
-                        timeTracks（时间轴轨道 + 交战刻度）/ statusBar / styleBar
-                        newPlace / newRoute / newIcon / iconPicker / pickPlaces / batchCoord
-                        sceneSwitch / loadingScreen / routeBrushPreview
-                        routeBookMigrateModal / mergeRouteModal / engagementModal / brushLibrary
+                        render/        plan（可见性判据，11 行）/ flatRender / globeRender
+                                       routes / marks / labels / tiles / events（事件册菱形标记）
+  pack/                 地图包（.fangyu/）导出——只有导出，没有导入
+  export/               exporters（编排在这里，通过 ExportHost 接口反向读视图）
+                        plate（A4 版式）/ plateGfx（图例·比例尺·图框）/ png（字节+指纹）
+  ui/                   toolDock（右侧工具坞：只管槽位/浮窗/拖拽，内容转发出去）
+                        propsPanel（路线工作室 库/当前 + 笔刷 + 批量 + 战事 + 图层样式
+                        + 事件册后端，含直接写盘与 rebuildIndex）
+                        layerPanel / timeTracks（时间轴轨道 + 交战刻度 + 事件组入口）
+                        searchField（刻度尺式搜索框：图层/工作室/引入弹窗三处共用，只管输入与跳位手势）
+                        scrollRail（覆盖层竖轨：隐藏原生条，右缘 10px 带画梳齿+播放头；容器需预留 padding-right）
+                        statusBar / styleBar / loadingScreen
+                        newPlaceModal / newRouteModal / newIconModal / iconPickerModal
+                        pickPlacesModal / batchCoordModal / sceneSwitchModal / mergeRouteModal
+                        routeBookMigrateModal / engagementModal / eventBookModal
+                        routeBrushPreview / brushLibrary（⚠ 这一篇是设置页的区块，不是地图 UI）
   edit/history.ts       撤销/重做栈
   util/                 color / str / diagTrace（卡死排查：三档追踪 + 3MB 轮转，写 diag-trace.log）
-data/                   中国轮廓 460KB · 世界 110m 271KB · 世界 10m 5.5MB · 外国一级区 3.5MB · 地名库 1.2MB
-test/run*.ts            24 组逻辑单测（`npm test` 串跑；obsidian 用 test/stub.ts 顶掉）
+data/                 中国轮廓 469KB · 世界 110m 271KB · 世界 10m 5.76MB · 外国一级区 3.66MB
+                      · 外国二级区 world-admin2/ 890KB · 地名库 1.21MB · icons.json 1.4KB
+test/run*.ts          25 组逻辑单测（`npm test` 串跑；需要 obsidian 的 9 组用 test/stub.ts 顶掉）
 ```
+
+**已知的结构味道**（下次动到这块时顺手收拾，别专门为它开一次返工）：
+`rewriteCoord()` 是 frontmatter 行级改写，却住在 `map/mapView.ts`，被 `main.ts` 和 `test/run.ts` 直接 import，该归 `index/` 或 `ai/`；
+`ui/brushLibrary.ts` 是设置页 UI 住在地图 UI 目录里；
+`geo/axis.ts` 与地理无关；
+`ai/` 这个目录名本身。
+注记绘制分散在 `map/overlay.ts`（真画法）与 `map/render/labels.ts`（选数据 + 转发）两处；
+轮廓缓存有四处（`outline` / `worldOutline` / `remoteOutline` / `worldAdmin2`），`buildRings`、`ringBox`、GCJ 偏移逻辑在这四个文件里各写了一遍。
 
 ## 开发
 
@@ -288,7 +331,9 @@ node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷�
 - 历史地图只能用自己的扫描件，没有内置历史边界（CHGIS 需学术授权）
 - 逆地理编码（坐标 → 层级）未做，需要地图服务商 key
 - 逐帧导出「字节级一致」不成立（像素肉眼无差，字节指纹疑似 Canvas 抗锯齿抖动）；帧序列内容以年份单调性验收
-- 库内 `工作区/方舆/02-架构.md` 落后于代码（路线系统那一大块没补），以本 README 为准
+- 事件册：事件标记**点不中**（没有命中测试与选中态）、没有事件图例，事件 ↔ 路线/交战之间也不能互相引用（三者各自独立）
+- 地图包只有导出：`.fangyu/` 靠把视图场景指进文件夹来「打开」，没有 importPack
+- `工作区/方舆/02-架构.md` 与本文同步维护（2026-10-26 一起重写）：**改结构当天改数字**，行数过期会误导排期
 
 ## 数据与合规
 

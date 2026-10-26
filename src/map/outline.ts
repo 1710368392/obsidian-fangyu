@@ -187,7 +187,3 @@ export async function loadOutline(app: App): Promise<Outline | null> {
 
   return loading;
 }
-
-export function clearOutlineCache() {
-  cache = null;
-}

@@ -328,8 +328,7 @@ export class PropsPanel {
       name.createSpan({ text: brush.name });
       if (!route && defaultId === brush.id) name.createSpan({ cls: "fy-rs-badge", text: "默认" });
       else if (isUserBrush(brush.id)) name.createSpan({ cls: "fy-rs-badge", text: "自定义" });
-      const meta = card.createDiv({ cls: "fy-rs-meta", text: `${brush.group} · ${brush.spec.dash === "custom" ? "断线" : brush.spec.dash === "solid" ? "实线" : brush.spec.dash === "dotted" ? "点线" : brush.spec.dash === "sparse" ? "疏点" : brush.spec.dash === "dashdot" ? "点划" : "虚线"}` });
-      void meta;
+      card.createDiv({ cls: "fy-rs-meta", text: `${brush.group} · ${brush.spec.dash === "custom" ? "断线" : brush.spec.dash === "solid" ? "实线" : brush.spec.dash === "dotted" ? "点线" : brush.spec.dash === "sparse" ? "疏点" : brush.spec.dash === "dashdot" ? "点划" : "虚线"}` });
       card.onclick = () => void this.applyRouteBrush(route, brush);
       if (customIds.has(brush.id)) {
         card.oncontextmenu = (ev) => {
@@ -666,8 +665,7 @@ export class PropsPanel {
       const r = g.createDiv({ cls: "fy-rs-field" });
       r.createSpan({ cls: "fy-rs-k", text: label });
       const ctl = r.createDiv({ cls: "fy-rs-ctl" });
-      const ovDot = r.createSpan({ cls: "fy-rs-ov" + (hasOv(key) ? " is-on" : "") });
-      void ovDot;
+      r.createSpan({ cls: "fy-rs-ov" + (hasOv(key) ? " is-on" : "") });
       return ctl;
     };
     const segmented = (g: HTMLElement, key: keyof RouteBrushSpec, label: string, options: Array<[string, string]>) => {

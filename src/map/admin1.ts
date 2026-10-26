@@ -11,8 +11,7 @@ import { lngBoxVisible } from "../geo/wrap";
 import { globeRadius } from "./globe";
 import { WorldAdmin1, WorldAdmin1Country } from "./worldOutline";
 
-/** 判宽门槛统一放在 lod.ts（中国与外国共用一套尺子），这里转出以保持旧引用可用 */
-export { MIN_COUNTRY_PX } from "./lod";
+// 判宽门槛统一放在 lod.ts（中国与外国共用一套尺子）
 import { MIN_COUNTRY_PX } from "./lod";
 
 /** 挑出「值得画一级区界」的国家。
