@@ -48,6 +48,10 @@ export interface TracksHost {
   writeInterval(path: string, start: number | null, end: number | null): Promise<boolean>;
   /** 事件册里的条目（只给时间轴用） */
   getEvents(): SceneEvent[];
+  /** 打开事件册编辑器（省略 = 当前场景那本，没有就新建） */
+  openEventEditor(bookPath?: string | null): void;
+  /** 有位置的事件：取景到那个地方 */
+  focusEvent(e: SceneEvent): void;
   /** 防抖重建索引 */
   scheduleRebuild(): void;
 }
@@ -213,6 +217,11 @@ export class TimeTracks {
     gh.createSpan({ cls: "fy-trk-ico", text: "◆" });
     gh.createSpan({ cls: "fy-trk-name", text: "事件" });
     gh.createSpan({ cls: "fy-trk-n", text: String(events.length) });
+    const add = gh.createEl("button", { cls: "fy-trk-add", text: "＋", title: "编辑事件册（当前场景没有就新建一本）" });
+    add.onclick = (ev) => {
+      ev.stopPropagation();
+      this.host.openEventEditor(null);
+    };
     gh.onclick = () => {
       if (open) this.openGroups.delete(EVENTS_GROUP);
       else this.openGroups.add(EVENTS_GROUP);
@@ -224,7 +233,8 @@ export class TimeTracks {
       const h = this.headsEl.createDiv({ cls: "fy-trk-head is-item is-event" });
       h.createSpan({ cls: "fy-trk-ico", text: "◆" });
       h.createSpan({ cls: "fy-trk-name", text: e.name });
-      h.title = [e.name, `${fmtYear(e.year)}${e.end ? "–" + fmtYear(e.end) : ""}`, e.where, e.note].filter(Boolean).join(" · ");
+      h.title = [e.name, `${fmtYear(e.year)}${e.end ? "–" + fmtYear(e.end) : ""}`, e.where, e.note].filter(Boolean).join(" · ") + "\n双击 = 编辑这本事件册";
+      h.ondblclick = () => this.host.openEventEditor(e.path);
       const lane = this.lanesEl.createDiv({ cls: "fy-trk-lane" });
       lane.style.height = LANE_H + "px";
       const span = e.end != null && e.end > e.year;
@@ -243,7 +253,10 @@ export class TimeTracks {
       el.style.left = pct(e.year) + "%";
       // 靠右端的事件反向锚定，否则胶囊顶出轨道、把轨道区撑出横向滚动
       if (!span && pct(e.year) > 88) el.addClass("is-flip");
-      el.addEventListener("click", () => this.host.setYear(e.year));
+      el.addEventListener("click", () => {
+        this.host.setYear(e.year);
+        this.host.focusEvent(e);
+      });
     }
   }
 

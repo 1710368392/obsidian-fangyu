@@ -43,6 +43,14 @@ import { drawRouteBrushPreview } from "./routeBrushPreview";
 import { RouteBookMigrateModal } from "./routeBookMigrateModal";
 import { MergeRouteModal } from "./mergeRouteModal";
 import { EngagementModal, engagementClashYear } from "./engagementModal";
+import { EventBookModal } from "./eventBookModal";
+import {
+  emptyEventBook,
+  isEventBookFrontmatter,
+  parseEventBookEntries,
+  readEventBook,
+  writeEventBook,
+} from "../index/eventBook";
 import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
@@ -1043,6 +1051,62 @@ export class PropsPanel {
 
   private stopKeyOf(item: Record<string, any>): string {
     return ["停靠", "途经", "stops", "路线点", "站点"].find((k) => Array.isArray(item[k])) ?? "停靠";
+  }
+
+  /** 当前场景/目录的事件册；没有就建一篇（与 ensureRouteBook 同一套落点规则） */
+  async ensureEventBook(): Promise<string | null> {
+    const app = this.host.app;
+    const scope = this.host.plugin.index.scope?.folder ?? this.host.plugin.settings.newNoteFolder ?? "地图场景";
+    const folder = String(scope).replace(/\/$/, "");
+    if (folder && !(await app.vault.adapter.exists(folder))) await app.vault.adapter.mkdir(folder);
+    const existing = app.vault.getMarkdownFiles().find((f) => {
+      const dir = f.path.split("/").slice(0, -1).join("/");
+      if (dir !== folder) return false;
+      return isEventBookFrontmatter(app.metadataCache.getFileCache(f)?.frontmatter);
+    });
+    if (existing) return existing.path;
+    let path = folder ? `${folder}/事件册.md` : "事件册.md";
+    let i = 2;
+    while (await app.vault.adapter.exists(path)) path = folder ? `${folder}/事件册 ${i++}.md` : `事件册 ${i++}.md`;
+    await app.vault.create(path, emptyEventBook());
+    return path;
+  }
+
+  /** 打开事件册编辑器；bookPath 省略时取当前场景那本（没有就新建） */
+  openEventEditor(bookPath?: string | null) {
+    void (async () => {
+      const path = bookPath ?? (await this.ensureEventBook());
+      if (!path) return;
+      const f = this.host.app.vault.getAbstractFileByPath(path);
+      if (!(f instanceof TFile)) return;
+      const raw = await this.host.app.vault.read(f);
+      const doc = readEventBook(raw);
+      if (!doc) {
+        new Notice("这本事件册的 frontmatter 读不出来，先手动看一眼");
+        return;
+      }
+      const entries = parseEventBookEntries(doc.entries, path);
+      new EventBookModal(this.host.app, f.basename, entries, doc.entries, async (lines) => {
+        const next = readEventBook(raw);
+        if (!next) return;
+        next.entries = lines;
+        const out = writeEventBook(next);
+        if (!out || out === raw) {
+          new Notice("没写成：内容没变");
+          return;
+        }
+        await this.host.app.vault.modify(f, out);
+        this.host.pushOp(
+          "事件册编辑",
+          () => this.host.writeRaw(path, raw),
+          () => this.host.writeRaw(path, out)
+        );
+        await this.host.plugin.rebuildIndex();
+        this.host.refreshTracks();
+        this.host.invalidate();
+        new Notice(`事件册已保存：${lines.length} 条 · Ctrl+Z 可撤销`);
+      }).open();
+    })();
   }
 
   /** 当前场景/目录的路线册；没有就建一篇。 */

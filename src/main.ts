@@ -242,6 +242,14 @@ export default class FangyuPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "edit-event-book",
+      name: "编辑事件册（当前场景）",
+      callback: async () => {
+        const v = await this.mapView();
+        v?.openEventBook();
+      },
+    });
+    this.addCommand({
       id: "merge-route-books",
       name: "整理路线笔记到路线册",
       callback: () => new RouteBookMigrateModal(this.app, this).open(),

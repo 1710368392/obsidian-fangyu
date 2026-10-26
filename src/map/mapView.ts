@@ -1,6 +1,7 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf } from "../index/placeIndex";
 import { routeBrushById } from "../index/routeBrushes";
+import { resolveEventWhere } from "../index/eventBook";
 import type { PlaceStyle } from "../index/placeIndex";
 import { setSegStyle, spliceStyleBlock } from "../index/styleBlock";
 import type { Act, CameraKey, Engagement, EngagementSide, PlaceFx } from "../scene/types";
@@ -808,6 +809,11 @@ export class FangyuMapView extends ItemView {
         ? { min: this.timeMap.min, max: this.timeMap.max }
         : { min: this.timeMin, max: this.timeMax }),
       getEvents: () => this.plugin.index.events,
+      openEventEditor: (p) => this.openEventBook(p),
+      focusEvent: (e) => {
+        const hit = resolveEventWhere(e.where, this.plugin.index.places);
+        if (hit) this.animateTo({ lng: hit.gLng, lat: hit.gLat }, Math.max(this.zoom, 6), 420);
+      },
       focusPlace: (p) => {
         this.select(p);
         this.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.zoom, 8), 420);
@@ -854,6 +860,11 @@ export class FangyuMapView extends ItemView {
 
   openRouteStudio() {
     this.dock?.revealTool("routes");
+  }
+
+  /** 事件册编辑器（命令与时间轴都用它；当前场景没有事件册会先建一篇） */
+  openEventBook(path?: string | null) {
+    void this.propsPanel?.openEventEditor(path ?? null);
   }
 
   toggleTracks() {
