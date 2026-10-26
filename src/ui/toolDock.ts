@@ -438,7 +438,9 @@ export class ToolDock {
         slot.fx = ix;
         slot.fy = iy;
         wx = ix - (slot.flyW ?? 264);
-        wy = iy - 4;
+        // 纵向齐平：面板顶边 = 图标顶边。原来减 4 是为了避开左上那枚裁切标记，
+        // 但看起来就是「图标吊在面板下面」（2026-10-27 用户要求齐平）
+        wy = iy;
       }
       // 浮动图标先挂出来：浮窗关着它也必须在（点它才能再打开）。
       // 早先这块在 open 检查之后——浮动槽一关浮窗就图标带浮窗全消失，
@@ -848,13 +850,19 @@ export class ToolDock {
         slot.tools = slot.tools.filter((x) => x !== tid);
         if (slot.active === tid) slot.active = slot.tools[0];
         const mwr = this.host.mapWrap.getBoundingClientRect();
+        // 标签比浮动图标宽得多：按「抓取点在标签上的相对位置」映射到 34px 图标，
+        // 否则松手瞬间图标会横跳一截（同栏内拖出那条路径的处理）
+        const tr = tab.getBoundingClientRect();
+        const relX = Math.min(1, Math.max(0, (e.clientX - tr.left) / Math.max(1, tr.width)));
+        const relY = Math.min(1, Math.max(0, (e.clientY - tr.top) / Math.max(1, tr.height)));
         const ns: ToolDockSlot = {
           tools: [tid],
           open: true,
           active: tid,
           floating: true,
-          fx: e.clientX - mwr.left - 17,
-          fy: e.clientY - mwr.top - 17,
+          fx: e.clientX - mwr.left - Math.round(relX * 34),
+          fy: e.clientY - mwr.top - Math.round(relY * 34),
+          flyW: slot.flyW, // 宽度跟原组走
         };
         st.slots.push(ns); // 浮动槽一律在尾部（不变式）
         if (slot.tools.length === 0) st.slots.splice(idx, 1);
@@ -1418,7 +1426,7 @@ export class ToolDock {
       if (win) {
         const w = win.offsetWidth || slot.flyW || 264;
         win.style.left = Math.max(4, this.floatWinLeft(slot.fx!, w)) + off.x + "px";
-        win.style.top = Math.max(4, slot.fy! - 4) + off.y + "px";
+        win.style.top = Math.max(4, slot.fy!) + off.y + "px";
       }
       // 拖回栏内：插位线；压在别的浮动单元上：粘合预览
       this.clearDragUi();
@@ -1604,6 +1612,8 @@ export class ToolDock {
           floating: true,
           fx: at.fx,
           fy: at.fy,
+          // 宽度跟源槽走：否则每次「拖出去」都掉回默认 264，用户拉好的宽面板白调
+          flyW: src.flyW,
         };
         s.slots.push(ns);
         this.saveToolDock();
