@@ -1285,6 +1285,9 @@
 .fangyu-view,
 .fy-dock-overlay {
   --fy-rs: 1.7;
+  /* 图层图标（文件夹）尺寸：第二行的缩进要按它算，条才能和名字左对齐 */
+  --fy-icon-w: 64px;
+  --fy-icon-h: 48px;
 }
 
 .fy-layer-row {
@@ -1300,19 +1303,29 @@
   min-height: 0;
 }
 
-/* 第二行：程度条 + 计数，右对齐（各行仍落在同一条竖线上） */
+/* 第二行：程度条 + 计数。按「上行名字、下行条」：
+   条的左缘与名字对齐，右端顶到行右缘，计数跟在条后面（撑满，不是靠右挤成一坨）。 */
 .fy-layer-sub {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 0 2px 1px 0;
+  justify-content: flex-start;
+  gap: 6px;
+  /* 缩进 = 序号 15 + 眼睛 20 + 图标宽 + 三个间隙。
+     ⚠ 间隙要用 `.fy-layer-main` 同一个值（gap 是 `calc(5px * --fy-rs)` = 8.5px），
+     照 5px 算会差 10px，条就比名字左出一点点 */
+  padding-left: calc(15px + 20px + var(--fy-icon-w) + 3 * (5px * var(--fy-rs)));
+  padding-right: 2px;
+  padding-bottom: 1px;
 }
-/* 条原来靠 margin-left:auto 把自己推到行右端；进了第二行要交还给 flex-end，
-   否则它会甩开数字单独贴最右，数字孤零零留在中间 */
 /* 选择器要比 `.fangyu-view .fy-layer-row .fy-layer-qty`（文件后段那条）更具体才压得住 */
 .fangyu-view .fy-layer-row .fy-layer-sub .fy-layer-qty {
+  order: 1;
+  flex: 1 1 auto;
+  width: auto;
   margin-left: 0;
+}
+.fangyu-view .fy-layer-row .fy-layer-sub .fy-layer-count {
+  order: 2;
 }
 
 /* 首行统一 48px：虚拟行（未挂靠/未收纳）没有图层图标，但也要跟真层行等高，
@@ -2659,8 +2672,8 @@
 .fy-layer-thumb {
   flex: 0 0 auto;
   /* 用户 2026-10-27：文件夹图标放大一倍（32×24 → 64×48），行内上下只留 1px */
-  width: 64px;
-  height: 48px;
+  width: var(--fy-icon-w);
+  height: var(--fy-icon-h);
   border-radius: 3px;
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
