@@ -121,6 +121,7 @@ export default class FangyuPlugin extends Plugin {
               const c = r.querySelector(".fy-layer-caret")?.getBoundingClientRect();
               return {
                 name: (r.querySelector(".fy-layer-name")?.textContent || "").trim(),
+                kids: Array.from(r.querySelector(".fy-layer-main")?.children ?? []).map((c) => c.tagName.toLowerCase() + "." + (c.className || "")).slice(0, 6),
                 row: [Math.round(rr.left), Math.round(rr.top), Math.round(rr.height)],
                 caret: c ? [Math.round(c.left), Math.round(c.top), Math.round(c.width), Math.round(c.height)] : null,
               };

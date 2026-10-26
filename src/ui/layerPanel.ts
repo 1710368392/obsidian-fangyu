@@ -194,10 +194,12 @@ export class LayerPanel {
       };
       const main = row.createDiv({ cls: "fy-layer-main" });
 
-      const eye = main.createEl("button", { cls: "fy-eye fy-icon-btn" });
-      setIcon(eye, l.hidden ? "eye-off" : "eye");
-      eye.title = l.hidden ? "显示此分组" : "隐藏此分组";
-      eye.onclick = (ev) => {
+      // C 方案：**序号就是开关**——实心 = 出图，空心 = 撤版。
+      // 文件夹不再用「眼睛」：眼睛是条目级的语义（单条显隐），两级混用会被读成同一件事
+      // （2026-10-27 用户：文件夹不能跟夹内条目共用眼睛）。序号文字由 decorateRows 填。
+      const plate = main.createEl("button", { cls: "fy-layer-plate" + (l.hidden ? " is-off" : "") });
+      plate.title = l.hidden ? "已撤版：点一下重新出图" : "出图中：点一下撤版";
+      plate.onclick = (ev) => {
         ev.stopPropagation();
         this.soloLayer = null;
         l.hidden = !l.hidden;
@@ -586,24 +588,24 @@ export class LayerPanel {
     rows.forEach((row, i) => {
       const main = row.querySelector<HTMLElement>(".fy-layer-main");
       if (!main || main.querySelector(".fy-layer-no")) return;
-      // 序号
-      const no = document.createElement("span");
-      no.className = "fy-layer-no";
-      no.textContent = String(i + 1).padStart(2, "0");
-      main.insertBefore(no, main.firstChild);
-      // 规模尺（B 方案）：三段档位条，替代原来的百分比实心条。
-      // 点亮几段 = 这一层的条数占「最大层」的比例落在哪一档（≤1/3 / ≤2/3 / 全量），
-      // 精确条数在卡头的数字贴里，尺子只负责「一眼看出量级」。
-      const ratio = counts[i] / max;
-      // 空层（0 项）不该点亮任何一段——否则「0 项」的组也挂着一条彩色尺，读起来像有内容
-      const lit = counts[i] === 0 ? 0 : Math.max(1, Math.min(3, Math.ceil(ratio * 3)));
-      const sub = document.createElement("div");
-      sub.className = "fy-layer-sub";
-      for (let k = 0; k < 3; k++) {
-        const seg = document.createElement("i");
-        seg.className = "fy-scale-seg" + (k < lit ? " is-on" : "");
-        sub.appendChild(seg);
+      // 序号：真层写进「目录号印」，虚拟行（未挂靠/未收纳）没有开关，用纯文本
+      const label = String(i + 1).padStart(2, "0");
+      const plate = main.querySelector<HTMLElement>(".fy-layer-plate");
+      if (plate) plate.textContent = label;
+      else {
+        const no = document.createElement("span");
+        no.className = "fy-layer-no";
+        no.textContent = label;
+        main.insertBefore(no, main.firstChild);
       }
+      // 规模条（S 方案）：底纹画刻度、填充是**连续宽度**——所以边界那一格可以是半格，
+      // 不是「每格非亮即灭」。精确条数仍在卡头的数字贴里。
+      const ratio = counts[i] / max;
+      const sub = document.createElement("div");
+      sub.className = "fy-layer-scale";
+      const fill = document.createElement("i");
+      fill.style.width = `${Math.max(0, Math.min(100, ratio * 100))}%`;
+      sub.appendChild(fill);
       row.appendChild(sub);
     });
   }

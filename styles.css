@@ -1357,32 +1357,62 @@
   flex: 0 0 auto; /* 列方向里别让它纵向撑开 */
 }
 /* 第二行：条 + 数字。条保持固定宽（不撑满），数字跟在右边 */
-/* 规模尺：三段档位条，横贯卡片底边（替代原来的百分比实心条） */
-.fy-layer-sub {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 8px 6px;
+/* 规模条（S 方案）：刻度画在**底纹**上，填充是一条连续宽度的色带 ——
+   于是边界那一格可以是半格，不是「每格非亮即灭」（2026-10-27 用户要求）。 */
+.fy-layer-scale {
+  position: relative;
+  height: 6px;
+  margin: 0 8px 7px;
+  background: repeating-linear-gradient(90deg, var(--fy-line-weak) 0 5px, transparent 5px 6px);
 }
-.fy-scale-seg {
-  flex: 1 1 0;
-  height: 3px;
-  background: var(--fy-line-weak);
-}
-.fy-scale-seg.is-on {
+.fy-layer-scale > i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(90deg, var(--fy-accent) 0 5px, transparent 5px 6px);
   opacity: 0.55;
 }
-.fy-scale-seg.is-on:nth-child(1) { background: var(--fy-sage); }
-.fy-scale-seg.is-on:nth-child(2) { background: var(--fy-brass); }
-.fy-scale-seg.is-on:nth-child(3) { background: var(--fy-vermillion); }
 .fangyu-view .fy-layer-row .fy-layer-sub .fy-layer-qty {
   order: 1;
   flex: 0 0 calc(34px * var(--fy-rs));
   width: calc(34px * var(--fy-rs));
   margin-left: 0;
 }
-.fangyu-view .fy-layer-row .fy-layer-sub .fy-layer-count {
-  order: 2;
+/* 目录号印（C 方案）：序号本身就是「出图 / 撤版」开关。
+   实心 = 出图，空心 = 撤版；和条目行的眼睛彻底分开语义。
+   ⚠ 必须抬到 (0,4,0)：Obsidian 主题对 button 的规则是
+   `.theme-light .workspace button:not(...)`，单类选择器压不住（会保住主题的浅底）。 */
+:is(.fangyu-view, .fy-dock-overlay) .fy-layer-row .fy-layer-main .fy-layer-plate {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-family: var(--font-monospace), ui-monospace, Menlo, Consolas, monospace;
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  background: var(--fy-accent);
+  color: #fff;
+  opacity: 0.9;
+  cursor: pointer;
+  box-shadow: none;
+}
+:is(.fangyu-view, .fy-dock-overlay) .fy-layer-row .fy-layer-main .fy-layer-plate:hover {
+  opacity: 1;
+}
+:is(.fangyu-view, .fy-dock-overlay) .fy-layer-row .fy-layer-plate.is-off {
+  background: transparent;
+  color: var(--fy-faint);
+  box-shadow: inset 0 0 0 1px var(--fy-line);
+  opacity: 1;
+}
+:is(.fangyu-view, .fy-dock-overlay) .fy-layer-row .fy-layer-plate.is-off:hover {
+  box-shadow: inset 0 0 0 1px var(--fy-line-strong);
 }
 
 /* B 方案：卡头高度由内容决定（图标 36 + 上下 padding），不再强制 48px */
@@ -1458,11 +1488,12 @@
   min-width: 20px;
   text-align: center;
   padding: 1px 6px;
-  border: 1px solid var(--fy-line);
-  background: var(--fy-paper);
+  border: 1px solid var(--fy-accent);
+  background: var(--fy-accent);
   font-size: 10px;
   line-height: 1.35;
-  color: var(--fy-dim);
+  color: #fff;
+  opacity: 0.88;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2423,6 +2454,26 @@
   pointer-events: none;
 }
 
+/* R 墨印：尾部按钮（锁 / 只看此层 / 展开）改成细描边小方，不再是白底/透明块 */
+.fangyu-view .fy-layer-row .fy-layer-tail .fy-icon-btn,
+.fangyu-view .fy-layer-row .fy-layer-caret {
+  border: 1px solid var(--fy-line-strong);
+  background: transparent;
+  color: var(--fy-accent);
+  opacity: 0.8;
+  box-shadow: none;
+  border-radius: 0;
+}
+.fangyu-view .fy-layer-row .fy-layer-tail .fy-icon-btn:hover,
+.fangyu-view .fy-layer-row .fy-layer-caret:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--fy-accent) 10%, transparent);
+}
+.fangyu-view .fy-layer-row .fy-layer-tail .fy-icon-btn.is-on {
+  background: color-mix(in srgb, var(--fy-accent) 16%, transparent);
+  opacity: 1;
+}
+
 /* 尾部按钮槽（锁 / 靶心 / 展开）：定宽右对齐。
    有了它，虚拟行（未挂靠、未收纳）也能跟真实层行共用同一条「条 + 数」竖线 */
 .fy-layer-tail {
@@ -2748,15 +2799,29 @@
 /* 行内缩略图（PS 式）：小方块里画这层真实的形状 + 颜色 + 大小 */
 .fy-layer-thumb {
   flex: 0 0 auto;
-  /* 用户 2026-10-27：文件夹图标放大一倍（32×24 → 64×48），行内上下只留 1px */
+  position: relative;
   width: var(--fy-icon-w);
   height: var(--fy-icon-h);
-  border-radius: 3px;
-  border: 1px solid var(--background-modifier-border);
-  background: var(--background-primary);
+  border-radius: 0;
+  /* R 墨印：白底 + 靛蓝左压边 + 右下小角标（呼应图幅卡的裁切角） */
+  border: 1px solid var(--fy-line);
+  border-left: 2px solid var(--fy-accent);
+  background: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.fy-layer-thumb::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid var(--fy-accent);
+  border-bottom: 1px solid var(--fy-accent);
+  opacity: 0.5;
+  pointer-events: none;
 }
 
 .fy-layer-thumb-g {
@@ -4740,8 +4805,8 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   font-size: 6.6px;
   letter-spacing: 0.06em;
   color: var(--fy-faint);
-  width: 15px;
-  flex: 0 0 15px;
+  width: 24px;
+  flex: 0 0 24px;
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
