@@ -2576,7 +2576,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: 3px 4px 5px;
-  background: var(--background-secondary-alt);
+  background: transparent;
 }
 
 /* 行内缩略图（PS 式）：小方块里画这层真实的形状 + 颜色 + 大小 */
