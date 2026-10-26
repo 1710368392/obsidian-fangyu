@@ -1289,10 +1289,36 @@
 
 .fy-layer-row {
   border-radius: 5px;
-  padding: calc(2px * var(--fy-rs)) calc(4px * var(--fy-rs));
-  font-size: calc(12px * var(--fy-rs));
+  /* 两行结构：① 图标 + 眼睛 + 名字 + 尾部按钮 ② 程度条 + 计数 */
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  /* 上下留白 1px：行高基本由图层图标（64×48）撑起来 */
+  padding: 1px calc(4px * var(--fy-rs));
+  font-size: 12px; /* 名字回到原字号（图标变大、文字不变） */
   color: var(--text-normal);
-  min-height: calc(27px * var(--fy-rs));
+  min-height: 0;
+}
+
+/* 第二行：程度条 + 计数，右对齐（各行仍落在同一条竖线上） */
+.fy-layer-sub {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 0 2px 1px 0;
+}
+/* 条原来靠 margin-left:auto 把自己推到行右端；进了第二行要交还给 flex-end，
+   否则它会甩开数字单独贴最右，数字孤零零留在中间 */
+/* 选择器要比 `.fangyu-view .fy-layer-row .fy-layer-qty`（文件后段那条）更具体才压得住 */
+.fangyu-view .fy-layer-row .fy-layer-sub .fy-layer-qty {
+  margin-left: 0;
+}
+
+/* 首行统一 48px：虚拟行（未挂靠/未收纳）没有图层图标，但也要跟真层行等高，
+   否则一行 34、一行 62，看着像两种东西 */
+.fy-layer-main {
+  min-height: 48px;
 }
 
 .fy-layer-row:hover {
@@ -1319,8 +1345,8 @@
 .fy-layer-main .fy-eye,
 .fy-layer-main .fy-solo {
   flex: 0 0 auto;
-  width: calc(20px * var(--fy-rs));
-  height: calc(20px * var(--fy-rs));
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: none;
   background: transparent;
@@ -1357,9 +1383,9 @@
 /* 计数：字号压到与程度条同一量级；定宽右对齐，让各行的数字排成一列 */
 .fy-layer-count {
   flex: 0 0 auto;
-  min-width: calc(22px * var(--fy-rs));
+  min-width: 22px;
   text-align: right;
-  font-size: calc(9.5px * var(--fy-rs));
+  font-size: 9.5px;
   line-height: 1;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -2290,8 +2316,8 @@
 /* 展开/收起层内容：原来是 10px 的文本 ▸/▾（小到看不清），换成 15px lucide chevron + 悬停底 */
 .fy-layer-caret {
   flex: 0 0 auto;
-  width: calc(20px * var(--fy-rs));
-  height: calc(20px * var(--fy-rs));
+  width: 20px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2305,8 +2331,8 @@
 }
 
 .fy-layer-caret svg {
-  width: calc(15px * var(--fy-rs));
-  height: calc(15px * var(--fy-rs));
+  width: 15px;
+  height: 15px;
   stroke-width: 2.2;
   pointer-events: none;
 }
@@ -2326,11 +2352,11 @@
    有了它，虚拟行（未挂靠、未收纳）也能跟真实层行共用同一条「条 + 数」竖线 */
 .fy-layer-tail {
   flex: 0 0 auto;
-  min-width: calc(66px * var(--fy-rs));
+  min-width: 66px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: calc(5px * var(--fy-rs));
+  gap: 5px;
 }
 .fy-layer-content {
   border-top: 1px dashed var(--background-modifier-border);
@@ -2632,8 +2658,9 @@
 /* 行内缩略图（PS 式）：小方块里画这层真实的形状 + 颜色 + 大小 */
 .fy-layer-thumb {
   flex: 0 0 auto;
-  width: 32px;
-  height: 24px;
+  /* 用户 2026-10-27：文件夹图标放大一倍（32×24 → 64×48），行内上下只留 1px */
+  width: 64px;
+  height: 48px;
   border-radius: 3px;
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);

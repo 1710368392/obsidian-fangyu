@@ -592,9 +592,14 @@ export class LayerPanel {
       const fill = document.createElement("i");
       fill.style.width = `${Math.max(3, Math.round((counts[i] / max) * 100))}%`;
       bar.appendChild(fill);
+      // 「程度条 + 计数」单独占第二行：图标放大后，名字那行放不下它俩了
+      // （2026-10-27 用户要求：命名回到原字号，程度条另起一行，数字回到原大小）
+      const sub = document.createElement("div");
+      sub.className = "fy-layer-sub";
       const cnt = main.querySelector(".fy-layer-count");
-      if (cnt) main.insertBefore(bar, cnt);
-      else main.appendChild(bar);
+      if (cnt) sub.appendChild(cnt);
+      sub.appendChild(bar);
+      row.appendChild(sub);
     });
   }
 
