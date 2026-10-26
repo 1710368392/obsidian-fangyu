@@ -208,6 +208,9 @@ export class LayerPanel {
 
       // 缩略图（PS 式）：小方块里画这层真实的形状+颜色+大小——纯色点看不出形状
       main.appendChild(this.layerThumb(l));
+      // 图标右侧的「名字 / 程度条」两行容器：两行都待在这一列里，
+      // 行高仍由图标（48px）决定，图标的上下留白才是各 1px（2026-10-27 用户指出被下压）
+      const body = main.createDiv({ cls: "fy-layer-body" });
 
       // 行内改名（PS 式）：新建即编辑、右键重命名、F2——input 全选，Enter/点外部提交
       if (this.editingLayerId === l.id) {
@@ -268,7 +271,7 @@ export class LayerPanel {
           input.select();
         }, 0);
       } else {
-        const name = main.createSpan({ cls: "fy-layer-name", text: l.name });
+        const name = body.createSpan({ cls: "fy-layer-name", text: l.name });
         name.title = "单击选中本层；双击名字改名；双击行空白取景到组内容；右键更多操作";
         // 双击名字 = 直接进入改名（PS 式：双击名字改的是名字，不是打开属性）
         name.ondblclick = (ev) => {
@@ -278,7 +281,7 @@ export class LayerPanel {
         };
       }
       const memberN = layerCount.get(l.id) || 0;
-      main.createSpan({ cls: "fy-layer-count", text: String(memberN) });
+      body.createSpan({ cls: "fy-layer-count", text: String(memberN) });
       // 尾部按钮槽：定宽，这样「条 + 数」的右端在每一行都落在同一条竖线上
       // （不包的话，有展开按钮的行比没有的窄 20px，一眼就看出不齐）
       const tail = main.createDiv({ cls: "fy-layer-tail" });
@@ -473,8 +476,9 @@ export class LayerPanel {
           if (open) this.openLayerIds.delete("__loose");
           else this.openLayerIds.add("__loose");
         });
-      main.createSpan({ cls: "fy-layer-name", text: "未挂靠路线" });
-      main.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
+      const looseBody = main.createDiv({ cls: "fy-layer-body" });
+      looseBody.createSpan({ cls: "fy-layer-name", text: "未挂靠路线" });
+      looseBody.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
       // 空尾槽：让「条 + 数」与上面的真实层行落在同一条竖线上
       main.createDiv({ cls: "fy-layer-tail" });
       if (open) {
@@ -497,8 +501,9 @@ export class LayerPanel {
         if (open) this.openLayerIds.delete("__loosePts");
         else this.openLayerIds.add("__loosePts");
       });
-      main.createSpan({ cls: "fy-layer-name", text: "未收纳标点" });
-      main.createSpan({ cls: "fy-layer-count", text: String(unowned) });
+      const unBody = main.createDiv({ cls: "fy-layer-body" });
+      unBody.createSpan({ cls: "fy-layer-name", text: "未收纳标点" });
+      unBody.createSpan({ cls: "fy-layer-count", text: String(unowned) });
       const unownedTail = main.createDiv({ cls: "fy-layer-tail" });
       const btn = unownedTail.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
       btn.title = "新建一个分组，把这批点全部收进去";
@@ -592,14 +597,15 @@ export class LayerPanel {
       const fill = document.createElement("i");
       fill.style.width = `${Math.max(3, Math.round((counts[i] / max) * 100))}%`;
       bar.appendChild(fill);
-      // 「程度条 + 计数」单独占第二行：图标放大后，名字那行放不下它俩了
-      // （2026-10-27 用户要求：命名回到原字号，程度条另起一行，数字回到原大小）
+      // 「程度条 + 计数」占图标右侧的第二行（不跨到图标下面，否则整行被撑高、
+      // 图标的上下留白就不相等了）。宽高固定，不让它自己撑满。
+      const body = row.querySelector<HTMLElement>(".fy-layer-body");
       const sub = document.createElement("div");
       sub.className = "fy-layer-sub";
-      const cnt = main.querySelector(".fy-layer-count");
+      const cnt = (body ?? main).querySelector(".fy-layer-count");
       if (cnt) sub.appendChild(cnt);
       sub.appendChild(bar);
-      row.appendChild(sub);
+      (body ?? main).appendChild(sub);
     });
   }
 

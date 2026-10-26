@@ -1303,25 +1303,30 @@
   min-height: 0;
 }
 
-/* 第二行：程度条 + 计数。按「上行名字、下行条」：
-   条的左缘与名字对齐，右端顶到行右缘，计数跟在条后面（撑满，不是靠右挤成一坨）。 */
+/* 图标右侧的两行容器：上行名字、下行程度条 + 计数。
+   两行都在这一列里，行高由左边的图标决定（48px），所以图标的上下留白才相等（各 1px）；
+   上一版把条放到整行下面，直接把行撑高了几 px，图标看着被顶偏了（2026-10-27 用户指出）。 */
+.fy-layer-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+.fy-layer-body > .fy-layer-name {
+  flex: 0 0 auto; /* 列方向里别让它纵向撑开 */
+}
+/* 第二行：条 + 数字。条保持固定宽（不撑满），数字跟在右边 */
 .fy-layer-sub {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
   gap: 6px;
-  /* 缩进 = 序号 15 + 眼睛 20 + 图标宽 + 三个间隙。
-     ⚠ 间隙要用 `.fy-layer-main` 同一个值（gap 是 `calc(5px * --fy-rs)` = 8.5px），
-     照 5px 算会差 10px，条就比名字左出一点点 */
-  padding-left: calc(15px + 20px + var(--fy-icon-w) + 3 * (5px * var(--fy-rs)));
-  padding-right: 2px;
-  padding-bottom: 1px;
 }
-/* 选择器要比 `.fangyu-view .fy-layer-row .fy-layer-qty`（文件后段那条）更具体才压得住 */
 .fangyu-view .fy-layer-row .fy-layer-sub .fy-layer-qty {
   order: 1;
-  flex: 1 1 auto;
-  width: auto;
+  flex: 0 0 calc(34px * var(--fy-rs));
+  width: calc(34px * var(--fy-rs));
   margin-left: 0;
 }
 .fangyu-view .fy-layer-row .fy-layer-sub .fy-layer-count {
