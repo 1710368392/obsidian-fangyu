@@ -465,8 +465,11 @@ export class ToolDock {
       win.dataset.slot = String(i);
       const wantW = slot.flyW ?? 264;
       // 停靠态：把面板压进「栏左缘以左」的空间里。栏被拖宽时面板跟着收，
-      // 而不是原地不动被栏盖住（2026-10-24 用户：按钮和它的面板是一体的）
-      const flyW = slot.floating ? wantW : Math.min(wantW, Math.max(160, this.host.w - 34));
+      // 而不是原地不动被栏盖住（2026-10-24 用户：按钮和它的面板是一体的）。
+      // ⚠ 不能用 this.host.w —— 首次渲染时视图还没 resize，它是 0，
+      // 于是 Math.max(160, -34) = 160，用户存好的 1099 宽面板一重载就被压成 160（2026-10-27 定位）。
+      const availW = this.host.w > 40 ? this.host.w : this.host.mapWrap.clientWidth || this.dockOverlayEl.getBoundingClientRect().width || 1200;
+      const flyW = slot.floating ? wantW : Math.min(wantW, Math.max(160, availW - 34));
       /** 这块面板内容的最小高度（图层 150 / 属性 140 / 其他 96） */
       const minH = ToolDock.TOOLS[active].minH ?? 96;
       win.dataset.wantW = String(wantW);
