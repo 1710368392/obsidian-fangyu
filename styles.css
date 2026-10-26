@@ -1279,12 +1279,20 @@
 }
 
 /* ---------- 图层面板 ---------- */
+/* 图层面板行与行内条目的整体缩放。用户在 2026-10-27 要 1.7×，
+   改这一个数就能整体调（行高 / 字号 / 图标 / 缩略图 / 程度条都跟着走）。
+   注意：只作用于「层行 + 层内容行」，不含面板顶部的搜索框与不透明条。 */
+.fangyu-view,
+.fy-dock-overlay {
+  --fy-rs: 1.7;
+}
+
 .fy-layer-row {
   border-radius: 5px;
-  padding: 2px 4px;
-  font-size: 12px;
+  padding: calc(2px * var(--fy-rs)) calc(4px * var(--fy-rs));
+  font-size: calc(12px * var(--fy-rs));
   color: var(--text-normal);
-  min-height: 27px;
+  min-height: calc(27px * var(--fy-rs));
 }
 
 .fy-layer-row:hover {
@@ -1304,15 +1312,15 @@
 .fy-layer-main {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: calc(5px * var(--fy-rs));
   min-width: 0;
 }
 
 .fy-layer-main .fy-eye,
 .fy-layer-main .fy-solo {
   flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
+  width: calc(20px * var(--fy-rs));
+  height: calc(20px * var(--fy-rs));
   padding: 0;
   border: none;
   background: transparent;
@@ -1349,9 +1357,9 @@
 /* 计数：字号压到与程度条同一量级；定宽右对齐，让各行的数字排成一列 */
 .fy-layer-count {
   flex: 0 0 auto;
-  min-width: 22px;
+  min-width: calc(22px * var(--fy-rs));
   text-align: right;
-  font-size: 9.5px;
+  font-size: calc(9.5px * var(--fy-rs));
   line-height: 1;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -2282,8 +2290,8 @@
 /* 展开/收起层内容：原来是 10px 的文本 ▸/▾（小到看不清），换成 15px lucide chevron + 悬停底 */
 .fy-layer-caret {
   flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
+  width: calc(20px * var(--fy-rs));
+  height: calc(20px * var(--fy-rs));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2297,8 +2305,8 @@
 }
 
 .fy-layer-caret svg {
-  width: 15px;
-  height: 15px;
+  width: calc(15px * var(--fy-rs));
+  height: calc(15px * var(--fy-rs));
   stroke-width: 2.2;
   pointer-events: none;
 }
@@ -2318,20 +2326,21 @@
    有了它，虚拟行（未挂靠、未收纳）也能跟真实层行共用同一条「条 + 数」竖线 */
 .fy-layer-tail {
   flex: 0 0 auto;
-  min-width: 66px;
+  min-width: calc(66px * var(--fy-rs));
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
+  gap: calc(5px * var(--fy-rs));
 }
 .fy-layer-content {
   border-top: 1px dashed var(--background-modifier-border);
-  padding: 1px 0 4px 16px;
+  padding: calc(1px * var(--fy-rs)) 0 calc(4px * var(--fy-rs)) calc(16px * var(--fy-rs));
 }
 .fy-layer-item {
-  display: flex; align-items: center; gap: 6px;
-  height: 24px; padding: 0 6px 0 4px; border-radius: 5px; cursor: pointer;
-  font-size: 11.5px; color: var(--text-normal);
+  display: flex; align-items: center; gap: calc(6px * var(--fy-rs));
+  height: calc(24px * var(--fy-rs)); padding: 0 calc(6px * var(--fy-rs)) 0 calc(4px * var(--fy-rs));
+  border-radius: 5px; cursor: pointer;
+  font-size: calc(11.5px * var(--fy-rs)); color: var(--text-normal);
 }
 
 /* 「无坐标」成员行：这类笔记算在分组里、但上不了图，列表里给一行灰的让人看得见
@@ -2347,10 +2356,10 @@
   color: var(--text-faint);
 }
 .fy-nowhere-dot {
-  flex: 0 0 16px;
+  flex: 0 0 calc(16px * var(--fy-rs));
   text-align: center;
   color: var(--text-faint);
-  font-size: 14px;
+  font-size: calc(14px * var(--fy-rs));
   line-height: 1;
 }
 .fy-layer-item:hover { background: var(--background-modifier-hover); }
@@ -2359,15 +2368,15 @@
   background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
   box-shadow: inset 2px 0 0 0 var(--interactive-accent);
 }
-.fy-layer-item .fy-eye { width: 16px; height: 16px; padding: 0; flex: 0 0 16px; }
-.fy-layer-item .fy-n { margin-left: auto; flex: 0 0 auto; font-size: 9px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.fy-layer-item .fy-eye { width: calc(16px * var(--fy-rs)); height: calc(16px * var(--fy-rs)); padding: 0; flex: 0 0 calc(16px * var(--fy-rs)); }
+.fy-layer-item .fy-n { margin-left: auto; flex: 0 0 auto; font-size: calc(9px * var(--fy-rs)); color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .fy-thumb {
-  flex: 0 0 32px; width: 32px; height: 24px; border-radius: 3px;
+  flex: 0 0 calc(32px * var(--fy-rs)); width: calc(32px * var(--fy-rs)); height: calc(24px * var(--fy-rs)); border-radius: 3px;
   background: var(--background-primary); border: 1px solid var(--background-modifier-border);
   display: flex; align-items: center; justify-content: center;
   overflow: hidden; box-sizing: border-box;
 }
-.fy-thumb svg { width: 26px; height: 16px; display: block; }
+.fy-thumb svg { width: calc(26px * var(--fy-rs)); height: calc(16px * var(--fy-rs)); display: block; }
 .fy-row-pin {
   width: 11px; height: 11px; display: inline-block;
   border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
@@ -2378,12 +2387,12 @@
 .fy-layer-item-more { color: var(--text-faint); cursor: default; }
 
 /* 栈视图行（16 号）：行眼 + 点/线小图形 + 隐藏态 */
-.fy-layer-item .fy-eye { width: 18px; height: 18px; padding: 0; flex: 0 0 18px; }
-.fy-layer-item .fy-eye svg { width: 12px; height: 12px; }
-.fy-row-glyph { flex: 0 0 16px; display: flex; align-items: center; justify-content: center; }
-.fy-row-glyph svg { width: 15px; height: 8px; display: block; }
+.fy-layer-item .fy-eye { width: calc(18px * var(--fy-rs)); height: calc(18px * var(--fy-rs)); padding: 0; flex: 0 0 calc(18px * var(--fy-rs)); }
+.fy-layer-item .fy-eye svg { width: calc(12px * var(--fy-rs)); height: calc(12px * var(--fy-rs)); }
+.fy-row-glyph { flex: 0 0 calc(16px * var(--fy-rs)); display: flex; align-items: center; justify-content: center; }
+.fy-row-glyph svg { width: calc(15px * var(--fy-rs)); height: calc(8px * var(--fy-rs)); display: block; }
 .fy-row-dot {
-  width: 8px; height: 8px; display: inline-block;
+  width: calc(8px * var(--fy-rs)); height: calc(8px * var(--fy-rs)); display: inline-block;
   border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
   border: 1px solid rgba(255, 255, 255, 0.85);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1);
@@ -4625,8 +4634,8 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 /* 行内程度条：margin-left:auto 把「条 + 数」钉到行右端，与左边的名字之间留白；
    宽度定死 34px，所以各行的条左端、数字右端都对齐 */
 .fangyu-view .fy-layer-row .fy-layer-qty {
-  flex: 0 0 34px;
-  height: 3px;
+  flex: 0 0 calc(34px * var(--fy-rs));
+  height: calc(3px * var(--fy-rs));
   background: var(--fy-line-weak);
   position: relative;
   margin-left: auto;
