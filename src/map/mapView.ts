@@ -29,6 +29,7 @@ import {
   RIM,
   SEA,
   applyPaletteTheme,
+  labelText,
   paletteTheme,
 } from "./palette";
 import { lineUnit } from "./units";
@@ -74,6 +75,7 @@ import {
   renderWorldForeignLabels,
 } from "./render/labels";
 import { MarksRenderCtx, renderMarkers, renderPoint } from "./render/marks";
+import { EventMark, renderEventMarks } from "./render/events";
 import { StatusBar, StatusBarModel } from "../ui/statusBar";
 import { ToolDock } from "../ui/toolDock";
 import { LoadingScreen, takeLoadMode } from "../ui/loadingScreen";
@@ -2954,6 +2956,7 @@ private gridBreath(): number {
       ctx.clip();
       this.drawGlobe(ctx);
       this.drawStack(ctx);
+      this.drawEventMarks(ctx);
       ctx.restore();
       this.drawEngagements(ctx);
       this.drawMood(ctx);
@@ -2970,6 +2973,7 @@ private gridBreath(): number {
 
     this.drawStack(ctx);
     this.drawEngagements(ctx);
+    this.drawEventMarks(ctx);
     this.drawMood(ctx);
     this.drawRouteEditOverlay(ctx);
     this.drawHud(ctx);
@@ -3213,6 +3217,39 @@ private gridBreath(): number {
 
   private drawMarkers(ctx: CanvasRenderingContext2D) {
     renderMarkers(ctx, this.marksCtx());
+  }
+
+  /** 事件标记的位置解析缓存：索引重建（events 换数组）才重算，别每帧匹配地名 */
+  private eventMarksSrc: unknown = null;
+  private eventMarksCache: EventMark[] = [];
+
+  private eventMarks(): EventMark[] {
+    const events = this.plugin.index.events;
+    if (this.eventMarksSrc === events) return this.eventMarksCache;
+    this.eventMarksSrc = events;
+    const places = this.plugin.index.places;
+    const out: EventMark[] = [];
+    for (const e of events) {
+      const hit = resolveEventWhere(e.where, places);
+      if (!hit) continue;
+      out.push({ id: e.id, name: e.name, year: e.year, end: e.end, gLat: hit.gLat, gLng: hit.gLng, where: e.where ?? "" });
+    }
+    this.eventMarksCache = out;
+    return out;
+  }
+
+  private drawEventMarks(ctx: CanvasRenderingContext2D) {
+    renderEventMarks(ctx, {
+      unit: this.unit,
+      year: this.year,
+      globeActive: this.globeActive,
+      stillExport: this.stillExport,
+      exportingFrames: this.exportingFrames,
+      marks: () => this.eventMarks(),
+      project: (pt) => this.project(pt),
+      inGlobe: (x, y) => this.pointInGlobe(x, y),
+      colorOf: (a) => labelText(a.toFixed(3)),
+    });
   }
 
   /** 取该地点在当前 playhead 下的动画属性：presence（透明度/缩放）与 emphasis（光环）混合，
