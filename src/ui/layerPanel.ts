@@ -279,11 +279,14 @@ export class LayerPanel {
       }
       const memberN = layerCount.get(l.id) || 0;
       main.createSpan({ cls: "fy-layer-count", text: String(memberN) });
+      // 尾部按钮槽：定宽，这样「条 + 数」的右端在每一行都落在同一条竖线上
+      // （不包的话，有展开按钮的行比没有的窄 20px，一眼就看出不齐）
+      const tail = main.createDiv({ cls: "fy-layer-tail" });
       // 角色徽标从行上拿掉了（2026-10-24 用户反馈太杂）：层行保持 PS 式干净
       // —— 眼睛/色点/名字/计数。角色在展开区（双击名字）设置，智能/成员状态
       // 通过右键菜单与展开区管理
       // 锁定（PS 行右那把锁）：点一下切换。锁定层不参与拾取与拖动
-      const lockBtn = main.createEl("button", {
+      const lockBtn = tail.createEl("button", {
         cls: "fy-icon-btn fy-layer-lockbtn" + (l.locked ? " is-on" : ""),
       });
       setIcon(lockBtn, l.locked ? "lock" : "unlock");
@@ -299,7 +302,7 @@ export class LayerPanel {
         this.host.dock!.refreshToolBody("routes");
       };
 
-      const solo = main.createEl("button", { cls: "fy-solo fy-icon-btn" });
+      const solo = tail.createEl("button", { cls: "fy-solo fy-icon-btn" });
       setIcon(solo, "crosshair");
       solo.toggleClass("is-active", this.soloLayer === l.id);
       solo.title = this.soloLayer === l.id ? "退出只看此层" : "只看此层";
@@ -317,17 +320,19 @@ export class LayerPanel {
         this.host.invalidate();
       };
 
-      // 层内容开关（▸）：展开显示层内标点与挂靠路线（点击飞行选中）
+      // 层内容开关：展开显示层内标点与挂靠路线（点击飞行选中）。
+      // 原来是文本 ▸/▾（10px，小到看不清），换成 lucide chevron 图标按钮
+      // 层内容开关。空层也渲染（只 visibility:hidden 占位）——
+      // 尾部少一个 20px 按钮的话，各行右对齐的「条 + 数」会错开一截
       const hasContent = (counts.get(l.id) || 0) > 0 || l.members?.length || this.host.plugin.index.routes.some((r) => r.layer === l.name);
-      if (hasContent) {
-        const caret = main.createSpan({ cls: "fy-layer-caret", text: this.openLayerIds.has(l.id) ? "▾" : "▸" });
-        caret.onclick = (ev) => {
-          ev.stopPropagation();
-          if (this.openLayerIds.has(l.id)) this.openLayerIds.delete(l.id);
-          else this.openLayerIds.add(l.id);
-          this.renderLayers();
-        };
-        caret.title = "展开层内容（标点 / 路线）";
+      {
+        const isOpen = this.openLayerIds.has(l.id);
+        const caret = this.makeCaret(tail, isOpen, isOpen ? "收起层内容（标点 / 路线）" : "展开层内容（标点 / 路线）",
+          () => {
+            if (this.openLayerIds.has(l.id)) this.openLayerIds.delete(l.id);
+            else this.openLayerIds.add(l.id);
+          });
+        if (!hasContent) caret.classList.add("is-void");
       }
 
       // 选中（单击）＝ PS 的高亮层，顶部属性条与「属性」面板跟着换对象；
@@ -413,16 +418,15 @@ export class LayerPanel {
       const row = this.host.layersEl.createDiv({ cls: "fy-layer-row" });
       row.dataset.name = "未挂靠";
       const main = row.createDiv({ cls: "fy-layer-main" });
-      const caret = main.createSpan({ cls: "fy-layer-caret", text: open ? "▾" : "▸" });
-      caret.title = "展开未挂靠的路线（拖进某层 = 挂靠）";
-      caret.onclick = (ev) => {
-        ev.stopPropagation();
-        if (open) this.openLayerIds.delete("__loose");
-        else this.openLayerIds.add("__loose");
-        this.renderLayers();
-      };
+      this.makeCaret(main, open, "展开未挂靠的路线（拖进某层 = 挂靠）",
+        () => {
+          if (open) this.openLayerIds.delete("__loose");
+          else this.openLayerIds.add("__loose");
+        });
       main.createSpan({ cls: "fy-layer-name", text: "未挂靠" });
       main.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
+      // 空尾槽：让「条 + 数」与上面的真实层行落在同一条竖线上
+      main.createDiv({ cls: "fy-layer-tail" });
       if (open) {
         const content = this.host.layersEl.createDiv({ cls: "fy-layer-content" });
         const items = this.stackItemsOf("", [], this.host.routesForDraw(loose));
@@ -437,7 +441,8 @@ export class LayerPanel {
       const main = row.createDiv({ cls: "fy-layer-main" });
       main.createSpan({ cls: "fy-layer-name", text: "未收纳" });
       main.createSpan({ cls: "fy-layer-count", text: String(unowned) });
-      const btn = main.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
+      const unownedTail = main.createDiv({ cls: "fy-layer-tail" });
+      const btn = unownedTail.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
       btn.title = "新建一个分组，把这批点全部收进去";
       btn.onclick = () => {
         const paths = [...new Set(this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).map((p) => p.path))];
@@ -476,6 +481,20 @@ export class LayerPanel {
 
   /** 图层行的图纸化装饰：`01` 式序号 + 一条细程度条（该层点数 / 最大层）。
    *  放在 renderLayers 末尾统一做，不改各处的行构建逻辑 —— 风险最小。 */
+  /** 展开/收起图标按钮。层行、未挂靠行、路线行三处共用——
+   *  原先各写一个 10px 文本 ▸/▾，小到看不清（2026-10-26 用户反馈） */
+  private makeCaret(parent: HTMLElement, isOpen: boolean, title: string, onToggle: () => void): HTMLElement {
+    const caret = parent.createEl("button", { cls: "fy-layer-caret" });
+    setIcon(caret, isOpen ? "chevron-down" : "chevron-right");
+    caret.title = title;
+    caret.onclick = (ev) => {
+      ev.stopPropagation();
+      onToggle();
+      this.renderLayers();
+    };
+    return caret;
+  }
+
   private decorateRows() {
     const host = this.host.layersEl;
     if (!host) return;
@@ -494,9 +513,10 @@ export class LayerPanel {
       no.className = "fy-layer-no";
       no.textContent = String(i + 1).padStart(2, "0");
       main.insertBefore(no, main.firstChild);
-      // 程度条（放在计数左边）
+      // 程度条（放在计数左边）。类名不叫 fy-layer-bar——那个名字被面板底部的
+      // 图标工具栏占了，同名两套规则叠在一起，改一处两处中（2026-10-26 拆开）
       const bar = document.createElement("span");
-      bar.className = "fy-layer-bar";
+      bar.className = "fy-layer-qty";
       const fill = document.createElement("i");
       fill.style.width = `${Math.max(3, Math.round((counts[i] / max) * 100))}%`;
       bar.appendChild(fill);
@@ -870,18 +890,13 @@ export class LayerPanel {
           this.renderLayers();
         };
       }
-      // 三级展开 caret（站点/线段交替，16 号点子）
-      const rcaret = pr.createSpan({
-        cls: "fy-layer-caret",
-        text: this.openRouteIds.has(route.path) ? "▾" : "▸",
-      });
-      rcaret.title = "展开站点与线段";
-      rcaret.onclick = (ev) => {
-        ev.stopPropagation();
-        if (this.openRouteIds.has(route.path)) this.openRouteIds.delete(route.path);
-        else this.openRouteIds.add(route.path);
-        this.renderLayers();
-      };
+      // 三级展开（站点/线段交替，16 号点子）
+      const routeOpen = this.openRouteIds.has(route.path);
+      this.makeCaret(pr, routeOpen, "展开站点与线段",
+        () => {
+          if (this.openRouteIds.has(route.path)) this.openRouteIds.delete(route.path);
+          else this.openRouteIds.add(route.path);
+        });
       const rmeta = pr.createSpan({ cls: "fy-n", text: route.start != null ? this.fmtSpanSlash(route.start, route.end) : "" });
       // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
       pr.onclick = (ev) => {

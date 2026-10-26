@@ -1316,11 +1316,24 @@
 }
 
 .fy-layer-name {
+  /* 撑满剩余空间：名字长就省略号，把面板拉宽则名字先受益。
+     「条 + 数」靠 .fy-layer-qty 的 margin-left:auto 钉在右端成一列 */
   flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* 计数：字号压到与程度条同一量级；定宽右对齐，让各行的数字排成一列 */
+.fy-layer-count {
+  flex: 0 0 auto;
+  min-width: 22px;
+  text-align: right;
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 新类型自动补的层：「新」角标（点该行任意处即消） */
@@ -2245,7 +2258,51 @@
 
 /* ===== 图层：智能层徽标 / 内容展开 ===== */
 .fy-layer-smart { font-size: 10px; }
-.fy-layer-caret { width: 12px; color: var(--text-muted); cursor: pointer; font-size: 10px; }
+/* 展开/收起层内容：原来是 10px 的文本 ▸/▾（小到看不清），换成 15px lucide chevron + 悬停底 */
+.fy-layer-caret {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.fy-layer-caret svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.2;
+  pointer-events: none;
+}
+
+.fy-layer-caret:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+/* 空层的展开按钮：占位但不出现、不可点——保住各行右端同宽，「条 + 数」才对得齐 */
+.fy-layer-caret.is-void {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 尾部按钮槽（锁 / 靶心 / 展开）：定宽右对齐。
+   有了它，虚拟行（未挂靠、未收纳）也能跟真实层行共用同一条「条 + 数」竖线 */
+.fy-layer-tail {
+  flex: 0 0 auto;
+  min-width: 66px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
 .fy-layer-content {
   border-top: 1px dashed var(--background-modifier-border);
   padding: 1px 0 4px 16px;
@@ -4524,15 +4581,20 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   color: var(--fy-accent);
 }
 /* 程度条：1.5px 高的细条，填充随点数占比 */
-.fangyu-view .fy-layer-row .fy-layer-bar {
+/* 行内程度条：margin-left:auto 把「条 + 数」钉到行右端，与左边的名字之间留白；
+   宽度定死 34px，所以各行的条左端、数字右端都对齐 */
+.fangyu-view .fy-layer-row .fy-layer-qty {
   flex: 0 0 34px;
-  height: 2.5px;
+  height: 3px;
   background: var(--fy-line-weak);
   position: relative;
-  margin: 0 4px;
+  margin-left: auto;
+  /* 右边 -2px 把计数拉近到 3px（行 gap 5px 打底） */
+  margin-right: -2px;
   overflow: hidden;
+  border-radius: 1.5px;
 }
-.fangyu-view .fy-layer-row .fy-layer-bar i {
+.fangyu-view .fy-layer-row .fy-layer-qty i {
   position: absolute;
   left: 0;
   top: 0;
@@ -4540,7 +4602,7 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   background: var(--fy-accent);
   opacity: 0.55;
 }
-.fangyu-view .fy-layer-row.is-sel .fy-layer-bar i {
+.fangyu-view .fy-layer-row.is-sel .fy-layer-qty i {
   opacity: 1;
 }
 /* 选中行左侧竖线（已有 box-shadow，这里补 hover 也提示一下） */
