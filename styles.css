@@ -129,8 +129,45 @@
 }
 
 .fy-rt.dragging {
-  /* 被拖的图标留在原位、只变淡：落点由插入线/整组高亮表达，不做跟手拖影 */
+  /* 被拖的图标留在原位、只变淡：它是「我从哪儿拿起来的」锚点；
+     跟手的是下面那份 .fy-drag-ghost（2026-10-26 选定模式 A） */
   opacity: 0.38;
+}
+
+/* 拖影：跟随光标的图标副本。纯视觉——不改 slots、不参与落点判定。
+   挂在 body 上（右列 overlay 有宽度边界，会被裁），且 pointer-events:none，
+   这样 elementFromPoint 与插件自己的命中测试看到的仍是底下的真实元素。 */
+.fy-drag-ghost {
+  position: fixed;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--background-primary);
+  border: 1px solid var(--interactive-accent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  color: var(--text-normal);
+  opacity: 0.95;
+  transform: scale(1.08);
+  pointer-events: none;
+}
+
+.fy-drag-ghost svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+/* 宽栏（≥92px）拖的是「图标 + 工具名」，副本得照带名字，否则拖到一半内容缩水 */
+.fy-drag-ghost .fy-rt-name {
+  display: block;
+  font-size: 12px;
+  color: var(--text-normal);
+  white-space: nowrap;
 }
 
 .fy-rt svg,

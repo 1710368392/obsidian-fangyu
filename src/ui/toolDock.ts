@@ -148,6 +148,8 @@ export class ToolDock {
     undo?: () => void;
   } | null = null;
   private slotCaret: HTMLElement | null = null;
+  /** 拖影：跟手的图标副本，纯视觉（不动 slots、不参与落点判定）。见模式 A 拍板 2026-10-26 */
+  private dragGhost: HTMLElement | null = null;
   /** 并入预告的「光环」：罩住目标整组的一圈描边+辉光（对标 PS，2026-10-24 用户要求） */
   private mergeHaloEl: HTMLElement | null = null;
   private exCaret: HTMLElement | null = null;
@@ -304,6 +306,8 @@ export class ToolDock {
    *  浮动单元（图标+浮窗）原样留在画布上——PS 的浮动面板也是拖出去就自己浮着，
    *  不因为坞展开而被收回（2026-10-23 用户实拍反馈） */
   renderDock() {
+    // 全量重建 = 被拖的原节点要被换掉，此时拖影失去意义（兜底，正常路径 pointerup 已清）
+    this.hideDragGhost();
     const s = this.host.plugin.settings.toolDock;
     const expanded = s.mode === "expanded";
     // 两种形态都能拖宽：展开态 = 面板区宽度（最大铺满视图），收起态 = 图标栏宽度
@@ -1186,6 +1190,35 @@ export class ToolDock {
     void this.host.plugin.saveSettings();
   }
 
+  /** 拖影（模式 A，2026-10-26 拍板）：原图标留在原位变淡当锚点，另画一个跟手的副本。
+   *  纯视觉——不在这途中改 slots，所以不会重现 10-24 那条「拖出一团影子还顺手改了数据」。 */
+  private showDragGhost(ev: PointerEvent) {
+    const d = this.toolDrag;
+    if (!d) return;
+    if (!this.dragGhost) {
+      const r0 = d.el.getBoundingClientRect();
+      const g = d.el.cloneNode(true) as HTMLElement;
+      g.className = "fy-drag-ghost";
+      g.removeAttribute("data-slot");
+      g.removeAttribute("data-tool");
+      g.style.width = Math.round(r0.width) + "px";
+      g.style.height = Math.round(r0.height) + "px";
+      document.body.appendChild(g);
+      this.dragGhost = g;
+    }
+    const w = parseFloat(this.dragGhost.style.width) || 26;
+    const h = parseFloat(this.dragGhost.style.height) || 26;
+    this.dragGhost.style.left = ev.clientX - (d.gx ?? w / 2) + "px";
+    this.dragGhost.style.top = ev.clientY - (d.gy ?? h / 2) + "px";
+  }
+
+  private hideDragGhost() {
+    if (this.dragGhost) {
+      this.dragGhost.remove();
+      this.dragGhost = null;
+    }
+  }
+
   /** 按下图标的**那一刹那**就把所有栏内浮窗收掉：拖动时旁边不留竞品面板。
    *  只改 open 并直接摘掉浮窗 DOM，不整栏重渲染——重渲染会把正被按的图标节点换掉。
    *  单击的「开/关」语义由 callers 用 wasOpen 还原（见 onToolDragUp）。
@@ -1214,6 +1247,7 @@ export class ToolDock {
       ev.preventDefault();
       const idx0 = Number(rt.dataset.slot);
       const wasOpen = !!this.host.plugin.settings.toolDock.slots[idx0]?.open;
+      const rtr = rt.getBoundingClientRect();
       this.closeAllDockedFlywins();
       this.toolDrag = {
         kind: "rail",
@@ -1224,6 +1258,8 @@ export class ToolDock {
         sx: ev.clientX,
         sy: ev.clientY,
         moved: false,
+        gx: ev.clientX - rtr.left,
+        gy: ev.clientY - rtr.top,
       };
     });
     // 来源二：浮动单元的图标（移动 / 拖回栏插入）。图标住在覆盖层里，监听必须挂覆盖层
@@ -1268,6 +1304,8 @@ export class ToolDock {
     });
     window.addEventListener("pointermove", (ev) => this.onToolDragMove(ev));
     window.addEventListener("pointerup", (ev) => this.onToolDragUp(ev));
+    // 手势被系统抢走（触控板捏合 / 窗口失焦）时不会再来 pointerup，拖影会留在屏上
+    window.addEventListener("pointercancel", () => this.hideDragGhost());
   }
 
   /** 栏内工具拖出：这个工具转成只含它的浮动单元（同组的其他工具留在栏内），继续跟手 */
@@ -1404,6 +1442,7 @@ export class ToolDock {
         d.dropPlan = plan;
         this.showRailPlan(plan);
       }
+      this.showDragGhost(ev);
       return;
     }
 
@@ -1438,6 +1477,7 @@ export class ToolDock {
     this.toolDrag = null;
     const mergeIdx = d.mergeIdx; // ⚠️ 必须在 clearDragUi 之前取（它会清掉 mergeSlotEl）
     this.clearDragUi();
+    this.hideDragGhost();
     const s = this.host.plugin.settings.toolDock;
 
     if (!d.moved) {
