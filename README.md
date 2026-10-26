@@ -18,8 +18,14 @@
 | 层级聚合 | 缩放自动在「国家 / 省 / 市」三档聚合，气泡带地名，点击钻取 |
 | 时间轴 | `存在:` 区间，拖到某年，当年不存在的点变灰留痕 |
 | 动画播放 | 统一播放头驱动出现/消失/脉冲；`节奏:` 可调分段速度与停顿 |
+| **路线** | 一条路线 = 一串停靠站；地图上点线选中、拖站点改坐标、加站删站、Ctrl+Z |
+| **路线册** | 一个场景一篇 `类型: 路线册`，多条路线收在 frontmatter 的 `路线:` 数组里；旧「一条一篇」仍兼容读，一键整理 |
+| **笔刷库** | 路线外观做成可复用的笔刷（线型/箭头/流动/纹理/锥度/衬底/发光），内置 12 个 + 自定义；设置页能改名、换组、导入导出 |
+| **路线工作室** | 工具坞「路线」工具：库 / 当前两页，逐段作用域（整条 vs 段 N），批量操作（反向/复制/拆分/合并/按段插站） |
+| **战事编排** | `交战:` 多方会战，填表式编排；地图上演出部队推进→会战冲击→败方消散，时间轴上有 ⚔ 命中年刻度 |
 | 路线生长 | 有日期的路线跟着播放头生长；无日期的路线退回独立行进动画 |
 | 节奏与镜头 | 一篇 `类型: 场景` 笔记写 `节奏:` 与 `镜头:`，控制快慢与取景 |
+| 开图加载页 | 首开走完整揭示（纸面曝光 + 波前 + 数据窗），日常开图走短版 |
 | 点击预览 | 右侧渲染整篇笔记（含 `![[图片]]` 与内链） |
 | 编辑 | 右键新建地点、拖动标记改坐标、**Ctrl+Z / Ctrl+Y** 撤销重做、预览可钉住 |
 | 批量坐标化 | 扫全库，用离线地名库识别地名 → 弹窗勾选 → 写坐标（人在环） |
@@ -77,6 +83,37 @@
   描边: 关           # 开 / 关（默认画外圈白描边）
   图标: 都城         # 覆盖顶层「图标:」与图层推导
 ```
+
+**路线与战事**：路线首选写进**路线册**（一个场景一篇，多条收在一个数组里）。
+
+```yaml
+---
+类型: 路线册
+路线:
+  - id: r7k3          # 稳定 id；不写也能用，但改名/重排后选中态会跟丢
+    名称: 关羽北伐
+    停靠:              # 每项 = 引用一篇地点笔记，或「名字 | 纬度, 经度 | 日期」的内联坐标站
+      - "[[襄阳]]"
+      - 樊城 | 32.0420, 112.1400 | 219-07
+      - "[[合肥]]"
+    笔刷: march          # 见「笔刷库」；不写 = 走 `风格:` 预设
+    风格: 进攻          # 语义（决定颜色族与图例），与笔刷各管一头
+    挂靠: 三国战事      # 挂到哪个分组：显隐与颜色默认跟随那一层
+    存在: 219-07..219-12
+    线段样式:           # 按段索引：第 i 项 = 站 i → 站 i+1，只写要覆盖的字段
+      - 线型: 虚线
+      - 宽: 2.8
+    交战:               # 一行一方，多方用 ; 分隔；一个列表项 = 一场会战
+      - 关羽 | 襄阳 > 樊城 > 合肥 | 219-07..219-12 | 败 | 步
+      - 于禁 | 宛城 > 樊城 | 219-08..219-09 | 胜 | 骑
+---
+
+这一段正文可以写图例或说明，插件不碰它。
+```
+
+`交战:` 的形状是 `名称 | 站 > 站 > 站 | 起..止 | 胜/败/和 | 步/骑/水`：站名支持 `站@纬度,经度` 内联坐标；配不上地点笔记时退一步按**本路线自己的站**解析。命中年取各方抵达年的最晚者，演出与时间轴的 ⚔ 都落在那一年。不用手抄——路线工作室「当前」页有填表的编排器。
+
+**旧写法仍兼容**：一条路线一篇笔记（`类型: 路线`），字段同名。命令「整理路线笔记到路线册」把它们并进各目录的路线册，旧笔记不删、只加 `路线已并入:` 标记，整步可 Ctrl+Z。
 
 **自定义世界**（图片底图）：
 
@@ -149,30 +186,56 @@
 
 **图片世界为什么不用新坐标系。** 把百分比折算到 z=0 的世界坐标平面（`lng = x×360−180`），于是投影、缩放、拖拽、聚合、时间轴全部原样复用，只替换「画瓦片」这一处。
 
+**为什么路线收进「路线册」而不是一条一篇。** 路线是视觉数据，不是知识条目：一条 3 站的行军线单独占一篇笔记，打开来 frontmatter 比正文长，全库列表被它淹掉。一个场景一篇，`路线:` 是个数组，读起来是一份清单；旧写法继续兼容读，并提供一键整理。
+
+**为什么 `线段样式` 按段索引而不是按站。** 段才是有视觉属性的东西（一段是虚线、下一段是实线表示还没修好的路）。代价是任何改动站数的操作（插入/拆分/合并/反向）都必须同步挪段，否则样式会错位到别的段上——所以这些操作全收在 `index/routeOps.ts` 里，配一个 `segCountConsistent` 不变量盯着。
+
+**为什么批量操作只支持路线册。** 旧笔记走行级改写（保字节），没有对齐段索引的能力。宁可把入口禁用、tooltip 指去「整理旧路线」，也不悄悄把用户的逐段样式写错。
+
+**为什么锁定分组只拦地图侧。** 锁定的语义是「别误碰画布上的东西」，不是「这条数据冻结」。所以锁定的层里：路线选不中、站点拖不动、加删站禁用，但面板里改样式照旧可以——和 Photoshop 的层锁定一致。
+
+**为什么笔刷数据进来先过一道消毒。** 一个 `width: 1e9` 的笔刷能把整张图糊掉，非 `#hex` 的颜色串会被原样写进 canvas 样式。设置页导入、`data.json` 手写、旧版本残留都走同一个 `sanitizeRouteBrushSpec`。
+
 ---
 
 ## 架构
 
-模块全貌与行数见 Obsidian 库 `工作区/方舆/02-架构.md`（权威，随代码更新）。骨架：
+模块全貌与行数见 Obsidian 库 `工作区/方舆/02-架构.md`（**注意：那份截至 2026-10-25，路线系统这一大块还没补进去，先以本文件为准**）。骨架：
 
 ```
-src/
+src/                                约 2.9 万行 / 85 个 ts
   main.ts               插件入口、命令、批量坐标化流程、fangyu:diag-dump 诊断命令
-  settings.ts           设置与「自定义世界」管理、toolDock/layerOrder 持久化
-  index/placeIndex.ts   frontmatter 解析、容错、增量重建、节奏/镜头收集、scope 过滤
-  scene/                场景数据（类型/scope/elect）、YAML 解析
-  anim/                 timeMap（播放秒↔世界年）/ player（统一播放头）/ track（关键帧轨道）/ ease / frames
+  settings.ts           设置页（含笔刷库管理一节）、toolDock/layerOrder 持久化
+  ai/                   extract（frontmatter 行级改写工具）/ gazetteer（离线地名匹配）
+  index/                placeIndex（解析、容错、增量重建、节奏/镜头收集、scope 过滤）
+                        routeBook（路线册 YAML 读写）/ routeBookMigrate（旧路线整理）
+                        routeBrushes（笔刷库 + 数据消毒）/ routeOps（反向/插入/复制/拆分/合并）
+                        routeStops（停靠列表的行级改写）/ styleBlock（样式与逐段样式块）
+                        engagements（`交战:` 解析 + 回写，编排器与索引共用）
+  scene/                场景数据类型 / scope / elect / YAML 解析
+  anim/                 timeMap（播放秒↔世界年）/ player（统一播放头）/ track（关键帧轨道）
+                        enter（切幕入场出场）/ ease / frames
   geo/                  mercator / year / gcj02 / wrap（经度环绕+主集群）/ polyline / coord
+                        greatcircle（大圆）/ axis（拖拽约束）
   map/                  mapView（视图全包：渲染+交互+UI+导出编排）
-                       globe（球面投影）/ worldOutline（NE 110m/10m 双精度缓存）/ worldAdmin2（GADM 按国）
-                       outline / overlay（注记）/ marker / tileLayer / camera / lod / layers / units / palette
-                       inset（南海小图）/ admin1（判宽）/ countryNames（国名对齐）/ icons / remoteOutline（按需下载）
+                        interaction（指针/键盘）/ layers（层匹配与锁定判定纯逻辑）/ stack（栈序合并）
+                        sceneRuntime / camera / lod / units / palette / marker / icons
+                        outline / worldOutline（NE 110m/10m 双精度缓存）/ worldAdmin2 / admin1
+                        countryNames / remoteOutline（按需下载）/ overlay（注记）/ tileLayer
+                        globe（球面投影）/ inset（南海小图）
+                        render/        plan（绘制计划）/ flatRender / globeRender / routes
+                                       marks / labels / tiles
   pack/                 地图包（.fangyu/）导出导入
-  export/               png（字节+指纹）/ plate（A4 版式）；编排在 mapView
-  ui/                   newPlace / newRoute / newIcon / iconPicker / pickPlaces / batchCoord / sceneSwitch / timeTracks
+  export/               png（字节+指纹）/ plate（A4 版式）/ plateGfx / exporters（编排在 mapView）
+  ui/                   toolDock（右侧工具坞骨架）/ layerPanel / propsPanel（含路线工作室）
+                        timeTracks（时间轴轨道 + 交战刻度）/ statusBar / styleBar
+                        newPlace / newRoute / newIcon / iconPicker / pickPlaces / batchCoord
+                        sceneSwitch / loadingScreen / routeBrushPreview
+                        routeBookMigrateModal / mergeRouteModal / engagementModal / brushLibrary
   edit/history.ts       撤销/重做栈
   util/                 color / str / diagTrace（卡死排查：三档追踪 + 3MB 轮转，写 diag-trace.log）
 data/                   中国轮廓 460KB · 世界 110m 271KB · 世界 10m 5.5MB · 外国一级区 3.5MB · 地名库 1.2MB
+test/run*.ts            24 组逻辑单测（`npm test` 串跑；obsidian 用 test/stub.ts 顶掉）
 ```
 
 ## 开发
@@ -183,7 +246,20 @@ npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）
 npm run build       # 打包到 main.js
 npm run deploy      # 打包 + 部署到库（含 data/ 全量）
 npm test            # 逻辑单测（坐标回写 + 地名匹配 + 动画/时间域解析）
+node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷贝 + 让 Obsidian 重载插件
 ```
+
+**改完不重载等于没改。** Obsidian 只在启动时读一次 `main.js` / `styles.css`，而且运行中的插件会在任何设置变更时**用内存里的旧设置回写 `data.json`**——不重载会把你刚写进去的改动冲掉。`deploy-reload.mjs` 就是为这件事写的，加 `--verify` 还会顺手探一次 DOM 状态。调试端口（Obsidian 没在跑时）：`D:\Obsidian\Obsidian.exe --remote-debugging-port=9222`。
+
+**UI / 交互改动必须在真机里核对**，单测全绿不代表视觉完成（按钮隐形、面板裁切、互相遮挡，源码里看不出来）。约定：
+
+- `tools/cdp-client.mjs` 连 9222，`cdpEval(js)` 在页面里执行、`cdpScreenshot()` 截图；
+- 验证脚本放 `verify/`（gitignore），命名 `<主题>-verify.mjs`；跑之前**快照**要动的状态（设置、选中态、相机、图层锁），跑完逐项还原并比对；
+- 会改笔记的验证一律在临时目录里造数据（如 `__fy-batch-verify/`），测完删掉，不碰用户的笔记；
+- 量几何看三件事：`scrollWidth == clientWidth`（有没有裁切）、元素是否落在容器内、canvas 有没有实际宽度（0 宽是老坑）；
+- 截图读图会被缩小导致误判，用 `crop_png.py` 按 1:1 裁局部再看；
+- Obsidian 1.12 里插件 `Modal` 不在 `app.workspace.modals`、`app.modal` 也关不掉——脚本要关弹窗就给 `.modal` 派发 `Escape`；残留弹窗会污染下一次运行的选择器；
+- 时间轴分组展开态是内存 Set（`TimeTracks.openGroups`），组头上没有 `is-open` 类，看 caret 是 ▸ 还是 ；这类视图态最省事的还原办法是重载插件。
 
 默认部署目标 `D:/Obsidian/one`，可用环境变量覆盖：`FANGYU_VAULT="D:/别的库" npm run deploy`
 
@@ -198,14 +274,18 @@ npm test            # 逻辑单测（坐标回写 + 地名匹配 + 动画/时间
 ## 已知限制
 
 - 拖拽改坐标只支持 `坐标` 字段和 `地点` 列表的字符串项，不支持对象形式
-- 撤销只覆盖坐标修改，不覆盖新建/删除笔记
+- 撤销覆盖「改笔记内容」这一类（坐标、样式、站序、路线册批量操作、旧路线整理、战事编排），**不覆盖新建/删除笔记**
 - 时间轴只能选单年，没有「区间选择」或手工入点/出点
+- 路线批量操作（反向/复制/拆分/合并/按段插站）只支持路线册里的路线；旧「一条一篇」的路线入口禁用，先整理
+- 合并路线只允许同册内两条（一次写盘 = 一条撤销）；跨册要拆成两次写，暂时没做
+- 战事编排改的是 `交战:` 文本：从解析对象回写会丢 `站@lat,lng` 内联坐标，所以编排器读的是原文
 - 镜头跟随只在 `镜头:` 覆盖的年份区间内生效，超出后不再接管
 - 关键帧只覆盖样式，不能改位置或路线行进曲线
-- 自定义世界：底图按正方形铺，非正方形会拉伸；不支持配准（旋转/仿射）
+- 自定义世界：底图按正方形铺，非正方形会拉伸；不支持配准（旋转/仿射）；图片世界里不能有坐标站（拖动加站会拒绝）
 - 历史地图只能用自己的扫描件，没有内置历史边界（CHGIS 需学术授权）
 - 逆地理编码（坐标 → 层级）未做，需要地图服务商 key
 - 逐帧导出「字节级一致」不成立（像素肉眼无差，字节指纹疑似 Canvas 抗锯齿抖动）；帧序列内容以年份单调性验收
+- 库内 `工作区/方舆/02-架构.md` 落后于代码（路线系统那一大块没补），以本 README 为准
 
 ## 数据与合规
 
