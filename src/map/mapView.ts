@@ -2833,21 +2833,26 @@ private gridBreath(): number {
     // 浮动单元（拖出栏外的槽位）别被窗口变化甩出画布：位置以 settings 为准，纠回界内。
     // （早年这里选择器写的是 .fy-floatbar——改名 .fy-floaticon 后成了死代码，
     //  浮窗实际根本不回收，与 07 文档「resize 会把越界浮窗收回来」不符，本次一并修）
-    const dock = this.plugin.settings.toolDock;
-    let floatClamped = false;
-    for (const sl of dock.slots) {
-      if (!sl.floating || sl.fx == null || sl.fy == null) continue;
-      const nx = Math.max(4, Math.min(sl.fx, Math.max(4, this.w - 40)));
-      const ny = Math.max(4, Math.min(sl.fy, Math.max(4, this.h - 40)));
-      if (nx !== sl.fx || ny !== sl.fy) {
-        sl.fx = nx;
-        sl.fy = ny;
-        floatClamped = true;
+    // 拖拽进行中整段跳过：夹取会改 settings、还会 renderDock 把手里那个图标节点换掉，
+    // 于是图标停在原地、只有面板跟着光标走 —— 就是「拖动接触工具栏后分离」（2026-10-27 用户反馈）。
+    // 拖拽本身已经把 fx/fy 夹在画布内，松手后再统一归一。
+    if (!this.dock!.toolDrag) {
+      const dock = this.plugin.settings.toolDock;
+      let floatClamped = false;
+      for (const sl of dock.slots) {
+        if (!sl.floating || sl.fx == null || sl.fy == null) continue;
+        const nx = Math.max(4, Math.min(sl.fx, Math.max(4, this.w - 40)));
+        const ny = Math.max(4, Math.min(sl.fy, Math.max(4, this.h - 40)));
+        if (nx !== sl.fx || ny !== sl.fy) {
+          sl.fx = nx;
+          sl.fy = ny;
+          floatClamped = true;
+        }
       }
-    }
-    if (floatClamped) {
-      this.dock!.saveToolDock();
-      this.dock!.renderDock();
+      if (floatClamped) {
+        this.dock!.saveToolDock();
+        this.dock!.renderDock();
+      }
     }
     // 状态章按新宽度重新评估要不要把 chip 收进 ⋯（宽度变了但内容 key 可能没变）
     this.updateStatus(true);

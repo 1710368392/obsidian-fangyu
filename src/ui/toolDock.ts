@@ -1413,11 +1413,23 @@ export class ToolDock {
     if (d.kind === "float") {
       const slot = s.slots[d.idx!];
       if (!slot) return;
+      // 拖拽途中若有别处触发了 renderDock（例如贴近右缘时 onResize 夹取 fx/fy 后重渲染），
+      // d.el 会被换成新节点：此时继续改旧节点的样式，图标就停在原地、只剩面板跟着走 =「分离」。
+      // 所以每次先确认节点还连着，断开就按 slot 重新查一次（2026-10-27 用户反馈）。
+      if (!d.el.isConnected) {
+        const fresh = this.dockOverlayEl.querySelector<HTMLElement>(`.fy-floaticon[data-slot="${d.idx}"]`);
+        if (!fresh) return;
+        d.el = fresh;
+        d.el.classList.add("dragging");
+        d.el.style.pointerEvents = "none";
+      }
       const mwr = this.host.mapWrap.getBoundingClientRect();
-      // 现在挂在覆盖层里、不再被 mapWrap 裁切，可以自由拖到工具栏上方
-      // （只在最外侧留 4px，别让它整个跑出视图）
-      slot.fx = Math.max(4, ev.clientX - mwr.left - (d.gx ?? 0));
-      slot.fy = Math.max(4, ev.clientY - mwr.top - (d.gy ?? 0));
+      // 现在挂在覆盖层里、不再被 mapWrap 裁切，可以自由拖到工具栏上方；
+      // 但要在画布内留出 40px（=图标 34 + 余量），否则会撞上 onResize 的「夹回界内 + 重渲染」
+      const maxX = Math.max(4, (this.host.w > 40 ? this.host.w : this.dockOverlayEl.getBoundingClientRect().width) - 40);
+      const maxY = Math.max(4, (this.host.h > 40 ? this.host.h : this.overlayH()) - 40);
+      slot.fx = Math.min(maxX, Math.max(4, ev.clientX - mwr.left - (d.gx ?? 0)));
+      slot.fy = Math.min(maxY, Math.max(4, ev.clientY - mwr.top - (d.gy ?? 0)));
       const off = this.canvasOffset();
       d.el.style.left = slot.fx + off.x + "px";
       d.el.style.top = slot.fy + off.y + "px";
