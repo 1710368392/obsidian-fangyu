@@ -17,6 +17,7 @@ import {
   type EngagementDraft,
   type SideDraft,
 } from "../index/engagements";
+import { formatYear } from "../geo/year";
 
 export class EngagementModal extends Modal {
   private drafts: EngagementDraft[];
@@ -82,7 +83,7 @@ export class EngagementModal extends Modal {
       }
     };
     const clash = clashOf(this.drafts);
-    if (clash != null) foot.createSpan({ cls: "fy-eng-clash", text: `最后命中 ${clash} 年` });
+    if (clash != null) foot.createSpan({ cls: "fy-eng-clash", text: `最后命中 ${formatYear(clash)}` });
   }
 
   private engagementBlock(eng: EngagementDraft, ei: number, repaint: () => void): HTMLElement {
@@ -90,7 +91,7 @@ export class EngagementModal extends Modal {
     const bar = box.createDiv({ cls: "fy-eng-bar" });
     const years = eng.sides.map((s) => Math.max(s.start, s.end));
     bar.createSpan({ cls: "fy-eng-n", text: `第 ${ei + 1} 场` });
-    bar.createSpan({ cls: "fy-eng-k", text: years.length ? `命中 ${Math.max(...years)} 年` : "没填年份" });
+    bar.createSpan({ cls: "fy-eng-k", text: years.length ? `命中 ${formatYear(Math.max(...years))}` : "没填年份" });
     const addSide = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 加一方" });
     addSide.onclick = () => {
       const y = clashOf([eng]) ?? this.defaultYear;
@@ -114,8 +115,9 @@ export class EngagementModal extends Modal {
     path.oninput = () => {
       side.path = path.value.split(/>|→|->/).map((x) => x.trim()).filter(Boolean);
     };
-    const start = row.createEl("input", { type: "number", cls: "fy-eng-year", value: String(side.start || "") });
-    const end = row.createEl("input", { type: "number", cls: "fy-eng-year", value: String(side.end || "") });
+    // step 0.01：年份带月份精度（219-07 = 219.583…），默认 step=1 会让上下箭头把小数抹掉
+    const start = row.createEl("input", { type: "number", cls: "fy-eng-year", attr: { step: "0.01" }, value: String(side.start || "") });
+    const end = row.createEl("input", { type: "number", cls: "fy-eng-year", attr: { step: "0.01" }, value: String(side.end || "") });
     const year = (el: HTMLInputElement, key: "start" | "end") => {
       el.onchange = () => {
         const v = Number(el.value);

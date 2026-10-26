@@ -798,7 +798,7 @@ export class PropsPanel {
     for (const [i, eng] of list.entries()) {
       const clash = Math.max(...eng.sides.map((s) => Math.max(s.start, s.end)));
       const row = g.createDiv({ cls: "fy-rs-eng-row" });
-      row.createSpan({ cls: "fy-rs-eng-n", text: `第 ${i + 1} 场 · ${clash}` });
+      row.createSpan({ cls: "fy-rs-eng-n", text: `第 ${i + 1} 场 · ${formatYear(clash)}` });
       row.createSpan({
         cls: "fy-rs-eng-t",
         text: eng.sides
@@ -811,7 +811,7 @@ export class PropsPanel {
           })
           .join("  ⚔  "),
       });
-      row.title = `第 ${i + 1} 场命中年 ${clash}；点「编排战事…」改`;
+      row.title = `第 ${i + 1} 场命中年 ${formatYear(clash)}；点「编排战事…」改`;
     }
     const btns = g.createDiv({ cls: "fy-rs-batch-row" });
     const open = btns.createEl("button", {
@@ -821,7 +821,7 @@ export class PropsPanel {
     open.onclick = () => this.openEngagementEditor(route);
     if (list.length) {
       const clash = Math.max(...list.flatMap((e) => e.sides.map((s) => Math.max(s.start, s.end))));
-      const jump = btns.createEl("button", { cls: "fy-btn fy-btn-mini", text: `跳到 ${clash} 年`, title: "播放头挪到最后一场的命中年，地图上演会战" });
+      const jump = btns.createEl("button", { cls: "fy-btn fy-btn-mini", text: `跳到 ${formatYear(clash)}`, title: "播放头挪到最后一场的命中年，地图上演会战" });
       jump.onclick = () => this.host.setYear(clash);
     }
     if (!list.length) {
