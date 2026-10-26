@@ -69,7 +69,18 @@ export interface InteractionHost {
   mapPickBarEl: HTMLElement | null;
   selectedLayerId: string | null;
   selectedRoutePath: string | null;
+  routeAddMode: boolean;
   focusLayerScroll: boolean;
+  routeAt(mx: number, my: number): FangyuRoute | null;
+  selectRouteFromMap(r: FangyuRoute): void;
+  clearRouteSelection(): void;
+  routeStopHit(mx: number, my: number): { route: FangyuRoute; index: number } | null;
+  beginRouteStopDrag(hit: { route: FangyuRoute; index: number }, mx: number, my: number): void;
+  isRouteStopDragging(): boolean;
+  moveRouteStop(mx: number, my: number): void;
+  endRouteStopDrag(): void;
+  addRouteStopAt(mx: number, my: number, hit: Place | null): void;
+  routeAddPlaceAt(mx: number, my: number): Place | null;
   unproject(sx: number, sy: number): { lng: number; lat: number } | null;
   project(pt: { gLng: number; gLat: number }): ScreenPoint;
   visiblePlaces(): Place[];
@@ -115,7 +126,24 @@ export class Interaction {
     c.addEventListener("pointerdown", (ev: PointerEvent) => {
       if (ev.button !== 0) return;
       const rect = c.getBoundingClientRect();
-      const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+      // 加站模式：这一下只等 pointerup 落站，不拖地图/标点
+      if (this.host.routeAddMode) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+      // 已选中路线时，站点手柄优先于标点本体——手柄就是编辑入口
+      const stop = this.host.routeStopHit(mx, my);
+      if (stop) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.host.beginRouteStopDrag(stop, mx, my);
+        c.setPointerCapture(ev.pointerId);
+        return;
+      }
+      const hit = this.hitTest(mx, my);
 
       // Alt（或 ⌇ 连线模式）+ 标记 = 连线草稿（从此点拖到另一标记，松开弹新建路线）
       if (hit && (ev.altKey || this.host.connectMode)) {
@@ -149,6 +177,11 @@ export class Interaction {
       const rect = c.getBoundingClientRect();
       const mx = ev.clientX - rect.left;
       const my = ev.clientY - rect.top;
+      if (this.host.routeAddMode) return;
+      if (this.host.isRouteStopDragging()) {
+        this.host.moveRouteStop(mx, my);
+        return;
+      }
       if (this.host.routeSketch) {
         this.host.routeSketch.mouse = { x: mx, y: my };
         this.host.invalidate();
@@ -238,6 +271,23 @@ export class Interaction {
     });
 
     const end = (ev: PointerEvent) => {
+      if (this.host.routeAddMode) {
+        const rect = c.getBoundingClientRect();
+        const mx = ev.clientX - rect.left;
+        const my = ev.clientY - rect.top;
+        // 加站不套用聚合/层级门槛：用户点的是看得见的标记，就应该绑成引用站
+        const hit = this.host.routeAddPlaceAt(mx, my);
+        this.host.addRouteStopAt(mx, my, hit);
+        return;
+      }
+      if (this.host.isRouteStopDragging()) {
+        this.host.endRouteStopDrag();
+        try {
+          c.releasePointerCapture(ev.pointerId);
+        } catch {}
+        c.removeClass("is-dragging");
+        return;
+      }
       this.pressScreen = null; // 拖拽基准只对本次有效，松手即失效
       this.markerStartScreen = null;
       this.dragAngle = null;
@@ -426,7 +476,15 @@ export class Interaction {
     }
 
     const hit = this.hitTest(mx, my);
+    if (!hit) {
+      const route = this.host.routeAt(mx, my);
+      if (route) {
+        this.host.selectRouteFromMap(route);
+        return;
+      }
+    }
     if (!hit && this.pinned) return; // 钉住时点空白不丢预览
+    if (!hit && this.host.selectedRoutePath) this.host.clearRouteSelection();
     this.select(hit);
   }
 
@@ -551,6 +609,7 @@ export class Interaction {
     this.host.selectedLayerId = id;
     this.host.selectedRoutePath = null;
     this.host.focusLayerScroll = true;
+    this.host.updateStatus(true);
     this.host.panel.renderLayers();
     this.host.dock.refreshToolBody("props");
     this.host.refreshTracks();

@@ -4582,3 +4582,49 @@ body.theme-dark .fangyu-view {
 .fangyu-view .fy-load.is-narrow .fy-load-hud { display: none; }
 .fangyu-view .fy-load.is-narrow .fy-load-cap { left: 6%; width: 74%; }
 .fangyu-view .fy-load.is-narrow .fy-load-reticle .lbl { display: none; }
+
+/* ============================================================================
+ * 路线编辑闭环（2026-10-26）
+ * 地图点线选中 → 顶部编辑条 + 画布站点手柄；加站/删站/拖坐标。
+ * ========================================================================== */
+.fangyu-view .fy-route-editbar {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 36px);
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  background: var(--background-secondary);
+  border: 1px solid var(--interactive-accent);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+.fangyu-view .fy-route-editbar.is-hidden { display: none; }
+.fangyu-view .fy-route-editbar .n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.fangyu-view .fy-route-editbar .hint {
+  color: var(--text-faint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fangyu-view .fy-route-editbar .fy-btn[disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+.fangyu-view .fy-route-editbar.is-adding {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent), 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+.fangyu-view .fy-canvas.is-route-adding { cursor: crosshair !important; }
+.fangyu-view .fy-canvas.is-dragging-route-stop { cursor: grabbing !important; }

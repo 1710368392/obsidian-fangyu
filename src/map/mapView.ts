@@ -79,7 +79,8 @@ import type { DockHost } from "../ui/toolDock";
 import { StyleBarCtx, renderStyleBar } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
 import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
-import { RoutesRenderCtx, renderEngagements, renderRoute, renderRoutes } from "./render/routes";
+import { RoutesRenderCtx, buildRouteScreenPoints, renderEngagements, renderRoute, renderRoutes } from "./render/routes";
+import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { Exporters, ExportHost } from "../export/exporters";
@@ -430,6 +431,7 @@ export class FangyuMapView extends ItemView {
 
     this.buildTimeBar();
     this.buildTracks();
+    this.buildRouteEditBar();
 
     // 右侧工具坞：分隔条 + 可展开面板 + 图标仓库（悬浮工具条浮在画布上）
     this.panel = new LayerPanel(this.layerPanelHost());
@@ -673,6 +675,8 @@ export class FangyuMapView extends ItemView {
         this.stepYear(ev.shiftKey ? -1 : -0.1); // Shift = 整年，否则 0.1 年（细到月）
       } else if (!mod && key === "ArrowRight") {
         this.stepYear(ev.shiftKey ? 1 : 0.1);
+      } else if (!mod && (key === "Delete" || key === "Backspace") && this.selectedRoutePath && this.selectedRouteStop != null) {
+        void this.deleteSelectedRouteStop();
       } else if (key === "Escape") {
         handled = this.handleEscape();
       } else {
@@ -703,6 +707,32 @@ export class FangyuMapView extends ItemView {
       return true;
     }
     // 点选/连线草稿优先退出（不带走浮窗）
+    if (this.routeAddMode) {
+      this.exitRouteAddMode();
+      return true;
+    }
+    if (this.routeStopDrag) {
+      const d = this.routeStopDrag;
+      this.routeStopDrag = null;
+      this.canvas.removeClass("is-dragging-route-stop");
+      if (d.place && d.origPlace) {
+        d.place.lat = d.origPlace.lat;
+        d.place.lng = d.origPlace.lng;
+        d.place.gLat = d.origPlace.gLat;
+        d.place.gLng = d.origPlace.gLng;
+      }
+      void this.plugin.rebuildIndex().then(() => {
+        const r = this.plugin.index.routes.find((x) => x.path === d.path);
+        if (r) {
+          this.selectedRoutePath = r.path;
+          this.selectedRouteStop = d.index;
+        }
+        this.syncRouteEditBar();
+        this.invalidate();
+      });
+      this.invalidate();
+      return true;
+    }
     if (this.connectMode) {
       this.connectMode = false;
       this.updateStatus(true);
@@ -722,6 +752,10 @@ export class FangyuMapView extends ItemView {
     }
     // Esc 二段式（Ⅳ·S4）：有选中元素时先只取消选择，再按才关浮窗——
     // 否则「想取消选择却把浮窗也关了」。无选中时维持原语义（直接关）
+    if (this.selectedRoutePath) {
+      this.clearRouteSelection();
+      return true;
+    }
     if (this.selected) {
       this.select(null);
       return true;
@@ -1229,6 +1263,7 @@ export class FangyuMapView extends ItemView {
 
   private updateStatus(force = false) {
     this.statusBar?.update(force);
+    this.syncRouteEditBar();
   }
 
   /** 状态栏右侧情境样式条：实现搬到 ui/styleBar.ts。 */
@@ -1547,6 +1582,17 @@ export class FangyuMapView extends ItemView {
       set selectedLayerId(x: string | null) { v.selectedLayerId = x; },
       get selectedRoutePath() { return v.selectedRoutePath; },
       set selectedRoutePath(x: string | null) { v.selectedRoutePath = x; },
+      get routeAddMode() { return v.routeAddMode; },
+      routeAt: (mx, my) => v.routeAt(mx, my),
+      selectRouteFromMap: (r) => v.selectRouteFromMap(r),
+      clearRouteSelection: () => v.clearRouteSelection(),
+      routeStopHit: (mx, my) => v.routeStopAt(mx, my),
+      beginRouteStopDrag: (hit, mx, my) => v.beginRouteStopDrag(hit.route, hit.index, mx, my),
+      isRouteStopDragging: () => !!v.routeStopDrag,
+      moveRouteStop: (mx, my) => v.moveRouteStop(mx, my),
+      endRouteStopDrag: () => void v.endRouteStopDrag(),
+      addRouteStopAt: (mx, my, hit) => void v.addRouteStopAt(mx, my, hit),
+      routeAddPlaceAt: (mx, my) => v.placeAtScreenForAdd(mx, my),
       get focusLayerScroll() { return v.focusLayerScroll; },
       set focusLayerScroll(x: boolean) { v.focusLayerScroll = x; },
       unproject: (sx, sy) => v.unproject(sx, sy),
@@ -1809,6 +1855,30 @@ export class FangyuMapView extends ItemView {
   private selectedLayerId: string | null = null;
   /** 选中路线：与图层选中互斥，属性面板据此切换成路线模式 */
   private selectedRoutePath: string | null = null;
+  /** 选中路线上的第几站（0 基）；只用于编辑，不落到笔记 */
+  private selectedRouteStop: number | null = null;
+  /** 加站模式：下一次地图点击是「加一站」，不是拖动/选中 */
+  private routeAddMode = false;
+  /** 站点手柄拖动：只在内存里预览，松手才写库 */
+  private routeStopDrag:
+    | {
+        path: string;
+        index: number;
+        moved: boolean;
+        inline: boolean;
+        start: { x: number; y: number };
+        place?: Place;
+        origPlace?: { lat: number; lng: number; gLat: number; gLng: number };
+        finalG?: { lat: number; lng: number };
+        finalW?: { lat: number; lng: number };
+      }
+    | null = null;
+  private routeEditBar?: HTMLElement;
+  private routeEditNameEl?: HTMLElement;
+  private routeEditAddEl?: HTMLButtonElement;
+  private routeEditDelEl?: HTMLButtonElement;
+  private routeEditKey = "";
+  private routeEditPath = "";
   /** 下一帧渲染后把选中层滚进视野（点地图上的标点时用） */
   private focusLayerScroll = false;
   // ---------- 撤销覆盖（Ctrl+Z/Y）：面板操作以闭包入栈 ----------
@@ -2808,6 +2878,7 @@ private gridBreath(): number {
       ctx.restore();
       this.drawEngagements(ctx);
       this.drawMood(ctx);
+      this.drawRouteEditOverlay(ctx);
 
       if (this.plugin.settings.outlineScaleBar) this.drawScaleBar(ctx);
       this.drawHud(ctx);
@@ -2821,6 +2892,7 @@ private gridBreath(): number {
     this.drawStack(ctx);
     this.drawEngagements(ctx);
     this.drawMood(ctx);
+    this.drawRouteEditOverlay(ctx);
     this.drawHud(ctx);
   }
 
@@ -3275,8 +3347,472 @@ private gridBreath(): number {
   }
 
   private focusRoutePath(r: FangyuRoute) {
+    this.selectedRouteStop = null;
+    this.routeAddMode = false;
+    this.selected = null;
+    this.updateCard(null);
+    this.canvas.removeClass("is-route-adding");
     this.interaction!.focusRoutePath(r);
+    this.syncRouteEditBar();
   }
+
+  // ---------- 路线编辑闭环：地图选中线 → 站点手柄 → 增删/拖坐标 ----------
+
+  private selectedRouteObj(): FangyuRoute | null {
+    if (!this.selectedRoutePath) return null;
+    return this.plugin.index.routes.find((r) => r.path === this.selectedRoutePath) ?? null;
+  }
+
+  /** 与渲染端共用的大圆/曲度几何；球模式背面站先滤掉，和画线一致。 */
+  private routeScreenPoints(r: FangyuRoute): ScreenPoint[] {
+    const all = r.stops.map((s) => this.project(s));
+    const anchors = this.globeActive ? all.filter((a) => a.visible !== false) : all;
+    if (anchors.length < 2) return [];
+    return buildRouteScreenPoints(r.stops, r.curve, anchors, (pt) => this.project(pt));
+  }
+
+  private pointInGlobe(x: number, y: number): boolean {
+    if (!this.globeActive) return true;
+    const R = globeRadius(this.zoom);
+    return (x - this.w / 2) ** 2 + (y - this.h / 2) ** 2 <= R * R + 1;
+  }
+
+  private routeAt(mx: number, my: number): FangyuRoute | null {
+    const routes = this.routesForDraw(this.plugin.index.routes.filter((r) => !this.routeHidden(r)));
+    // 后画的在线上面：倒序找，优先选中看得见的那条
+    for (let k = routes.length - 1; k >= 0; k--) {
+      const r = routes[k];
+      if (r.stops.length < 2) continue;
+      const pts = this.routeScreenPoints(r);
+      const threshold = Math.max(7, r.width + 4);
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        if (this.globeActive && (a.visible === false || b.visible === false)) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len2 = dx * dx + dy * dy;
+        let t = len2 > 0 ? ((mx - a.x) * dx + (my - a.y) * dy) / len2 : 0;
+        t = Math.max(0, Math.min(1, t));
+        const cx = a.x + dx * t;
+        const cy = a.y + dy * t;
+        if (Math.hypot(cx - mx, cy - my) > threshold) continue;
+        if (this.globeActive && !this.pointInGlobe(cx, cy)) continue;
+        return r;
+      }
+    }
+    return null;
+  }
+
+  /** 只在已选中路线时命中站点手柄；返回 0 基站序。 */
+  private routeStopAt(mx: number, my: number): { route: FangyuRoute; index: number } | null {
+    const r = this.selectedRouteObj();
+    if (!r) return null;
+    let best = 11;
+    let out: { route: FangyuRoute; index: number } | null = null;
+    r.stops.forEach((st, i) => {
+      const p = this.project(st);
+      if (p.visible === false) return;
+      if (this.globeActive && !this.pointInGlobe(p.x, p.y)) return;
+      const d = Math.hypot(p.x - mx, p.y - my);
+      if (d < best) {
+        best = d;
+        out = { route: r, index: i };
+      }
+    });
+    return out;
+  }
+
+  private selectRouteFromMap(r: FangyuRoute) {
+    this.focusRoutePath(r);
+    this.updateStatus(true);
+    this.invalidate();
+  }
+
+  private clearRouteSelection() {
+    if (!this.selectedRoutePath && !this.routeAddMode && this.selectedRouteStop == null) return;
+    this.selectedRoutePath = null;
+    this.selectedRouteStop = null;
+    this.routeAddMode = false;
+    this.routeStopDrag = null;
+    this.canvas.removeClass("is-route-adding");
+    this.canvas.removeClass("is-dragging-route-stop");
+    this.syncRouteEditBar();
+    this.updateStatus(true);
+    this.panel?.renderLayers();
+    this.dock?.refreshToolBody("props");
+    this.refreshTracks();
+    this.invalidate();
+  }
+
+  private buildRouteEditBar() {
+    const bar = this.mapWrap.createDiv({ cls: "fy-route-editbar is-hidden" });
+    this.routeEditBar = bar;
+    this.routeEditNameEl = bar.createSpan({ cls: "n" });
+    this.routeEditAddEl = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 加站" });
+    this.routeEditAddEl.onclick = () => {
+      this.routeEditAddEl?.blur();
+      this.toggleRouteAddMode();
+    };
+    this.routeEditDelEl = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删站" });
+    this.routeEditDelEl.onclick = () => {
+      this.routeEditDelEl?.blur();
+      void this.deleteSelectedRouteStop();
+    };
+    const exit = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "退出" });
+    exit.onclick = () => {
+      exit.blur();
+      this.clearRouteSelection();
+    };
+    bar.createSpan({ cls: "hint", text: "拖动站点改坐标 · Del 删站 · Esc 退出" });
+  }
+
+  /** 状态栏/选中变化时只改一次 DOM；播放时每帧也不会抖。 */
+  private syncRouteEditBar() {
+    const bar = this.routeEditBar;
+    if (!bar) return;
+    const r = this.selectedRouteObj();
+    if (!r || this.exportingFrames) {
+      if (!bar.hasClass("is-hidden")) bar.addClass("is-hidden");
+      this.routeEditKey = "";
+      this.routeEditPath = "";
+      if (!r && this.routeAddMode) {
+        this.routeAddMode = false;
+        this.canvas.removeClass("is-route-adding");
+      }
+      if (!r) this.selectedRouteStop = null;
+      return;
+    }
+    if (this.routeEditPath !== r.path) {
+      this.routeEditPath = r.path;
+      this.selectedRouteStop = null;
+      this.routeAddMode = false;
+      this.canvas.removeClass("is-route-adding");
+    }
+    const key = [r.path, r.stops.length, this.selectedRouteStop, this.routeAddMode, r.missing].join("|");
+    if (key === this.routeEditKey) return;
+    this.routeEditKey = key;
+    bar.removeClass("is-hidden");
+    bar.toggleClass("is-adding", this.routeAddMode);
+    const missing = r.missing ? ` · 缺 ${r.missing}` : "";
+    this.routeEditNameEl?.setText(`${r.name} · ${r.stops.length} 站${missing}`);
+    if (this.routeEditAddEl) {
+      this.routeEditAddEl.setText(this.routeAddMode ? "取消加站" : "＋ 加站");
+      this.routeEditAddEl.disabled = r.missing > 0;
+    }
+    if (this.routeEditDelEl) {
+      const can = !r.missing && !this.routeAddMode && this.selectedRouteStop != null && r.stops.length > 2;
+      this.routeEditDelEl.disabled = !can;
+      this.routeEditDelEl.setText(this.selectedRouteStop != null ? `删第 ${this.selectedRouteStop + 1} 站` : "删站");
+    }
+  }
+
+  private toggleRouteAddMode() {
+    const r = this.selectedRouteObj();
+    if (!r) return;
+    if (r.missing > 0) {
+      new Notice("这条路线有缺站，先在笔记里修好再编辑");
+      return;
+    }
+    this.routeAddMode = !this.routeAddMode;
+    this.canvas.toggleClass("is-route-adding", this.routeAddMode);
+    this.syncRouteEditBar();
+    this.updateStatus(true);
+    this.invalidate();
+    if (this.routeAddMode) new Notice("点击标记（引用站）或空白（坐标站）追加一站；Esc 取消");
+  }
+
+  private exitRouteAddMode() {
+    if (!this.routeAddMode) return;
+    this.routeAddMode = false;
+    this.canvas.removeClass("is-route-adding");
+    this.syncRouteEditBar();
+    this.updateStatus(true);
+    this.invalidate();
+  }
+
+  /** 加站用的标记命中：不受 aggregate tier 限制（那是普通选取/拖拽的门槛）。
+   *  只尊重可见性、锁定层和球面正面。 */
+  private placeAtScreenForAdd(mx: number, my: number): Place | null {
+    let best: Place | null = null;
+    let bestD = 13;
+    for (const p of this.visiblePlaces()) {
+      if (this.layerOf(p)?.locked) continue;
+      const s = this.project(p);
+      if (s.visible === false) continue;
+      if (this.globeActive && !this.pointInGlobe(s.x, s.y)) continue;
+      const d = Math.hypot(s.x - mx, s.y - my);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private stopRefValue(place: Place): string {
+    const target = place.path.replace(/\.md$/i, "");
+    const many = this.plugin.index.places.filter((p) => p.path === place.path).length > 1;
+    return many && place.label ? `[[${target}#${place.label}]]` : `[[${target}]]`;
+  }
+
+  private async addRouteStopAt(mx: number, my: number, hit: Place | null) {
+    const r = this.selectedRouteObj();
+    if (!r || !this.routeAddMode) return;
+    if (r.missing > 0) {
+      this.exitRouteAddMode();
+      new Notice("这条路线有缺站，先在笔记里修好再加站");
+      return;
+    }
+    let value = "";
+    let label = "";
+    if (hit) {
+      value = this.stopRefValue(hit);
+      label = hit.label || hit.title;
+    } else {
+      const p = this.unproject(mx, my);
+      if (!p) {
+        this.exitRouteAddMode();
+        return;
+      }
+      if (this.currentWorld) {
+        this.exitRouteAddMode();
+        new Notice("图片世界暂不支持坐标站；请点到已有标记上");
+        return;
+      }
+      const [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
+      value = `新站${r.stops.length + 1} | ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      label = "坐标站";
+    }
+    const oldCount = r.stops.length;
+    const path = r.path;
+    const ok = await this.propsPanel!.editRouteNote(path, (raw) => appendStopItem(raw, value), "路线加站");
+    this.exitRouteAddMode();
+    if (!ok) {
+      new Notice("加站失败：停靠列表不是简单块列表，先去笔记里整理一下");
+      return;
+    }
+    this.selectedRoutePath = path;
+    this.selectedRouteStop = oldCount;
+    this.panel?.renderLayers();
+    this.dock?.refreshToolBody("props");
+    this.syncRouteEditBar();
+    this.updateStatus(true);
+    this.invalidate();
+    new Notice(`已加一站：${label}`);
+  }
+
+  private async deleteSelectedRouteStop() {
+    const r = this.selectedRouteObj();
+    const index = this.selectedRouteStop;
+    if (!r || index == null) return;
+    if (r.missing > 0) {
+      new Notice("这条路线有缺站，先在笔记里修好再删站");
+      return;
+    }
+    if (r.stops.length <= 2) {
+      new Notice("路线至少保留 2 站");
+      return;
+    }
+    const path = r.path;
+    const name = r.stops[index]?.name ?? "站";
+    const ok = await this.propsPanel!.editRouteNote(path, (raw) => removeStopItem(raw, index), "路线删站");
+    if (!ok) {
+      new Notice("删站失败：停靠列表不是简单块列表");
+      return;
+    }
+    this.selectedRoutePath = path;
+    this.selectedRouteStop = null;
+    this.panel?.renderLayers();
+    this.dock?.refreshToolBody("props");
+    this.syncRouteEditBar();
+    this.updateStatus(true);
+    this.invalidate();
+    new Notice(`已删站：${name} · Ctrl+Z 可撤销`);
+  }
+
+  private beginRouteStopDrag(r: FangyuRoute, index: number, mx: number, my: number) {
+    const st = r.stops[index];
+    if (!st || r.missing > 0) return;
+    const place = st.placeId ? this.plugin.index.places.find((p) => p.id === st.placeId) : undefined;
+    if (!place && this.currentWorld) {
+      new Notice("图片世界暂不支持拖动坐标站");
+      return;
+    }
+    this.selectedRoutePath = r.path;
+    this.selectedRouteStop = index;
+    this.routeAddMode = false;
+    this.canvas.removeClass("is-route-adding");
+    this.canvas.addClass("is-dragging-route-stop");
+    this.routeStopDrag = {
+      path: r.path,
+      index,
+      moved: false,
+      inline: !place,
+      start: { x: mx, y: my },
+      place,
+      origPlace: place ? { lat: place.lat, lng: place.lng, gLat: place.gLat, gLng: place.gLng } : undefined,
+    };
+    this.syncRouteEditBar();
+    this.invalidate();
+  }
+
+  private moveRouteStop(mx: number, my: number) {
+    const d = this.routeStopDrag;
+    if (!d) return;
+    if (!d.moved && Math.hypot(mx - d.start.x, my - d.start.y) < 2.5) return;
+    const p = this.unproject(mx, my);
+    if (!p) return;
+    const r = this.plugin.index.routes.find((x) => x.path === d.path);
+    const st = r?.stops[d.index];
+    if (!r || !st) return;
+    let wLat = p.lat;
+    let wLng = p.lng;
+    if (!this.currentWorld) [wLng, wLat] = gcj02ToWgs84(p.lng, p.lat);
+    d.moved = true;
+    d.finalG = { lat: p.lat, lng: p.lng };
+    d.finalW = { lat: wLat, lng: wLng };
+    if (!d.place) {
+      st.gLat = p.lat;
+      st.gLng = p.lng;
+      st.lat = wLat;
+      st.lng = wLng;
+    } else {
+      // 引用站：拖动的是「那个地点」；所有引用同一地点的路线站一起预览
+      const place = d.place;
+      place.lat = wLat;
+      place.lng = wLng;
+      place.gLat = p.lat;
+      place.gLng = p.lng;
+      for (const route of this.plugin.index.routes) {
+        for (const s of route.stops) {
+          if (s.placeId !== place.id) continue;
+          s.lat = wLat;
+          s.lng = wLng;
+          s.gLat = p.lat;
+          s.gLng = p.lng;
+        }
+      }
+    }
+    this.invalidate();
+  }
+
+  private async endRouteStopDrag() {
+    const d = this.routeStopDrag;
+    if (!d) return;
+    this.routeStopDrag = null;
+    this.canvas.removeClass("is-dragging-route-stop");
+    if (!d.moved) {
+      this.syncRouteEditBar();
+      this.invalidate();
+      return;
+    }
+    if (!d.place) {
+      const r = this.plugin.index.routes.find((x) => x.path === d.path);
+      const st = r?.stops[d.index];
+      if (!r || !st) return;
+      const lat = st.lat;
+      const lng = st.lng;
+      const ok = await this.propsPanel!.editRouteNote(
+        d.path,
+        (raw) => updateInlineStopCoord(raw, d.index, lat, lng),
+        "移动路线站"
+      );
+      if (!ok) {
+        await this.plugin.rebuildIndex();
+        new Notice("移动失败：这一站不是内联坐标写法，或停靠块格式不标准");
+      }
+      this.selectedRoutePath = d.path;
+      this.selectedRouteStop = d.index;
+      this.syncRouteEditBar();
+      this.updateStatus(true);
+      this.invalidate();
+      return;
+    }
+    // 引用站：先把内存恢复成拖动前的值，让 commitPlaceCoord 的撤销记录拿到正确 before
+    const place = d.place;
+    if (d.origPlace) {
+      place.lat = d.origPlace.lat;
+      place.lng = d.origPlace.lng;
+      place.gLat = d.origPlace.gLat;
+      place.gLng = d.origPlace.gLng;
+    }
+    if (!d.finalG) return;
+    await this.commitPlaceCoord(place, d.finalG.lat, d.finalG.lng);
+    await this.plugin.rebuildIndex();
+    const route = this.plugin.index.routes.find((x) => x.path === d.path);
+    if (!route) {
+      this.clearRouteSelection();
+      return;
+    }
+    this.selected = null;
+    this.interaction!.select(null);
+    this.focusRoutePath(route);
+    this.selectedRouteStop = Math.min(d.index, route.stops.length - 1);
+    this.syncRouteEditBar();
+    this.updateStatus(true);
+    this.invalidate();
+  }
+
+  /** 选中路线的完整高亮 + 站点手柄；只在屏幕上画，不进导出。 */
+  private drawRouteEditOverlay(ctx: CanvasRenderingContext2D) {
+    if (this.exportingFrames || this.stillExport) return;
+    const r = this.selectedRouteObj();
+    if (!r) return;
+    const pts = this.routeScreenPoints(r);
+    if (pts.length < 2) return;
+    const color = this.routeColor(r);
+    ctx.save();
+    if (this.globeActive) {
+      ctx.beginPath();
+      ctx.arc(this.w / 2, this.h / 2, globeRadius(this.zoom), 0, Math.PI * 2);
+      ctx.clip();
+    }
+    // 衬底 + 虚线高亮：线本身不变色，只加一层选中光
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.setLineDash([]);
+    ctx.strokeStyle = this.hexA(color, 0.16);
+    ctx.lineWidth = r.width + 11;
+    ctx.stroke();
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = this.hexA(color, 0.85);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    r.stops.forEach((st, i) => {
+      const p = this.project(st);
+      if (p.visible === false) return;
+      if (this.globeActive && !this.pointInGlobe(p.x, p.y)) return;
+      const selected = this.selectedRouteStop === i;
+      const size = selected ? 7 : 5.2;
+      ctx.beginPath();
+      if (st.placeId) ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
+      else ctx.rect(p.x - size, p.y - size, size * 2, size * 2);
+      ctx.fillStyle = selected ? color : "rgba(255,255,255,0.96)";
+      ctx.strokeStyle = selected ? "#ffffff" : color;
+      ctx.lineWidth = selected ? 2 : 1.5;
+      ctx.fill();
+      ctx.stroke();
+      if (selected) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+      }
+      ctx.font = "9px 'JetBrains Mono', ui-monospace, Consolas, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "bottom";
+      ctx.fillStyle = this.hexA(color, 0.9);
+      ctx.fillText(String(i + 1), p.x + 8, p.y - 7);
+    });
+    ctx.restore();
+  }
+
 
   private renderPreviewEmpty() {
     this.interaction!.renderPreviewEmpty();

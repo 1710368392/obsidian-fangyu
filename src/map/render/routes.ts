@@ -12,6 +12,63 @@ export interface RoutesScreenPoint {
   visible?: boolean;
 }
 
+/** 平滑折线：两点之间用二次贝塞尔鼓一道弧，曲度 0 = 原折线。
+ *  抽成纯函数，渲染与命中测试共用同一份几何。 */
+export function curveRoutePoints(pts: RoutesScreenPoint[], curve: number): RoutesScreenPoint[] {
+  if (curve <= 0.01 || pts.length < 2) return pts;
+  const out: RoutesScreenPoint[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) {
+      out.push(b);
+      continue;
+    }
+    const nx = -dy / len;
+    const ny = dx / len;
+    const cx = (a.x + b.x) / 2 + nx * len * curve * 0.42;
+    const cy = (a.y + b.y) / 2 + ny * len * curve * 0.42;
+    const steps = 20;
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const u = 1 - t;
+      out.push({ x: u * u * a.x + 2 * u * t * cx + t * t * b.x, y: u * u * a.y + 2 * u * t * cy + t * t * b.y });
+    }
+  }
+  return out;
+}
+
+/** 路线站 → 屏幕折线（长距离段走大圆，短段走曲线预设）。
+ *  fallback 是已投影的站（球模式可能已滤掉背面），长度不一致时退回它。 */
+export function buildRouteScreenPoints(
+  stops: Array<{ gLat: number; gLng: number }>,
+  curve: number,
+  fallback: RoutesScreenPoint[],
+  project: (pt: { gLng: number; gLat: number }) => RoutesScreenPoint
+): RoutesScreenPoint[] {
+  if (stops.length < 2 || fallback.length !== stops.length) return curveRoutePoints(fallback, curve);
+  const out: RoutesScreenPoint[] = [project(stops[0])];
+  for (let i = 1; i < stops.length; i++) {
+    const a = stops[i - 1];
+    const b = stops[i];
+    const ang = gcAngleDeg(a.gLat, a.gLng, b.gLat, b.gLng);
+    if (ang > 5) {
+      const n = Math.max(2, Math.ceil(ang / 2));
+      for (let k = 1; k <= n; k++) {
+        const q = gcPointAt(a.gLat, a.gLng, b.gLat, b.gLng, k / n);
+        out.push(project({ gLng: q.lng, gLat: q.lat }));
+      }
+    } else {
+      const seg = curveRoutePoints([project(a), project(b)], curve);
+      for (let k = 1; k < seg.length; k++) out.push(seg[k]);
+    }
+  }
+  return out;
+}
+
 /** 路线 / 交战渲染的只读入口：播放头与路线状态留在视图，几何与画笔在这里。 */
 export interface RoutesRenderCtx {
   plugin: FangyuPlugin;
@@ -45,51 +102,11 @@ export class RoutesRenderer {
     curve: number,
     fallback: Array<{ x: number; y: number }>
   ): Array<{ x: number; y: number }> {
-    if (stops.length < 2 || fallback.length !== stops.length) return this.curveRoute(fallback, curve);
-    const out: Array<{ x: number; y: number }> = [this.host.project(stops[0])];
-    for (let i = 1; i < stops.length; i++) {
-      const a = stops[i - 1];
-      const b = stops[i];
-      const ang = gcAngleDeg(a.gLat, a.gLng, b.gLat, b.gLng);
-      if (ang > 5) {
-        const n = Math.max(2, Math.ceil(ang / 2));
-        for (let k = 1; k <= n; k++) {
-          const q = gcPointAt(a.gLat, a.gLng, b.gLat, b.gLng, k / n);
-          out.push(this.host.project({ gLng: q.lng, gLat: q.lat }));
-        }
-      } else {
-        const seg = this.curveRoute([this.host.project(a), this.host.project(b)], curve);
-        for (let k = 1; k < seg.length; k++) out.push(seg[k]);
-      }
-    }
-    return out;
+    return buildRouteScreenPoints(stops, curve, fallback, (pt) => this.host.project(pt));
   }
 
   curveRoute(pts: Array<{ x: number; y: number }>, curve: number) {
-    if (curve <= 0.01 || pts.length < 2) return pts;
-    const out: Array<{ x: number; y: number }> = [pts[0]];
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1];
-      const b = pts[i];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const len = Math.hypot(dx, dy);
-      if (len < 1) {
-        out.push(b);
-        continue;
-      }
-      const nx = -dy / len;
-      const ny = dx / len;
-      const cx = (a.x + b.x) / 2 + nx * len * curve * 0.42;
-      const cy = (a.y + b.y) / 2 + ny * len * curve * 0.42;
-      const steps = 20;
-      for (let s = 1; s <= steps; s++) {
-        const t = s / steps;
-        const u = 1 - t;
-        out.push({ x: u * u * a.x + 2 * u * t * cx + t * t * b.x, y: u * u * a.y + 2 * u * t * cy + t * t * b.y });
-      }
-    }
-    return out;
+    return curveRoutePoints(pts, curve);
   }
 
   applyDash(ctx: CanvasRenderingContext2D, dash: string) {

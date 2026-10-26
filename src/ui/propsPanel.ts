@@ -243,6 +243,27 @@ export class PropsPanel {
     this.host.invalidate();
   }
 
+  /** 路线停靠块的结构化编辑：append/remove/update 返回 null 时绝不落盘。
+   *  与 patchRouteNote 的区别是给调用方一个「成功/格式不支持」的布尔值。 */
+  async editRouteNote(
+    path: string,
+    fn: (raw: string) => string | null,
+    label?: string
+  ): Promise<boolean> {
+    const f = this.host.app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof TFile)) return false;
+    const raw = await this.host.app.vault.read(f);
+    const next = fn(raw);
+    if (next == null || next === raw) return false;
+    await this.host.app.vault.modify(f, next);
+    if (label) this.host.pushOp(label, () => this.host.writeRaw(path, raw), () => this.host.writeRaw(path, next));
+    await this.host.plugin.rebuildIndex();
+    this.host.panel!.renderLayers();
+    this.host.dock!.refreshToolBody("props");
+    this.host.invalidate();
+    return true;
+  }
+
   writeRouteField(path: string, keys: string[], value: string | null, label?: string) {
     return this.patchRouteNote(path, (raw) => setFieldLine(raw, keys, value), label ?? `路线 · ${keys[0]}`);
   }

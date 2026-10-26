@@ -40,5 +40,7 @@ run("node node_modules/esbuild/bin/esbuild test/run16.ts --bundle --platform=nod
 run("node test/out16.mjs");
 run("node node_modules/esbuild/bin/esbuild test/run17.ts --bundle --platform=node --format=esm --outfile=test/out17.mjs --log-level=error");
 run("node test/out17.mjs");
+run("node node_modules/esbuild/bin/esbuild test/run18.ts --bundle --platform=node --format=esm --outfile=test/out18.mjs --log-level=error");
+run("node test/out18.mjs");
 
 console.log("\n全部测试通过");
