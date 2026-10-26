@@ -588,7 +588,9 @@ export class ToolDock {
     const left = fx - w;
     if (left >= 4) return left;
     const ovw = this.dockOverlayEl.getBoundingClientRect().width || 1200;
-    const right = fx + 34 + 6; // 图标宽 34，留 6px 缝
+    // 翻到右侧时同样「贴着」：窗口左缘 = 图标右缘（图标宽 34），不留缝。
+    // 留 6px 缝看着像两个不相干的控件，和正常态的「严丝合缝」不一致（2026-10-27 反馈）。
+    const right = fx + 34;
     return right + w <= ovw - 2 ? right : 4;
   }
 
