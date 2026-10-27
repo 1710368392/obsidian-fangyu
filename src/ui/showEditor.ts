@@ -19,7 +19,7 @@ import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { playGlyph, parseYearText, TRANSPORT_TITLE, yearFieldHTML } from "./transport";
 // 16 号批 4：镜头帧写回场景笔记的 `镜头:`
-import { addAct, addCameraKey, dropAct, dropCameraKey, updateAct } from "../scene/write";
+import { addAct, addCameraKey, dropAct, dropCameraKey, updateAct, updateTempo } from "../scene/write";
 
 export interface ShowSceneMeta {
   path: string;
@@ -109,6 +109,7 @@ type ShowSel =
   | { kind: "camera"; keyT?: number }
   | { kind: "event"; id: string }
   | { kind: "act"; idx: number }
+  | { kind: "tempo" }
   | null;
 
 interface TrackRow {
@@ -656,7 +657,7 @@ export class ShowEditor {
         <span class="unit">年</span>
       </div><div class="rl" data-ruler>${cell}<span class="chip" data-chip style="left:${pct}%">${by == null ? "—" : fmtYear(by)}</span></div></div>
       <div class="acts"><div class="cell"><b>幕</b><span>ACT</span><span class="live" data-actnow>${this.actAt(by)?.name ?? "—"}</span></div><div class="lane">${acts}</div></div>
-      <div class="tempo"><div class="cell"><b>节奏</b><span>TEMPO</span><span class="live" data-temponow>${this.activeRateLabel()}</span></div><div class="lane">${tempo}</div></div>
+      <div class="tempo"><div class="cell" data-tempo title="点这里改节奏：基础速率 / 分段 / 停顿"><b>节奏</b><span>TEMPO</span><span class="live" data-temponow>${this.activeRateLabel()}</span></div><div class="lane">${tempo}</div></div>
       <div class="events"><div class="cell"><b>事件</b><span>CUE</span><button class="add" data-add-event title="打开事件册，在播放头附近新建">＋</button></div><div class="lane">${events}</div></div>
       <div class="rows" data-rows><div class="inner">${rows}<div class="drop-hint">把素材拖到谱面 · 落点即入点</div></div></div>
       <div class="playhead" data-playhead style="left:calc(var(--trkw) + (100% - var(--trkw)) * ${(pct / 100).toFixed(6)})"></div>
@@ -958,6 +959,7 @@ export class ShowEditor {
       const r = this.selectedRoute();
       if (r) return this.routeInspector(d, r);
     }
+    if (this.sel?.kind === "tempo") return this.tempoInspector(d);
     if (this.sel?.kind === "act") {
       const a = d.tempo?.acts?.[this.sel.idx];
       if (a) return this.actInspector(d, a, this.sel.idx);
@@ -1056,6 +1058,42 @@ export class ShowEditor {
     </div>`;
   }
 
+  /** 节奏检视器（16 号批 4c）：基础速率 + 分段 + 停顿，改完写回 `节奏:`。
+   *  注意 `幕` 就在同一个 `节奏` 块里——写回只碰速度/分段/停顿，别把它抹了。 */
+  private tempoInspector(d: ShowData): string {
+    const rate = d.tempo?.rate ?? 1;
+    const segs = d.tempo?.segments ?? [];
+    const holds = d.tempo?.holds ?? [];
+    const segRows = segs
+      .map(
+        (s, i) =>
+          `<div class="frow frow-4"><span>${i + 1}</span><input class="fin" data-seg-from value="${fmtYear(s.from)}" /><input class="fin" data-seg-to value="${fmtYear(s.to)}" /><input class="fin" data-seg-rate value="${s.rate}" /><button class="x" data-seg-del="${i}" title="删掉这一分段">×</button></div>`
+      )
+      .join("");
+    const holdRows = holds
+      .map(
+        (h, i) =>
+          `<div class="frow frow-4"><span>${i + 1}</span><input class="fin" data-hold-year value="${fmtYear(h.year)}" /><input class="fin" data-hold-sec value="${h.seconds}" /><span class="tiny">秒</span><button class="x" data-hold-del="${i}" title="删掉这个停顿">×</button></div>`
+      )
+      .join("");
+    return `<div class="insp">
+      <div class="ins-head"><span class="code">TEMPO</span><div class="title"><div class="nm">节奏</div><div class="kind">播放快慢与停顿</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-sec">
+        <label class="frow"><span>速率</span><input class="fin" data-tempo-rate value="${rate}" /><span class="tiny">年/秒</span></label>
+        <div class="tiny">有分段时按分段走；分段之外用这个速率。</div>
+      </div>
+      <div class="ins-sec"><div class="k">分段 <span class="r">${segs.length} 段</span></div>
+        ${segRows || `<div class="rail-empty">没有分段：整场按上面的速率播</div>`}
+        <div class="btns"><button class="b" data-seg-add>＋ 加一段</button></div>
+      </div>
+      <div class="ins-sec"><div class="k">停顿 <span class="r">${holds.length} 处</span></div>
+        ${holdRows || `<div class="rail-empty">没有停顿</div>`}
+        <div class="btns"><button class="b" data-hold-add>＋ 在播放头加停顿</button></div>
+      </div>
+      <div class="ins-sec last"><div class="tiny">写回场景笔记的 <code>节奏:</code>。同一块里的 <code>幕</code> 不会被这次改动碰掉。</div></div>
+    </div>`;
+  }
+
   /** 幕检视器（16 号批 4b）：这一幕的字段都能改，改完写回 `节奏.幕`。
    *  以前改幕必须开场景笔记手改 YAML，这里是「在谱面上直接改脚本」的那一半。 */
   private actInspector(d: ShowData, a: Act, idx: number): string {
@@ -1144,6 +1182,50 @@ export class ShowEditor {
     new Notice(ok ? `方舆：已删掉 ${fmtYear(t)} 那一帧` : "方舆：删除失败");
     if (ok) this.host.refresh();
     this.renderRail();
+  }
+
+  /** 改节奏并写回 `节奏:`（16 号批 4c） */
+  private async patchTempo(patch: { 基础速度?: number; 分段?: any[]; 停顿?: any[] }) {
+    const d = this.data;
+    if (!d?.activePath) return;
+    const ok = await updateTempo(this.host.app, d.activePath, patch);
+    if (!ok) {
+      new Notice("方舆：写回失败（场景笔记没有 frontmatter？）");
+      return;
+    }
+    this.host.refresh();
+    this.renderRail();
+  }
+
+  /** 加一段：接在最后一段之后，默认跨 20 年、沿用上一段的速度 */
+  private async addTempoSeg() {
+    const d = this.data;
+    if (!d?.activePath) return;
+    const w = this.sceneWin();
+    const segs = (d.tempo?.segments ?? []).map((s) => ({ 起: s.from, 止: s.to, 速度: s.rate }));
+    const last = segs[segs.length - 1];
+    const from = last ? last.止 : w.start;
+    segs.push({
+      起: from,
+      止: Math.min(w.end, from + 20),
+      速度: last?.速度 ?? d.tempo?.rate ?? 1,
+    });
+    await this.patchTempo({ 分段: segs });
+  }
+
+  /** 在播放头加一个停顿 */
+  private async addTempoHold() {
+    const d = this.data;
+    if (!d?.activePath) return;
+    const y = this.host.getYear();
+    if (y == null) {
+      new Notice("方舆：先把播放头停在一个年份上");
+      return;
+    }
+    const holds = (d.tempo?.holds ?? []).map((h) => ({ 年: h.year, 秒: h.seconds }));
+    holds.push({ 年: y, 秒: 1 });
+    holds.sort((a, b) => a.年 - b.年);
+    await this.patchTempo({ 停顿: holds });
   }
 
   /** 改一幕的字段并写回 `节奏.幕`（16 号批 4b） */
@@ -1314,6 +1396,25 @@ export class ShowEditor {
     if (t.closest("[data-cam-shoot]")) { void this.shootCamera(); return; }
     const camDel = t.closest("[data-cam-del]") as HTMLElement | null;
     if (camDel) { void this.dropCameraFrame(Number(camDel.dataset.camDel)); return; }
+    // 节奏的按钮（16 号批 4c）
+    if (this.sel?.kind === "tempo") {
+      const segDel = t.closest("[data-seg-del]") as HTMLElement | null;
+      if (segDel) {
+        const i = Number(segDel.dataset.segDel);
+        const segs = (this.data?.tempo?.segments ?? []).filter((_, k) => k !== i);
+        void this.patchTempo({ 分段: segs.map((s) => ({ 起: s.from, 止: s.to, 速度: s.rate })) });
+        return;
+      }
+      const holdDel = t.closest("[data-hold-del]") as HTMLElement | null;
+      if (holdDel) {
+        const i = Number(holdDel.dataset.holdDel);
+        const holds = (this.data?.tempo?.holds ?? []).filter((_, k) => k !== i);
+        void this.patchTempo({ 停顿: holds.map((h) => ({ 年: h.year, 秒: h.seconds })) });
+        return;
+      }
+      if (t.closest("[data-seg-add]")) { void this.addTempoSeg(); return; }
+      if (t.closest("[data-hold-add]")) { void this.addTempoHold(); return; }
+    }
     // 幕的按钮（16 号批 4b）
     if (this.sel?.kind === "act") {
       const idx = this.sel.idx;
@@ -1390,6 +1491,12 @@ export class ShowEditor {
     const eye = t.closest("[data-eye]") as HTMLElement | null;
     if (eye) { this.host.toggleRowHidden(eye.dataset.eye!); this.refresh(); return; }
 
+    if (t.closest("[data-tempo]")) {
+      this.sel = { kind: "tempo" };
+      this.railTab = "insp";
+      this.render();
+      return;
+    }
     const act = t.closest("[data-act]") as HTMLElement | null;
     if (act) {
       const idx = Number(act.dataset.act);
@@ -1988,6 +2095,54 @@ export class ShowEditor {
       }
       if (t.matches("[data-act-focus]")) {
         void this.patchAct(idx, { 聚焦: t.value.trim() || undefined });
+        return;
+      }
+    }
+    // 节奏的字段（16 号批 4c）
+    if (this.sel?.kind === "tempo") {
+      if (t.matches("[data-tempo-rate]")) {
+        const v = Number(t.value);
+        if (isFinite(v) && v > 0) void this.patchTempo({ 基础速度: v });
+        else this.renderRail();
+        return;
+      }
+      if (t.matches("[data-seg-from]") || t.matches("[data-seg-to]") || t.matches("[data-seg-rate]")) {
+        const row = t.closest("[data-seg]") as HTMLElement | null;
+        const i = Number(row?.dataset.seg ?? -1);
+        const segs = (this.data?.tempo?.segments ?? []).map((s) => ({ ...s }));
+        if (i < 0 || !segs[i]) return;
+        const n = t.matches("[data-seg-rate]") ? Number(t.value) : parseYearText(t.value);
+        if (typeof n !== "number" || !isFinite(n)) {
+          this.renderRail();
+          return;
+        }
+        if (t.matches("[data-seg-from]")) segs[i].from = n;
+        else if (t.matches("[data-seg-to]")) segs[i].to = n;
+        else segs[i].rate = n;
+        void this.patchTempo({ 分段: segs.map((s) => ({ 起: s.from, 止: s.to, 速度: s.rate })) });
+        return;
+      }
+      if (t.matches("[data-hold-year]") || t.matches("[data-hold-sec]")) {
+        const row = t.closest("[data-hold]") as HTMLElement | null;
+        const i = Number(row?.dataset.hold ?? -1);
+        const holds = (this.data?.tempo?.holds ?? []).map((h) => ({ ...h }));
+        if (i < 0 || !holds[i]) return;
+        if (t.matches("[data-hold-year]")) {
+          const n = parseYearText(t.value);
+          if (typeof n !== "number") {
+            this.renderRail();
+            return;
+          }
+          holds[i].year = n;
+        } else {
+          const s = Number(t.value);
+          if (!isFinite(s) || s < 0) {
+            this.renderRail();
+            return;
+          }
+          holds[i].seconds = s;
+        }
+        void this.patchTempo({ 停顿: holds.map((h) => ({ 年: h.year, 秒: h.seconds })) });
         return;
       }
     }

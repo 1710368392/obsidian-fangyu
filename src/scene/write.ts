@@ -137,6 +137,36 @@ export async function dropAct(app: App, path: string, idx: number): Promise<bool
   });
 }
 
+/* ─────────────────────────── 节奏 ─────────────────────────── */
+
+/** 改 `节奏:` 里的字段：基础速度 / 分段 / 停顿。
+ *  没动到的键一律原样留着（`节奏.幕` 就在同一个对象里，别顺手抹了）。 */
+export async function updateTempo(
+  app: App,
+  path: string,
+  patch: { 基础速度?: number; 分段?: any[]; 停顿?: any[] }
+): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    let tempo = data["节奏"];
+    if (!tempo || typeof tempo !== "object" || Array.isArray(tempo)) {
+      tempo = {};
+      data["节奏"] = tempo;
+    }
+    if (patch.基础速度 != null) tempo["基础速度"] = Number(patch.基础速度.toFixed(3));
+    if (patch.分段) {
+      const segs = patch.分段.filter((s) => s && s.起 != null && s.止 != null);
+      // 空数组就删掉这个键：留 `分段: []` 会让人以为这里有配置
+      if (segs.length) tempo["分段"] = segs;
+      else delete tempo["分段"];
+    }
+    if (patch.停顿) {
+      const holds = patch.停顿.filter((h) => h && h.年 != null);
+      if (holds.length) tempo["停顿"] = holds;
+      else delete tempo["停顿"];
+    }
+  });
+}
+
 /** 在 afterIdx 之后插一幕：起 = 前一幕的止，止 = 再往后一幕的起（没有就顺延 20 年） */
 export async function addAct(app: App, path: string, afterIdx: number): Promise<boolean> {
   return editSceneFrontmatter(app, path, (data) => {

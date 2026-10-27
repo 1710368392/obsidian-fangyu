@@ -6642,6 +6642,15 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   color: var(--faint);
   opacity: 0.65;
 }
+/* 分段 / 停顿那几行是四列（序号 起 止 速度 ×），给每个输入框平均分配 */
+.fy-show-rail .frow-4 > .fin {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.fy-show-rail .frow-4 > span:first-child {
+  flex: 0 0 12px;
+  text-align: right;
+}
 /* 上场层的层名 chip：勾上 = 这一幕上场 */
 .fy-show-rail .chips {
   display: flex;
