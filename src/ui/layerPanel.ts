@@ -126,7 +126,10 @@ export class LayerPanel {
       const lid = this.host.placeLayer.get(p.id);
       if (lid) addPath(lid, p.path);
     }
-    for (const l of layers) for (const m of l.members ?? []) addPath(l.id, m);
+    // 成员里只算**库里有坐标**的那些：没有坐标的成员笔记上不了图，前端不列也不计数
+    // （它们仍然留在 settings.members 里，属于后端数据/待恢复状态，不占用户视线 —— 2026-10-27 用户要求）
+    const placePathSet = new Set(this.host.plugin.index.places.map((p) => p.path));
+    for (const l of layers) for (const m of l.members ?? []) if (placePathSet.has(m)) addPath(l.id, m);
     const unowned = this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).length;
 
     if (layers.length === 0 && unowned === 0) {
@@ -427,14 +430,15 @@ export class LayerPanel {
         }
         if (hintEl) hintEl.setText(`… 还有 ${hiddenPlaces} 个标点未列出；路线在下面继续列出`);
 
-        // 行首那个数字 = 成员笔记 ∪ 本层标的点；但**成员不一定挂在这一层**：
+        // 行首那个数字 = 本层标的点 ∪ 成员里**有坐标**的笔记；但成员不一定挂在这一层：
         // 归属规则是「order 最高的匹配层获胜」，同一篇笔记可以同时是好几个组的成员，
-        // 只在最高的那层出现。原来这些既没列出、也没解释，于是「57 个」展开只有 24 行
-        // （2026-10-27 用户反馈）。这里把「成员里没落在这层」的也补成灰行，
-        // 并标明它到底在哪：被更高层拿走的显示 `→ 那个组`，没上图的显示「无坐标」。
+        // 只在最高的那层出现。这些补成灰行并标明去向（`→ 别的组`），否则「57 个」展开只有 24 行。
+        // 没有坐标的成员**不列**：上不了图的东西不该占用户的视线（2026-10-27 用户要求）。
         const assignedPaths = new Set(layerPlaces.map((p) => p.path));
         const placeByPath = new Map(this.host.plugin.index.places.map((p) => [p.path, p]));
-        const memberRest = [...new Set(l.members ?? [])].filter((path) => !assignedPaths.has(path));
+        const memberRest = [...new Set(l.members ?? [])].filter(
+          (path) => !assignedPaths.has(path) && placeByPath.has(path)
+        );
         let hiddenMembers = 0;
         for (const path of memberRest) {
           if (shownPlaces >= CAP) {
@@ -447,13 +451,12 @@ export class LayerPanel {
           const pl = placeByPath.get(path);
           const ownerId = pl ? this.host.placeLayer.get(pl.id) : undefined;
           const ownerName = ownerId ? this.host.plugin.settings.layers.find((x) => x.id === ownerId)?.name ?? null : null;
+          const where = ownerName ? `→ ${ownerName}` : "→ 未收纳";
           const r = content.createDiv({ cls: "fy-layer-item is-nowhere" });
           r.createSpan({ cls: "fy-nowhere-dot", text: "·" });
           r.createSpan({ cls: "fy-layer-item-name", text: nm });
-          r.createSpan({ cls: "fy-n", text: ownerName ? `→ ${ownerName}` : "无坐标" });
-          r.title = ownerName
-            ? `${path}\n是本组成员，但按「栈位高者优先」显示在「${ownerName}」里；点一下打开笔记`
-            : `${path}\n没有坐标，不在图上（仍然算在本组）；点一下打开笔记`;
+          r.createSpan({ cls: "fy-n", text: where });
+          r.title = `${path}\n是本组成员，但按「栈位高者优先」显示在「${ownerName ?? "未收纳"}」里；点一下打开笔记`;
           r.onclick = () => void this.host.plugin.app.workspace.openLinkText(path, "", false);
         }
         if (hiddenMembers) {
