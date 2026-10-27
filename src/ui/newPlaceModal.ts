@@ -1,5 +1,6 @@
 import { App, FuzzySuggestModal, Modal, TFile } from "obsidian";
 import { iconDef } from "../map/icons";
+import { buildEmbedLink } from "./embedLink";
 
 export interface NewPlaceData {
   name: string;
@@ -252,10 +253,10 @@ export class NewPlaceModal extends Modal {
     renderIcons();
 
     // ---------- 正文 + 引用笔记 ----------
-    const contentRow = this.formRow("正文", "可留空。写这篇地点的描述、出处；「[[链接]]」会挂到库里的其他笔记");
+    const contentRow = this.formRow("正文", "可留空。写这篇地点的描述、出处；用「![[嵌入]]」把别的笔记内容整段带进来（下面「引用笔记」会自动加）");
     const ta = contentRow.ctrl.createEl("textarea", {
       cls: "fy-form-content",
-      attr: { placeholder: "例：北沱隧道 2021 年通车，是连接两个景区的捷径……\n[[ related-note ]]" },
+      attr: { placeholder: "例：北沱隧道 2021 年通车，是连接两个景区的捷径……\n![[相关笔记]]" },
     });
     ta.value = this.content;
     ta.oninput = () => {
@@ -264,18 +265,19 @@ export class NewPlaceModal extends Modal {
     // 正文里回车要换行，不能触发弹窗的「创建」
     ta.addEventListener("keydown", (ev) => ev.stopPropagation());
 
-    const refRow = this.formRow("引用笔记", "从库里选已有笔记挂进正文（可多次选择，以 [[链接]] 落在正文里）");
+    const refRow = this.formRow("引用笔记", "从库里选已有笔记挂进正文（可多次选择，以 ![[嵌入]] 落在正文里）");
     const refBar = refRow.ctrl.createDiv({ cls: "fy-form-seg" });
     const pickBtn = refBar.createEl("button", { cls: "fy-form-chip", text: "从库中选择…" });
     pickBtn.onclick = () => {
       new NotePickModal(this.app, (f) => {
-        const link = `[[${f.basename}]]`;
+        // 引用笔记 = **嵌入**（`![[…]]`），只写 `[[…]]` 的话正文里只有一个链接、看不到内容
+        const link = buildEmbedLink(this.app.vault.getMarkdownFiles(), f);
         ta.value = ta.value ? `${ta.value.replace(/\s+$/, "")}\n${link}` : link;
         this.content = ta.value;
         ta.focus();
       }).open();
     };
-    refBar.createSpan({ cls: "fy-form-desc", text: "选中的笔记以 [[链接]] 追加到正文末尾，可自由改写" });
+    refBar.createSpan({ cls: "fy-form-desc", text: "选中的笔记以 ![[嵌入]] 追加到正文末尾，可自由改写" });
 
     // ---------- 预览 ----------
     const pvRow = this.formRow("预览", "在地图上悬浮一张小卡片，显示这篇笔记的标题与开头");
