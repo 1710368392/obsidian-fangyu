@@ -50,6 +50,41 @@ export function setFieldLine(content: string, keys: string[], value: string | nu
   return `---${nl}${lines.join(nl)}${nl}---` + content.slice(m[0].length);
 }
 
+/** 行级整块改 frontmatter 字段（多行列表 / 嵌套块）。
+ *  - 有这一块：连键带缩进子行一起换掉，键名与缩进沿用原文
+ *  - 没有：插到 frontmatter 末尾
+ *  - valueLines 为 null：删掉整块；本来就没有则原样返回
+ *  valueLines 是「键下一层的原文行」，已带相对缩进；顶层键缩进 0 时通常以两个空格开头。
+ *  刻意不用 processFrontMatter：它会重排整篇 YAML。 */
+export function setFieldBlock(content: string, keys: string[], valueLines: string[] | null): string {
+  const m = /^---(\r?\n)([\s\S]*?)\r?\n---/.exec(content);
+  if (!m) {
+    if (!valueLines || !valueLines.length) return content;
+    return insertFrontmatterLine(content, `${keys[0]}:\n${valueLines.join("\n")}`);
+  }
+  const nl = m[1];
+  const lines = m[2].split(/\r?\n/);
+  const keyRe = (k: string) => new RegExp(`^\s*${escapeRe(k)}\s*[:：]`);
+  const idx = lines.findIndex((l) => keys.some((k) => keyRe(k).test(l)));
+  const blockEnd = (start: number): number => {
+    let end = start + 1;
+    while (end < lines.length && (lines[end].trim() === "" || /^\s/.test(lines[end]))) end++;
+    return end;
+  };
+  if (!valueLines || !valueLines.length) {
+    if (idx < 0) return content;
+    lines.splice(idx, blockEnd(idx) - idx);
+  } else if (idx >= 0) {
+    const indent = /^\s*/.exec(lines[idx])?.[0] ?? "";
+    const used = keys.find((k) => keyRe(k).test(lines[idx])) ?? keys[0];
+    const block = [`${indent}${used}:`, ...valueLines.map((l) => indent + l)];
+    lines.splice(idx, blockEnd(idx) - idx, ...block);
+  } else {
+    lines.push(`${keys[0]}:`, ...valueLines);
+  }
+  return `---${nl}${lines.join(nl)}${nl}---` + content.slice(m[0].length);
+}
+
 /** 去掉 frontmatter，返回正文 */
 export function stripFrontmatter(content: string): string {
   return content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");

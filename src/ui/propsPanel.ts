@@ -1,5 +1,5 @@
-import { Menu, Modal, Notice, parseYaml, setIcon, TFile } from "obsidian";
-import type { App } from "obsidian";
+import { MarkdownRenderer, Menu, Modal, Notice, parseYaml, setIcon, TFile } from "obsidian";
+import type { App, Component } from "obsidian";
 import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS } from "../index/placeIndex";
 import { DockLayer, OutlineLevels } from "../settings";
 import { LEVEL_LABELS } from "../settings";
@@ -69,6 +69,8 @@ const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random()
 export interface PropsPanelHost {
   afterLayerMembershipChange(): void;
   app: App;
+  /** 渲染笔记正文要用：MarkdownRenderer 的第 5 参（生命周期宿主） */
+  component: Component;
   canvas: HTMLCanvasElement;
   colorOf(name: string): string;
   connectMode: boolean;
@@ -93,6 +95,12 @@ export interface PropsPanelHost {
   beginRouteInsertAt(at: number): void;
   selectedLayerId: string | null;
   selectedRoutePath: string | null;
+  /** 当前选中的标点（地图点选 / 图层页点条目）：属性页据此切「标点模式」 */
+  selected: Place | null;
+  /** 地图当前缩放：居中时别把视图拉远 */
+  zoom: number;
+  colorOfPlace(p: Place): string;
+  animateTo(center: { lng: number; lat: number }, zoom: number, ms: number): void;
   setYear(y: number | null): void;
   sketchStops: SketchStop[] | null;
   stopsPick: boolean;
@@ -157,56 +165,10 @@ export class PropsPanel {
         st.customIcons = [...(st.customIcons ?? []), { id, name: d.name, d: d.d, vb: d.vb }];
         setCustomIcons(st.customIcons);
         void this.host.plugin.saveSettings();
-        this.host.dock!.refreshToolBody("icons");
         this.host.invalidate();
         done(id);
       },
     }).open();
-  }
-
-  /** 「图标库」面板：内置 + 自定义，末尾一个「＋」新建；右键自定义图标可删 */
-  renderIconLib(container: HTMLElement) {
-    container.empty();
-    container.createDiv({
-      cls: "fy-muted",
-      text: "内置图标在前、自定义在后。右键自定义图标可删除；新图标也可以在「新建地点」的图标格里点 ＋ 新建。",
-    });
-    const grid = container.createDiv({ cls: "fy-icon-grid fy-iconlib" });
-    const customIds = new Set(customIconList().map((c) => c.id));
-    for (const key of iconNamesAll()) {
-      const tile = grid.createEl("button", { cls: "fy-icon-tile" });
-      const def = iconDef(key);
-      if (def) {
-        const NS = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(NS, "svg");
-        svg.setAttribute("viewBox", `0 0 ${def.vb} ${def.vb}`);
-        svg.setAttribute("class", "fy-icon-tile-svg");
-        const path = document.createElementNS(NS, "path");
-        path.setAttribute("d", def.d);
-        path.setAttribute("fill", "currentColor");
-        svg.appendChild(path);
-        tile.appendChild(svg);
-      }
-      tile.createSpan({ cls: "fy-icon-tile-lbl", text: iconLabel(key) });
-      tile.title = `${iconLabel(key)} · ${key}`;
-      if (customIds.has(key)) {
-        tile.addEventListener("contextmenu", (ev) => {
-          ev.preventDefault();
-          const st = this.host.plugin.settings;
-          st.customIcons = (st.customIcons ?? []).filter((c) => c.id !== key);
-          setCustomIcons(st.customIcons);
-          void this.host.plugin.saveSettings();
-          this.host.invalidate();
-          this.renderIconLib(container);
-          new Notice(`已删除图标「${iconLabel(key)}」；用到它的标点会退回分组推导的图标`);
-        });
-      }
-    }
-    const add = grid.createEl("button", { cls: "fy-icon-tile is-add" });
-    add.createSpan({ cls: "fy-icon-tile-none", text: "＋" });
-    add.createSpan({ cls: "fy-icon-tile-lbl", text: "新建" });
-    add.title = "新建图标（粘贴或导入 SVG）";
-    add.onclick = () => this.openNewIcon("", () => this.renderIconLib(container));
   }
 
   /* ═══════════════════════════════════════════════════════════
@@ -1455,6 +1417,116 @@ export class PropsPanel {
     return true;
   }
 
+  /** 当前属性页里的笔记正文容器（刷新会被换掉，异步回来要靠它认**最新**那个） */
+  private noteBox: HTMLElement | null = null;
+  /** 笔记路径 → 渲染好的正文 HTML：渲染过一次就同步复用，不必再等异步 */
+  private noteHtml = new Map<string, string>();
+
+  /** 「属性」面板 · 标点模式：地图/列表里选中一个点时，先给它的身份卡与常用入口。
+   *  图层样式仍在同一面板里：点分组行右侧「图层样式 →」切回层模式。 */
+  private renderPlaceProps(container: HTMLElement, p: Place) {
+    const l = this.host.layerOf(p);
+    const head = container.createDiv({ cls: "fy-props-head" });
+    const dot = head.createDiv({ cls: "fy-fly-dot" });
+    dot.style.background = this.host.colorOfPlace(p);
+    head.createSpan({ cls: "fy-props-title", text: p.label || p.title });
+    if (p.label && p.title && p.label !== p.title) {
+      head.createSpan({ cls: "fy-props-n", text: `《${p.title}》` });
+    }
+
+    const row = (label: string) => {
+      const el = container.createDiv({ cls: "fy-optrow fy-props-row" });
+      el.createSpan({ cls: "fy-props-label", text: label });
+      return el;
+    };
+    const value = (el: HTMLElement, text: string, mono = false) =>
+      el.createSpan({ cls: "fy-props-value" + (mono ? " is-mono" : ""), text });
+
+    const layerRow = row("分组");
+    value(layerRow, l ? l.name : `${p.layer || "未分类"} · 未建层`);
+    if (l) {
+      const go = layerRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "图层样式 →" });
+      go.title = "属性面板切到这一层的样式（形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度）";
+      go.onclick = () => this.host.panel.focusLayerRow(l.id);
+    }
+
+    if (p.hierarchy) value(row("所属地"), p.hierarchy);
+    if (p.world) value(row("世界"), p.world);
+    value(row("存在"), p.start != null ? formatSpan(p.start, p.end) : "一直存在");
+
+    const coordRow = row("坐标");
+    value(coordRow, `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`, true);
+    const copy = coordRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "复制" });
+    copy.onclick = () => {
+      void navigator.clipboard.writeText(`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`);
+      new Notice("坐标已复制");
+    };
+
+    value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
+    value(row("图标"), p.icon ? iconLabel(p.icon) : "按分组推导");
+
+    if (!l) {
+      container.createDiv({
+        cls: "fy-muted",
+        text: "这个点没有归属分组，现在列在图层页的「未收纳标点」里；拖进一个分组即可收编。",
+      });
+    }
+
+    const actions = container.createDiv({ cls: "fy-props-actions" });
+    const act = (text: string, title: string, fn: () => void) => {
+      const b = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text });
+      b.title = title;
+      b.onclick = fn;
+    };
+    act("打开笔记", "在右侧标签打开这篇地点笔记", () => this.openPlaceNote(p));
+    act("居中", "把地图移到这个点", () =>
+      this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.host.zoom, 11), 320)
+    );
+    act("复制行", "复制「名称 · 年代 · 所属地 · 坐标 · 链接」", () => this.copyPlaceLine(p));
+    act("选图标…", "给这个点换图标（写回笔记 frontmatter）", () => this.pickIconFor(p));
+
+    // 笔记正文（16 号计划批 2：预览面板下架，正文并进属性页）
+    // 记下当前这个笔记容器：属性页刷新会被换掉，异步回来要靠它认**最新**那个
+    this.noteBox = container.createDiv({ cls: "fy-props-note markdown-rendered" });
+    this.noteBox.dataset.notePlace = p.path;
+    void this.renderPlaceNoteInto(p, this.noteBox);
+  }
+
+  /** 把地点笔记的正文渲染进容器（批 2：预览面板并进属性页，正文在这一页看）。
+   *  与旧预览面板同一套读法：先剥掉 frontmatter，再交给 MarkdownRenderer。 */
+  private async renderPlaceNoteInto(p: Place, el: HTMLElement) {
+    const file = this.host.app.vault.getAbstractFileByPath(p.path);
+    if (!(file instanceof TFile)) {
+      el.createDiv({ cls: "fy-muted", text: "这个点没有对应的笔记" });
+      return;
+    }
+    // 属性页刷新很频繁（选中变一次就整体重渲染），异步回来时容器早被下一次刷新换掉了，
+    // 内容永远追不上。所以渲染过一次就把 HTML 存起来，之后同步落上去。
+    const cached = this.noteHtml.get(p.path);
+    if (cached != null) {
+      const t = this.noteBoxOf(el, p);
+      if (t) t.innerHTML = cached;
+      return;
+    }
+    const raw = await this.host.app.vault.cachedRead(file);
+    const text = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+    const target = this.noteBoxOf(el, p);
+    if (!target) return;
+    target.empty();
+    // 渲染目标必须已挂在 DOM 上——渲染到离屏 div 是不生效的（实测内容为空）
+    await MarkdownRenderer.render(this.host.app, text, target, p.path, this.host.component);
+    this.noteHtml.set(p.path, target.innerHTML);
+  }
+
+  /** 找回**当前**那个笔记容器：优先用传进来的，它被换掉就退回最近建的那个，最后按路径找 */
+  private noteBoxOf(el: HTMLElement, p: Place): HTMLElement | null {
+    if (el.isConnected) return el;
+    if (this.noteBox?.isConnected) return this.noteBox;
+    const boxes = el.ownerDocument.querySelectorAll<HTMLElement>(".fy-props-note");
+    for (const b of Array.from(boxes)) if (b.dataset.notePlace === p.path) return b;
+    return null;
+  }
+
   /** 「属性」面板：选中层的样式工作台（形状/颜色/大小/字号/描边/不透明度）。
    *  单独成面板而不是塞进图层行，是为了让层列表永远保持单行干净（方案 A）。 */
   renderPropsBody(container: HTMLElement) {
@@ -1465,6 +1537,11 @@ export class PropsPanel {
       : null;
     if (r) {
       this.renderRouteProps(container, r);
+      return;
+    }
+    // 选中标点时切「标点模式」：先给这个点的身份与入口，不把属性页空在那儿
+    if (this.host.selected) {
+      this.renderPlaceProps(container, this.host.selected);
       return;
     }
     const s = this.host.plugin.settings;
@@ -1639,6 +1716,7 @@ export class PropsPanel {
     new NewRouteModal(this.host.app, {
       initialStops: this.host.sketchStops,
       layerNames,
+      defaultLayer: this.commonLayerOfStops(this.host.sketchStops, layerNames),
       onPickOnMap: () => {
         // 关弹窗 → 地图点选建线模式（点击标记=引用站，空白=坐标站）
         new Notice("依次点击各站：标记点 = 引用笔记，空白处 = 坐标站");
@@ -1648,11 +1726,27 @@ export class PropsPanel {
     }).open();
   }
 
+  /** 停靠点共同所在的分组：全部站都归同一层时用它预填「挂靠分组」。
+   *  站只存笔记名，所以按 title / 路径两种写法回查 index.places。 */
+  private commonLayerOfStops(stops: SketchStop[], layerNames: string[]): string {
+    const names = new Set<string>();
+    for (const st of stops) {
+      if (!st.ref) continue;
+      const p = this.host.plugin.index.places.find(
+        (x) => x.title === st.ref || x.path === st.ref || x.path === `${st.ref}.md`
+      );
+      const l = p ? this.host.layerOf(p) : null;
+      if (l && layerNames.includes(l.name)) names.add(l.name);
+      if (names.size > 1) return "";
+    }
+    return names.size === 1 ? [...names][0] : "";
+  }
+
   /** 点选建线模式：独立于 enterMapPick（要区分标记/空白并支持多站） */
-  /** ⌇ 连线模式（16 号底栏工具）：下一次点击两个标记即建线，等价于 Alt 拖线 */
+  /** ⌇ 连线模式（16 号底栏工具）：按住第一个标记拖到第二个即建线 */
   enterConnectMode() {
     this.host.connectMode = !this.host.connectMode;
-    if (this.host.connectMode) new Notice("连线模式：在地图上点第一个标记（Esc 退出）");
+    if (this.host.connectMode) new Notice("连线模式：按住第一个标记拖到第二个（Esc 退出）");
     this.host.updateStatus(true);
   }
 
@@ -1911,6 +2005,15 @@ export class PropsPanel {
     new IconPickerModal(this.host.app, {
       current: p.icon ?? "",
       choices: iconNamesAll().map((k) => ({ id: k, name: iconLabel(k) })),
+      customIds: customIconList().map((c) => c.id),
+      onDelete: async (id) => {
+        const st = this.host.plugin.settings;
+        st.customIcons = (st.customIcons ?? []).filter((c) => c.id !== id);
+        setCustomIcons(st.customIcons);
+        await this.host.plugin.saveSettings();
+        this.host.invalidate();
+        new Notice(`已删除图标「${iconLabel(id)}」；用到它的标点会退回分组推导的图标`);
+      },
       onCreate: () =>
         new Promise<{ id: string; name: string } | null>((resolve) => {
           this.openNewIcon("", (id) => resolve({ id, name: iconLabel(id) }), () => resolve(null));

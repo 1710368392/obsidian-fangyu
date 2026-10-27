@@ -2227,6 +2227,13 @@
 .fy-nroute .fy-optrow {
   margin: 4px 0;
 }
+/* 新建路线弹窗：风格的语义说明（风格决定默认笔刷，不是另一套「外观」） */
+.fy-nroute-hint {
+  margin: 0 0 8px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
 .fy-nroute-stops-title {
   font-size: 11px;
   color: var(--text-muted);
@@ -2277,6 +2284,37 @@
 }
 .fy-pickbar-n {
   font-weight: 700;
+  color: var(--interactive-accent);
+}
+
+/* 连线模式提示条：常驻说明 + 悬停时换成「按住…起线 / 松手连到…」。
+   放在编辑条下面一行，避免与已选中路线的编辑条重叠。 */
+.fangyu-view .fy-connectbar {
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 61;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 36px);
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  background: var(--background-secondary);
+  border: 1px solid var(--interactive-accent);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+
+.fangyu-view .fy-connectbar.is-hidden {
+  display: none;
+}
+
+.fangyu-view .fy-connectbar .k {
+  font-weight: 600;
   color: var(--interactive-accent);
 }
 .workspace-leaf-content[data-type="fangyu-map-view"] .is-picking {
@@ -2922,6 +2960,30 @@
   color: var(--text-faint);
 }
 
+/* 标点模式的值（分组 / 坐标 / 预览…）：占满剩余宽度，太长就省略 */
+.fy-props-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fy-props-value.is-mono {
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 标点模式底部的动作按钮排 */
+.fy-props-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 2px 2px;
+}
+
 .fy-props-seg {
   display: flex;
   gap: 3px;
@@ -3236,6 +3298,16 @@
   margin: 1px 0 4px;
   font-size: 10.5px;
   color: var(--text-faint);
+}
+
+/* 封面图：引用笔记里嵌的图（2026-10-27 用户报「只出字不出图」） */
+.fy-mcard-img {
+  display: block;
+  max-width: 100%;
+  max-height: 110px;
+  margin: 2px auto 5px;
+  border-radius: 3px;
+  object-fit: contain;
 }
 
 .fy-mcard-body {
@@ -5957,3 +6029,574 @@ body.theme-dark .fangyu-view .fy-chip-ok {
   color: #86a9a2;
 }
 body.theme-dark .fangyu-view .fy-chip-dim { color: var(--fy-dim); }
+
+/* =====================================================================
+   演出台（ShowEditor）· B1 总谱
+   替换旧 .fy-tracks：场景播放列表 / 年谱 / 素材架 / 检视。
+   全局只挂在 .fy-show 下，不动地图和其余面板。
+   ===================================================================== */
+.fy-show {
+  /* 与插件共用一套图幅令牌；保留总谱的宋体与极淡纸点，不再另起暖纸色系 */
+  --paper: var(--fy-paper);
+  --panel: var(--fy-panel);
+  --well: var(--fy-slot);
+  --ink: var(--fy-ink);
+  --muted: var(--fy-dim);
+  --faint: var(--fy-faint);
+  --line: var(--fy-line);
+  --line-strong: var(--fy-line-strong);
+  --line-weak: var(--fy-line-weak);
+  --accent: var(--fy-accent);
+  --hot: var(--fy-vermillion);
+  --route: var(--fy-sage);
+  --trkw: 140px;
+  --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", STSong, SimSun, serif;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  /* 低于右侧工具坞（.fy-toolrail z-index:8 / .fy-dock-overlay z-index:20）：
+     拖高时工具面板与浮窗必须压在演出台上面 */
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  min-width: 720px;
+  height: 540px;
+  background: var(--paper);
+  border-top: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-family: var(--font-interface, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-size: 12px;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.08);
+}
+body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5); }
+.fy-show.is-hidden { display: none; }
+.fy-show button { cursor: pointer; height: auto; min-height: 0; }
+.fy-show-resize {
+  position: absolute; left: 0; right: 0; top: -4px; height: 8px;
+  cursor: ns-resize; z-index: 5;
+}
+/* 拖高把手的可见握把：默认一缕墨线，悬停转靛蓝 */
+.fy-show-resize::after {
+  content: ""; position: absolute; left: 50%; top: 3px; transform: translateX(-50%);
+  width: 34px; height: 2px; background: var(--line-strong); opacity: 0.55;
+}
+.fy-show-resize:hover::after { background: var(--accent); opacity: 1; }
+.fy-show-resize:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+/* ---------- 头 ---------- */
+.fy-show-head {
+  flex: 0 0 54px; display: flex; align-items: center; gap: 12px;
+  padding: 0 12px; border-bottom: 1px solid var(--line-strong); position: relative;
+}
+.fy-show-head:after {
+  content: ""; position: absolute; left: 12px; right: 12px; bottom: 3px; height: 1px; background: var(--line-weak);
+}
+.fy-show-id { flex: 0 1 300px; min-width: 0; }
+.fy-show-id .kicker { font: 8px var(--font-monospace, monospace); letter-spacing: 0.18em; color: var(--accent); }
+.fy-show-id .kicker em { font-style: normal; color: var(--faint); margin-left: 4px; letter-spacing: 0.06em; }
+.fy-show-id .title-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.fy-show-id h2 {
+  margin: 0; color: var(--ink); font-family: var(--serif); font-weight: 500; font-size: 17px;
+  letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fy-show-id .tag {
+  font: 8px var(--font-monospace, monospace); color: var(--hot); border: 1px solid var(--hot);
+  padding: 0 4px; white-space: nowrap;
+}
+.fy-show-id .note {
+  font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
+}
+.fy-show-transport { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
+.fy-show-transport .tbtn {
+  border: 1px solid var(--line); background: var(--paper); color: var(--muted);
+  font: 9px var(--font-monospace, monospace); height: 22px; min-width: 22px; padding: 0 5px;
+}
+.fy-show-transport .tbtn:hover { border-color: var(--line-strong); color: var(--ink); }
+.fy-show-transport .tbtn.play {
+  width: 30px; height: 30px; border-color: var(--accent); color: var(--accent); font-size: 11px;
+}
+.fy-show-transport .tbtn.play:hover { background: var(--accent); color: var(--paper); }
+.fy-show-transport .tbtn.small { font-size: 8px; height: 20px; }
+.fy-show-transport .tbtn.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.fy-show-transport .clock { display: flex; flex-direction: column; gap: 0; margin: 0 7px; min-width: 112px; }
+.fy-show-transport .clock .c { font: 600 11px var(--font-monospace, monospace); }
+.fy-show-transport .clock .c small { font-weight: 400; color: var(--muted); font-size: 9px; }
+.fy-show-transport .clock .y { font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; }
+.fy-show-transport .clock .y b { color: var(--hot); font-weight: 600; }
+.fy-show-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; }
+.fy-show-actions .abtn {
+  border: 1px solid transparent; background: transparent; color: var(--muted);
+  font: 9px var(--font-monospace, monospace); height: 22px; padding: 0 5px;
+}
+.fy-show-actions .abtn:hover { border-color: var(--line); color: var(--ink); background: var(--panel); }
+.fy-show-actions .abtn.text { padding: 0 7px; }
+.fy-show-actions .abtn:disabled { opacity: 0.3; cursor: default; }
+
+/* ---------- 三栏 ---------- */
+.fy-show-body { flex: 1 1 auto; display: flex; min-height: 0; }
+.fy-show-pl {
+  flex: 0 0 198px; min-width: 0; display: flex; flex-direction: column;
+  background: var(--panel); border-right: 1px solid var(--line-strong);
+  background-image: radial-gradient(color-mix(in srgb, var(--accent) 7%, transparent) 0.5px, transparent 0.5px);
+  background-size: 3px 3px;
+}
+.fy-show-score { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--paper); overflow: hidden; }
+.fy-show-rail { flex: 0 0 266px; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-strong); }
+
+/* ---------- 左：演出册 ---------- */
+.fy-show-pl .head {
+  flex: 0 0 28px; display: flex; align-items: center; gap: 6px; padding: 0 11px;
+  border-bottom: 1px solid var(--line); font: 8px var(--font-monospace, monospace);
+  letter-spacing: 0.13em; color: var(--muted); text-transform: uppercase;
+}
+.fy-show-pl .head b { font-weight: 500; color: var(--ink); }
+.fy-show-pl .head .n { margin-left: auto; color: var(--faint); letter-spacing: 0; }
+.fy-show-pl .list { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; scrollbar-width: thin; }
+.fy-show-pl .row {
+  position: relative; padding: 7px 10px 6px 11px; border-left: 2px solid transparent;
+  border-bottom: 1px solid var(--line-weak); cursor: pointer;
+}
+.fy-show-pl .row:hover { background: color-mix(in srgb, var(--accent) 3.5%, transparent); }
+.fy-show-pl .row.is-on { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 7.5%, transparent), transparent 80%); border-left-color: var(--hot); }
+.fy-show-pl .row .no {
+  position: absolute; left: 11px; top: 9px; font: 8px var(--font-monospace, monospace); color: var(--faint);
+}
+.fy-show-pl .row .main { display: block; padding-left: 19px; min-width: 0; }
+.fy-show-pl .row .line { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.fy-show-pl .row .name {
+  font: 500 12px/1.3 var(--serif); letter-spacing: 0.02em; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 112px;
+}
+.fy-show-pl .row.is-on .name { color: var(--accent); font-weight: 600; }
+.fy-show-pl .row .dots { flex: 1 1 6px; border-bottom: 1px dotted var(--line-strong); transform: translateY(-3px); }
+.fy-show-pl .row .time { font: 8.5px var(--font-monospace, monospace); color: var(--muted); }
+.fy-show-pl .row .meta {
+  display: block; font: 7.5px var(--font-monospace, monospace); color: var(--faint);
+  margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fy-show-pl .row .bands { display: flex; gap: 2px; margin-top: 4px; height: 3px; }
+.fy-show-pl .row .bands i { display: block; opacity: 0.75; min-width: 2px; }
+.fy-show-pl .row.is-on .bands { height: 4px; }
+.fy-show-pl .row.is-on .bands i { opacity: 1; }
+.fy-show-pl .row-play, .fy-show-pl .row-more {
+  position: absolute; right: 8px; bottom: 6px; width: 16px; height: 16px;
+  border: 1px solid var(--line); background: var(--paper); color: var(--muted);
+  font: 8px var(--font-monospace, monospace); display: flex; align-items: center; justify-content: center;
+  opacity: 0; transition: opacity 0.12s;
+}
+.fy-show-pl .row-more { right: 27px; border-color: transparent; background: transparent; }
+.fy-show-pl .row:hover .row-play, .fy-show-pl .row.is-on .row-play,
+.fy-show-pl .row:hover .row-more, .fy-show-pl .row.is-on .row-more { opacity: 1; }
+.fy-show-pl .row-play:hover { border-color: var(--accent); color: var(--accent); }
+.fy-show-pl .allrow {
+  display: flex; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line-weak);
+  border-left: 2px solid transparent; cursor: pointer; color: var(--muted);
+}
+.fy-show-pl .allrow:hover { background: color-mix(in srgb, var(--accent) 3%, transparent); }
+.fy-show-pl .allrow.is-on { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.fy-show-pl .allrow .no { font: 8px var(--font-monospace, monospace); color: var(--faint); padding-top: 3px; }
+.fy-show-pl .allrow .main { min-width: 0; }
+.fy-show-pl .allrow .line { display: flex; align-items: baseline; gap: 4px; }
+.fy-show-pl .allrow .name { font: 500 11px var(--serif); color: var(--muted); white-space: nowrap; }
+.fy-show-pl .allrow .dots { flex: 1 1 6px; border-bottom: 1px dotted var(--line); transform: translateY(-3px); }
+.fy-show-pl .allrow .time { font: 8.5px var(--font-monospace, monospace); color: var(--faint); }
+.fy-show-pl .allrow .meta { font: 7px var(--font-monospace, monospace); color: var(--faint); display: block; margin-top: 1px; }
+.fy-show-pl .colophon {
+  margin-top: auto; display: flex; justify-content: space-between; gap: 6px;
+  padding: 8px 11px; border-top: 1px solid var(--line-weak);
+  font: 7px var(--font-monospace, monospace); color: var(--faint); white-space: nowrap;
+}
+.fy-show-pl .new {
+  flex: 0 0 auto; margin: 6px 9px 8px; padding: 5px 8px; border: 1px dashed var(--line-strong);
+  background: transparent; color: var(--muted); font: 9px var(--font-monospace, monospace);
+}
+.fy-show-pl .new:hover { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, transparent); }
+
+/* ---------- 中：年谱 ---------- */
+.fy-show-score .ruler {
+  flex: 0 0 26px; display: grid; grid-template-columns: var(--trkw) minmax(0, 1fr);
+  border-bottom: 1px solid var(--line-strong); background: var(--panel); position: relative; z-index: 4;
+}
+.fy-show-score .corner {
+  display: flex; align-items: center; gap: 4px; padding: 0 6px; border-right: 1px solid var(--line); overflow: hidden;
+}
+.fy-show-score .corner .fit {
+  border: 1px solid var(--line); background: var(--paper); color: var(--muted);
+  font: 8px var(--font-monospace, monospace); padding: 1px 4px; height: 18px;
+}
+.fy-show-score .corner .fit.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.fy-show-score .corner .span { font: 8px var(--font-monospace, monospace); color: var(--ink); margin-left: 2px; white-space: nowrap; }
+.fy-show-score .corner .unit { font: 7px var(--font-monospace, monospace); color: var(--faint); margin-left: auto; }
+.fy-show-score .rl { position: relative; min-width: 0; overflow: hidden; cursor: ew-resize; }
+.fy-show-score .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-weak); }
+.fy-show-score .tick.major { background: var(--line-strong); }
+.fy-show-score .tick span { position: absolute; top: 4px; left: 4px; font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; }
+.fy-show-score .chip {
+  position: absolute; top: 3px; transform: translateX(-50%); font: 8px var(--font-monospace, monospace);
+  background: var(--hot); color: var(--paper); padding: 0 4px; white-space: nowrap; cursor: ew-resize; z-index: 9;
+}
+.fy-show-score .chip:after { content: ""; position: absolute; left: 50%; bottom: -3px; transform: translateX(-50%); border: 3px solid transparent; border-top-color: var(--hot); }
+.fy-show-score .acts, .fy-show-score .tempo, .fy-show-score .events {
+  display: grid; grid-template-columns: var(--trkw) minmax(0, 1fr); position: relative;
+}
+.fy-show-score .acts { flex: 0 0 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.fy-show-score .tempo { flex: 0 0 18px; border-bottom: 1px solid var(--line); background: var(--paper); }
+.fy-show-score .events { flex: 0 0 22px; border-bottom: 1px solid var(--line-strong); background: var(--panel); }
+.fy-show-score .cell {
+  display: flex; align-items: center; gap: 4px; padding: 0 7px; border-right: 1px solid var(--line);
+  font: 7.5px var(--font-monospace, monospace); color: var(--muted); letter-spacing: 0.06em; white-space: nowrap; overflow: hidden;
+}
+.fy-show-score .cell span { color: var(--faint); letter-spacing: 0.08em; font-size: 7px; }
+.fy-show-score .cell .live { margin-left: auto; color: var(--accent); letter-spacing: 0; font-size: 8px; }
+.fy-show-score .cell .add {
+  margin-left: auto; width: 14px; height: 14px; border: 1px solid var(--line); background: var(--paper);
+  color: var(--muted); font: 10px var(--font-monospace, monospace); line-height: 1; padding: 0;
+}
+.fy-show-score .acts .lane, .fy-show-score .tempo .lane, .fy-show-score .events .lane { position: relative; min-width: 0; overflow: hidden; }
+.fy-show-score .act {
+  position: absolute; top: 2px; bottom: 2px; background: color-mix(in srgb, var(--tone) 12%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
+  display: flex; align-items: center; gap: 4px; padding: 0 5px; overflow: hidden; cursor: pointer;
+  color: var(--muted); white-space: nowrap;
+}
+.fy-show-score .actgap {
+  position: absolute; top: 3px; bottom: 3px;
+  background: repeating-linear-gradient(135deg, var(--line-weak) 0 3px, transparent 3px 8px);
+}
+.fy-show-score .act:hover { background: color-mix(in srgb, var(--tone) 18%, transparent); }
+.fy-show-score .act.on { background: color-mix(in srgb, var(--tone) 22%, transparent); color: var(--ink); box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--tone) 70%, transparent); }
+.fy-show-score .act .no { font: 7px var(--font-monospace, monospace); border: 1px solid color-mix(in srgb, var(--tone) 42%, transparent); padding: 0 2px; }
+.fy-show-score .act .nm { font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-score .act .rng { margin-left: auto; font: 7px var(--font-monospace, monospace); color: var(--faint); }
+.fy-show-score .tempo .lane { background-image: linear-gradient(to right, var(--line-weak) 0 1px, transparent 1px); background-size: calc(100% / 8) 100%; }
+.fy-show-score .rate { position: absolute; height: 0; border-top: 1px solid var(--accent); opacity: 0.55; }
+.fy-show-score .rate.on { opacity: 1; border-top-width: 2px; border-color: var(--hot); }
+.fy-show-score .step { position: absolute; width: 1px; background: var(--accent); opacity: 0.35; }
+.fy-show-score .hold { position: absolute; top: 0; bottom: 0; width: 1px; border-left: 1px dashed color-mix(in srgb, var(--hot) 45%, transparent); color: var(--hot); }
+.fy-show-score .hold svg { position: absolute; top: 1px; left: 50%; transform: translateX(-50%); width: 9px; height: 9px; background: var(--paper); }
+.fy-show-score .now { position: absolute; width: 5px; height: 5px; background: var(--hot); transform: translateX(-50%) rotate(45deg); }
+.fy-show-score .events .lane { background-image: linear-gradient(to right, var(--line-weak) 0 1px, transparent 1px); background-size: calc(100% / 8) 100%; }
+.fy-show-score .events .lane:before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line); }
+.fy-show-score .ev {
+  position: absolute; top: 2px; height: 16px; display: flex; align-items: center; gap: 3px;
+  transform: translateX(-2px); padding: 0 3px; border: 0; background: transparent;
+  color: var(--muted); white-space: nowrap; max-width: 160px; overflow: hidden;
+}
+.fy-show-score .ev .d { width: 5px; height: 5px; background: var(--hot); transform: rotate(45deg); flex: 0 0 auto; }
+.fy-show-score .ev .no { font: 7px var(--font-monospace, monospace); color: var(--faint); }
+.fy-show-score .ev .nm { font-size: 8.5px; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-score .ev:hover { background: color-mix(in srgb, var(--hot) 6%, transparent); }
+.fy-show-score .ev.on, .fy-show-score .ev.sel { color: var(--hot); background: color-mix(in srgb, var(--hot) 9%, transparent); }
+.fy-show-score .ev.flip { transform: translateX(-100%); flex-direction: row-reverse; padding: 0 0 0 3px; }
+.fy-show-score .rail-empty { font: 7.5px var(--font-monospace, monospace); color: var(--faint); padding: 4px 6px; }
+.fy-show-score .rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.fy-show-score .rows::-webkit-scrollbar { width: 7px; }
+.fy-show-score .rows::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--paper); }
+.fy-show-score .inner { position: relative; min-height: 100%; }
+.fy-show-score .drop-hint {
+  margin: 6px 10px 8px var(--trkw); padding: 6px; border: 1px dashed var(--line-strong);
+  text-align: center; font: 7.5px var(--font-monospace, monospace); color: var(--faint);
+}
+.fy-show-score .playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--hot); z-index: 7; pointer-events: none; opacity: 0.9; }
+.fy-show-score .playhead:before { content: ""; position: absolute; left: -2px; top: 0; width: 5px; height: 3px; background: var(--hot); }
+.fy-show-score .guide { position: absolute; top: 0; bottom: 0; width: 1px; border-left: 1px dashed var(--accent); z-index: 8; pointer-events: none; display: none; }
+.fy-show-score .guide span {
+  position: absolute; top: 2px; left: 3px; font: 7.5px var(--font-monospace, monospace); color: var(--accent);
+  background: var(--paper); border: 1px solid var(--line); padding: 1px 4px; white-space: nowrap;
+}
+
+/* 组头：按图层分组，sticky 吸顶；行在其下滚过 */
+.fy-show-score .trkgrp {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px;
+  background: var(--well); border-top: 1px solid var(--line-weak); border-bottom: 1px solid var(--line);
+  font: 7.5px var(--font-monospace, monospace); letter-spacing: 0.06em; color: var(--muted);
+  cursor: pointer; user-select: none;
+}
+.fy-show-score .trkgrp:hover { color: var(--ink); background: color-mix(in srgb, var(--accent) 3%, var(--well)); }
+.fy-show-score .trkgrp .caret {
+  width: 0; height: 0; flex: 0 0 auto; border: 3.5px solid transparent;
+  border-top-color: var(--faint); transform: translateY(2px);
+}
+.fy-show-score .trkgrp.fold .caret { border-top-color: transparent; border-left-color: var(--faint); transform: translate(1px, 0); }
+.fy-show-score .trkgrp .gdot { width: 6px; height: 6px; flex: 0 0 auto; background: var(--c); box-shadow: 0 0 0 1px var(--paper); }
+.fy-show-score .trkgrp .gnm { font-weight: 500; font-size: 8.5px; letter-spacing: 0.04em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-score .trkgrp .gcount { margin-left: auto; color: var(--faint); flex: 0 0 auto; }
+
+/* 轨道 */
+.fy-show-score .trk { display: grid; grid-template-columns: var(--trkw) minmax(0, 1fr); height: 27px; border-bottom: 1px solid var(--line-weak); position: relative; z-index: 0; }
+.fy-show-score .trk:hover { background: color-mix(in srgb, var(--accent) 1.8%, transparent); }
+.fy-show-score .trk.sel { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.fy-show-score .trk.cam { height: 27px; }
+.fy-show-score .trk .head {
+  position: relative; display: flex; align-items: center; gap: 4px; padding: 0 5px 0 6px;
+  border-right: 1px solid var(--line); background: var(--panel); min-width: 0; z-index: 2; cursor: pointer;
+}
+.fy-show-score .trk.sel .head { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.fy-show-score .trk .idx { font: 7px var(--font-monospace, monospace); color: var(--faint); width: 14px; flex: 0 0 auto; align-self: flex-start; padding-top: 3px; }
+.fy-show-score .trk .dot { width: 5px; height: 5px; background: var(--c); flex: 0 0 auto; box-shadow: 0 0 0 1px var(--paper); align-self: flex-start; margin-top: 4px; }
+.fy-show-score .trk .main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.fy-show-score .trk .nm { font-size: 9.5px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-score .trk.sel .nm { color: var(--accent); font-weight: 600; }
+.fy-show-score .trk .sub { font: 6.8px var(--font-monospace, monospace); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-score .trk .eye {
+  width: 14px; height: 14px; border: 0; background: transparent; color: var(--faint);
+  font: 9px var(--font-monospace, monospace); padding: 0; align-self: flex-start; margin-top: 2px; flex: 0 0 auto;
+}
+.fy-show-score .trk .eye:hover { color: var(--accent); }
+.fy-show-score .trk.hid .main, .fy-show-score .trk.hid .lane, .fy-show-score .trk.hid .dot { opacity: 0.35; }
+.fy-show-score .trk .lane {
+  position: relative; min-width: 0; overflow: hidden;
+  background-image: linear-gradient(to right, var(--line-weak) 0 1px, transparent 1px);
+  background-size: calc(100% / 8) 100%;
+}
+.fy-show-score .trk.sel .lane { background-color: color-mix(in srgb, var(--accent) 3%, transparent); }
+.fy-show-score .bar {
+  position: absolute; top: 3px; height: 17px; min-width: 3px; cursor: grab;
+  background: color-mix(in srgb, var(--c) 10%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--c) 45%, var(--line));
+  border-left: 3px solid var(--c);
+  overflow: hidden;
+}
+.fy-show-score .bar:hover { background: color-mix(in srgb, var(--c) 16%, var(--paper)); z-index: 3; }
+.fy-show-score .bar.sel { outline: 1.5px solid var(--hot); outline-offset: 1px; background: color-mix(in srgb, var(--c) 17%, var(--paper)); z-index: 4; }
+.fy-show-score .bar.live { background: color-mix(in srgb, var(--c) 19%, var(--paper)); }
+.fy-show-score .bar.live:after { content: ""; position: absolute; right: 3px; top: 3px; width: 3px; height: 3px; border-radius: 50%; background: var(--c); }
+.fy-show-score .bar.dim { opacity: 0.32; }
+.fy-show-score .bar.route { border-top-style: dashed; border-right-style: dashed; border-bottom-style: dashed; }
+.fy-show-score .bar .lb {
+  position: absolute; left: 4px; top: 2px; right: 4px; font-size: 8px; line-height: 1.2;
+  color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+}
+.fy-show-score .bar .lb em { font: 6.5px var(--font-monospace, monospace); font-style: normal; color: var(--muted); margin-left: 3px; }
+.fy-show-score .bar.sel .lb { color: var(--accent); }
+.fy-show-score .bar .hd { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; opacity: 0; background: color-mix(in srgb, var(--c) 22%, transparent); }
+.fy-show-score .bar .hd.l { left: 0; } .fy-show-score .bar .hd.r { right: 0; }
+.fy-show-score .bar:hover .hd, .fy-show-score .bar.sel .hd { opacity: 1; }
+.fy-show-score .kf {
+  position: absolute; top: 20px; bottom: auto; width: 6px; height: 6px; padding: 0;
+  background: var(--paper); border: 1px solid var(--hot); transform: translateX(-50%) rotate(45deg);
+  z-index: 6; cursor: ew-resize;
+}
+.fy-show-score .kf:after { content: ""; position: absolute; inset: -4px; }
+.fy-show-score .kf:hover { background: var(--hot); }
+.fy-show-score .kf.on { background: var(--hot); }
+.fy-show-score .undated {
+  position: absolute; left: 5px; top: 4px; border: 1px dashed var(--line-strong);
+  background: transparent; color: var(--faint); font: 7.5px var(--font-monospace, monospace); padding: 1px 5px;
+}
+.fy-show-score .undated:hover, .fy-show-score .undated.on { color: var(--accent); border-color: var(--accent); }
+.fy-show-score .camcurve { position: absolute; left: 0; right: 0; top: 0; bottom: 0; width: 100%; height: 100%; }
+.fy-show-score .camcurve path { fill: none; stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0.7; }
+.fy-show-score .camk {
+  position: absolute; width: 7px; height: 7px; padding: 0; background: var(--paper);
+  border: 1px solid var(--accent); transform: translate(-50%, -50%) rotate(45deg); z-index: 4;
+}
+.fy-show-score .camk:hover, .fy-show-score .camk.on { background: var(--hot); border-color: var(--hot); }
+.fy-show-score .camnow { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--hot); transform: translate(-50%, -50%); pointer-events: none; z-index: 5; }
+.fy-show-score .empty { padding: 18px; text-align: center; font: 8.5px var(--font-monospace, monospace); color: var(--faint); }
+
+/* ---------- 右：素材 / 检视 ---------- */
+.fy-show-rail .tabs { flex: 0 0 28px; display: flex; border-bottom: 1px solid var(--line); background: var(--paper); }
+.fy-show-rail .tabs button {
+  flex: 1 1 0; border: 0; border-bottom: 2px solid transparent; background: transparent;
+  color: var(--muted); font: 8px var(--font-monospace, monospace); letter-spacing: 0.08em;
+}
+.fy-show-rail .tabs button span { color: var(--faint); font-size: 7.5px; }
+.fy-show-rail .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.fy-show-rail .rbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.fy-show-rail .rbody::-webkit-scrollbar { width: 6px; }
+.fy-show-rail .rbody::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--panel); }
+
+.fy-show-rail .lib { padding: 7px 8px 10px; }
+.fy-show-rail .cats { display: flex; gap: 2px; margin-bottom: 5px; }
+.fy-show-rail .cats button {
+  border: 1px solid transparent; background: transparent; color: var(--muted);
+  font: 7.5px var(--font-monospace, monospace); padding: 2px 5px;
+}
+.fy-show-rail .cats button.on { border-color: var(--line-strong); color: var(--accent); background: var(--paper); }
+.fy-show-rail .search {
+  display: flex; align-items: center; gap: 4px; border: 1px solid var(--line);
+  background: var(--paper); padding: 1px 5px; height: 21px; margin-bottom: 5px; color: var(--faint);
+}
+.fy-show-rail .search:focus-within { border-color: var(--accent); }
+.fy-show-rail .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: 9px var(--font-monospace, monospace); }
+.fy-show-rail .mats { display: flex; flex-direction: column; gap: 1px; }
+.fy-show-rail .mat {
+  display: flex; align-items: center; gap: 5px; padding: 4px 4px;
+  border: 1px solid transparent; cursor: grab; min-width: 0;
+}
+.fy-show-rail .mat:hover { background: var(--paper); border-color: var(--line); }
+.fy-show-rail .mat.on { background: color-mix(in srgb, var(--accent) 6%, transparent); border-color: var(--line); }
+.fy-show-rail .mat .dot { width: 5px; height: 5px; flex: 0 0 auto; background: var(--line-strong); }
+.fy-show-rail .mat .dot.route { background: var(--route); }
+.fy-show-rail .mat .dot.ev { background: var(--hot); transform: rotate(45deg); }
+.fy-show-rail .mat .main { flex: 1; min-width: 0; }
+.fy-show-rail .mat .nm { display: block; font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-rail .mat .sub { display: block; font: 6.8px var(--font-monospace, monospace); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-rail .mat .grip { font: 8px var(--font-monospace, monospace); color: var(--faint); letter-spacing: -1px; }
+.fy-show-rail .hint { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line-weak); font: 7px var(--font-monospace, monospace); color: var(--faint); line-height: 1.6; }
+
+.fy-show-rail .insp { padding-bottom: 8px; }
+.fy-show-rail .ins-head { padding: 7px 9px 6px; border-bottom: 1px solid var(--line); display: flex; align-items: flex-start; gap: 6px; }
+.fy-show-rail .ins-head .code { font: 7px var(--font-monospace, monospace); color: var(--faint); padding-top: 2px; }
+.fy-show-rail .ins-head .title { flex: 1; min-width: 0; }
+.fy-show-rail .ins-head .nm { font: 600 11px/1.25 var(--serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-rail .ins-head .kind { font: 7px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.fy-show-rail .ins-head .x { border: 1px solid transparent; background: transparent; color: var(--faint); width: 16px; height: 16px; font: 10px var(--font-monospace, monospace); padding: 0; }
+.fy-show-rail .ins-head .x:hover { color: var(--hot); border-color: var(--line); }
+.fy-show-rail .ins-sec { padding: 6px 9px; border-bottom: 1px solid var(--line-weak); }
+.fy-show-rail .ins-sec.last { border-bottom: 0; }
+.fy-show-rail .ins-sec .k { display: flex; align-items: center; gap: 5px; font: 7px var(--font-monospace, monospace); letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); margin-bottom: 4px; }
+.fy-show-rail .ins-sec .k .r { margin-left: auto; letter-spacing: 0; text-transform: none; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fy-show-rail .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 8.5px; color: var(--muted); border-bottom: 1px dotted var(--line-weak); }
+.fy-show-rail .kv b { color: var(--ink); font: 8px var(--font-monospace, monospace); font-weight: 500; }
+.fy-show-rail .tips, .fy-show-rail .src { font-size: 8.5px; line-height: 1.65; color: var(--muted); }
+.fy-show-rail .tips code, .fy-show-rail .src { font-family: var(--font-monospace, monospace); font-size: 7.5px; }
+.fy-show-rail .tstrip { display: flex; align-items: center; gap: 3px; white-space: nowrap; font: 7.5px var(--font-monospace, monospace); color: var(--faint); }
+.fy-show-rail .tstrip input {
+  width: 54px; border: 1px solid var(--line); background: var(--paper); color: var(--ink);
+  font: 8px var(--font-monospace, monospace); padding: 1px 3px; text-align: right;
+}
+.fy-show-rail .tstrip input:focus { border-color: var(--accent); outline: 0; }
+.fy-show-rail .tstrip .arr { color: var(--faint); }
+.fy-show-rail .tstrip .dur { margin-left: auto; color: var(--muted); }
+.fy-show-rail .tiny { font: 7px var(--font-monospace, monospace); color: var(--faint); line-height: 1.55; margin-top: 3px; }
+.fy-show-rail .tiny b { color: var(--muted); font-weight: 500; }
+.fy-show-rail .props { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 3px; }
+.fy-show-rail .prop {
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font: 7.5px var(--font-monospace, monospace); padding: 1px 5px;
+}
+.fy-show-rail .prop.on { background: var(--accent); color: var(--paper); border-color: var(--accent); }
+.fy-show-rail .vrow { display: flex; align-items: baseline; gap: 4px; font: 7.5px var(--font-monospace, monospace); color: var(--muted); margin: 2px 0; }
+.fy-show-rail .vrow b { font: 600 12px var(--font-monospace, monospace); color: var(--ink); }
+.fy-show-rail .vrow .u { font-size: 7px; color: var(--faint); }
+.fy-show-rail .vrow .selinfo { margin-left: auto; color: var(--faint); font-size: 7px; }
+.fy-show-rail .curve { position: relative; height: 58px; border: 1px solid var(--line); background: var(--paper); margin-top: 2px; overflow: hidden; cursor: crosshair; touch-action: none; }
+.fy-show-rail .curve svg { display: block; width: 100%; height: 100%; }
+.fy-show-rail .curve .ga { stroke: var(--line-weak); stroke-width: 1; }
+.fy-show-rail .curve .garea { fill: color-mix(in srgb, var(--accent) 8%, transparent); }
+.fy-show-rail .curve .gpath { fill: none; stroke: var(--accent); stroke-width: 1.3; vector-effect: non-scaling-stroke; }
+.fy-show-rail .curve .gplay { stroke: var(--hot); stroke-width: 1; stroke-dasharray: 2 2; }
+.fy-show-rail .curve .gk { fill: var(--paper); stroke: var(--hot); stroke-width: 1.2; }
+.fy-show-rail .curve .gk.on { fill: var(--hot); }
+.fy-show-rail .curve .gkh { fill: transparent; cursor: ns-resize; }
+.fy-show-rail .curve .cempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 7.5px var(--font-monospace, monospace); color: var(--faint); text-align: center; padding: 8px; pointer-events: none; }
+.fy-show-rail .slider { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+.fy-show-rail .slider input[type="range"] { flex: 1; height: 10px; -webkit-appearance: none; appearance: none; background: transparent; }
+.fy-show-rail .slider input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: var(--line-strong); }
+.fy-show-rail .slider input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 8px; height: 8px; margin-top: -3px; background: var(--accent); border: 1px solid var(--paper); border-radius: 0; }
+.fy-show-rail .slider span { font: 8px var(--font-monospace, monospace); color: var(--ink); min-width: 28px; text-align: right; }
+.fy-show-rail .warn { margin-top: 4px; padding: 3px 5px; border-left: 2px solid var(--hot); background: rgba(168, 68, 47, 0.05); font: 7px var(--font-monospace, monospace); color: var(--muted); line-height: 1.55; }
+.fy-show-rail .warn b { color: var(--hot); font-weight: 500; }
+.fy-show-rail .eases { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+.fy-show-rail .ease { border: 1px solid var(--line); background: var(--paper); padding: 1px; display: flex; flex-direction: column; align-items: center; color: var(--faint); min-width: 0; }
+.fy-show-rail .ease svg { width: 100%; height: 13px; }
+.fy-show-rail .ease span { font: 6.8px var(--font-monospace, monospace); white-space: nowrap; }
+.fy-show-rail .ease.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.fy-show-rail .ease:disabled { opacity: 0.35; }
+.fy-show-rail .btns { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+.fy-show-rail .b { border: 1px solid var(--line); background: transparent; color: var(--muted); font: 7.5px var(--font-monospace, monospace); padding: 2px 6px; }
+.fy-show-rail .b:hover { color: var(--ink); border-color: var(--line-strong); background: var(--paper); }
+.fy-show-rail .b.pri { color: var(--accent); border-color: var(--line-strong); }
+.fy-show-rail .b.pri:hover { background: var(--accent); color: var(--paper); }
+.fy-show-rail .b:disabled { opacity: 0.35; }
+.fy-show-rail .camlist { display: flex; flex-direction: column; gap: 1px; }
+.fy-show-rail .camrow { display: grid; grid-template-columns: 52px 42px minmax(0, 1fr); gap: 4px; padding: 2px 3px; font: 7.5px var(--font-monospace, monospace); color: var(--muted); border-bottom: 1px dotted var(--line); cursor: pointer; }
+.fy-show-rail .camrow:hover { background: var(--paper); }
+.fy-show-rail .camrow.on { background: color-mix(in srgb, var(--accent) 6%, transparent); color: var(--accent); }
+.fy-show-rail .camrow span:last-child { text-align: right; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-show-rail .rail-empty { padding: 10px 8px; font: 7.5px var(--font-monospace, monospace); color: var(--faint); }
+
+.fy-show-foot {
+  flex: 0 0 22px; display: flex; align-items: center; gap: 10px; padding: 0 10px;
+  border-top: 1px solid var(--line-strong); background: var(--panel);
+  font: 7px var(--font-monospace, monospace); color: var(--faint); white-space: nowrap; overflow: hidden;
+}
+.fy-show-foot span:nth-child(2) { color: var(--muted); }
+.fy-show-foot span:last-child { margin-left: auto; }
+
+/* ---------- 可读性下限：dpr 1 下 6.5–8px 会糊 ----------
+   信息文字 ≥9.5px，标签 10px，轨道名 10.5px；行高 27 仍容得下「名 + 副行」。
+   只抬字号，不改结构。 */
+.fy-show { --fs-info: 9.5px; --fs-label: 10px; --fs-name: 10.5px; }
+
+.fy-show-score :is(.trk .sub, .trk .idx, .bar .lb em, .trkgrp .gcount, .rail-empty, .drop-hint, .undated, .cell span, .act .rng, .ev .no, .corner .unit, .tick span, .guide span),
+.fy-show-pl :is(.head span, .head .n, .row .no, .row .meta, .row-play, .row-more, .allrow .no, .allrow .meta, .colophon span, .new),
+.fy-show-rail :is(.tabs button, .tabs button span, .cats button, .search, .search input, .ins-head .code, .ins-head .kind, .ins-sec .k, .ins-sec .k .r, .tiny, .warn, .warn b, .mat .sub, .hint, .ease span, .tstrip, .tstrip .dur, .tstrip input, .vrow, .vrow .u, .vrow .selinfo, .camrow, .cempty, .kv, .kv b, .tips, .tips code, .src, .b, .b.pri, .prop, .slider span, .grip, .rail-empty),
+.fy-show-id :is(.kicker, .kicker em, .tag, .note),
+.fy-show-transport :is(.clock .y, .clock .c small, .tbtn.small),
+.fy-show-foot { font-size: var(--fs-info); }
+
+.fy-show-score :is(.trkgrp .gnm, .bar .lb, .cell b, .cell .live, .act .nm, .act .no, .ev, .ev .nm, .corner .span, .corner .fit, .chip),
+.fy-show-pl :is(.head b, .row .time, .allrow .time),
+.fy-show-rail :is(.mat .nm),
+.fy-show-transport :is(.tbtn),
+.fy-show-actions :is(.abtn) { font-size: var(--fs-label); }
+
+.fy-show-score .trk .nm { font-size: var(--fs-name); line-height: 1.2; }
+.fy-show-score .trk .eye { font-size: 10px; }
+.fy-show-score .trk .sub { line-height: 1.2; }
+.fy-show-score .bar .lb { line-height: 1.2; }
+.fy-show-score .cell { line-height: 1.2; }
+
+/* 新建演出弹窗 */
+.fy-show-new .f { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.fy-show-new .f label { width: 64px; flex: 0 0 auto; font-size: 11px; color: var(--text-muted); }
+.fy-show-new .f input {
+  flex: 1; min-width: 0; border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary); color: var(--text-normal); font-size: 12px; padding: 4px 6px;
+}
+.fy-show-new .f.years input { flex: 0 0 90px; }
+.fy-show-new .f.years span { color: var(--text-faint); }
+.fy-show-new .hint { margin: 10px 0 4px; font-size: 10.5px; line-height: 1.6; color: var(--text-muted); }
+.fy-show-new .bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.fy-show-new .bar button { padding: 4px 12px; font-size: 12px; }
+.fy-show-new .bar .pri { background: var(--interactive-accent); color: var(--text-on-accent); border-color: var(--interactive-accent); }
+
+/* 窄视图：先保时间轴，收窄两侧 */
+@media (max-width: 1100px) {
+  .fy-show { --trkw: 122px; }
+  .fy-show-pl { flex-basis: 170px; }
+  .fy-show-rail { flex-basis: 232px; }
+  .fy-show-transport .clock { min-width: 96px; margin: 0 3px; }
+  .fy-show-actions .abtn.text { display: none; }
+}
+@media (max-width: 880px) {
+  .fy-show-pl { display: none; }
+  .fy-show-rail { flex-basis: 220px; }
+  .fy-show-id { flex-basis: 190px; }
+}
+
+/* 16 号计划批 1：图面面板有「底图 / 边界 / 注记 / 聚焦」四组，比其余面板都长。
+   基级 .fy-flybody 写的是 max-height:62vh，但文件里后面还有第二份同名定义
+   写着 300px（旧副本，14 号 §6.1 记过这段重复）——后写的赢，于是所有浮窗都被
+   压到 300px，图面的聚焦组整个掉进滚动区。这里用更高特异性单独把图面放回 62vh，
+   先不动那两份打架的定义：它们影响所有面板，清理要单独一批做。 */
+.fy-flybody[data-tool="canvas"] {
+  max-height: 62vh;
+}
+
+/* 16 号计划批 3：可编辑的年份框（时间条与演出台头部共用这一个组件）。
+   等宽字体是刻意的：年份是数字，跟着播放跑时不该左右抖。 */
+.fy-year-input {
+  width: 88px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-family: var(--font-monospace);
+  color: var(--text-normal);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+}
+.fy-year-input:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}
+.fy-year-input::placeholder {
+  color: var(--text-faint);
+}

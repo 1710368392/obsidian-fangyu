@@ -536,7 +536,18 @@ export class PlaceIndex {
   /** 激活场景自带的底图世界（手绘平面图等）；null = 真实地理 */
   sceneWorld: { id: string; image: string | null; source: string } | null = null;
   /** 库里所有 `类型: 场景` 的笔记，供切换用 */
-  sceneNotes: Array<{ path: string; name: string; folder: string; mtime: number }> = [];
+  sceneNotes: Array<{
+    path: string;
+    name: string;
+    folder: string;
+    mtime: number;
+    /** 场景笔记自己的 `存在:`：演出范围；没写时为空 */
+    range?: { start: number; end: number } | null;
+    /** 这一场自己写的幕数（不是选举出来的那份） */
+    acts?: number;
+    /** 这一场自己的节奏（不是选举出来的那份） */
+    tempo?: TempoData | null;
+  }> = [];
   /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
   plateYears: number[] | null = null;
   plateSource = "";
@@ -549,6 +560,8 @@ export class PlaceIndex {
   /** 场景主控笔记自己的 `存在:`：全局播放时当默认入点/出点，让一场戏能自动停 */
   sceneRange: { start: number; end: number } | null = null;
   sceneSource = "";
+  /** 最近一次 rebuild 的 activeScene；scheduleRebuild 续用它，避免笔记改动把图志范围打回全库 */
+  private activeScenePath = "";
   /** 场景主控笔记的 `镜头:`，已解析成世界坐标 */
   camera: CameraKey[] = [];
   cameraSource = "";
@@ -561,6 +574,7 @@ export class PlaceIndex {
 
   async rebuild(opts: { activeScene?: string } = {}): Promise<IndexStats> {
     const activeScene = opts.activeScene ?? "";
+    this.activeScenePath = activeScene;
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out: Place[] = [];
@@ -616,7 +630,15 @@ export class PlaceIndex {
     const tempoCandidates: Array<{ tempo: TempoData; source: string; mtime: number; scene: boolean }> = [];
     const cameraCandidates: Array<{ keys: RawCameraKey[]; source: string; mtime: number; scene: boolean }> = [];
     const sceneCandidates: Array<{ start: number; end: number; source: string; mtime: number }> = [];
-    const sceneNotes: Array<{ path: string; name: string; folder: string; mtime: number }> = [];
+    const sceneNotes: Array<{
+      path: string;
+      name: string;
+      folder: string;
+      mtime: number;
+      range?: { start: number; end: number } | null;
+      acts?: number;
+      tempo?: TempoData | null;
+    }> = [];
     let activeScope: { folder: string; source: string } | null = null;
     let activeWorld: { id: string; image: string | null; source: string } | null = null;
     const plateCandidates: Array<{
@@ -695,6 +717,15 @@ export class PlaceIndex {
       }
       const tp = parseTempo(pick(fm, TEMPO_KEYS));
       if (tp) tempoCandidates.push({ tempo: tp, source: file.path, mtime: file.stat.mtime, scene: isScene });
+      // 给演出台用：每场自己的范围/幕/节奏（选举结果只给当前激活场景用）
+      if (isScene) {
+        const entry = sceneNotes[sceneNotes.length - 1];
+        if (entry && entry.path === file.path) {
+          entry.range = baseIv.start != null ? { start: baseIv.start, end: baseIv.end ?? baseIv.start } : null;
+          entry.tempo = tp ?? null;
+          entry.acts = tp?.acts?.length ?? 0;
+        }
+      }
       const cam = parseCamera(pick(fm, CAMERA_KEYS));
       if (cam) cameraCandidates.push({ keys: cam, source: file.path, mtime: file.stat.mtime, scene: isScene });
       const plateRaw = pick(fm, PLATE_KEYS);
@@ -1028,7 +1059,7 @@ export class PlaceIndex {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(async () => {
       this.timer = null;
-      await this.rebuild();
+      await this.rebuild({ activeScene: this.activeScenePath });
       onDone?.();
     }, delay);
   }

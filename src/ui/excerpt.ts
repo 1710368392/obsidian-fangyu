@@ -9,6 +9,12 @@
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/;
 const EMBED = /!\[\[([^\]|#^]+)(?:[#|^][^\]]*)?\]\]/g;
 const LINK = /\[\[([^\]|]*)\|?([^\]]*)\]\]/g;
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
+
+/** 嵌入目标是图片（卡片除了摘要，还要给它配一张封面图）。 */
+export function isImageTarget(target: string): boolean {
+  return IMAGE_EXT.test(target.trim());
+}
 
 export function parseExcerptBody(raw: string, limit = 160): { text: string; embeds: string[] } {
   const body = raw.replace(FRONTMATTER, "");

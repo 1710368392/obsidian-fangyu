@@ -9,6 +9,7 @@ import type { Place } from "../index/placeIndex";
 import { trace } from "../util/diagTrace";
 import type { LayerPanel } from "../ui/layerPanel";
 import type FangyuPlugin from "../main";
+import { playGlyph, type YearField } from "../ui/transport";
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
@@ -29,7 +30,8 @@ export interface SceneRuntimeHost {
   center: { lng: number; lat: number };
   zoom: number;
   timeRange: HTMLInputElement | null;
-  timeLabel: HTMLElement | null;
+  /** 可编辑的年份框（16 号批 3：时间条与演出台共用同一个组件） */
+  yearField: YearField | null;
   timeAlive: HTMLElement | null;
   playBtn: HTMLButtonElement | null;
   speedBtn: HTMLButtonElement | null;
@@ -49,6 +51,8 @@ export interface SceneRuntimeHost {
   invalidate(): void;
   isViewActive(): boolean;
   updateStatus(force?: boolean): void;
+  /** 幕字幕条：年份一变就亮一下，静置后自己收（ms=0 = 立即收起） */
+  pokeActBar(ms?: number): void;
 }
 
 export class SceneRuntime {
@@ -60,14 +64,14 @@ export class SceneRuntime {
   }
 
   syncTimeBar() {
-    const timeLabel = this.host.timeLabel;
     const timeAlive = this.host.timeAlive;
-    if (!timeLabel || !timeAlive) return;
+    if (!timeAlive) return;
     const places = this.host.visiblePlaces();
     const y = this.host.year;
-    timeLabel.setText(y == null ? "全部年代" : this.yearText(y));
+    this.host.yearField?.sync();
     if (this.host.timeRange && y != null) this.host.timeRange.value = String(y);
-    this.host.playBtn?.setText(this.host.player?.playing ? "❚❚" : "▶");
+    // 播放键字形两边共用一份，别再各写各的
+    this.host.playBtn?.setText(playGlyph(!!this.host.player?.playing));
     this.host.playBtn?.toggleClass("is-on", !!this.host.player?.playing);
     this.host.speedBtn?.setText(`${this.host.player?.speed ?? 1}×`);
     if (y == null) {
@@ -132,6 +136,7 @@ export class SceneRuntime {
     }
     if (y == null) this.host.stopPlay();
     this.host.year = y;
+    this.host.pokeActBar(y == null ? 0 : 1600);
     this.host.tracks?.syncPlayhead();
     if (y != null && this.host.player) this.host.player.seek(y, true);
     if (y != null) this.applyCamera(y);

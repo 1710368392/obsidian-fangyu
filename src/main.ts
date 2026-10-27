@@ -339,6 +339,18 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
+    // 16 号计划批 1：取景面板下架，镜头跟随原本只有面板那一个入口，改走命令保住能力
+    this.addCommand({
+      id: "toggle-camera-follow",
+      name: "切换镜头跟随",
+      callback: () => {
+        void this.mapView().then((v) => {
+          if (!v) return;
+          new Notice(`方舆：镜头跟随 ${v.toggleCameraFollow() ? "开" : "关"}`);
+        });
+      },
+    });
+
     this.addCommand({
       id: "fly-next",
       name: "逐个浏览地点",

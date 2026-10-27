@@ -48,6 +48,55 @@ export type ToolDockSlot = {
   flyH?: number;
 };
 
+/* ---------------------------------------------------------------------------
+ * 图面入口合并的槽位迁移（[[16-工具坞与演出台整合]] 批 1，2026-10-28）
+ *
+ * 旧版五个图面入口（底图 / 详细度 / 经纬网 / 省名 / 聚焦）各占一个一级槽，
+ * 现在合成一个「图面」。三条规矩：
+ *  ① 合并成**单槽**，不是五个同名槽；
+ *  ② 位置取被合并槽中**最靠上的那个**，否则用户排过的顺序会被冲掉；
+ *  ③ 五个旧 id 从 TOOLS 表**真删**——留着不渲染会被规范化当缺失工具补回栏里。
+ * 必须在通用规范化**之前**跑：否则 canvas 会被当缺失工具补到栏尾。
+ * ------------------------------------------------------------------------- */
+const CANVAS_MERGE = ["basemap", "levels", "grid", "labels", "focus"];
+/** 直接丢掉的入口：能力都另有出口，槽位不留空壳（否则栏里竖着一块没内容的面板）
+ *  - view：缩放=滚轮、全部地点=fit-all 命令、镜头跟随=toggle-camera-follow 命令、
+ *          导出截图=export-screenshot 命令
+ *  - icons：换图标与自定义图标的增/删都进属性页的「选图标…」弹窗
+ *  - preview：笔记正文并进属性页
+ */
+const DROP_TOOLS = ["view", "icons", "preview"];
+
+function migrateCanvasSlots(slots: ToolDockSlot[] | undefined): ToolDockSlot[] {
+  if (!Array.isArray(slots)) return [];
+  const out: ToolDockSlot[] = slots
+    .filter((sl) => sl && Array.isArray(sl.tools))
+    .map((sl) => ({ ...sl, tools: sl.tools.filter((t) => !DROP_TOOLS.includes(t)) }))
+    .filter((sl) => sl.tools.length > 0);
+  const hits: number[] = [];
+  out.forEach((sl, i) => {
+    if (sl.tools.some((t) => CANVAS_MERGE.includes(t))) hits.push(i);
+  });
+  if (!hits.length) return out;
+  const first = hits[0];
+  // 组内用户自己粘进来的其它工具保留，跟在 canvas 后面——迁移不该顺手吞掉它们
+  const extra: string[] = [];
+  for (const i of hits) {
+    for (const t of out[i].tools) {
+      if (!CANVAS_MERGE.includes(t) && !extra.includes(t)) extra.push(t);
+    }
+  }
+  // 继承最靠上那个槽的状态（浮动/钉住/开合），active 作废后自然落到 canvas
+  const merged: ToolDockSlot = { ...out[first], tools: ["canvas", ...extra] };
+  delete merged.active;
+  const res: ToolDockSlot[] = [];
+  for (let i = 0; i < out.length; i++) {
+    if (i === first) res.push(merged);
+    else if (hits.includes(i)) continue;
+    else res.push(out[i]);
+  }
+  return res;
+}
 
 /** 工具坞只通过这个 host 反查视图；这里显式列出它真正用到的成员，
  *  避免 `any` 把字段改名/方法签名变更悄悄放过去。 */
@@ -81,7 +130,6 @@ export interface DockHost {
   fitAll(animate?: boolean): void;
   fitToFocus(): void;
   refreshTracks(): void;
-  renderIconLib(container: HTMLElement): void;
   renderLayers(): void;
   renderPreview(p: Place): Promise<void>;
   renderPreviewEmpty(): void;
@@ -105,15 +153,11 @@ export class ToolDock {
     layers: { icon: "layers", name: "图层", defH: 420, minH: 150 },
     props: { icon: "sliders-horizontal", name: "属性", defH: 300, minH: 140 },
     routes: { icon: "route", name: "路线", defH: 430, minH: 220 },
-    icons: { icon: "palette", name: "图标库", defH: 320, minH: 160 },
-    preview: { icon: "file-text", name: "预览", defH: 380 },
     history: { icon: "history", name: "历史", defH: 300 },
-    focus: { icon: "crosshair", name: "聚焦", defH: 200 },
-    levels: { icon: "mountain", name: "详细度", defH: 180 },
-    basemap: { icon: "map", name: "底图", defH: 170 },
-    view: { icon: "maximize", name: "取景", defH: 150 },
-    grid: { icon: "globe", name: "经纬网", defH: 130 },
-    labels: { icon: "tags", name: "省名", defH: 130 },
+    /** 图面 = 旧版「底图 + 详细度 + 经纬网 + 省名 + 聚焦」五个入口合并（[[16-工具坞与演出台整合]] 批 1）。
+     *  被合并的五个 id 已从表里**真删**——留着不渲染会被规范化当缺失工具补回栏里。 */
+    // 460 = 四组（底图 / 边界 / 注记 / 聚焦）全部展开实测所需；380 时聚焦组落在视野外
+    canvas: { icon: "image", name: "图面", defH: 460, minH: 220 },
   };
   /** 浮动图标/浮窗的宿主层：覆盖整个右侧区域（含图标栏），**不受 mapWrap 的 overflow 裁切**，
    *  这样浮动单元才能被拖到工具栏上方自由移动（2026-10-24 用户要求） */
@@ -241,6 +285,9 @@ export class ToolDock {
   buildToolDockInner() {
     const s = this.host.plugin.settings.toolDock;
     const known = Object.keys(ToolDock.TOOLS);
+    // 图面入口合并的槽位迁移（16 号批 1）：必须在通用规范化**之前**跑，
+    // 否则 canvas 会被当缺失工具补到栏尾，用户排过的顺序全部作废
+    s.slots = migrateCanvasSlots(s.slots);
     // 规范化槽位：过滤未知工具、去重（同一工具只归一个槽）、补齐缺失
     s.slots = (s.slots || []).filter(
       (sl) => sl && Array.isArray(sl.tools) && sl.tools.length && sl.tools.every((t) => known.includes(t))
@@ -285,6 +332,13 @@ export class ToolDock {
     s.panelW = Math.min(2000, Math.max(PANEL_W_MIN, s.panelW || PANEL_W_DEFAULT));
     s.railW = this.ensureRailW(s);
     if (!s.heights) s.heights = {};
+    // 旧图面入口的面板高度**不继承**给 canvas：那 96px 是「只有一排层级按钮」的小面板
+    // 调出来的，套到合并后的图面上会矮到没法用。一律删掉，让 canvas 从 defH 重新起算。
+    for (const t of [...CANVAS_MERGE, ...DROP_TOOLS]) delete s.heights[t];
+    // 同理清掉「继承来就太小」的 canvas 高度（含本函数早期版本错误写入的那些）。
+    // 用 minH 卡下限，用户后来自己拖大的高度不受影响。
+    const canvasMinH = ToolDock.TOOLS.canvas.minH ?? 0;
+    if (typeof s.heights.canvas === "number" && s.heights.canvas < canvasMinH) delete s.heights.canvas;
     this.lastFlyId = null;
     // 两态共享的 open：从未动过的槽按 defFold 给默认（defFold 工具默认收起），用户动过的不碰
     for (const sl of s.slots) {
@@ -292,7 +346,7 @@ export class ToolDock {
     }
     this.renderDock();
     void this.host.ensureWorld().then(() => {
-      this.refreshToolBody("focus");
+      this.refreshToolBody("canvas");
       const fc0 = this.host.plugin.settings.focus.country;
       if (fc0 && fc0 !== "中国") void this.host.ensureWorldAdmin1();
     });
@@ -1020,12 +1074,6 @@ export class ToolDock {
       this.host.renderPropsBody(container);
     } else if (id === "routes") {
       this.host.renderRouteStudio(container);
-    } else if (id === "icons") {
-      this.host.renderIconLib(container);
-    } else if (id === "preview") {
-      this.host.previewEl = container.createDiv({ cls: "fy-preview" });
-      if (this.host.selected) void this.host.renderPreview(this.host.selected);
-      else this.host.renderPreviewEmpty();
     } else if (id === "history") {
       const row = container.createDiv({ cls: "fy-history-btns" });
       const undo = row.createEl("button", { cls: "fy-btn", text: "↶ 撤销" });
@@ -1036,29 +1084,42 @@ export class ToolDock {
       redo.onclick = () => void this.host.plugin.redoEdit();
       this.host.historyEl = container.createDiv({ cls: "fy-history" });
       this.host.renderHistory();
-    } else if (id === "basemap") {
-      this.buildBasemapBody(container);
-    } else if (id === "grid") {
-      this.buildSwitchBody(container, "grid", "球面经纬网", "常规网格 + 赤道 / 本初子午线 / 180° 经线 / 南北极（球体模式）");
-    } else if (id === "labels") {
-      this.buildSwitchBody(container, "labels", "省名分层显示", "大盘省常显，小盘省随缩放淡入");
-    } else if (id === "levels") {
-      this.buildLevelsBody(container);
-    } else if (id === "focus") {
-      this.buildFocusBody(container);
-    } else if (id === "view") {
-      this.buildViewBody(container);
+    } else if (id === "canvas") {
+      this.buildCanvasBody(container);
     }
+  }
+
+  /** 图面：四组设置拼成一页（底图 / 边界 / 注记 / 聚焦）。
+   *  只放设置，不放动作——动作另有出口（滚轮缩放、`fit-all` 命令、
+   *  `toggle-camera-follow` 命令、`export-screenshot` 命令），避免变成杂物抽屉。 */
+  buildCanvasBody(container: HTMLElement) {
+    const grp = (label: string) => container.createDiv({ cls: "fy-muted", text: label });
+    grp("底图");
+    this.buildBasemapBody(container);
+    grp("边界");
+    this.buildLevelsBody(container);
+    grp("注记");
+    this.buildGridLabelBody(container);
+    grp("聚焦");
+    this.buildFocusBody(container);
   }
 
   /** 该工具的所有打开宿主（浮窗 / 展开面板）就地重渲染 */
   refreshToolBody(id: string) {
     if (id === "layers") this.host.refreshTracks();
-    this.host.mapWrap.querySelectorAll(`.fy-flybody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
+    // 停靠浮窗挂在每组 slotbox 里，浮动单元挂在 .fy-dock-overlay 里；
+    // 早先这里只查 mapWrap，两种都查不到 → 浮窗永远不随选中刷新（2026-10-27 属性页）。
+    this.host.contentEl.querySelectorAll(`.fy-flybody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
     this.dockPanelEl?.querySelectorAll(`.fy-toolbody[data-tool="${id}"]`).forEach((el) => this.renderToolBody(id, el as HTMLElement));
     // 内容换了 → 可滚高度也换了，轨要重挂/重算
     ensureRailsIn(this.host.contentEl);
     this.host.updateStatus();
+  }
+
+  /** 注记组：经纬网 + 省名。旧版这两个各占一个一级入口，而各自只有一个开关 */
+  buildGridLabelBody(container: HTMLElement) {
+    this.buildSwitchBody(container, "grid", "球面经纬网", "常规网格 + 赤道 / 本初子午线 / 180° 经线 / 南北极（球体模式）");
+    this.buildSwitchBody(container, "labels", "省名分层显示", "大盘省常显，小盘省随缩放淡入");
   }
 
   buildSwitchBody(container: HTMLElement, id: "grid" | "labels", name: string, desc: string) {
@@ -1068,16 +1129,18 @@ export class ToolDock {
     row.createSpan({ text: name });
     const sw = row.createDiv({ cls: "fy-switch" + (on ? " on" : "") });
     sw.onclick = () => {
+      // 开关外观自己翻：早先只改设置不重绘，点了看不出变化（合并进图面后一页两个开关，更明显）。
+      // 翻完**不**调 syncGridBtn/syncLabelBtn——那会整页重建，顺带把聚焦下拉也重建掉
       if (id === "grid") {
         s.globeGraticule = !s.globeGraticule;
+        sw.toggleClass("on", s.globeGraticule);
         void this.host.plugin.saveSettings();
-        this.host.syncGridBtn();
         this.host.ensureGrid();
         if (this.host.gridFade <= 0.004) this.host.invalidate();
       } else {
         s.provinceLabelTiers = !s.provinceLabelTiers;
+        sw.toggleClass("on", s.provinceLabelTiers);
         void this.host.plugin.saveSettings();
-        this.host.syncLabelBtn();
         this.host.ensureGrid();
         if (this.host.labelMix <= 0.004) this.host.invalidate();
       }
@@ -1097,8 +1160,8 @@ export class ToolDock {
       b.onclick = () => {
         const lv: OutlineLevels = this.host.plugin.settings.outlineLevels;
         lv[key] = !lv[key];
+        b.toggleClass("on", lv[key]);
         void this.host.plugin.saveSettings();
-        this.host.syncLevelBtns();
         this.host.invalidate();
       };
     }
@@ -1124,8 +1187,8 @@ export class ToolDock {
       b.toggleClass("on", this.host.basemap === mode);
       b.title = title;
       b.onclick = () => {
+        // setBasemap 内部已 sync（整页重建）——分段按钮的亮灭靠那一次
         this.host.setBasemap(mode);
-        this.host.syncBaseBtn();
       };
     };
     mkSeg("outline", "简图", "离线轮廓绘制（球体）");
@@ -1162,7 +1225,7 @@ export class ToolDock {
       s.focus = { country: sel.value, admin1: "" };
       await this.host.plugin.saveSettings();
       if (sel.value && sel.value !== "中国") await this.host.ensureWorldAdmin1();
-      this.renderToolBody("focus", container);
+      this.renderToolBody("canvas", container);
       this.host.fitToFocus();
       this.host.invalidate();
       this.host.updateStatus();
@@ -1191,41 +1254,10 @@ export class ToolDock {
         this.host.updateStatus();
       };
       if (s.focus.country !== "中国" && !this.host.worldAdmin1) {
-        void this.host.ensureWorldAdmin1().then(() => this.refreshToolBody("focus"));
+        void this.host.ensureWorldAdmin1().then(() => this.refreshToolBody("canvas"));
       }
     }
     container.createDiv({ cls: "fy-muted", text: "聚焦后底图只画选中地域（数据笔记不受影响）" });
-  }
-
-  buildViewBody(container: HTMLElement) {
-    const wrap = container.createDiv({ cls: "fy-lvwrap" });
-    const mk = (label: string, title: string, fn: () => void) => {
-      const b = wrap.createEl("button", { cls: "fy-btn", text: label });
-      b.title = title;
-      b.onclick = fn;
-      return b;
-    };
-    mk("＋ 放大", "放大一级", () => this.host.zoomBy(0.8));
-    mk("－ 缩小", "缩小一级", () => this.host.zoomBy(-0.8));
-    mk("⛶ 全部地点", "缩放到全部地点", () => this.host.fitAll());
-    const cam = mk(
-      this.host.cameraFollow ? "🎥 镜头跟随：开" : "🎥 镜头跟随：关",
-      "播放/拖动时间轴时按「镜头:」取景",
-      () => {
-        this.host.cameraFollow = !this.host.cameraFollow;
-        cam.setText(this.host.cameraFollow ? "🎥 镜头跟随：开" : "🎥 镜头跟随：关");
-        cam.toggleClass("on", this.host.cameraFollow);
-        if (this.host.cameraFollow && this.host.year != null) {
-          this.host.applyCamera(this.host.year);
-          this.host.invalidate();
-        }
-      }
-    );
-    cam.toggleClass("on", this.host.cameraFollow);
-    mk("📷 导出截图", "导出当前地图截图", async () => {
-      const p = await this.host.exportSnapshot();
-      new Notice("方舆：已导出 " + p);
-    });
   }
 
   // ---------- 工具坞拖拽状态机 ----------

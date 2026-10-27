@@ -1,6 +1,6 @@
 import { MarkdownRenderer, Menu, Notice, TFile } from "obsidian";
 import type { App, Component } from "obsidian";
-import { parseExcerptBody } from "../ui/excerpt";
+import { isImageTarget, parseExcerptBody } from "../ui/excerpt";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import type { DockLayer } from "../settings";
 import { clamp, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
@@ -52,6 +52,8 @@ export interface InteractionHost {
   currentWorld: string;
   globeActive: boolean;
   selected: Place | null;
+  /** 连线/点选模式下当前悬停的标记：画布环 + 顶部提示都读它 */
+  hoverPlace: Place | null;
   previewEl: HTMLElement | null;
   bubbles: InteractionBubble[];
   dragging: boolean;
@@ -104,7 +106,7 @@ export class Interaction {
   /** 标点预览卡（frontmatter `预览:` / `预览层级:`） */
   private mcardEl?: HTMLElement;
   private mcardPlace: Place | null = null;
-  private noteExcerpt = new Map<string, string>();
+  private noteExcerpt = new Map<string, { text: string; image: string | null }>();
   /** 钉住：点空白不丢预览 */
   private pinned = false;
   /** 逐个浏览游标 */
@@ -178,12 +180,18 @@ export class Interaction {
       const rect = c.getBoundingClientRect();
       const mx = ev.clientX - rect.left;
       const my = ev.clientY - rect.top;
-      if (this.host.routeAddMode) return;
+      if (this.host.routeAddMode) {
+        // 加站模式：也让用户看清「这一下会加在哪个标记上」
+        this.setHover(this.hitTest(mx, my));
+        return;
+      }
       if (this.host.isRouteStopDragging()) {
         this.host.moveRouteStop(mx, my);
         return;
       }
       if (this.host.routeSketch) {
+        // 拖线途中：悬停到另一个标记＝「松手就连到这里」
+        this.setHover(this.hitTest(mx, my));
         this.host.routeSketch.mouse = { x: mx, y: my };
         this.host.invalidate();
         return;
@@ -195,7 +203,10 @@ export class Interaction {
         c.toggleClass("is-over-marker", !!over);
         // T3：光标随当前语义变——连线/选点模式是准星，普通浏览是抓手（CSS 里）
         c.toggleClass("is-crosshair", !!(this.host.connectMode || this.host.stopsPick || this.host.mapPick));
-        this.updateCard(over);
+        // 连线/点选模式：把候选标记交给画布环与顶部提示；预览卡让位，别压住标记
+        const picking = this.host.connectMode || this.host.stopsPick;
+        this.setHover(picking ? over : null);
+        this.updateCard(picking ? null : over);
         return;
       }
 
@@ -271,6 +282,8 @@ export class Interaction {
       this.host.invalidate();
     });
 
+    c.addEventListener("pointerleave", () => this.setHover(null));
+
     const end = (ev: PointerEvent) => {
       if (this.host.routeAddMode) {
         const rect = c.getBoundingClientRect();
@@ -298,6 +311,7 @@ export class Interaction {
         const to = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
         const from = this.host.routeSketch.from;
         this.host.routeSketch = null;
+        this.setHover(null);
         this.host.invalidate();
         if (to && to.id !== from.id) {
           this.host.propsPanel.openNewRoute([
@@ -498,6 +512,14 @@ export class Interaction {
     return this.host.zoom >= need;
   }
 
+  /** 连线/点选模式下的候选标记（画布环 + 顶部提示）；同 id 不重复触发重绘 */
+  private setHover(p: Place | null) {
+    const cur = this.host.hoverPlace;
+    if ((cur?.id ?? null) === (p?.id ?? null)) return;
+    this.host.hoverPlace = p;
+    this.host.invalidate();
+  }
+
   /** 谁该显示：悬停优先级最高，其次是「常显」且正被选中的那个 */
   updateCard(hovered: Place | null) {
     const pinned =
@@ -522,8 +544,17 @@ export class Interaction {
       const span = formatSpan(p.start, p.end);
       if (span) meta.createSpan({ cls: "fy-mcard-span", text: span });
       const body = el.createDiv({ cls: "fy-mcard-body", text: "…" });
-      void this.loadExcerpt(p).then((txt) => {
-        if (this.mcardPlace?.path === p.path) body.setText(txt || "（这篇笔记没有正文）");
+      void this.loadExcerpt(p).then((ex) => {
+        if (this.mcardPlace?.path !== p.path) return;
+        if (ex.image) {
+          const img = el.createEl("img", { cls: "fy-mcard-img", attr: { src: ex.image, alt: "" } });
+          img.onerror = () => img.remove();
+          el.insertBefore(img, body);
+        }
+        if (ex.text) body.setText(ex.text);
+        else if (ex.image) body.remove();
+        else body.setText("（这篇笔记没有正文）");
+        this.syncCardPosition();
       });
     }
     this.syncCardPosition();
@@ -558,19 +589,22 @@ export class Interaction {
     return this.mcardEl;
   }
 
-  /** 笔记开头当摘要：剥 frontmatter / 链接语法，取前 160 字。
-   *  正文只有 `![[别的笔记]]` 时（这篇笔记本身没字），跟着嵌入走一层 —— 否则卡片会说「没有正文」，
-   *  可用户在笔记里明明看得到内容（2026-10-27 混乱图书馆）。 */
-  private async loadExcerpt(p: Place, depth = 0): Promise<string> {
+  /** 笔记开头当摘要 + 首张封面图：剥 frontmatter / 链接语法，取前 160 字。
+   *  正文只有 `![[别的笔记]]` 时（这篇笔记本身没字），跟着嵌入走两层 —— 否则卡片会说「没有正文」，
+   *  可用户在笔记里明明看得到内容（2026-10-27 混乱图书馆）。
+   *  图片同理：笔记自己嵌了图就用第一张；自己没图时，从跟进去的那篇里取。 */
+  private async loadExcerpt(p: Place, depth = 0): Promise<{ text: string; image: string | null }> {
     const hit = this.noteExcerpt.get(p.path);
     if (hit != null) return hit;
     let text = "";
     let embeds: string[] = [];
+    let image: string | null = null;
     const f = this.host.app.vault.getAbstractFileByPath(p.path);
     if (f instanceof TFile) {
       try {
         const raw = await this.host.app.vault.cachedRead(f);
         ({ text, embeds } = parseExcerptBody(raw));
+        image = this.embedImage(embeds, p.path);
       } catch {
         text = "";
       }
@@ -578,17 +612,30 @@ export class Interaction {
     // 自己没有正文：找第一个「能解析成 md 笔记」的嵌入，用它的摘要顶上（最多两层，防环）
     if (!text && depth < 2) {
       for (const link of embeds) {
+        if (isImageTarget(link)) continue;
         const dest = this.host.app.metadataCache.getFirstLinkpathDest(link, p.path);
         if (!(dest instanceof TFile) || dest.extension !== "md") continue;
         const sub = await this.loadExcerpt({ path: dest.path } as Place, depth + 1);
-        if (sub) {
-          text = sub;
-          break;
-        }
+        if (!text && sub.text) text = sub.text;
+        if (!image && sub.image) image = sub.image;
+        if (text) break;
       }
     }
-    this.noteExcerpt.set(p.path, text);
-    return text;
+    const out = { text, image };
+    this.noteExcerpt.set(p.path, out);
+    return out;
+  }
+
+  /** 嵌入列表里第一张解析得到的图片 → 可直接塞进 <img src> 的 URL */
+  private embedImage(embeds: string[], sourcePath: string): string | null {
+    for (const link of embeds) {
+      if (!isImageTarget(link)) continue;
+      const dest =
+        this.host.app.metadataCache.getFirstLinkpathDest(link, sourcePath) ??
+        this.host.app.vault.getAbstractFileByPath(link);
+      if (dest instanceof TFile) return this.host.app.vault.getResourcePath(dest);
+    }
+    return null;
   }
 
   select(p: Place | null) {
@@ -596,24 +643,29 @@ export class Interaction {
     this.host.invalidate();
     this.host.updateStatus();
     this.updateCard(null);
-    // 预览浮窗/面板若开着，就地刷新内容
-    this.host.dock.refreshToolBody("preview");
-    // 共享选中：点中一个标点 → 分组面板高亮它所在的组、路线面板高亮对应分节。
+    // 共享选中：点中一个标点 → 图层页展开到它那一行、属性页切到标点模式。
     // 点空白（p=null）不清分组选中——PS 里选着图层点画布空白，图层不会掉。
     if (p) {
       const l = this.host.layerOf(p);
       this.host.selectedRoutePath = null;
       this.host.updateStatus(true);
       this.host.selectedLayerId = l?.id ?? null;
-      this.host.focusLayerScroll = true;
-      this.host.panel.renderLayers();
-      this.host.dock.refreshToolBody("props");
+      this.host.panel.revealPlaceRow(p, l?.id ?? null);
       this.host.refreshTracks();
+    } else {
+      this.host.panel.clearItemSelection();
     }
+    this.host.dock.refreshToolBody("props");
   }
 
   /** 选中一个分组：地图 / 分组 / 路线 / 属性 / 轨道 五处一起走 */
   focusLayerId(id: string | null) {
+    // 面板主体换成层：标点退选（属性页回图层样式，画布也不留选中环）
+    if (this.host.selected) {
+      this.host.selected = null;
+      this.updateCard(null);
+      this.host.invalidate();
+    }
     this.host.selectedLayerId = id;
     this.host.selectedRoutePath = null;
     this.host.focusLayerScroll = true;
@@ -626,6 +678,11 @@ export class Interaction {
 
   /** 选中一条路线：顺带选中它挂靠的组 */
   focusRoutePath(r: FangyuRoute) {
+    if (this.host.selected) {
+      this.host.selected = null;
+      this.updateCard(null);
+      this.host.invalidate();
+    }
     this.host.selectedRoutePath = r.path;
     const gl = this.host.plugin.settings.layers.find((l) => l.name === r.layer);
     this.host.selectedLayerId = gl?.id ?? null;

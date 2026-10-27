@@ -8,7 +8,7 @@
  *  确认后生成一篇路线笔记到 newNoteFolder（或场景文件夹）。
  */
 import { App, Modal, Notice } from "obsidian";
-import { FangyuRoute } from "../index/placeIndex";
+import { FangyuRoute, ROUTE_PRESETS } from "../index/placeIndex";
 
 export interface SketchStop {
   /** 引用目标（笔记名/路径），坐标站为空 */
@@ -32,6 +32,8 @@ export class NewRouteModal extends Modal {
     private opts: {
       initialStops?: SketchStop[];
       layerNames: string[];
+      /** 停靠点共同所在的分组：新建时预填「挂靠分组」 */
+      defaultLayer?: string;
       /** 进入「地图点选停靠」模式（modal 会关，选完回来） */
       onPickOnMap: () => void;
       onSubmit: (d: { name: string; style: string; layer: string; span: string; stops: SketchStop[] }) => void;
@@ -39,6 +41,7 @@ export class NewRouteModal extends Modal {
   ) {
     super(app);
     this.stops = opts.initialStops ? [...opts.initialStops] : [];
+    this.layer = opts.defaultLayer && opts.layerNames.includes(opts.defaultLayer) ? opts.defaultLayer : "";
   }
 
   onOpen() {
@@ -61,7 +64,19 @@ export class NewRouteModal extends Modal {
       o.value = s;
     }
     styleSel.value = this.style;
-    styleSel.onchange = () => (this.style = styleSel.value);
+    // 风格是什么：语义预设 → 默认笔刷（线型 / 箭头 / 曲度 / 流速 / 线宽）与图例
+    const styleHint = contentEl.createDiv({ cls: "fy-nroute-hint" });
+    const syncStyleHint = () => {
+      const desc = ROUTE_PRESETS[this.style]?.desc ?? "";
+      styleHint.setText(
+        `风格 = 语义预设：${desc}。它决定新建路线的默认笔刷（线型 / 箭头 / 曲度 / 流速 / 线宽）与图例配色；建好后可在「路线工作室」换成任意笔刷。`
+      );
+    };
+    styleSel.onchange = () => {
+      this.style = styleSel.value;
+      syncStyleHint();
+    };
+    syncStyleHint();
 
     const row3 = contentEl.createDiv({ cls: "fy-optrow" });
     row3.createSpan({ text: "挂靠分组" });
@@ -73,6 +88,7 @@ export class NewRouteModal extends Modal {
       o.value = n;
     }
     layerSel.value = this.layer;
+    if (this.layer) layerSel.title = "已按停靠点共同所在的分组预填；可改";
     layerSel.onchange = () => (this.layer = layerSel.value);
 
     const row4 = contentEl.createDiv({ cls: "fy-optrow" });

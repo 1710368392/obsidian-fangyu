@@ -119,6 +119,8 @@ export interface FangyuSettings {
   defaultLayer: string;
   /** 时间轴轨道面板（方案 C）开关 */
   showTracks?: boolean;
+  /** 演出台高度（px）；缺省 540，拖动上限随地图高度 */
+  showHeight?: number;
   /** 自定义世界（手绘图 / 扫描图） */
   worlds: WorldDef[];
   /** 简图：省名标注 */
@@ -220,15 +222,15 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   focus: { country: "", admin1: "" },
   toolDock: {
     mode: "collapsed",
-    // 默认分组与排序按用户 2026-10-24 的实际排列（上→下即栏内顺序）：
-    // 图层+路线 / 历史 / 底图+预览 / 取景+经纬网+省名+聚焦 / 详细度
+    // 默认分组与排序（16 号计划批 1 之后，上→下即栏内顺序）：
+    // 图层+路线 / 属性 / 历史 / 图面+预览。
+    // 老档里「底图 / 详细度 / 经纬网 / 省名 / 聚焦 / 取景」六个入口由
+    // migrateCanvasSlots 合并成「图面」，位置取最靠上的那个（保住用户排过的顺序）
     slots: [
       { tools: ["layers", "routes"] },
       { tools: ["props"], open: false },
       { tools: ["history"] },
-      { tools: ["basemap", "preview"] },
-      { tools: ["view", "grid", "labels", "focus"] },
-      { tools: ["levels"] },
+      { tools: ["canvas", "preview"] },
     ],
     panelW: 300,
     railW: 30,
@@ -242,6 +244,9 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   plateScale: 2,
   markerIcons: true,
   closeFlywinOnCanvasClick: false,
+  /** 时间轴轨道面板：默认收起，需要时从时间条上的「轨道」按钮开 */
+  showTracks: false,
+  showHeight: 540,
   activeScene: "",
   diagTrace: "lean",
 };

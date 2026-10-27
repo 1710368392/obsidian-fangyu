@@ -346,7 +346,7 @@ export class LayerPanel {
 
       // 选中（单击）＝ PS 的高亮层，顶部属性条与「属性」面板跟着换对象；
       // 双击行 = 打开「属性」面板（PS 双击图层开图层样式）
-      row.onclick = () => this.host.focusLayerId(l.id);
+      row.onclick = () => this.focusLayerRow(l.id);
       row.ondblclick = (ev) => {
         if ((ev.target as HTMLElement).closest("button, input, select")) return;
         this.host.selectedLayerId = l.id;
@@ -543,7 +543,16 @@ export class LayerPanel {
     this.applyLayerFilter();
     // 层列表是 .fy-layers 自己滚，重绘后必须补一次轨（内容高度变了，播放头位置也要跟着算）
     ensureScrollRail(this.host.layersEl);
-    // 从地图/路线面板选过来的：把这一行滚进视野，别让人自己找
+
+    // 图纸化：行首序号 + 程度条（2026-10-26）
+    this.decorateRows();
+
+    // 底部图标条（PS 式）：动作作用于选中层
+    this.renderLayersBar();
+
+    // 从地图/路线面板选过来的：把这一行滚进视野，别让人自己找。
+    // 必须放在 decorateRows / renderLayersBar 之后——底部条一变高，列表视口会缩，
+    // 先滚再改布局会把目标行又挤出可视区（2026-10-27 实测差 18px）。
     if (this.host.focusLayerScroll) {
       this.host.focusLayerScroll = false;
       // 先滚到选中项（比组头更具体），没有再滚到组头
@@ -554,12 +563,6 @@ export class LayerPanel {
         sel?.scrollIntoView({ block: "nearest" });
       }
     }
-
-    // 图纸化：行首序号 + 程度条（2026-10-26）
-    this.decorateRows();
-
-    // 底部图标条（PS 式）：动作作用于选中层
-    this.renderLayersBar();
   }
 
   /** 图层行的图纸化装饰：`01` 式序号 + 一条细程度条（该层点数 / 最大层）。
@@ -676,6 +679,35 @@ export class LayerPanel {
     this.host.updateStatus(true);
   }
 
+  /** 地图上选中标点 → 面板展开到它所在的那一行（真实层 / 未收纳），并高亮。
+   *  没有归属层时展开「未收纳标点」；条目超过 60 条上限时退而把栈头滚出来。 */
+  revealPlaceRow(p: Place, layerId: string | null) {
+    if (layerId) this.openLayerIds.add(layerId);
+    else this.openLayerIds.add("__loosePts");
+    this.host.panelSelIds.clear();
+    this.host.panelSelIds.add(p.id);
+    this.host.focusLayerScroll = true;
+    // 面板这会儿没开着就别重绘离屏 DOM：留着 focusLayerScroll，等打开时那一次 render 再滚
+    if (!this.host.layersEl?.isConnected) return;
+    this.renderLayers();
+    if (!this.host.layersEl.querySelector(".fy-layer-item.is-sel")) {
+      const head = this.host.layersEl.querySelector(".fy-layer-row.is-unowned") as HTMLElement | null;
+      head?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  /** 点分组 / 搜索跳组：清掉标点行的单独高亮，面板主体换成这一层（属性页回图层样式） */
+  focusLayerRow(id: string | null) {
+    this.host.panelSelIds.clear();
+    this.host.focusLayerId(id);
+  }
+
+  /** 标点退选（点地图空白）：只撤掉行高亮，不动分组选中 */
+  clearItemSelection() {
+    this.host.panelSelIds.clear();
+    this.host.layersEl?.querySelectorAll(".fy-layer-item.is-sel").forEach((n) => n.removeClass("is-sel"));
+  }
+
   /** 轻选中：不重建面板 DOM（栈视图单击专用，select() 的共享选中会重建） */
   selectLite(p: Place) {
     this.host.selected = p;
@@ -686,7 +718,8 @@ export class LayerPanel {
     this.host.invalidate();
     this.host.updateStatus(true);
     this.host.updateCard(null);
-    this.host.dock!.refreshToolBody("preview");
+    // 属性页跟着换成这个点（面板里点条目与地图上点标记语义一致）
+    this.host.dock!.refreshToolBody("props");
   }
 
   /** 行内改名输入（双击项/组进入）：Enter 提交、Esc 取消、失焦提交 */
@@ -995,6 +1028,7 @@ export class LayerPanel {
           if (gl) this.host.selectedLayerId = gl.id;
           this.host.updateStatus(true);
           this.host.dock!.refreshToolBody("routes");
+          this.host.dock!.refreshToolBody("props");
         });
       };
       // 双击行空白 = 取景全线；双击**名字** = 改名
@@ -1353,7 +1387,7 @@ export class LayerPanel {
       el.scrollIntoView({ block: "nearest" });
       const name = el.dataset.name || "";
       const l = this.host.plugin.settings.layers.find((x) => x.name.toLowerCase() === name);
-      if (l) this.host.focusLayerId(l.id);
+      if (l) this.focusLayerRow(l.id);
     });
     if (i >= 0) {
       this.layerHitPos = i;

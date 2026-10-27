@@ -131,9 +131,11 @@ export async function exportPack(
     await ensureDir(app.vault.adapter, dest.split("/").slice(0, -1).join("/"));
 
     let text = await app.vault.read(f);
-    if (opts.scenePath && f.path === opts.scenePath) {
-      text = stripScope(text);
-      if (worldName) text = setField(text, "底图", worldName);
+    // 多场景包：每篇 `类型: 场景` 都要剥掉 `范围:`，否则包里的第二个场景会指回原库目录
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    if (fm && /^\s*类型\s*[:：]\s*场景\s*$/m.test(fm[1])) text = stripScope(text);
+    if (opts.scenePath && f.path === opts.scenePath && worldName) {
+      text = setField(text, "底图", worldName);
     }
 
     // 链接处理：
