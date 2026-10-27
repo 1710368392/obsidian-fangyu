@@ -1,5 +1,6 @@
 import { MarkdownRenderer, Menu, Notice, TFile } from "obsidian";
 import type { App, Component } from "obsidian";
+import { parseExcerptBody } from "../ui/excerpt";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import type { DockLayer } from "../settings";
 import { clamp, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
@@ -557,26 +558,33 @@ export class Interaction {
     return this.mcardEl;
   }
 
-  /** 笔记开头当摘要：剥 frontmatter / 图片嵌入 / 链接语法，取前 160 字 */
-  private async loadExcerpt(p: Place): Promise<string> {
+  /** 笔记开头当摘要：剥 frontmatter / 链接语法，取前 160 字。
+   *  正文只有 `![[别的笔记]]` 时（这篇笔记本身没字），跟着嵌入走一层 —— 否则卡片会说「没有正文」，
+   *  可用户在笔记里明明看得到内容（2026-10-27 混乱图书馆）。 */
+  private async loadExcerpt(p: Place, depth = 0): Promise<string> {
     const hit = this.noteExcerpt.get(p.path);
     if (hit != null) return hit;
     let text = "";
+    let embeds: string[] = [];
     const f = this.host.app.vault.getAbstractFileByPath(p.path);
     if (f instanceof TFile) {
       try {
         const raw = await this.host.app.vault.cachedRead(f);
-        text = raw
-          .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "")
-          .replace(/!\[\[[^\]]*\]\]/g, "")
-          .replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_m, a, b) => (b || a))
-          .replace(/^#{1,6}\s*/gm, "")
-          .replace(/[*_`>]/g, "")
-          .replace(/\n{2,}/g, "\n")
-          .trim()
-          .slice(0, 160);
+        ({ text, embeds } = parseExcerptBody(raw));
       } catch {
         text = "";
+      }
+    }
+    // 自己没有正文：找第一个「能解析成 md 笔记」的嵌入，用它的摘要顶上（最多两层，防环）
+    if (!text && depth < 2) {
+      for (const link of embeds) {
+        const dest = this.host.app.metadataCache.getFirstLinkpathDest(link, p.path);
+        if (!(dest instanceof TFile) || dest.extension !== "md") continue;
+        const sub = await this.loadExcerpt({ path: dest.path } as Place, depth + 1);
+        if (sub) {
+          text = sub;
+          break;
+        }
       }
     }
     this.noteExcerpt.set(p.path, text);
