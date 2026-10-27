@@ -6600,3 +6600,11 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-year-input::placeholder {
   color: var(--text-faint);
 }
+
+/* 演出台头部那一份要窄一档：同一行还要塞时钟、倍速、LOOP、镜头跟随 */
+.fy-show-transport .fy-year-input {
+  width: 74px;
+  height: 20px;
+  font-size: 11px;
+  vertical-align: middle;
+}

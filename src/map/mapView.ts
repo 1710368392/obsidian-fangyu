@@ -836,6 +836,12 @@ export class FangyuMapView extends ItemView {
         this.syncTimeBar();
         this.tracks?.syncPlayhead();
       },
+      // 镜头跟随（16 号批 1 从取景面板挪出来，批 3b 落到演出台头部）
+      getCamFollow: () => this.cameraFollow,
+      toggleCameraFollow: () => {
+        this.toggleCameraFollow();
+        this.updateStatus();
+      },
       playWindow: (a, b) => this.playShowWindow(a, b),
       pause: () => {
         this.player?.pause();
@@ -910,6 +916,7 @@ export class FangyuMapView extends ItemView {
     });
     this.tracks.setVisible(!!this.plugin.settings.showTracks);
     this.trkBtn?.toggleClass("is-active", !!this.plugin.settings.showTracks);
+    this.syncTimeBarVisibility();
 
     // 幕字幕条：浮在地图底部，pointer-events:none 不挡操作
     this.actBarEl = this.mapWrap.createDiv({ cls: "fy-actbar is-hidden" });
@@ -932,7 +939,14 @@ export class FangyuMapView extends ItemView {
     void this.plugin.saveSettings();
     this.tracks?.setVisible(on);
     this.trkBtn?.toggleClass("is-active", on);
+    this.syncTimeBarVisibility();
     if (on) this.refreshTracks();
+  }
+
+  /** 时间条与演出台头部是同一套控件，同屏只留一套（16 号批 3b）。
+   *  演出台开着就把时间条收起来，否则屏幕上有两份播放键、两个年份框。 */
+  private syncTimeBarVisibility() {
+    this.timeBar?.toggleClass("is-hidden", !!this.tracks?.visible);
   }
 
   private refreshTracks() {
@@ -1091,6 +1105,7 @@ export class FangyuMapView extends ItemView {
     void this.plugin.saveSettings();
     this.tracks?.setVisible(false);
     this.trkBtn?.removeClass("is-active");
+    this.syncTimeBarVisibility();
   }
 
   private openNoteFile(path: string) {

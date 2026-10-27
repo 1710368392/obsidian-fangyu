@@ -16,6 +16,8 @@ import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
 import { easeOf } from "../anim/ease";
 import { formatYearShort, parseYearToken } from "../geo/year";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
+// 16 号批 3b：播放控件与年份框和时间条共用同一套
+import { playGlyph, parseYearText, TRANSPORT_TITLE, yearFieldHTML } from "./transport";
 
 export interface ShowSceneMeta {
   path: string;
@@ -64,6 +66,9 @@ export interface ShowHost {
   stepYear(d: number): void;
   cycleSpeed(): void;
   toggleLoop(): void;
+  /** 镜头跟随（16 号批 1 从取景面板挪过来的，播放时才有意义） */
+  getCamFollow(): boolean;
+  toggleCameraFollow(): void;
   playWindow(start: number, end: number): void;
   pause(): void;
   canUndo(): boolean;
@@ -490,7 +495,39 @@ export class ShowEditor {
     this.root.innerHTML = `${this.headerHTML(d, idx, n)}${this.bodyHTML(d, idx, n)}${this.footHTML(d)}`;
     this.ensureResizeHandle();
     this.bindIcons();
+    this.wireYearInput();
     this.applyPlayhead();
+  }
+
+  /** 年份框：回车生效、Esc 还原、失焦提交。
+   *  与时间条上那一个共用同一套解析（parseYearText），认不出来就还原，绝不乱改年份。 */
+  private wireYearInput() {
+    const inp = this.root.querySelector("[data-year-input]") as HTMLInputElement | null;
+    if (!inp) return;
+    const paint = () => {
+      const y = this.host.getYear();
+      inp.value = y == null ? "" : fmtYear(y);
+    };
+    const commit = () => {
+      const r = parseYearText(inp.value);
+      if (r === undefined) {
+        paint();
+        return;
+      }
+      this.host.setYear(r);
+    };
+    inp.addEventListener("keydown", (ev) => {
+      ev.stopPropagation(); // 输入框里打字不该被播放快捷键吃掉（空格是播放）
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        commit();
+        inp.blur();
+      } else if (ev.key === "Escape") {
+        paint();
+        inp.blur();
+      }
+    });
+    inp.addEventListener("blur", commit);
   }
 
   /** render() 会重写 innerHTML，把手必须每次补回 */
@@ -511,6 +548,7 @@ export class ShowEditor {
     const dur = tm.duration;
     const playing = this.host.isPlaying();
     const loop = this.host.getLoop();
+    const camFollow = this.host.getCamFollow();
     const canU = this.host.canUndo();
     const canR = this.host.canRedo();
     return `<header class="fy-show-head">
@@ -521,13 +559,14 @@ export class ShowEditor {
       </div>
       <div class="fy-show-transport">
         <button class="tbtn" data-tr="home" title="回到本场起点">⏮</button>
-        <button class="tbtn" data-tr="back" title="退 0.1 年">◀</button>
-        <button class="tbtn play" data-tr="play" title="播放 / 暂停（空格）">${playing ? "❚❚" : "▶"}</button>
-        <button class="tbtn" data-tr="fwd" title="进 0.1 年">▶</button>
+        <button class="tbtn" data-tr="back" title="${TRANSPORT_TITLE.back}">◀</button>
+        <button class="tbtn play" data-tr="play" title="${TRANSPORT_TITLE.play}">${playGlyph(playing)}</button>
+        <button class="tbtn" data-tr="fwd" title="${TRANSPORT_TITLE.fwd}">▶</button>
         <button class="tbtn" data-tr="end" title="到本场终点">⏭</button>
-        <div class="clock"><span class="c"><b data-clock>${fmtClock(play)}</b><small> / ${fmtClock(dur)}</small></span><span class="y">年 <b data-year>${year == null ? "—" : fmtYear(year)}</b> · <span data-rate>${this.activeRateLabel()}</span> 年/秒 · <span data-loopword>${loop ? "循环" : "一次"}</span></span></div>
-        <button class="tbtn small" data-tr="speed" data-speed>${this.host.getSpeed()}×</button>
-        <button class="tbtn small ${loop ? "on" : ""}" data-tr="loop" data-loop>LOOP</button>
+        <div class="clock"><span class="c"><b data-clock>${fmtClock(play)}</b><small> / ${fmtClock(dur)}</small></span><span class="y">年 ${yearFieldHTML(year)} · <span data-rate>${this.activeRateLabel()}</span> 年/秒 · <span data-loopword>${loop ? "循环" : "一次"}</span></span></div>
+        <button class="tbtn small" data-tr="speed" data-speed title="${TRANSPORT_TITLE.speed}">${this.host.getSpeed()}×</button>
+        <button class="tbtn small ${loop ? "on" : ""}" data-tr="loop" data-loop title="${TRANSPORT_TITLE.loop}">LOOP</button>
+        <button class="tbtn small ${camFollow ? "on" : ""}" data-tr="camfollow" data-camfollow title="镜头跟随：播放/拖时间时按「镜头:」取景">🎥</button>
       </div>
       <div class="fy-show-actions">
         <button class="abtn" data-undo ${canU ? "" : "disabled"} title="撤销（Ctrl+Z）">↶</button>
@@ -1339,6 +1378,7 @@ export class ShowEditor {
     else if (action === "fwd") this.host.stepYear(0.1);
     else if (action === "speed") this.host.cycleSpeed();
     else if (action === "loop") this.host.toggleLoop();
+    else if (action === "camfollow") this.host.toggleCameraFollow();
     this.sync();
   }
 
@@ -1925,15 +1965,20 @@ export class ShowEditor {
     const play = y == null ? 0 : tm.playAt(y) - tm.playAt(sw.start);
     const clock = this.root.querySelector("[data-clock]") as HTMLElement | null;
     if (clock) clock.textContent = fmtClock(play);
-    const yearEl = this.root.querySelector("[data-year]") as HTMLElement | null;
-    if (yearEl) yearEl.textContent = y == null ? "—" : fmtYear(y);
+    // 年份现在是可编辑框：用户正在里面打字时别去覆盖他
+    const yearInput = this.root.querySelector("[data-year-input]") as HTMLInputElement | null;
+    if (yearInput && document.activeElement !== yearInput) {
+      yearInput.value = y == null ? "" : fmtYear(y);
+    }
     const rateEl = this.root.querySelector("[data-rate]") as HTMLElement | null;
     if (rateEl) rateEl.textContent = y == null ? "—" : rateAt(d, y).toFixed(2);
     const tn = this.root.querySelector("[data-temponow]") as HTMLElement | null;
     if (tn) tn.textContent = y == null ? "—" : rateAt(d, y).toFixed(2);
     const playing = this.host.isPlaying();
     const playBtn = this.root.querySelector(".fy-show-transport .play") as HTMLElement | null;
-    if (playBtn) playBtn.textContent = playing ? "❚❚" : "▶";
+    if (playBtn) playBtn.textContent = playGlyph(playing);
+    const camBtn = this.root.querySelector("[data-camfollow]") as HTMLElement | null;
+    if (camBtn) camBtn.classList.toggle("on", this.host.getCamFollow());
     const loop = this.host.getLoop();
     const loopBtn = this.root.querySelector("[data-loop]") as HTMLElement | null;
     if (loopBtn) loopBtn.classList.toggle("on", loop);
