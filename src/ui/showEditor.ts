@@ -1556,6 +1556,9 @@ export class ShowEditor {
       this.sync();
       return;
     }
+    // 点镜头轨的其余部分（轨名 / 曲线）也进镜头检视。
+    // 以前只有帧点能选中，而帧点是个 6px 的圆——想改镜头得先点中它，太难了。
+    if (t.closest('[data-track="camera"]')) { this.pickCamera(); return; }
 
     const kf = t.closest("[data-kf-year]") as HTMLElement | null;
     if (kf) {
