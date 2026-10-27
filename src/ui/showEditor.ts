@@ -86,6 +86,8 @@ export interface ShowHost {
   openNote(path: string): void;
   /** 当前视图（拍镜头帧用）：中心 + 缩放 */
   getView(): { lng: number; lat: number; zoom: number };
+  /** 跑一个插件命令（导出这类入口统一收在 ⋯ 里，别再各自摊在面板上） */
+  runCommand(id: string): void;
   switchShow(path: string, name: string): Promise<void>;
   createShow(opts: { name: string; folder: string; start: number; end: number }): Promise<{ path: string; name: string } | null>;
   duplicateShow(): Promise<{ path: string; name: string } | null>;
@@ -578,6 +580,7 @@ export class ShowEditor {
         <button class="abtn" data-undo ${canU ? "" : "disabled"} title="撤销（Ctrl+Z）">↶</button>
         <button class="abtn" data-redo ${canR ? "" : "disabled"} title="重做（Ctrl+Shift+Z）">↷</button>
         <button class="abtn text" data-open-scene ${d.activePath ? "" : "disabled"} title="打开场景笔记（幕 / 节奏 / 镜头都在 frontmatter）">场景笔记</button>
+        <button class="abtn" data-show-more title="导出与更多">⋯</button>
         <button class="abtn text" data-close title="收起演出台">收起</button>
       </div>
     </header>`;
@@ -1438,6 +1441,22 @@ export class ShowEditor {
     }
     if (t.closest("[data-undo]")) { void this.host.undo(); return; }
     if (t.closest("[data-redo]")) { void this.host.redo(); return; }
+    // 导出与更多（16 号批 5）：截图 / 图版 / 帧序列不再各摊一块，统一从这个 ⋯ 进
+    if (t.closest("[data-show-more]")) {
+      ev.stopPropagation();
+      const menu = new Menu();
+      menu.addItem((i) =>
+        i.setTitle("导出当前截图").setIcon("camera").onClick(() => this.host.runCommand("export-screenshot"))
+      );
+      menu.addItem((i) =>
+        i.setTitle("导出图版（A4）").setIcon("file-image").onClick(() => this.host.runCommand("export-plate"))
+      );
+      menu.addItem((i) =>
+        i.setTitle("导出本场帧序列").setIcon("film").onClick(() => this.host.runCommand("export-frames"))
+      );
+      menu.showAtMouseEvent(ev);
+      return;
+    }
     if (t.closest("[data-close]")) { this.host.close(); return; }
     if (t.closest("[data-open-scene]")) { if (d.activePath) this.host.openNote(d.activePath); return; }
 

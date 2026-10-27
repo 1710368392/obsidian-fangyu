@@ -351,6 +351,15 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
+    // 16 号计划批 5：演出模式（藏起工具坞 / 状态栏 / 演出台，只留画面 + 播放条）
+    this.addCommand({
+      id: "show-mode",
+      name: "演出模式（藏起面板，只留播放条）",
+      callback: () => {
+        void this.mapView().then((v) => v?.toggleShowMode());
+      },
+    });
+
     this.addCommand({
       id: "fly-next",
       name: "逐个浏览地点",

@@ -6642,6 +6642,19 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   color: var(--faint);
   opacity: 0.65;
 }
+/* 16 号计划批 5：演出模式 —— 所有「编辑用」的东西都收起来，只留画面和播放条。
+   时间条反而要露出来：演这个模式里它就是那条迷你播放条。 */
+.fangyu-view.is-showmode .fy-toolrail,
+.fangyu-view.is-showmode .fy-dockpanel,
+.fangyu-view.is-showmode .fy-dock-divider,
+.fangyu-view.is-showmode .fy-statusbar,
+.fangyu-view.is-showmode .fy-show {
+  display: none !important;
+}
+.fangyu-view.is-showmode .fy-timebar {
+  display: flex !important;
+}
+
 /* 分段 / 停顿那几行是四列（序号 起 止 速度 ×），给每个输入框平均分配 */
 .fy-show-rail .frow-4 > .fin {
   flex: 1 1 0;

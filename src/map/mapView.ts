@@ -723,6 +723,11 @@ export class FangyuMapView extends ItemView {
   /** Esc：取消进行中的工具拖拽（结构改动随 undo 闭包还原）；没拖拽就逐层退出。
    *  返回 true = 这次 Esc 被消费掉了。 */
   private handleEscape(): boolean {
+    // 演出模式：Esc 第一下就退出来，别先去清选中（16 号批 5）
+    if (this.showMode) {
+      this.toggleShowMode(false);
+      return true;
+    }
     if (this.dock!.toolDrag) {
       this.cancelToolDrag();
       return true;
@@ -844,6 +849,9 @@ export class FangyuMapView extends ItemView {
       },
       // 拍镜头帧要读当前视图（16 号批 4）
       getView: () => ({ lng: this.center.lng, lat: this.center.lat, zoom: this.zoom }),
+      // 导出入口收在演出台的 ⋯ 里（16 号批 5），实际执行仍是那几个命令
+      // Obsidian 的 commands 不在 App 的公开类型里，但运行时一直在——这里只是转调
+      runCommand: (id: string) => void (this.app as any).commands?.executeCommandById?.(`fangyu:${id}`),
       playWindow: (a, b) => this.playShowWindow(a, b),
       pause: () => {
         this.player?.pause();
@@ -946,9 +954,23 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 时间条与演出台头部是同一套控件，同屏只留一套（16 号批 3b）。
-   *  演出台开着就把时间条收起来，否则屏幕上有两份播放键、两个年份框。 */
+   *  演出台开着就把时间条收起来，否则屏幕上有两份播放键、两个年份框。
+   *  例外：演出模式里时间条反过来要露出来，它就是那条「迷你播放条」。 */
   private syncTimeBarVisibility() {
-    this.timeBar?.toggleClass("is-hidden", !!this.tracks?.visible);
+    this.timeBar?.toggleClass("is-hidden", !this.showMode && !!this.tracks?.visible);
+  }
+
+  /** 演出模式（16 号批 5）：藏起工具坞 / 状态栏 / 演出台，只留字幕条 + 时间条。
+   *  Esc 退出（见 handleEscape 的第一条）。 */
+  private showMode = false;
+
+  toggleShowMode(on = !this.showMode) {
+    this.showMode = on;
+    this.contentEl.toggleClass("is-showmode", on);
+    // 出口重排：演出模式下时间条要回来当迷你播放条
+    this.syncTimeBarVisibility();
+    this.updateStatus();
+    new Notice(on ? "方舆：演出模式（Esc 退出）" : "方舆：退出演出模式");
   }
 
   private refreshTracks() {
