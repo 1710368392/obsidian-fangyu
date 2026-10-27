@@ -842,6 +842,8 @@ export class FangyuMapView extends ItemView {
         this.toggleCameraFollow();
         this.updateStatus();
       },
+      // 拍镜头帧要读当前视图（16 号批 4）
+      getView: () => ({ lng: this.center.lng, lat: this.center.lat, zoom: this.zoom }),
       playWindow: (a, b) => this.playShowWindow(a, b),
       pause: () => {
         this.player?.pause();

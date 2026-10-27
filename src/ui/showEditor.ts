@@ -18,6 +18,8 @@ import { formatYearShort, parseYearToken } from "../geo/year";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { playGlyph, parseYearText, TRANSPORT_TITLE, yearFieldHTML } from "./transport";
+// 16 号批 4：镜头帧写回场景笔记的 `镜头:`
+import { addCameraKey, dropCameraKey } from "../scene/write";
 
 export interface ShowSceneMeta {
   path: string;
@@ -82,6 +84,8 @@ export interface ShowHost {
   openRouteStudio(path: string): void;
   openEventEditor(): void;
   openNote(path: string): void;
+  /** 当前视图（拍镜头帧用）：中心 + 缩放 */
+  getView(): { lng: number; lat: number; zoom: number };
   switchShow(path: string, name: string): Promise<void>;
   createShow(opts: { name: string; folder: string; start: number; end: number }): Promise<{ path: string; name: string } | null>;
   duplicateShow(): Promise<{ path: string; name: string } | null>;
@@ -976,7 +980,7 @@ export class ShowEditor {
         <div class="kv"><span>素材</span><b>${d.places.length} 标点 / ${d.routes.length} 路线</b></div>
       </div>
       <div class="ins-sec"><div class="k">怎么改</div>
-        <div class="tips">· 点谱面上的标点条 / 菱形，或在左侧素材里选一条。<br>· 关键帧写回标点笔记的 <code>关键帧:</code>；区间写回 <code>存在:</code>。<br>· 幕 / 节奏 / 镜头仍在场景笔记 frontmatter，按 <b>场景笔记</b> 去改。</div>
+        <div class="tips">· 点谱面上的标点条 / 菱形，或在左侧素材里选一条。<br>· 关键帧写回标点笔记的 <code>关键帧:</code>；区间写回 <code>存在:</code>。<br>· 点「镜头」轨可以在当前视图<b>拍一帧</b>（写回场景笔记的 <code>镜头:</code>）；幕 / 节奏仍按 <b>场景笔记</b> 改。</div>
         <div class="btns"><button class="b" data-open-scene ${d.activePath ? "" : "disabled"}>打开场景笔记</button></div>
       </div>
       <div class="ins-sec last"><div class="k">来源</div><div class="src">${esc(d.sceneSource || "—")}</div></div>
@@ -1053,12 +1057,49 @@ export class ShowEditor {
     const now = cameraAt(keys, y);
     const sel = this.sel as { kind: "camera"; keyT?: number };
     const selKey = keys.find((k) => sel.keyT != null && Math.abs(k.t - sel.keyT) < 1e-6) ?? null;
-    const list = keys.map((k) => `<div class="camrow ${selKey === k ? "on" : ""}" data-cam-row="${k.t}"><span>${fmtYear(k.t)}</span><span>${k.zoom.toFixed(2)}×</span><span>${k.lng.toFixed(2)}, ${k.lat.toFixed(2)}</span></div>`).join("");
+    const list = keys
+      .map(
+        (k) =>
+          `<div class="camrow ${selKey === k ? "on" : ""}" data-cam-row="${k.t}"><span>${fmtYear(k.t)}</span><span>${k.zoom.toFixed(2)}×</span><span>${k.lng.toFixed(2)}, ${k.lat.toFixed(2)}</span><button class="x" data-cam-del="${k.t}" title="删掉这一帧">×</button></div>`
+      )
+      .join("");
     return `<div class="insp">
       <div class="ins-head"><span class="code">CAM</span><div class="title"><div class="nm">镜头</div><div class="kind">场景镜头 · ${keys.length} 帧${now ? ` · 当前 ${now.zoom.toFixed(2)}×` : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
-      <div class="ins-sec"><div class="k">镜头帧 <span class="r">只读</span></div><div class="camlist">${list || `<div class="rail-empty">场景笔记里没有写「镜头:」</div>`}</div></div>
-      <div class="ins-sec last"><div class="tiny">镜头关键帧在场景笔记的 <code>镜头:</code> 里；演出台先做取景预览，写入下一轮接。</div><div class="btns"><button class="b" data-open-scene ${d.activePath ? "" : "disabled"}>打开场景笔记</button></div></div>
+      <div class="ins-sec"><div class="k">镜头帧</div><div class="camlist">${list || `<div class="rail-empty">还没有镜头帧：调好视图，点下面「拍一帧」。</div>`}</div></div>
+      <div class="ins-sec last">
+        <div class="btns"><button class="b pri" data-cam-shoot ${d.activePath ? "" : "disabled"}>在当前视图拍一帧</button></div>
+        <div class="tiny">写进场景笔记的 <code>镜头:</code>：年 = 当前播放头（${fmtYear(y)}），中心与缩放 = 当前视图。同年已有帧会被覆盖；播放时开 🎥 才看得到镜头动。</div>
+      </div>
     </div>`;
+  }
+
+  /** 拍一帧：当前播放头 + 当前视图 → 场景笔记的 `镜头:`（16 号批 4） */
+  private async shootCamera() {
+    const d = this.data;
+    if (!d?.activePath) {
+      new Notice("方舆：先在左侧选一场场景");
+      return;
+    }
+    const y = this.host.getYear();
+    if (y == null) {
+      new Notice("方舆：先把播放头停在一个年份上");
+      return;
+    }
+    const v = this.host.getView();
+    const ok = await addCameraKey(this.host.app, d.activePath, { t: y, lng: v.lng, lat: v.lat, zoom: v.zoom });
+    new Notice(ok ? `方舆：已在 ${fmtYear(y)} 拍下这一帧` : "方舆：写回失败（场景笔记没有 frontmatter？）");
+    if (ok) this.host.refresh();
+    this.renderRail();
+  }
+
+  /** 删掉某一年的镜头帧 */
+  private async dropCameraFrame(t: number) {
+    const d = this.data;
+    if (!d?.activePath) return;
+    const ok = await dropCameraKey(this.host.app, d.activePath, t);
+    new Notice(ok ? `方舆：已删掉 ${fmtYear(t)} 那一帧` : "方舆：删除失败");
+    if (ok) this.host.refresh();
+    this.renderRail();
   }
 
   private eventInspector(e: SceneEvent): string {
@@ -1182,6 +1223,10 @@ export class ShowEditor {
     if (!d) return;
     const tr = t.closest("[data-tr]") as HTMLElement | null;
     if (tr) { this.onTransport(tr.dataset.tr!); return; }
+    // 镜头帧：拍一帧 / 删一帧（16 号批 4）
+    if (t.closest("[data-cam-shoot]")) { void this.shootCamera(); return; }
+    const camDel = t.closest("[data-cam-del]") as HTMLElement | null;
+    if (camDel) { void this.dropCameraFrame(Number(camDel.dataset.camDel)); return; }
     if (t.closest("[data-undo]")) { void this.host.undo(); return; }
     if (t.closest("[data-redo]")) { void this.host.redo(); return; }
     if (t.closest("[data-close]")) { this.host.close(); return; }

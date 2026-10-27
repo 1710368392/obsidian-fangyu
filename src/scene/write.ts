@@ -1,0 +1,90 @@
+/** 场景笔记的写回（[[16-工具坞与演出台整合]] 批 4）
+ *
+ *  演出台以前只读：幕 / 节奏 / 镜头都在场景笔记 frontmatter 里，改一个幕要开笔记手改 YAML。
+ *  这里收口写回逻辑，UI 只管调。
+ *
+ *  两条原则：
+ *  ① 只整体重写**那一个字段**，不做逐行编辑——YAML 的缩进/引号/转义组合太多，
+ *    逐行改迟早写出半截文档；
+ *  ② 改镜头时**只动被操作的那一帧**，其余帧原样留在数组里。有些帧写的是
+ *    `层级: 中国/陕西` 而不是坐标，解析再写回会把它们全变成显式坐标——那是信息损失。
+ */
+import { App, parseYaml, stringifyYaml, TFile } from "obsidian";
+import { parseYearToken } from "../geo/year";
+import { numOr } from "../util/str";
+import type { RawCameraKey } from "./types";
+
+/** frontmatter 的边界（与 index/eventBook.ts 同一套切法） */
+const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
+
+async function editSceneFrontmatter(
+  app: App,
+  path: string,
+  mutate: (data: Record<string, any>) => void
+): Promise<boolean> {
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) return false;
+  const raw = await app.vault.read(f);
+  const m = raw.match(FM_RE);
+  if (!m) return false;
+  const data = (parseYaml(m[1]) ?? {}) as Record<string, any>;
+  mutate(data);
+  const yaml = stringifyYaml(data).replace(/\n+$/, "");
+  await app.vault.modify(f, `---\n${yaml}\n---${raw.slice(m[0].length)}`);
+  return true;
+}
+
+/** 从一条原始的镜头项里读年份（键名可能是 年 / year / t / at / 时间） */
+function yearOfCameraItem(item: any): number | null {
+  if (!item || typeof item !== "object") return null;
+  for (const k of ["年", "year", "t", "at", "时间"]) {
+    if (item[k] == null) continue;
+    const y = parseYearToken(String(item[k]));
+    if (y != null) return y;
+    const n = numOr(item[k]);
+    if (n != null) return n;
+  }
+  return null;
+}
+
+/** 拍一帧：把当前视图写进 `镜头:`。同年已有帧就覆盖（同年两个帧采样时先后顺序会打架）。 */
+export async function addCameraKey(
+  app: App,
+  path: string,
+  key: { t: number; lng: number; lat: number; zoom: number }
+): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    const arr: any[] = Array.isArray(data["镜头"]) ? data["镜头"].slice() : [];
+    const kept = arr.filter((item) => {
+      const y = yearOfCameraItem(item);
+      return y == null || Math.abs(y - key.t) > 1e-6;
+    });
+    kept.push({
+      年: key.t,
+      // 「纬度, 经度」——与 parseCoord 的读法一致，反着写会让镜头飞到另一个半球
+      中心: `${key.lat.toFixed(5)}, ${key.lng.toFixed(5)}`,
+      缩放: Number(key.zoom.toFixed(3)),
+    });
+    kept.sort((a, b) => (yearOfCameraItem(a) ?? 0) - (yearOfCameraItem(b) ?? 0));
+    data["镜头"] = kept;
+  });
+}
+
+/** 删掉某一年的镜头帧；删空了就把整个字段去掉 */
+export async function dropCameraKey(app: App, path: string, t: number): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    if (!Array.isArray(data["镜头"])) return;
+    const kept = data["镜头"].filter((item: any) => {
+      const y = yearOfCameraItem(item);
+      return y == null || Math.abs(y - t) > 1e-6;
+    });
+    // 留 `镜头: []` 会让检视显示「0 帧」却看不出是空壳，索性整段删掉
+    if (kept.length) data["镜头"] = kept;
+    else delete data["镜头"];
+  });
+}
+
+/** 给 UI 用：把解析后的帧转成写回用的形状（层级已经解析成坐标了，只能写坐标） */
+export function cameraKeyOf(t: number, v: { lng: number; lat: number; zoom: number }): RawCameraKey {
+  return { t, lng: v.lng, lat: v.lat, zoom: v.zoom };
+}
