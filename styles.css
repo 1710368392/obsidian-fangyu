@@ -6608,3 +6608,57 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   font-size: 11px;
   vertical-align: middle;
 }
+
+/* 16 号计划批 4b：幕检视器的表单行（名称 / 起 / 止 / 色调 / 入场 / 聚焦）。
+   字号跟着演出台右栏那一套走（7.5–10px），别用正文尺寸撑破栏宽。 */
+.fy-show-rail .frow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+}
+.fy-show-rail .frow > span {
+  flex: 0 0 30px;
+  font: 7.5px var(--font-monospace, monospace);
+  color: var(--faint);
+}
+.fy-show-rail .frow > .fin {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 19px;
+  padding: 0 5px;
+  font-size: 10px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 3px;
+  color: var(--text-normal);
+}
+.fy-show-rail .frow > .fin[type="color"] {
+  padding: 0 2px;
+}
+/* 占位文字要一眼看出是「提示」而不是「已有值」：幕检视里「聚焦」的 placeholder
+   是「中国/湖北省」，跟真值长得一样会让人以为这一幕已经设了聚焦。 */
+.fy-show-rail .frow > .fin::placeholder {
+  color: var(--faint);
+  opacity: 0.65;
+}
+/* 上场层的层名 chip：勾上 = 这一幕上场 */
+.fy-show-rail .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+.fy-show-rail .chip {
+  padding: 2px 7px;
+  font-size: 9px;
+  border-radius: 9px;
+  border: 1px solid var(--background-modifier-border);
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+.fy-show-rail .chip.on {
+  border-color: var(--fy-accent, #b4442e);
+  color: var(--fy-accent, #b4442e);
+}

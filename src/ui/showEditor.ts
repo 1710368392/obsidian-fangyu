@@ -19,7 +19,7 @@ import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { playGlyph, parseYearText, TRANSPORT_TITLE, yearFieldHTML } from "./transport";
 // 16 号批 4：镜头帧写回场景笔记的 `镜头:`
-import { addCameraKey, dropCameraKey } from "../scene/write";
+import { addAct, addCameraKey, dropAct, dropCameraKey, updateAct } from "../scene/write";
 
 export interface ShowSceneMeta {
   path: string;
@@ -108,6 +108,7 @@ type ShowSel =
   | { kind: "route"; path: string }
   | { kind: "camera"; keyT?: number }
   | { kind: "event"; id: string }
+  | { kind: "act"; idx: number }
   | null;
 
 interface TrackRow {
@@ -957,6 +958,10 @@ export class ShowEditor {
       const r = this.selectedRoute();
       if (r) return this.routeInspector(d, r);
     }
+    if (this.sel?.kind === "act") {
+      const a = d.tempo?.acts?.[this.sel.idx];
+      if (a) return this.actInspector(d, a, this.sel.idx);
+    }
     if (this.sel?.kind === "camera") return this.cameraInspector(d);
     if (this.sel?.kind === "event") {
       const e = d.events.find((x) => x.id === (this.sel as any).id);
@@ -1051,6 +1056,45 @@ export class ShowEditor {
     </div>`;
   }
 
+  /** 幕检视器（16 号批 4b）：这一幕的字段都能改，改完写回 `节奏.幕`。
+   *  以前改幕必须开场景笔记手改 YAML，这里是「在谱面上直接改脚本」的那一半。 */
+  private actInspector(d: ShowData, a: Act, idx: number): string {
+    const picked = new Set(a.layers ?? []);
+    const chips = d.layers
+      .map(
+        (l) =>
+          `<button class="chip ${picked.has(l.name) ? "on" : ""}" data-act-layer="${esc(l.name)}">${esc(l.name)}</button>`
+      )
+      .join("");
+    const ENTERS: Array<[string, string]> = [
+      ["", "无"],
+      ["fade", "淡入上浮"],
+      ["grow", "炸开"],
+      ["flyin", "自顶飞入"],
+      ["slide", "自左滑入"],
+    ];
+    const enterOpts = ENTERS.map(
+      ([v, label]) => `<option value="${v}"${(a.enter ?? "") === v ? " selected" : ""}>${label}</option>`
+    ).join("");
+    return `<div class="insp">
+      <div class="ins-head"><span class="code">ACT ${idx + 1}</span><div class="title"><div class="nm">${esc(a.name || "未命名幕")}</div><div class="kind">${fmtYear(a.from)}–${fmtYear(a.to)}</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-sec">
+        <label class="frow"><span>名称</span><input class="fin" data-act-name value="${esc(a.name || "")}" /></label>
+        <label class="frow"><span>起</span><input class="fin" data-act-from value="${fmtYear(a.from)}" /></label>
+        <label class="frow"><span>止</span><input class="fin" data-act-to value="${fmtYear(a.to)}" /></label>
+        <label class="frow"><span>色调</span><input class="fin" type="color" data-act-tone value="${a.tone || "#8a8f98"}" /></label>
+        <label class="frow"><span>入场</span><select class="fin" data-act-enter>${enterOpts}</select></label>
+      </div>
+      <div class="ins-sec"><div class="k">上场层 <span class="r">${picked.size ? picked.size + " 层" : "不接管"}</span></div><div class="chips">${chips || `<div class="rail-empty">还没有图层</div>`}</div><div class="tiny">勾上的层在这一幕上场；一个都不勾 = 不接管显隐。</div></div>
+      <div class="ins-sec"><div class="k">聚焦 / 取景</div>
+        <label class="frow"><span>聚焦</span><input class="fin" data-act-focus value="${esc(a.focusText || "")}" placeholder="中国/湖北省" /></label>
+        <div class="btns"><button class="b" data-act-cam>用当前视图</button>${a.view ? `<button class="b" data-act-camclear>清掉取景</button>` : ""}</div>
+        <div class="tiny">${a.view ? `取景 ${a.view.lat.toFixed(3)}, ${a.view.lng.toFixed(3)} · ${a.view.zoom.toFixed(2)}×` : "没有取景：这一幕不接管镜头"}</div>
+      </div>
+      <div class="ins-sec last"><div class="btns"><button class="b pri" data-act-new>在后面加一幕</button><button class="b" data-act-del>删掉这一幕</button></div></div>
+    </div>`;
+  }
+
   private cameraInspector(d: ShowData): string {
     const keys = d.camera.slice().sort((a, b) => a.t - b.t);
     const y = this.host.getYear() ?? this.sceneWin().start;
@@ -1100,6 +1144,49 @@ export class ShowEditor {
     new Notice(ok ? `方舆：已删掉 ${fmtYear(t)} 那一帧` : "方舆：删除失败");
     if (ok) this.host.refresh();
     this.renderRail();
+  }
+
+  /** 改一幕的字段并写回 `节奏.幕`（16 号批 4b） */
+  private async patchAct(idx: number, patch: Record<string, any>) {
+    const d = this.data;
+    if (!d?.activePath) return;
+    const ok = await updateAct(this.host.app, d.activePath, idx, patch);
+    if (!ok) {
+      new Notice("方舆：写回失败（场景笔记没有 frontmatter？）");
+      return;
+    }
+    this.host.refresh();
+    this.renderRail();
+  }
+
+  /** 在当前幕后面插一幕（起止自动接上前后幕） */
+  private async addActAfter(idx: number) {
+    const d = this.data;
+    if (!d?.activePath) return;
+    const ok = await addAct(this.host.app, d.activePath, idx);
+    if (!ok) {
+      new Notice("方舆：写回失败");
+      return;
+    }
+    this.host.refresh();
+    this.sel = { kind: "act", idx: idx + 1 };
+    this.render();
+  }
+
+  /** 删一幕。笔记改动不进 undo 栈，所以先问一句 */
+  private async deleteAct(idx: number) {
+    const d = this.data;
+    if (!d?.activePath) return;
+    const name = d.tempo?.acts?.[idx]?.name || "这一幕";
+    if (!window.confirm(`删掉「${name}」？会直接改场景笔记，不进撤销栈。`)) return;
+    const ok = await dropAct(this.host.app, d.activePath, idx);
+    if (!ok) {
+      new Notice("方舆：删除失败");
+      return;
+    }
+    this.host.refresh();
+    this.sel = null;
+    this.render();
   }
 
   private eventInspector(e: SceneEvent): string {
@@ -1227,6 +1314,27 @@ export class ShowEditor {
     if (t.closest("[data-cam-shoot]")) { void this.shootCamera(); return; }
     const camDel = t.closest("[data-cam-del]") as HTMLElement | null;
     if (camDel) { void this.dropCameraFrame(Number(camDel.dataset.camDel)); return; }
+    // 幕的按钮（16 号批 4b）
+    if (this.sel?.kind === "act") {
+      const idx = this.sel.idx;
+      const layerBtn = t.closest("[data-act-layer]") as HTMLElement | null;
+      if (layerBtn) {
+        const name = layerBtn.dataset.actLayer!;
+        const cur = new Set<string>(this.data?.tempo?.acts?.[idx]?.layers ?? []);
+        if (cur.has(name)) cur.delete(name);
+        else cur.add(name);
+        void this.patchAct(idx, { 层: cur.size ? Array.from(cur) : undefined });
+        return;
+      }
+      if (t.closest("[data-act-cam]")) {
+        const v = this.host.getView();
+        void this.patchAct(idx, { 取景: `${v.lat.toFixed(5)}, ${v.lng.toFixed(5)}, ${v.zoom.toFixed(2)}` });
+        return;
+      }
+      if (t.closest("[data-act-camclear]")) { void this.patchAct(idx, { 取景: undefined }); return; }
+      if (t.closest("[data-act-new]")) { void this.addActAfter(idx); return; }
+      if (t.closest("[data-act-del]")) { void this.deleteAct(idx); return; }
+    }
     if (t.closest("[data-undo]")) { void this.host.undo(); return; }
     if (t.closest("[data-redo]")) { void this.host.redo(); return; }
     if (t.closest("[data-close]")) { this.host.close(); return; }
@@ -1284,8 +1392,16 @@ export class ShowEditor {
 
     const act = t.closest("[data-act]") as HTMLElement | null;
     if (act) {
-      const a = d.tempo?.acts?.[Number(act.dataset.act)];
-      if (a) { this.host.pause(); this.host.setYear(a.from); this.sync(); }
+      const idx = Number(act.dataset.act);
+      const a = d.tempo?.acts?.[idx];
+      if (a) {
+        this.host.pause();
+        this.host.setYear(a.from);
+        // 点一下同时选中：右栏换成这一幕的检视（16 号批 4b）
+        this.sel = { kind: "act", idx };
+        this.railTab = "insp";
+        this.render();
+      }
       return;
     }
     const evEl = t.closest("[data-ev]") as HTMLElement | null;
@@ -1844,6 +1960,37 @@ export class ShowEditor {
 
   private onChange(ev: Event) {
     const t = ev.target as HTMLInputElement;
+    // 幕的字段（16 号批 4b）：改完直接写回 `节奏.幕`
+    if (this.sel?.kind === "act") {
+      const idx = this.sel.idx;
+      if (t.matches("[data-act-name]")) {
+        void this.patchAct(idx, { 名称: t.value.trim() });
+        return;
+      }
+      if (t.matches("[data-act-from]") || t.matches("[data-act-to]")) {
+        const isFrom = t.matches("[data-act-from]");
+        const y = parseYearText(t.value);
+        // 认不出来就还原，别把起止改成一个莫名其妙的数
+        if (y === undefined || y === null) {
+          this.renderRail();
+          return;
+        }
+        void this.patchAct(idx, isFrom ? { 起: y } : { 止: y });
+        return;
+      }
+      if (t.matches("[data-act-tone]")) {
+        void this.patchAct(idx, { 色调: t.value });
+        return;
+      }
+      if (t.matches("[data-act-enter]")) {
+        void this.patchAct(idx, { 入场: t.value || undefined });
+        return;
+      }
+      if (t.matches("[data-act-focus]")) {
+        void this.patchAct(idx, { 聚焦: t.value.trim() || undefined });
+        return;
+      }
+    }
     if (t.matches("[data-field]")) {
       const placeId = t.dataset.place;
       const routePath = t.dataset.route;

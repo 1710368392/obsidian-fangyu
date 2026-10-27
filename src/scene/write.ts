@@ -88,3 +88,65 @@ export async function dropCameraKey(app: App, path: string, t: number): Promise<
 export function cameraKeyOf(t: number, v: { lng: number; lat: number; zoom: number }): RawCameraKey {
   return { t, lng: v.lng, lat: v.lat, zoom: v.zoom };
 }
+
+/* ─────────────────────────── 幕 ─────────────────────────── */
+
+/** 「幕」藏在 `节奏:` 底下（不是顶层）——这是真实笔记的样子，别按顶层写。
+ *  create = true 时缺什么建什么。 */
+function actsArray(data: Record<string, any>, create = false): any[] | null {
+  let tempo = data["节奏"];
+  if (!tempo || typeof tempo !== "object" || Array.isArray(tempo)) {
+    if (!create) return null;
+    tempo = {};
+    data["节奏"] = tempo;
+  }
+  let acts = tempo["幕"];
+  if (!Array.isArray(acts)) {
+    if (!create) return null;
+    acts = [];
+    tempo["幕"] = acts;
+  }
+  return acts;
+}
+
+/** 改一幕的字段：只动这一个幕，其余幕原样保留。
+ *  patch 的键用笔记里的中文字段名（名称/起/止/色调/层/聚焦/取景/入场）；
+ *  值为 undefined 或空串 = 删掉这个键（而不是留个空字符串在 YAML 里）。 */
+export async function updateAct(
+  app: App,
+  path: string,
+  idx: number,
+  patch: Record<string, any>
+): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    const acts = actsArray(data);
+    if (!acts || !acts[idx]) return;
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined || v === "") delete acts[idx][k];
+      else acts[idx][k] = v;
+    }
+  });
+}
+
+/** 删掉一幕 */
+export async function dropAct(app: App, path: string, idx: number): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    const acts = actsArray(data);
+    if (!acts || !acts[idx]) return;
+    acts.splice(idx, 1);
+  });
+}
+
+/** 在 afterIdx 之后插一幕：起 = 前一幕的止，止 = 再往后一幕的起（没有就顺延 20 年） */
+export async function addAct(app: App, path: string, afterIdx: number): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    const acts = actsArray(data, true)!;
+    const prev = acts[afterIdx] as any | undefined;
+    const next = acts[afterIdx + 1] as any | undefined;
+    const from = prev ? Number(prev["止"] ?? prev["起"] ?? 0) : 0;
+    const to = next ? Number(next["起"] ?? from + 20) : from + 20;
+    const act: Record<string, any> = { 名称: "新的一幕", 起: from, 止: to > from ? to : from + 20 };
+    act.止 = Math.max(Number(act.止), from + 1);
+    acts.splice(afterIdx + 1, 0, act);
+  });
+}
