@@ -165,16 +165,17 @@ export class StatusBar {
 
   /** 边界档位按钮（2026-10-28 改成单按钮循环）。
    *  以前是五个独立开关，能点出「只开县、不开省」这种没意义的状态；
-   *  现在只有一个档位：点一下换一档，关 → 洲 → 国 → 省 → 市 → 县 → 关。 */
+   *  现在只有一个档位：点一下换一档，关 → 陆 → 国 → 省 → 市 → 县 → 关。 */
   private renderLevels(): void {
     if (!this.levelsEl) return;
     this.levelsEl.empty();
     const d = this.host.depth();
+    // 带上 fy-chip 类：外观、内边距、字号全部跟旁边的状态章一致，不另立一套
     const b = this.levelsEl.createEl("button", {
-      cls: "fy-sb-depth" + (d < 0 ? " off" : ""),
+      cls: "fy-chip fy-sb-depth" + (d < 0 ? " off" : ""),
       text: `边界：${depthName(d)}`,
     });
-    b.title = "点一下换一档：关 → 洲 → 国 → 省 → 市 → 县 → 关";
+    b.title = "点一下换一档：关 → 陆 → 国 → 省 → 市 → 县 → 关";
     b.onclick = (ev) => {
       ev.stopPropagation();
       b.blur(); // 点完不留在焦点上，否则空格/方向键会被这个按钮吃掉

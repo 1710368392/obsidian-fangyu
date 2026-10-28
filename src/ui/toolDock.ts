@@ -1157,7 +1157,7 @@ export class ToolDock {
     const row = container.createDiv({ cls: "fy-lvwrap" });
     const d = this.host.plugin.settings.outlineDepth ?? 2;
     const b = row.createEl("button", { cls: "fy-lvbtn fy-lvcycle" + (d < 0 ? " off" : ""), text: `边界：${depthName(d)}` });
-    b.title = "点一下换一档：关 → 洲 → 国 → 省 → 市 → 县 → 关";
+    b.title = "点一下换一档：关 → 陆 → 国 → 省 → 市 → 县 → 关";
     b.onclick = () => {
       this.host.cycleOutlineDepth();
       // 档位改名之后按钮自己的文字也得跟着换

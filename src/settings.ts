@@ -33,8 +33,9 @@ export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
   ["admin3", "县", "三级行政区：中国=县（首次使用需联网下载约 10MB）"],
 ];
 
-/** 边界档位的名字，下标 = depth + 1（depth -1 = 关）。顺序就是点击循环的顺序。 */
-export const DEPTH_NAMES = ["关", "洲", "国", "省", "市", "县"] as const;
+/** 边界档位的名字，下标 = depth + 1（depth -1 = 关）。顺序就是点击循环的顺序。
+ *  第一档叫「陆」不叫「洲」：它画的是**世界陆地轮廓/海岸线**，不是大洲界线。 */
+export const DEPTH_NAMES = ["关", "陆", "国", "省", "市", "县"] as const;
 export const DEPTH_MIN = -1;
 export const DEPTH_MAX = 4;
 

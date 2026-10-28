@@ -6659,35 +6659,28 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   margin-left: 6px;
   flex: 0 0 auto;
 }
-.fy-statusbar .fy-sb-depth {
-  min-width: 58px;
-  height: 18px;
-  line-height: 16px;
-  padding: 0 7px;
-  font: 10.5px/1 var(--font-monospace, monospace);
-  text-align: center;
-  /* 别继承 obsidian 的 button 外观 */
-  box-shadow: none;
-  background: transparent;
-  color: var(--fy-accent, #b4442e);
-  border: 1px solid color-mix(in srgb, var(--fy-accent, #b4442e) 45%, transparent);
-  border-radius: 3px;
+/* 档位按钮挂在 .fy-chip 上（外观、内边距、字号全部继承状态章），
+   这里只补三件 .fy-chip 没有的事：它是 button 不是 span、它可点、要防抖。 */
+.fy-statusbar button.fy-sb-depth {
+  min-width: 56px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  user-select: none;
+  box-shadow: none;      /* 别继承 obsidian 的 button 阴影 */
   white-space: nowrap;
-  transition: color 0.12s, border-color 0.12s, background 0.12s;
+  /* 虚线边框 = 这个章能点（纯显示的章是实线） */
+  border-style: dashed;
+  text-align: center;
 }
-.fy-statusbar .fy-sb-depth:hover {
-  background: color-mix(in srgb, var(--fy-accent, #b4442e) 8%, transparent);
+.fy-statusbar button.fy-sb-depth:hover {
+  border-style: solid;
 }
-/* 档位 = 关：整条边界都不画，按钮退成中性色 */
-.fy-statusbar .fy-sb-depth.off {
-  color: var(--text-muted);
-  border-color: var(--background-modifier-border);
+/* 档位 = 关：整条边界都不画，按钮退成更淡的样子 */
+.fy-statusbar button.fy-sb-depth.off {
+  opacity: 0.6;
 }
-.fy-statusbar .fy-sb-depth.off:hover {
-  background: transparent;
-  border-color: var(--text-muted);
+.fy-statusbar button.fy-sb-depth.off:hover {
+  opacity: 1;
 }
 
 /* 16 号计划批 5：演出模式 —— 所有「编辑用」的东西都收起来，只留画面和播放条。
