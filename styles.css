@@ -360,6 +360,15 @@
   background: var(--background-primary);
 }
 
+/* 图面面板里的边界档位：一个按钮循环，别用方形小按钮那点宽度 */
+.fy-lvwrap .fy-lvbtn.fy-lvcycle {
+  min-width: 92px;
+}
+.fy-lvwrap .fy-lvbtn.fy-lvcycle.off {
+  color: var(--text-faint);
+  border-style: dashed;
+}
+
 .fy-lvbtn.on {
   background: var(--interactive-accent);
   border-color: var(--interactive-accent);
@@ -6642,6 +6651,45 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   color: var(--faint);
   opacity: 0.65;
 }
+/* 顶栏的边界档位按钮（2026-10-28：五个独立开关改成单档位循环）。
+   一个按钮显示当前档，点一下换下一档 —— 宽度要能容下「边界：省」四个字。 */
+.fy-statusbar .fy-sb-levels {
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
+  flex: 0 0 auto;
+}
+.fy-statusbar .fy-sb-depth {
+  min-width: 58px;
+  height: 18px;
+  line-height: 16px;
+  padding: 0 7px;
+  font: 10.5px/1 var(--font-monospace, monospace);
+  text-align: center;
+  /* 别继承 obsidian 的 button 外观 */
+  box-shadow: none;
+  background: transparent;
+  color: var(--fy-accent, #b4442e);
+  border: 1px solid color-mix(in srgb, var(--fy-accent, #b4442e) 45%, transparent);
+  border-radius: 3px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+.fy-statusbar .fy-sb-depth:hover {
+  background: color-mix(in srgb, var(--fy-accent, #b4442e) 8%, transparent);
+}
+/* 档位 = 关：整条边界都不画，按钮退成中性色 */
+.fy-statusbar .fy-sb-depth.off {
+  color: var(--text-muted);
+  border-color: var(--background-modifier-border);
+}
+.fy-statusbar .fy-sb-depth.off:hover {
+  background: transparent;
+  border-color: var(--text-muted);
+}
+
 /* 16 号计划批 5：演出模式 —— 所有「编辑用」的东西都收起来，只留画面和播放条。
    时间条反而要露出来：演这个模式里它就是那条迷你播放条。 */
 .fangyu-view.is-showmode .fy-toolrail,

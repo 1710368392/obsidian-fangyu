@@ -1,5 +1,5 @@
 import { Notice, setIcon } from "obsidian";
-import { LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
+import { depthName, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
 import { countryZh } from "../map/countryNames";
 import type { GlobeViewMode } from "../map/globe";
 import type FangyuPlugin from "../main";
@@ -123,6 +123,8 @@ export interface DockHost {
   historyEl?: HTMLElement;
   invalidate(): void;
   updateStatus(force?: boolean): void;
+  /** 边界档位循环（关 → 洲 → 国 → 省 → 市 → 县 → 关），顶栏那个按钮也走它 */
+  cycleOutlineDepth(): void;
   ensureGrid(): void;
   ensureWorld(): Promise<void>;
   ensureWorldAdmin1(): Promise<void>;
@@ -1148,23 +1150,20 @@ export class ToolDock {
     container.createDiv({ cls: "fy-muted", text: desc });
   }
 
+  /** 边界档位（2026-10-28 从五个独立开关改成单档位循环）。
+   *  以前能点出「只开县、不开省」这种画面上什么都没有的组合；档位天然是包含关系。 */
   buildLevelsBody(container: HTMLElement) {
-    container.createDiv({ cls: "fy-muted", text: "点亮的层级才画边界：" });
-    const wrap = container.createDiv({ cls: "fy-lvwrap" });
-    for (const [key, label, title] of LEVEL_LABELS) {
-      const b = wrap.createEl("button", { cls: "fy-lvbtn", text: label });
-      b.dataset.lv = key;
-      b.toggleClass("on", this.host.plugin.settings.outlineLevels[key]);
-      b.title = LEVEL_AVAILABLE[key] ? title : `${title} —— 尚未内置数据`;
-      if (!LEVEL_AVAILABLE[key]) b.disabled = true;
-      b.onclick = () => {
-        const lv: OutlineLevels = this.host.plugin.settings.outlineLevels;
-        lv[key] = !lv[key];
-        b.toggleClass("on", lv[key]);
-        void this.host.plugin.saveSettings();
-        this.host.invalidate();
-      };
-    }
+    container.createDiv({ cls: "fy-muted", text: "边界画到哪一级（点一下换一档）：" });
+    const row = container.createDiv({ cls: "fy-lvwrap" });
+    const d = this.host.plugin.settings.outlineDepth ?? 2;
+    const b = row.createEl("button", { cls: "fy-lvbtn fy-lvcycle" + (d < 0 ? " off" : ""), text: `边界：${depthName(d)}` });
+    b.title = "点一下换一档：关 → 洲 → 国 → 省 → 市 → 县 → 关";
+    b.onclick = () => {
+      this.host.cycleOutlineDepth();
+      // 档位改名之后按钮自己的文字也得跟着换
+      this.refreshToolBody("canvas");
+    };
+    container.createDiv({ cls: "fy-muted", text: "「市」「县」这两档要先聚焦到某个省才画得出来。" });
   }
 
   buildBasemapBody(container: HTMLElement) {

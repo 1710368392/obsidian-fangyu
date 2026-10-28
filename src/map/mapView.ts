@@ -22,7 +22,15 @@ import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { fmtInterval } from "../ui/timeTracks";
 import { ShowEditor, ShowData, ShowLayerInfo } from "../ui/showEditor";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
-import { DockLayer, LEVEL_AVAILABLE, LEVEL_LABELS, OutlineLevels } from "../settings";
+import {
+  DEPTH_MAX,
+  DEPTH_MIN,
+  DockLayer,
+  LEVEL_AVAILABLE,
+  LEVEL_LABELS,
+  levelsFromDepth,
+  OutlineLevels,
+} from "../settings";
 import { isRouteLocked, layerMatches, resolveLayerOf, routeLayerOf } from "./layers";
 import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, WORLD_LOD_MAX_ZOOM, ZOOM_LOD } from "./lod";
 import {
@@ -960,6 +968,19 @@ export class FangyuMapView extends ItemView {
     this.timeBar?.toggleClass("is-hidden", !this.showMode && !!this.tracks?.visible);
   }
 
+  /** 边界档位循环：关 → 洲 → 国 → 省 → 市 → 县 → 关。
+   *  顶栏按钮和图面面板共用这一个出口，免得两处各写一遍又漂移。 */
+  cycleOutlineDepth(): void {
+    const s = this.plugin.settings;
+    const next = (s.outlineDepth ?? 2) + 1;
+    s.outlineDepth = next > DEPTH_MAX ? DEPTH_MIN : next;
+    // 展开成五个布尔：绘制、导出、图面面板读的都是这一份
+    s.outlineLevels = levelsFromDepth(s.outlineDepth);
+    void this.plugin.saveSettings();
+    this.invalidate();
+    this.dock?.refreshToolBody("canvas");
+  }
+
   /** 演出模式（16 号批 5）：藏起工具坞 / 状态栏 / 演出台，只留字幕条 + 时间条。
    *  Esc 退出（见 handleEscape 的第一条）。 */
   private showMode = false;
@@ -1507,6 +1528,10 @@ export class FangyuMapView extends ItemView {
   private buildStatusBar(root: HTMLElement) {
     this.statusBar = new StatusBar(root, {
       model: () => this.statusModel(),
+      // 顶栏的边界档位按钮（2026-10-28 改成单档位循环）：
+      // depth 是真源，outlineLevels 是它的展开——绘制/导出读后者，判断一处没改
+      depth: () => this.plugin.settings.outlineDepth ?? 2,
+      cycleDepth: () => this.cycleOutlineDepth(),
       rebuildIndex: async () => {
         await this.plugin.rebuildIndex();
         this.didFit = false;
@@ -1820,6 +1845,7 @@ export class FangyuMapView extends ItemView {
       get w() { return v.w; },
       get h() { return v.h; },
       get year() { return v.year; },
+      cycleOutlineDepth: () => v.cycleOutlineDepth(),
       get cameraFollow() { return v.cameraFollow; },
       set cameraFollow(x: boolean) { v.cameraFollow = x; },
       get basemap() { return v.basemap; },

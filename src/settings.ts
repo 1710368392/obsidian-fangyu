@@ -33,6 +33,40 @@ export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
   ["admin3", "县", "三级行政区：中国=县（首次使用需联网下载约 10MB）"],
 ];
 
+/** 边界档位的名字，下标 = depth + 1（depth -1 = 关）。顺序就是点击循环的顺序。 */
+export const DEPTH_NAMES = ["关", "洲", "国", "省", "市", "县"] as const;
+export const DEPTH_MIN = -1;
+export const DEPTH_MAX = 4;
+
+/** depth → 五个布尔。
+ *  `outlineLevels` 是派生值：绘制、导出、图面面板都还在读它，所以层级判断一处都不用改。 */
+export function levelsFromDepth(depth: number): OutlineLevels {
+  const d = Math.max(DEPTH_MIN, Math.min(DEPTH_MAX, Math.round(Number.isFinite(depth) ? depth : 2)));
+  return {
+    continent: d >= 0,
+    country: d >= 1,
+    admin1: d >= 2,
+    admin2: d >= 3,
+    admin3: d >= 4,
+  };
+}
+
+/** 由五个布尔反推 depth（旧档迁移）：取最深的那个 true；全关 = -1 */
+export function depthFromLevels(lv: Partial<OutlineLevels> | undefined): number {
+  const a = lv || {};
+  if (a.admin3) return 4;
+  if (a.admin2) return 3;
+  if (a.admin1) return 2;
+  if (a.country) return 1;
+  if (a.continent) return 0;
+  return -1;
+}
+
+/** 档位名（越界一律当「省」） */
+export function depthName(depth: number): string {
+  return DEPTH_NAMES[Math.max(0, Math.min(DEPTH_NAMES.length - 1, depth + 1))];
+}
+
 /** 哪些层级有数据可用（admin2 靠首次使用时下载） */
 export const LEVEL_AVAILABLE: Record<keyof OutlineLevels, boolean> = {
   continent: true,
@@ -137,6 +171,9 @@ export interface FangyuSettings {
   outlineInset: boolean;
   /** 简图详细度：哪些层级的边界参与绘制 */
   outlineLevels: OutlineLevels;
+  /** 边界深度：-1 关 / 0 洲 / 1 国 / 2 省 / 3 市 / 4 县。
+   *  这是**唯一真源**；outlineLevels 由它展开（绘制和导出仍读那份，判断一行没改）。 */
+  outlineDepth?: number;
   /**
    * 球体视图：auto = 缩放过阈值自动在球/平面间切换（简图即球体）；
    * globe = 始终球体；flat = 始终平面（老行为）。
@@ -218,6 +255,8 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   outlineScaleBar: true,
   outlineInset: true,
   outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
+  // 默认「省」：老默认就是 国 + 省，depth 2 展开正好是「洲国省」
+  outlineDepth: 2,
   globeView: "auto",
   focus: { country: "", admin1: "" },
   toolDock: {

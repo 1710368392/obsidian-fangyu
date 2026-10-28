@@ -14,7 +14,13 @@ import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
 import type { GlobeViewMode } from "./map/globe";
 import { setCustomIcons } from "./map/icons";
 import { setCustomRouteBrushes } from "./index/routeBrushes";
-import { DEFAULT_SETTINGS, FangyuSettings, FangyuSettingTab } from "./settings";
+import {
+  DEFAULT_SETTINGS,
+  depthFromLevels,
+  FangyuSettings,
+  FangyuSettingTab,
+  levelsFromDepth,
+} from "./settings";
 
 export default class FangyuPlugin extends Plugin {
   settings: FangyuSettings;
@@ -1033,6 +1039,14 @@ export default class FangyuPlugin extends Plugin {
       };
       await this.saveData(this.settings);
     }
+    // 层级开关改成单档位（2026-10-28）：旧档没 outlineDepth 就从五个布尔反推一次。
+    // 之后 depth 是真源，outlineLevels 只是它的展开——两边必须一致，否则按钮和画面会打架。
+    const before = this.settings.outlineDepth;
+    this.settings.outlineDepth = this.settings.outlineDepth == null
+      ? depthFromLevels(this.settings.outlineLevels)
+      : Math.round(this.settings.outlineDepth);
+    this.settings.outlineLevels = levelsFromDepth(this.settings.outlineDepth);
+    if (before !== this.settings.outlineDepth) await this.saveData(this.settings);
   }
 
   async saveSettings() {
