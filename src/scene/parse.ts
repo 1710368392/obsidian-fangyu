@@ -422,7 +422,11 @@ export function parseTexts(v: any): TextMaterial[] | undefined {
         const s = toStr(val).toLowerCase();
         space = /map|地图|geo/i.test(s) ? "map" : "screen";
       } else if (nk === "锚点" || nk === "anchor" || nk === "anchor2") {
-        const nums = String(val).match(/-?\d+(?:\.\d+)?/g);
+        const s = String(val);
+        // 「地图, 34.75, 114.05」要和「位置: 地图」一样切成地图坐标；
+        // 否则会被当成屏幕 0..1，文字摆到画外。
+        if (/地图|map|geo/i.test(s)) space = "map";
+        const nums = s.match(/-?\d+(?:\.\d+)?/g);
         if (nums && nums.length >= 2) anchor = [Number(nums[0]), Number(nums[1])];
       } else if (nk === "横" || nk === "x") x = numOr(val) ?? x;
       else if (nk === "纵" || nk === "y") y = numOr(val) ?? y;

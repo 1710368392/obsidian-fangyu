@@ -7,7 +7,6 @@ import { NewIconModal } from "./newIconModal";
 import { IconPickerModal } from "./iconPickerModal";
 import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
-import type { SceneEvent } from "../index/eventBook";
 import { appendStopItem, removeStopItem, updateInlineStopCoord, updateInlineStopValue } from "../index/routeStops";
 import {
   appendRouteBookItem,
@@ -45,14 +44,6 @@ import { drawRouteBrushPreview } from "./routeBrushPreview";
 import { RouteBookMigrateModal } from "./routeBookMigrateModal";
 import { MergeRouteModal } from "./mergeRouteModal";
 import { EngagementModal, engagementClashYear } from "./engagementModal";
-import { EventBookModal } from "./eventBookModal";
-import {
-  emptyEventBook,
-  isEventBookFrontmatter,
-  parseEventBookEntries,
-  readEventBook,
-  writeEventBook,
-} from "../index/eventBook";
 import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
@@ -86,7 +77,6 @@ export interface PropsPanelHost {
   mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null;
   mapPickBarEl: HTMLElement | null;
   mapWrap: HTMLElement;
-  openEventBook(): void;
   panel: LayerPanel;
   plugin: FangyuPlugin;
   pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
@@ -149,7 +139,6 @@ export class PropsPanel {
   private routeStudioScope: number | null = null;
   private routeStudioPath: string | null = null;
   /** 事件检视：演出台选中事件时，属性面板临时切成事件详情 */
-  private eventView: SceneEvent | null = null;
 
   constructor(private host: PropsPanelHost) {}
 
@@ -1060,62 +1049,6 @@ export class PropsPanel {
     return ["停靠", "途经", "stops", "路线点", "站点"].find((k) => Array.isArray(item[k])) ?? "停靠";
   }
 
-  /** 当前场景/目录的事件册；没有就建一篇（与 ensureRouteBook 同一套落点规则） */
-  async ensureEventBook(): Promise<string | null> {
-    const app = this.host.app;
-    const scope = this.host.plugin.index.scope?.folder ?? this.host.plugin.settings.newNoteFolder ?? "地图场景";
-    const folder = String(scope).replace(/\/$/, "");
-    if (folder && !(await app.vault.adapter.exists(folder))) await app.vault.adapter.mkdir(folder);
-    const existing = app.vault.getMarkdownFiles().find((f) => {
-      const dir = f.path.split("/").slice(0, -1).join("/");
-      if (dir !== folder) return false;
-      return isEventBookFrontmatter(app.metadataCache.getFileCache(f)?.frontmatter);
-    });
-    if (existing) return existing.path;
-    let path = folder ? `${folder}/事件册.md` : "事件册.md";
-    let i = 2;
-    while (await app.vault.adapter.exists(path)) path = folder ? `${folder}/事件册 ${i++}.md` : `事件册 ${i++}.md`;
-    await app.vault.create(path, emptyEventBook());
-    return path;
-  }
-
-  /** 打开事件册编辑器；bookPath 省略时取当前场景那本（没有就新建） */
-  openEventEditor(bookPath?: string | null) {
-    void (async () => {
-      const path = bookPath ?? (await this.ensureEventBook());
-      if (!path) return;
-      const f = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(f instanceof TFile)) return;
-      const raw = await this.host.app.vault.read(f);
-      const doc = readEventBook(raw);
-      if (!doc) {
-        new Notice("这本事件册的 frontmatter 读不出来，先手动看一眼");
-        return;
-      }
-      const entries = parseEventBookEntries(doc.entries, path);
-      new EventBookModal(this.host.app, f.basename, entries, doc.entries, async (lines) => {
-        const next = readEventBook(raw);
-        if (!next) return;
-        next.entries = lines;
-        const out = writeEventBook(next);
-        if (!out || out === raw) {
-          new Notice("没写成：内容没变");
-          return;
-        }
-        await this.host.app.vault.modify(f, out);
-        this.host.pushOp(
-          "事件册编辑",
-          () => this.host.writeRaw(path, raw),
-          () => this.host.writeRaw(path, out)
-        );
-        await this.host.plugin.rebuildIndex();
-        this.host.refreshTracks();
-        this.host.invalidate();
-        new Notice(`事件册已保存：${lines.length} 条 · Ctrl+Z 可撤销`);
-      }).open();
-    })();
-  }
-
   /** 当前场景/目录的路线册；没有就建一篇。 */
   async ensureRouteBook(): Promise<string | null> {
     const app = this.host.app;
@@ -1444,37 +1377,6 @@ export class PropsPanel {
 
   /** 「属性」面板 · 标点模式：地图/列表里选中一个点时，先给它的身份卡与常用入口。
    *  图层样式仍在同一面板里：点分组行右侧「图层样式 →」切回层模式。 */
-  /** 事件详情：只检视，不改事件字段（事件册才是编辑入口） */
-  private renderEventProps(container: HTMLElement, e: SceneEvent) {
-    const head = container.createDiv({ cls: "fy-props-head" });
-    const dot = head.createDiv({ cls: "fy-fly-dot" });
-    dot.style.background = "var(--fy-vermillion)";
-    head.createSpan({ cls: "fy-props-title", text: `事件 · ${e.name}` });
-    const close = head.createEl("button", { cls: "fy-btn fy-btn-mini", text: "×" });
-    close.title = "退出事件检视";
-    close.onclick = () => {
-      this.eventView = null;
-      this.host.dock.refreshToolBody("props");
-    };
-    const row = (label: string) => {
-      const el = container.createDiv({ cls: "fy-optrow fy-props-row" });
-      el.createSpan({ cls: "fy-props-label", text: label });
-      return el;
-    };
-    const value = (el: HTMLElement, text: string, mono = false) =>
-      el.createSpan({ cls: "fy-props-value" + (mono ? " is-mono" : ""), text });
-    value(row("年代"), e.yearText || (e.end != null ? `${e.year}–${e.end}` : String(e.year)));
-    if (e.where) value(row("地点"), e.where);
-    if (e.note) value(row("说明"), e.note);
-    value(row("来源"), e.path, true);
-    const actions = container.createDiv({ cls: "fy-props-actions" });
-    const open = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: "打开事件册" });
-    open.onclick = () => this.host.openEventBook();
-    const tip = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: "怎么改" });
-    tip.title = "事件在事件册里编辑；演出台只负责按年份摆到谱面上";
-    tip.onclick = () => new Notice("事件字段在「事件册」里编辑；演出台只负责把它摆到谱面上。");
-  }
-
   private renderPlaceProps(container: HTMLElement, p: Place) {
     const l = this.host.layerOf(p);
     const head = container.createDiv({ cls: "fy-props-head" });
@@ -1580,19 +1482,10 @@ export class PropsPanel {
 
   /** 「属性」面板：选中层的样式工作台（形状/颜色/大小/字号/描边/不透明度）。
    *  单独成面板而不是塞进图层行，是为了让层列表永远保持单行干净（方案 A）。 */
-  /** 演出台选中事件时调用；传 null 清除 */
-  showEvent(e: SceneEvent | null) {
-    this.eventView = e;
-  }
-
   renderPropsBody(container: HTMLElement) {
     container.empty();
     // 一块面板只报「最后点到的那个」：文字 / 运镜 / 调度 / 时基只有演出台认，整块归它画
     if (this.host.renderShowProps(container)) return;
-    if (this.eventView) {
-      this.renderEventProps(container, this.eventView);
-      return;
-    }
     // 选中路线时切「路线模式」：外观 + 归属 + 站序（坐标归地图、时间归轨道）
     const r = this.host.selectedRoutePath
       ? this.host.plugin.index.routes.find((x) => x.path === this.host.selectedRoutePath) ?? null

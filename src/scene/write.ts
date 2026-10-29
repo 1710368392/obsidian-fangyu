@@ -15,7 +15,7 @@ import { numOr } from "../util/str";
 import { parseTempo, textsFromActs } from "./parse";
 import type { CameraClip, RawCameraKey, StorySchedule, TextMaterial } from "./types";
 
-/** frontmatter 的边界（与 index/eventBook.ts 同一套切法） */
+/** frontmatter 的边界（与索引解析同一套切法） */
 const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
 
 async function editSceneFrontmatter(

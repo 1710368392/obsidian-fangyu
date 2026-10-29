@@ -40,7 +40,6 @@ import {
   routeBrushById,
 } from "./routeBrushes";
 import { isRouteBookFrontmatter, routeBookItemToRaw, routeItemId } from "./routeBook";
-import { isEventBookFrontmatter, parseEventBookEntries, type SceneEvent } from "./eventBook";
 import { parseEngagements, type EngagementDraft } from "./engagements";
 import type {
   CameraClip,
@@ -546,8 +545,6 @@ const ROUTE_LAYER_KEYS = ["挂靠", "分组", "group", "图层", "layer"];
 export class PlaceIndex {
   places: Place[] = [];
   routes: FangyuRoute[] = [];
-  /** 事件册里的条目：只给时间轴用（地图标记与编排 UI 还没做） */
-  events: SceneEvent[] = [];
   /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
   tempo: TempoData | null = null;
   tempoSource = "";
@@ -628,7 +625,6 @@ export class PlaceIndex {
     let curIcon = "";
     let curPreview: "hover" | "always" | undefined;
     let curPreviewTier: "国" | "省" | "市" | undefined;
-    const rawEvents: SceneEvent[] = [];
     const rawRoutes: Array<{
       path: string;
       title: string;
@@ -838,12 +834,6 @@ export class PlaceIndex {
       const pvTier = toStr(pick(fm, ["预览层级", "previewTier"])).trim();
       curPreviewTier = pvTier === "国" || pvTier === "省" || pvTier === "市" ? (pvTier as "国" | "省" | "市") : undefined;
 
-      // 事件册（`类型: 事件册`）：只进时间轴，不参与地点/路线装配
-      const evRaw = fm["事件"];
-      if (isEventBookFrontmatter(fm) && Array.isArray(evRaw)) {
-        rawEvents.push(...parseEventBookEntries(evRaw, file.path));
-      }
-
       // 路线数据：路线册（一条册多线）优先；旧单路线笔记继续兼容。
       // 路线册用一个稳定的 id 做身份；旧笔记用笔记路径做 id，避免已有设置键失效。
       const bookRaw = fm["路线"];
@@ -1037,7 +1027,6 @@ export class PlaceIndex {
       const prefix = activeScope.folder + "/";
       out.splice(0, out.length, ...out.filter((p) => p.path.startsWith(prefix)));
       rawRoutes.splice(0, rawRoutes.length, ...rawRoutes.filter((r) => r.path.startsWith(prefix)));
-      rawEvents.splice(0, rawEvents.length, ...rawEvents.filter((e) => e.path.startsWith(prefix)));
     }
     this.scope = activeScope;
     this.sceneWorld = activeWorld;
@@ -1054,8 +1043,6 @@ export class PlaceIndex {
     out.sort((a, b) => a.ctime - b.ctime || (a.path + a.id).localeCompare(b.path + b.id));
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
-    // 事件按年升序（时间轴从左到右读下来就是时间顺序）；同年按名称稳定，不随重建抖动
-    this.events = rawEvents.slice().sort((a, b) => a.year - b.year || a.name.localeCompare(b.name));
 
     // 场景配置的选举规则在 scene/elect.ts：带 `类型: 场景` 的优先 → 最近修改 → 路径定序
     const onlyActive = <T extends { source: string }>(arr: T[]): T[] =>

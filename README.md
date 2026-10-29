@@ -23,7 +23,6 @@
 | **笔刷库** | 路线外观做成可复用的笔刷（线型/箭头/流动/纹理/锥度/衬底/发光），内置 12 个 + 自定义；设置页能改名、换组、导入导出 |
 | **路线工作室** | 工具坞「路线」工具：库 / 当前两页，逐段作用域（整条 vs 段 N），批量操作（反向/复制/拆分/合并/按段插站） |
 | **战事编排** | `交战:` 多方会战，填表式编排；地图上演出部队推进→会战冲击→败方消散，时间轴上有 ⚔ 命中年刻度 |
-| **事件册** | 一个时刻（或区间）加一句说明，不画成路线：`类型: 事件册` 的 `事件:` 数组 → 时间轴「事件」组 → 地图菱形标记 → 填表编辑器 |
 | 路线生长 | 有日期的路线跟着播放头生长；无日期的路线退回独立行进动画 |
 | **故事 / 演出台** | 一场演出 = 一篇 `类型: 故事`（兼容 `场景`）：`时基` 定秒↔年，`文字` 是普通素材，`轨道` 一轨多条，`运镜` 是起景→止景片段；演出台可拖/拉/换轨/锁/静音，改动写回笔记 |
 | 文字层 | 字幕/标题是普通素材，有起止、屏幕或地图锚点、字号/颜色/对齐/入场/色调；画布上可直接编辑 |
@@ -118,21 +117,6 @@
 `交战:` 的形状是 `名称 | 站 > 站 > 站 | 起..止 | 胜/败/和 | 步/骑/水`：站名支持 `站@纬度,经度` 内联坐标；配不上地点笔记时退一步按**本路线自己的站**解析。命中年取各方抵达年的最晚者，演出与时间轴的 ⚔ 都落在那一年。不用手抄——路线工作室「当前」页有填表的编排器。
 
 **旧写法仍兼容**：一条路线一篇笔记（`类型: 路线`），字段同名。命令「整理路线笔记到路线册」把它们并进各目录的路线册，旧笔记不删、只加 `路线已并入:` 标记，整步可 Ctrl+Z。
-
-**事件册**：只发生一次、没有路径的东西——「208-07 赤壁之战」硬套成两站路线既难看也会污染路线工作室。
-
-```yaml
----
-类型: 事件册
-事件:
-  - 赤壁之战 | 208-11 | 荆州 | 孙刘火攻，曹公船舰焚尽
-  - 名称: 单刀赴会      # 对象写法，键名中英双认（年/存在/年份、位置/地点、说明/注）
-    年: 215-07
-    位置: 鲁肃
----
-```
-
-条目格式 `名称 | 年 | 位置 | 说明`，后两段可省；年份写法与 `存在:` 同一套（`208-07` / `前 221` / `184..189`）。位置解析不成地点就返回 null，**不猜坐标**——事件仍进时间轴，只是不上地图。编辑器从时间轴「事件」组的组头「＋」或双击事件行进，也可用命令「编辑事件册」。
 
 **自定义世界**（图片底图）：
 
@@ -231,7 +215,7 @@
 模块全貌、依赖方向与数据流见 Obsidian 库 `工作区/方舆/02-架构.md`（与本文件同步到 2026-10-29）。骨架：
 
 ```
-src/                                37,398 行 / 101 个 ts（2026-10-29 实测）
+src/                                36,732 行 / 98 个 ts（2026-10-29 实测）
   main.ts               插件入口、32 个命令、批量坐标化流程、fangyu:diag-* 三个诊断命令
   settings.ts           设置页（含笔刷库管理一节）、toolDock/layerOrder/rowLocked 持久化
   ai/                   ⚠ 目录名是历史包袱，里面没有任何 AI：
@@ -242,7 +226,6 @@ src/                                37,398 行 / 101 个 ts（2026-10-29 实测�
                         routeBrushes（笔刷库 + 数据消毒）/ routeOps（反向/插入/复制/拆分/合并）
                         routeStops（停靠列表的行级改写）/ styleBlock（样式与逐段样式块）
                         engagements（`交战:` 解析 + 回写，编排器与索引共用）
-                        eventBook（`类型: 事件册` YAML + SceneEvent + 位置解析）
   scene/                故事数据层：types（文字/运镜/调度/旧幕）/ parse（归一化，不解析 YAML 文本）
                         write（processFrontMatter 写回 文字/轨道/运镜/调度/时基）
                         lanes（二维轨道 + first-fit 打包）/ migrateTimebase（旧节奏→固定时基）
@@ -267,15 +250,15 @@ src/                                37,398 行 / 101 个 ts（2026-10-29 实测�
                         overlay（注记 + 经纬网 + 比例尺）/ tileLayer
                         globe（球面投影）/ inset（南海小图）
                         render/        plan（可见性判据，11 行）/ flatRender / globeRender
-                                       routes / marks / labels / tiles / events（事件册菱形标记）
+                                       routes / marks / labels / tiles
   pack/                 地图包（.fangyu/）导出——只有导出，没有导入
   export/               exporters（编排在这里，通过 ExportHost 接口反向读视图）
                         plate（A4 版式）/ plateGfx（图例·比例尺·图框）/ png（字节+指纹）
   ui/                   showEditor（演出台：播放列表 + 年谱 + 剪辑条 + 检视器，3,934 行）
                         toolDock（右侧工具坞：4 个工具 / 3 个默认槽；只管槽位/浮窗/拖拽）
                         propsPanel（路线工作室 库/当前 + 笔刷 + 批量 + 战事 + 属性/笔记
-                        + 事件详情，含直接写盘与 rebuildIndex）
-                        layerPanel / timeTracks（时间轴轨道 + 交战刻度 + 事件组入口）
+                        + 图层样式，含直接写盘与 rebuildIndex）
+                        layerPanel / timeTracks（时间轴轨道 + 交战刻度）
                         transport（时间条与演出台共用的播放控件/年份框）
                         textEditOverlay（画布文字编辑框）/ focusModal（聚焦选择器）
                         searchField（刻度尺式搜索框，只管输入与跳位手势）
@@ -283,13 +266,13 @@ src/                                37,398 行 / 101 个 ts（2026-10-29 实测�
                         statusBar（图名 + 视图/边界/经纬网/省名/聚焦/选中章 + ⋯ 菜单）
                         styleBar / loadingScreen / newPlaceModal / newRouteModal / newIconModal
                         iconPickerModal / pickPlacesModal / batchCoordModal / sceneSwitchModal
-                        mergeRouteModal / routeBookMigrateModal / engagementModal / eventBookModal
+                        mergeRouteModal / routeBookMigrateModal / engagementModal
                         routeBrushPreview / brushLibrary（⚠ 设置页区块，不是地图 UI）
   edit/history.ts       撤销/重做栈
   util/                 color / str / diagTrace（卡死排查：三档追踪 + 3MB 轮转，写 diag-trace.log）
 data/                 中国轮廓 469KB · 世界 110m 271KB · 世界 10m 5.76MB · 外国一级区 3.66MB
                       · 外国二级区 world-admin2/ 890KB · 地名库 1.21MB · icons.json 4KB
-test/run*.ts          30 组逻辑单测（`npm test` 串跑，生成 test/out*；需要 obsidian 的组用 test/stub.ts 顶掉）
+test/run*.ts          29 组逻辑单测（`npm test` 串跑，生成 test/out*；需要 obsidian 的组用 test/stub.ts 顶掉）
 ```
 
 `test/` `tools/` `data/` `verify/` `mockups/` 的用途与清理约定见 `工作区/方舆/02-架构.md` §三末「目录基线」。`verify/` 与 `test/out*` 都是本地产物、不进 git。
@@ -308,7 +291,7 @@ npm install
 npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）
 npm run build       # 打包到 main.js
 npm run deploy      # 打包 + 部署到库（含 data/ 全量）
-npm test            # 逻辑单测（30 组：坐标回写 / 地名 / 动画时间域 / 路线 / 故事文字与轨道）
+npm test            # 逻辑单测（29 组：坐标回写 / 地名 / 动画时间域 / 路线 / 故事文字与轨道）
 node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷贝 + 让 Obsidian 重载插件
 ```
 
@@ -351,7 +334,6 @@ node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷�
 - 历史地图只能用自己的扫描件，没有内置历史边界（CHGIS 需学术授权）
 - 逆地理编码（坐标 → 层级）未做，需要地图服务商 key
 - 逐帧导出「字节级一致」不成立（像素肉眼无差，字节指纹疑似 Canvas 抗锯齿抖动）；帧序列内容以年份单调性验收
-- 事件册：事件标记**点不中**（没有命中测试与选中态）、没有事件图例，事件 ↔ 路线/交战之间也不能互相引用（三者各自独立）
 - 地图包只有导出：`.fangyu/` 靠把视图故事指进文件夹来「打开」，没有 importPack
 - **只支持桌面端**：`manifest.json` 设 `isDesktopOnly: true`；方舆只做 Obsidian Desktop（Windows / macOS / Linux），**不做移动端 / 触屏适配**。`diagTrace` 的顶层 `fs/path` 因此保持原样，不需要懒加载
 - 演出台：删改素材/文字/运镜直接改笔记，**不进撤销栈**（拖拽过程中有内存态，松手才写）；「拍一帧」的按钮点击在自动化截图里还没验到

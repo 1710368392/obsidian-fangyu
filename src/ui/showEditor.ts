@@ -4,14 +4,13 @@
  *  文字是普通素材，可拖、可拉长；上场层 / 聚焦 / 取景是故事默认调度 + 文字覆盖。
  *
  *  和旧 TimeTracks 的关系：它把图层镜像成轨道，这里把「素材」变成可编排的轨；
- *  播放、时间域、文字调度、镜头、事件都继续复用 anim/TimeMap + Player + scene/*。
+ *  播放、时间域、文字调度、镜头都继续复用 anim/TimeMap + Player + scene/*。
  *  美术语言：B1 总谱（暖纸 / 朱印 / 等宽注记）。
  */
 import { App, Menu, Modal, Notice, TFile, setIcon } from "obsidian";
 import type { Place, FangyuRoute } from "../index/placeIndex";
 import type FangyuPlugin from "../main";
 import type { CameraClip, PlaceKeyframe, StorySchedule, TextMaterial } from "../scene/types";
-import type { SceneEvent } from "../index/eventBook";
 import type { AnimProps } from "../anim/track";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
 import { easeOf } from "../anim/ease";
@@ -53,7 +52,6 @@ export interface ShowData {
   places: Place[];
   routes: FangyuRoute[];
   layers: ShowLayerInfo[];
-  events: SceneEvent[];
   /** 运镜片段：普通素材，可拖 / 可换轨 */
   cameras: CameraClip[];
   sceneRange: { start: number; end: number } | null;
@@ -106,9 +104,6 @@ export interface ShowHost {
   focusPlace(p: Place): void;
   focusRoute(r: FangyuRoute): void;
   openRouteStudio(path: string): void;
-  openEventEditor(): void;
-  /** 属性面板切到事件检视；null = 清除 */
-  inspectEvent(e: SceneEvent | null): void;
   openNote(path: string): void;
   /** 把右侧工具坞切到「图层」：素材统一从图层面板拖进谱面 */
   revealLayers(): void;
@@ -171,7 +166,6 @@ type ShowSel =
   | { kind: "text"; id: string }
   | { kind: "schedule" }
   | { kind: "camera"; id: string }
-  | { kind: "event"; id: string }
   | { kind: "tempo" }
   | null;
 
@@ -293,10 +287,6 @@ function sceneWinOf(d: ShowData): { start: number; end: number } {
     if (r.start == null) continue;
     lo = Math.min(lo, r.start);
     hi = Math.max(hi, r.end ?? r.start + 1);
-  }
-  for (const e of d.events) {
-    lo = Math.min(lo, e.year);
-    hi = Math.max(hi, e.end ?? e.year);
   }
   if (lo < hi) return { start: lo, end: hi };
   return { start: d.allRange.min, end: d.allRange.max };
@@ -1278,7 +1268,7 @@ export class ShowEditor {
     const routes = rows.filter((r) => r.kind === "route").length;
     return `<footer class="fy-show-foot">
       <span>${esc(d.activeName)} · ${fmtSpan(this.sceneWin().start, this.sceneWin().end)} · ${texts} 条文字</span>
-      <span>${places} 标点 · ${routes} 路线 · ${d.events.length} 事件 · ${d.cameras.length} 段运镜</span>
+      <span>${places} 标点 · ${routes} 路线 · ${d.cameras.length} 段运镜</span>
       <span>笔记即真源 · 关键帧 / 区间即时写回</span>
     </footer>`;
   }
@@ -1332,7 +1322,6 @@ export class ShowEditor {
     const sel = this.sel;
     const text = sel?.kind === "text" ? this.selectedText() : null;
     const cam = sel?.kind === "camera" ? this.selectedCamera() : null;
-    const ev = sel?.kind === "event" ? d.events.find((x) => x.id === (sel as any).id) ?? null : null;
     const readout = text
       ? `文字 · ${fmtYear(text.from)}–${fmtYear(text.to)}`
       : sel?.kind === "schedule"
@@ -1341,8 +1330,6 @@ export class ShowEditor {
       ? `时基 · 1秒=${this.timebaseOf(d).toFixed(2)}年`
       : cam
       ? `镜头 · ${fmtYear(cam.from)}–${fmtYear(cam.to)}`
-      : ev
-      ? `事件 · ${ev.name}`
       : "未选演出项";
     return `<div class="fy-show-editright">
       <span class="eb-k">演出</span>
@@ -1350,7 +1337,6 @@ export class ShowEditor {
       <button class="eb-ico ${sel?.kind === "schedule" ? "on" : ""}" data-open-mode="schedule" data-ico="clapperboard" title="调度：故事默认上场层 / 聚焦 / 取景" ${d.activePath ? "" : "disabled"}></button>
       <button class="eb-ico ${sel?.kind === "tempo" ? "on" : ""}" data-open-mode="tempo" data-ico="gauge" title="时基：1 秒 = N 年" ${d.activePath ? "" : "disabled"}></button>
       <button class="eb-ico ${cam ? "on" : ""}" data-open-mode="camera" data-ico="camera" title="运镜片段：起景 / 止景 / 缓动" ${cam ? "" : "disabled"}></button>
-      <button class="eb-ico" data-open-event data-ico="flag" title="打开事件册" ${d.activePath ? "" : "disabled"}></button>
     </div>`;
   }
 
@@ -1449,10 +1435,6 @@ export class ShowEditor {
       const c = this.selectedCamera();
       if (c) return this.cameraInspector(d, c);
     }
-    if (this.sel?.kind === "event") {
-      const e = d.events.find((x) => x.id === (this.sel as any).id);
-      if (e) return this.eventInspector(e);
-    }
     return this.sceneInspector(d);
   }
 
@@ -1466,7 +1448,6 @@ export class ShowEditor {
         <div class="kv"><span>时基</span><b>1秒=${this.timebaseOf(d).toFixed(2)}年</b></div>
         <div class="kv"><span>总时长</span><b>${fmtSecs(this.tm().duration)}</b></div>
         <div class="kv"><span>运镜</span><b>${d.cameras.length}</b></div>
-        <div class="kv"><span>事件</span><b>${d.events.length}</b></div>
         <div class="kv"><span>素材</span><b>${d.places.length} 标点 / ${d.routes.length} 路线</b></div>
       </div>
       <div class="ins-sec"><div class="k">固定时基 <span class="r">1 秒 = ${this.timebaseOf(d).toFixed(2)} 年</span></div>
@@ -1878,7 +1859,6 @@ export class ShowEditor {
     if (!ok) return;
     await this.writeLanes(nextLanes, false);
     this.sel = { kind: "camera", id: c.id };
-    this.host.inspectEvent(null);
     this.host.clearMapSelection();
     this.host.revealProps();
     this.host.refresh();
@@ -1949,7 +1929,6 @@ export class ShowEditor {
     if (!ok) return;
     await this.writeLanes(nextLanes, false);
     this.sel = { kind: "text", id: t.id };
-    this.host.inspectEvent(null);
     this.host.clearMapSelection();
     this.host.revealProps();
     this.host.refresh();
@@ -2042,14 +2021,6 @@ export class ShowEditor {
     this.render();
   }
 
-  private eventInspector(e: SceneEvent): string {
-    return `<div class="insp">
-      <div class="ins-head"><span class="code">CUE</span><div class="title"><div class="nm">${esc(e.name)}</div><div class="kind">事件 · ${fmtYear(e.year)}${e.end != null ? "–" + fmtYear(e.end) : ""}${e.where ? " · " + esc(e.where) : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
-      <div class="ins-sec"><div class="k">提示</div><div class="tiny">${esc(e.note || "事件只负责提示，不改素材显隐。")}</div><div class="kv"><span>来源</span><b style="max-width:160px;overflow:hidden;text-overflow:ellipsis">${esc(e.path || "—")}</b></div></div>
-      <div class="ins-sec last"><div class="btns"><button class="b pri" data-open-event>打开事件册</button><button class="b" data-seek-event="${e.year}">跳到这一刻</button></div></div>
-    </div>`;
-  }
-
   private curveHTML(p: Place, prop: keyof Omit<AnimProps, "trail">, selKey: PlaceKeyframe | null, curYear: number): string {
     const win = this.sceneWin();
     const def = propDef(prop);
@@ -2140,7 +2111,6 @@ export class ShowEditor {
   }
   private pickText(t: TextMaterial, seek = false) {
     this.sel = { kind: "text", id: t.id };
-    this.host.inspectEvent(null);
     this.host.clearMapSelection();
     this.scrollSel = true;
     if (seek) { this.host.pause(); this.host.setYear(t.from); }
@@ -2148,7 +2118,6 @@ export class ShowEditor {
   }
   private pickCamera(id: string) {
     this.sel = { kind: "camera", id };
-    this.host.inspectEvent(null);
     this.host.clearMapSelection();
     this.scrollSel = true;
     this.render();
@@ -2156,17 +2125,10 @@ export class ShowEditor {
   /** 调度 / 时基这类「整场设置」：不指着某条素材，但同样要把属性面板占下来 */
   private pickGlobal(kind: "schedule" | "tempo") {
     this.sel = { kind };
-    this.host.inspectEvent(null);
     this.host.clearMapSelection();
     this.host.revealProps();
     this.render();
   }
-  private pickEvent(e: SceneEvent) {
-    this.sel = { kind: "event", id: e.id };
-    this.host.inspectEvent(e);
-    this.render();
-  }
-
   /** 画布上的文字编辑框盯住当前选中的文字素材；换选 / 取消就收起。
    *  播放指针是「当前画面」的唯一标准：指针不在这条素材的区间里，选中也不许把它召唤到画面上。
    *  去重键必须带上故事路径——素材 id 是 t1/t2 这种短号，两场演出必然撞车；
@@ -2283,7 +2245,7 @@ export class ShowEditor {
     else if (top + trk.offsetHeight > rowsEl.scrollTop + rowsEl.clientHeight) rowsEl.scrollTop = top + trk.offsetHeight - rowsEl.clientHeight;
   }
 
-  // ---------- 事件 ----------
+  // ---------- 点击 ----------
 
   private onClick(ev: MouseEvent) {
     const t = ev.target as HTMLElement;
@@ -2414,13 +2376,6 @@ export class ShowEditor {
       }
       return;
     }
-    const evMat = t.closest("[data-ev-mat]") as HTMLElement | null;
-    if (evMat) {
-      const e = d.events.find((x) => x.id === evMat.dataset.evMat);
-      if (e) { this.host.pause(); this.host.setYear(e.year); this.pickEvent(e); this.sync(); }
-      return;
-    }
-
     const eye = t.closest("[data-eye]") as HTMLElement | null;
     if (eye) { this.host.toggleRowHidden(eye.dataset.eye!); this.refresh(); return; }
     const lock = t.closest("[data-lock]") as HTMLElement | null;
@@ -2434,12 +2389,6 @@ export class ShowEditor {
       return;
     }
     if (t.closest("[data-tempo]")) { this.pickGlobal("tempo"); return; }
-    const evEl = t.closest("[data-ev]") as HTMLElement | null;
-    if (evEl) {
-      const e = d.events.find((x) => x.id === evEl.dataset.ev);
-      if (e) { this.host.pause(); this.host.setYear(e.year); this.pickEvent(e); this.sync(); }
-      return;
-    }
     const kf = t.closest("[data-kf-year]") as HTMLElement | null;
     if (kf) {
       const row = this.rowOf(kf.dataset.kfRow!);
@@ -2460,7 +2409,6 @@ export class ShowEditor {
 
     if (t.closest("[data-deselect]")) {
       this.sel = null;
-      this.host.inspectEvent(null);
       this.render();
       this.host.refreshProps();
       this.host.syncStatus();
@@ -2497,7 +2445,6 @@ export class ShowEditor {
     if (ease) { void this.setEase(ease.dataset.ease!); return; }
     if (t.closest("[data-add-kf]")) { void this.addKey(); return; }
     if (t.closest("[data-del-kf]")) { void this.deleteKey(); return; }
-    if (t.closest("[data-open-event]")) { this.host.openEventEditor(); return; }
     if (t.closest("[data-open-route]")) {
       const r = this.selectedRoute();
       if (r) this.host.openRouteStudio(r.path);
@@ -2517,17 +2464,11 @@ export class ShowEditor {
     if (openNote) { this.host.openNote(openNote.dataset.openNote!); return; }
     const hide = t.closest("[data-hide-row]") as HTMLElement | null;
     if (hide) { this.host.toggleRowHidden(hide.dataset.hideRow!); return; }
-    const seek = t.closest("[data-seek-event]") as HTMLElement | null;
-    if (seek) { this.host.pause(); this.host.setYear(Number(seek.dataset.seekEvent)); this.sync(); return; }
   }
 
   private onDblClick(ev: MouseEvent) {
     const t = ev.target as HTMLElement;
     if (t.closest("[data-plsplit]")) { this.togglePlMini(); return; }
-    const evMat = t.closest("[data-ev-mat]") as HTMLElement | null;
-    if (evMat) { this.host.openEventEditor(); return; }
-    const evEl = t.closest("[data-ev]") as HTMLElement | null;
-    if (evEl) { this.host.openEventEditor(); return; }
     const mat = t.closest("[data-mat]") as HTMLElement | null;
     if (mat) {
       const [kind, id] = (mat.dataset.mat || "").split(":");
@@ -3610,8 +3551,8 @@ export class ShowEditor {
     return 6 / Math.max(1e-6, px / Math.max(1e-6, w.end - w.start));
   }
 
-  /** 吸附候选年份：其它片段两端、事件两端、播放头。 */
-  /** 提交时的量化：拖拽吸附给的精确边（贴着别的素材 / 事件 / 播放头）原样保留，其余才圆到月格。
+  /** 吸附候选年份：其它片段两端、播放头。 */
+  /** 提交时的量化：拖拽吸附给的精确边（贴着别的素材 / 播放头）原样保留，其余才圆到月格。
    *  一律 monthSnap 会把贴死的边往回挪小半个月：用「头」去接别人的「尾」时就落进邻居区间，
    *  松手被换轨；而落点预览用的是吸附值，所以看着明明接上了。反向（尾接首）是往外让，
    *  只会留条缝，不冲突——这就是两个方向手感不一样的原因。 */
@@ -3623,7 +3564,6 @@ export class ShowEditor {
   private snapCandidates(ignoreKey: string): number[] {
     const cands: number[] = [];
     if (this.data) {
-      for (const e of this.data.events) cands.push(e.year, e.end ?? e.year);
       for (const r of this.rows()) {
         if (r.key === ignoreKey || r.start == null) continue;
         cands.push(r.start, r.end ?? r.start);

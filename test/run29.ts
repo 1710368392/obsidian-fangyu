@@ -28,6 +28,13 @@ const check = (name: string, cond: boolean, extra = "") => {
   ])!;
   const t = texts?.[0];
   check("地图锚定", t?.space === "map" && t.x === 113.9 && t.y === 30.2, JSON.stringify(t));
+
+  // 只写「锚点: 地图, 纬度, 经度」也要切到地图坐标（2026-10-29 官渡迁移踩到）
+  const only = parseTexts([
+    { 内容: "官渡之战", 起: 200, 止: 201, 锚点: "地图, 34.75, 114.05" },
+  ])!;
+  const o = only?.[0];
+  check("锚点自带地图关键词", o?.space === "map" && o.x === 114.05 && o.y === 34.75, JSON.stringify(o));
 }
 
 // 3) 调度覆盖 / 入场默认 / 非法项丢弃

@@ -1,7 +1,6 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf } from "../index/placeIndex";
 import { routeBrushById } from "../index/routeBrushes";
-import { resolveEventWhere } from "../index/eventBook";
 import type { PlaceStyle } from "../index/placeIndex";
 import { setSegStyle, spliceStyleBlock } from "../index/styleBlock";
 import type { Act, CameraClip, Engagement, EngagementSide, PlaceFx, PlaceKeyframe } from "../scene/types";
@@ -90,7 +89,6 @@ import {
 } from "./render/labels";
 import { scaleBarMetrics } from "./overlay";
 import { MarksRenderCtx, renderMarkers, renderPoint } from "./render/marks";
-import { EventMark, renderEventMarks } from "./render/events";
 import { StatusBar, StatusBarModel } from "../ui/statusBar";
 import { FocusModal } from "../ui/focusModal";
 import { ToolDock } from "../ui/toolDock";
@@ -580,12 +578,9 @@ export class FangyuMapView extends ItemView {
     // 收起侧栏时 RO 只报了一次（甚至一次不报），画布就一直卡在旧宽度，右侧留一条空白。
     this.sizeWatch = window.setInterval(() => this.ensureSize(), 400);
     this.basemap = this.plugin.settings.basemapMode || "outline";
-    this.app.workspace.onLayoutReady(() => {
-      if (!this.containerEl.isConnected) return;
-      this.layoutReady = true;
-      this.resize();
-      this.refresh();
-    });
+    // onLayoutReady 在「插件重载 + 视图已在」时不一定再发一次；尺寸就绪轮询兜底。
+    this.app.workspace.onLayoutReady(() => this.waitForLayout());
+    this.waitForLayout();
     // 从 ribbon 打开时插件可能刚启动、索引还是空的：主动建一次，
     // 否则侧栏图层空、地图空白，非得手动切一下底图才会重画
     if (this.plugin.index.places.length === 0) {
@@ -924,14 +919,6 @@ export class FangyuMapView extends ItemView {
         if (r) this.focusRoutePath(r);
         this.openRouteStudio();
       },
-      openEventEditor: () => this.openEventBook(),
-      inspectEvent: (e) => {
-        this.propsPanel?.showEvent(e);
-        if (e) {
-          this.dock?.revealTool("props");
-          this.dock?.refreshToolBody("props");
-        }
-      },
       openNote: (path) => this.openNoteFile(path),
       revealLayers: () => this.dock?.revealTool("layers"),
       revealProps: () => this.dock?.revealTool("props"),
@@ -1001,11 +988,6 @@ export class FangyuMapView extends ItemView {
 
   openRouteStudio() {
     this.dock?.revealTool("routes");
-  }
-
-  /** 事件册编辑器（命令与演出台都用它；当前场景没有事件册会先建一篇） */
-  openEventBook(path?: string | null) {
-    void this.propsPanel?.openEventEditor(path ?? null);
   }
 
   toggleTracks() {
@@ -1180,7 +1162,6 @@ export class FangyuMapView extends ItemView {
       places: idx.places,
       routes: idx.routes,
       layers,
-      events: idx.events,
       cameras: meta?.cameras ?? [],
       sceneRange: idx.sceneRange,
       allRange,
@@ -1588,12 +1569,6 @@ export class FangyuMapView extends ItemView {
       min = Math.min(min, r.start);
       max = Math.max(max, r.end ?? r.start);
     }
-    // 事件册的条目同理：只写了事件的库也该有时间轴，事件也不能被裁在范围外
-    for (const e of this.plugin.index.events) {
-      withTime++;
-      min = Math.min(min, e.year);
-      max = Math.max(max, e.end ?? e.year);
-    }
     // 镜头关键帧也可能落在地点年代之外
     for (const c of this.plugin.index.camera) {
       withTime++;
@@ -1842,7 +1817,6 @@ export class FangyuMapView extends ItemView {
       appendShowProps: (c, id) => v.tracks?.appendPropsInto(c, id),
       canvas: v.canvas,
       mapWrap: v.mapWrap,
-      openEventBook: () => v.openEventBook(),
       get dock() { return v.dock; },
       get panel() { return v.panel; },
       get selectedLayerId() { return v.selectedLayerId; },
@@ -3317,6 +3291,19 @@ private gridBreath(): number {
     });
   }
 
+  /** 等容器量到非零尺寸再首次 resize；onLayoutReady 不是每次都会发，最多等 5s */
+  private waitForLayout(tries = 0): void {
+    if (this.layoutReady || !this.containerEl.isConnected) return;
+    const { w, h } = this.measureSize();
+    if (w <= 0 || h <= 0) {
+      if (tries < 100) window.setTimeout(() => this.waitForLayout(tries + 1), 50);
+      return;
+    }
+    this.layoutReady = true;
+    this.resize();
+    this.refresh();
+  }
+
   /** 量容器尺寸：夹到窗口内，布局未稳时的假高度不参与分配 */
   private measureSize(): { w: number; h: number } {
     const maxW = Math.max(1, window.innerWidth);
@@ -3511,7 +3498,6 @@ private gridBreath(): number {
       ctx.clip();
       this.drawGlobe(ctx);
       this.drawStack(ctx);
-      this.drawEventMarks(ctx);
       ctx.restore();
       this.drawEngagements(ctx);
       this.drawMood(ctx);
@@ -3528,7 +3514,6 @@ private gridBreath(): number {
 
     this.drawStack(ctx);
     this.drawEngagements(ctx);
-    this.drawEventMarks(ctx);
     this.drawMood(ctx);
     this.drawRouteEditOverlay(ctx);
     this.drawStoryTexts(ctx);
@@ -3773,39 +3758,6 @@ private gridBreath(): number {
 
   private drawMarkers(ctx: CanvasRenderingContext2D) {
     renderMarkers(ctx, this.marksCtx());
-  }
-
-  /** 事件标记的位置解析缓存：索引重建（events 换数组）才重算，别每帧匹配地名 */
-  private eventMarksSrc: unknown = null;
-  private eventMarksCache: EventMark[] = [];
-
-  private eventMarks(): EventMark[] {
-    const events = this.plugin.index.events;
-    if (this.eventMarksSrc === events) return this.eventMarksCache;
-    this.eventMarksSrc = events;
-    const places = this.plugin.index.places;
-    const out: EventMark[] = [];
-    for (const e of events) {
-      const hit = resolveEventWhere(e.where, places);
-      if (!hit) continue;
-      out.push({ id: e.id, name: e.name, year: e.year, end: e.end, gLat: hit.gLat, gLng: hit.gLng, where: e.where ?? "" });
-    }
-    this.eventMarksCache = out;
-    return out;
-  }
-
-  private drawEventMarks(ctx: CanvasRenderingContext2D) {
-    renderEventMarks(ctx, {
-      unit: this.unit,
-      year: this.year,
-      globeActive: this.globeActive,
-      stillExport: this.stillExport,
-      exportingFrames: this.exportingFrames,
-      marks: () => this.eventMarks(),
-      project: (pt) => this.project(pt),
-      inGlobe: (x, y) => this.pointInGlobe(x, y),
-      colorOf: (a) => labelText(a.toFixed(3)),
-    });
   }
 
   /** 取该地点在当前 playhead 下的动画属性：presence（透明度/缩放）与 emphasis（光环）混合，
@@ -4263,14 +4215,12 @@ private gridBreath(): number {
   }
 
   select(p: Place | null) {
-    this.propsPanel?.showEvent(null);
     this.interaction!.select(p);
   }
 
   /** 演出台选中了地图不认的素材（文字 / 运镜 / 调度 / 时基）：地图这边退选。
    *  绕开 interaction.select —— 那条路会回推演出台，把刚选上的文字又顶掉。 */
   private clearMapSelection() {
-    this.propsPanel?.showEvent(null);
     this.selected = null;
     this.selectedRoutePath = null;
     this.interaction?.updateCard(null);
@@ -4292,7 +4242,6 @@ private gridBreath(): number {
   }
 
   private focusRoutePath(r: FangyuRoute) {
-    this.propsPanel?.showEvent(null);
     this.selectedRouteStop = null;
     this.routeAddMode = false;
     this.selected = null;
