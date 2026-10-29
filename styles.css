@@ -6232,8 +6232,8 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-transport .clock .c { font: 600 11px var(--font-monospace, monospace); }
 .fy-show-transport .clock .c small { font-weight: 400; color: var(--muted); font-size: 9px; }
 .fy-show-transport .clock .y { font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; }
-.fy-show-transport .clock .y .rate { cursor: pointer; border-bottom: 1px dotted var(--line-strong); }
-.fy-show-transport .clock .y .rate:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.fy-show-transport .clock .y .tb-inline { width: 44px; height: 17px; padding: 0 3px; border: 1px solid var(--line); border-radius: 3px; background: var(--paper); color: var(--ink); font: 8px var(--font-monospace, monospace); }
+.fy-show-transport .clock .y .tb-inline:focus { outline: none; border-color: var(--accent); }
 .fy-show-transport .clock .y b { color: var(--hot); font-weight: 600; }
 .fy-show-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; }
 .fy-show-actions .abtn {
@@ -6344,58 +6344,6 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   background: var(--hot); color: var(--paper); padding: 0 4px; white-space: nowrap; cursor: ew-resize; z-index: 9;
 }
 .fy-show-score .chip:after { content: ""; position: absolute; left: 50%; bottom: -3px; transform: translateX(-50%); border: 3px solid transparent; border-top-color: var(--hot); }
-.fy-show-score .acts, .fy-show-score .tempo, .fy-show-score .events {
-  display: grid; grid-template-columns: var(--trkw) minmax(0, 1fr); position: relative;
-}
-.fy-show-score .acts { flex: 0 0 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.fy-show-score .tempo { flex: 0 0 18px; border-bottom: 1px solid var(--line); background: var(--paper); }
-.fy-show-score .events { flex: 0 0 22px; border-bottom: 1px solid var(--line-strong); background: var(--panel); }
-.fy-show-score .cell {
-  display: flex; align-items: center; gap: 4px; padding: 0 7px; border-right: 1px solid var(--line);
-  font: 7.5px var(--font-monospace, monospace); color: var(--muted); letter-spacing: 0.06em; white-space: nowrap; overflow: hidden;
-}
-.fy-show-score .cell span { color: var(--faint); letter-spacing: 0.08em; font-size: 7px; }
-.fy-show-score .cell .live { margin-left: auto; color: var(--accent); letter-spacing: 0; font-size: 8px; }
-.fy-show-score .cell .add {
-  margin-left: auto; width: 14px; height: 14px; border: 1px solid var(--line); background: var(--paper);
-  color: var(--muted); font: 10px var(--font-monospace, monospace); line-height: 1; padding: 0;
-}
-.fy-show-score .acts .lane, .fy-show-score .tempo .lane, .fy-show-score .events .lane { position: relative; min-width: 0; overflow: hidden; }
-.fy-show-score .act {
-  position: absolute; top: 2px; bottom: 2px; background: color-mix(in srgb, var(--tone) 12%, transparent);
-  border-left: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
-  display: flex; align-items: center; gap: 4px; padding: 0 5px; overflow: hidden; cursor: pointer;
-  color: var(--muted); white-space: nowrap;
-}
-.fy-show-score .actgap {
-  position: absolute; top: 3px; bottom: 3px;
-  background: repeating-linear-gradient(135deg, var(--line-weak) 0 3px, transparent 3px 8px);
-}
-.fy-show-score .act:hover { background: color-mix(in srgb, var(--tone) 18%, transparent); }
-.fy-show-score .act.on { background: color-mix(in srgb, var(--tone) 22%, transparent); color: var(--ink); box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--tone) 70%, transparent); }
-.fy-show-score .act .no { font: 7px var(--font-monospace, monospace); border: 1px solid color-mix(in srgb, var(--tone) 42%, transparent); padding: 0 2px; }
-.fy-show-score .act .nm { font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
-.fy-show-score .act .rng { margin-left: auto; font: 7px var(--font-monospace, monospace); color: var(--faint); }
-.fy-show-score .tempo .lane { background-image: linear-gradient(to right, var(--line-weak) 0 1px, transparent 1px); background-size: calc(100% / 8) 100%; }
-.fy-show-score .rate { position: absolute; height: 0; border-top: 1px solid var(--accent); opacity: 0.55; }
-.fy-show-score .rate.on { opacity: 1; border-top-width: 2px; border-color: var(--hot); }
-.fy-show-score .step { position: absolute; width: 1px; background: var(--accent); opacity: 0.35; }
-.fy-show-score .hold { position: absolute; top: 0; bottom: 0; width: 1px; border-left: 1px dashed color-mix(in srgb, var(--hot) 45%, transparent); color: var(--hot); }
-.fy-show-score .hold svg { position: absolute; top: 1px; left: 50%; transform: translateX(-50%); width: 9px; height: 9px; background: var(--paper); }
-.fy-show-score .now { position: absolute; width: 5px; height: 5px; background: var(--hot); transform: translateX(-50%) rotate(45deg); }
-.fy-show-score .events .lane { background-image: linear-gradient(to right, var(--line-weak) 0 1px, transparent 1px); background-size: calc(100% / 8) 100%; }
-.fy-show-score .events .lane:before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line); }
-.fy-show-score .ev {
-  position: absolute; top: 2px; height: 16px; display: flex; align-items: center; gap: 3px;
-  transform: translateX(-2px); padding: 0 3px; border: 0; background: transparent;
-  color: var(--muted); white-space: nowrap; max-width: 160px; overflow: hidden;
-}
-.fy-show-score .ev .d { width: 5px; height: 5px; background: var(--hot); transform: rotate(45deg); flex: 0 0 auto; }
-.fy-show-score .ev .no { font: 7px var(--font-monospace, monospace); color: var(--faint); }
-.fy-show-score .ev .nm { font-size: 8.5px; overflow: hidden; text-overflow: ellipsis; }
-.fy-show-score .ev:hover { background: color-mix(in srgb, var(--hot) 6%, transparent); }
-.fy-show-score .ev.on, .fy-show-score .ev.sel { color: var(--hot); background: color-mix(in srgb, var(--hot) 9%, transparent); }
-.fy-show-score .ev.flip { transform: translateX(-100%); flex-direction: row-reverse; padding: 0 0 0 3px; }
 .fy-show-score .rail-empty { font: 7.5px var(--font-monospace, monospace); color: var(--faint); padding: 4px 6px; }
 .fy-show-score .rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
 .fy-show-score .rows::-webkit-scrollbar { width: 7px; }
@@ -6630,7 +6578,6 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-rail .mat.on { background: color-mix(in srgb, var(--accent) 6%, transparent); border-color: var(--line); }
 .fy-show-rail .mat .dot { width: 5px; height: 5px; flex: 0 0 auto; background: var(--line-strong); }
 .fy-show-rail .mat .dot.route { background: var(--route); }
-.fy-show-rail .mat .dot.ev { background: var(--hot); transform: rotate(45deg); }
 .fy-show-rail .mat .main { flex: 1; min-width: 0; }
 .fy-show-rail .mat .nm { display: block; font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fy-show-rail .mat .sub { display: block; font: 6.8px var(--font-monospace, monospace); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -6722,14 +6669,14 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
    只抬字号，不改结构。 */
 .fy-show { --fs-info: 9.5px; --fs-label: 10px; --fs-name: 10.5px; }
 
-.fy-show-score :is(.trk .sub, .trk .idx, .bar .lb em, .trkgrp .gcount, .rail-empty, .drop-hint, .undated, .cell span, .act .rng, .ev .no, .corner .unit, .tick span, .guide span),
+.fy-show-score :is(.trk .sub, .trk .idx, .bar .lb em, .trkgrp .gcount, .rail-empty, .drop-hint, .undated, .cell span, .corner .unit, .tick span, .guide span),
 .fy-show-pl :is(.head span, .head .n, .row .no, .row .meta, .row-play, .row-more, .colophon span, .new),
 .fy-show-rail :is(.tabs button, .tabs button span, .cats button, .search, .search input, .ins-head .code, .ins-head .kind, .ins-sec .k, .ins-sec .k .r, .tiny, .warn, .warn b, .mat .sub, .hint, .ease span, .tstrip, .tstrip .dur, .tstrip input, .vrow, .vrow .u, .vrow .selinfo, .camrow, .cempty, .kv, .kv b, .tips, .tips code, .src, .b, .b.pri, .prop, .slider span, .grip, .rail-empty),
 .fy-show-id :is(.kicker, .kicker em, .tag, .note),
 .fy-show-transport :is(.clock .y, .clock .c small, .tbtn.small),
 .fy-show-foot { font-size: var(--fs-info); }
 
-.fy-show-score :is(.trkgrp .gnm, .bar .lb, .cell b, .cell .live, .act .nm, .act .no, .ev, .ev .nm, .corner .span, .corner .fit, .chip),
+.fy-show-score :is(.trkgrp .gnm, .bar .lb, .cell b, .cell .live, .corner .span, .corner .fit, .chip),
 .fy-show-pl :is(.head b, .row .time),
 .fy-show-rail :is(.mat .nm),
 .fy-show-transport :is(.tbtn),
@@ -7128,17 +7075,20 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .trk .tctl-btn:hover { color: var(--accent); }
 .fy-show-score .trk .tctl-btn.on { color: var(--hot); }
 .fy-show-score .trk .tctl-btn[data-eye] { color: var(--muted); }
-.fy-show-score .trk.muted .main,
-.fy-show-score .trk.muted .lane,
-.fy-show-score .trk.muted .dot { opacity: 0.42; }
-.fy-show-score .trk.muted .bar.live { outline: 0; }
 .fy-show-score .trk.locked .bar,
 .fy-show-score .trk.locked .kf { cursor: default; }
+.fy-show-score .bar .clip-eye {
+  position: absolute; left: 2px; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 15px; height: 15px; padding: 0; border: 0; background: transparent;
+  color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.fy-show-score .bar .clip-eye:hover { color: var(--accent); }
+.fy-show-score .bar .clip-eye svg { width: 12px; height: 12px; }
 .fy-show-score .bar .clip-thumb {
   position: absolute;
-  left: 0;
+  left: 18px;
   top: 0;
-  width: 38px;
+  width: 28px;
   height: 38px;
   display: flex;
   align-items: center;

@@ -100,7 +100,7 @@ import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
 import { RoutesRenderCtx, buildRouteScreenPoints, renderEngagements, renderRoute, renderRoutes } from "./render/routes";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
-import { flattenLanes, normalizeStoryLanes } from "../scene/lanes";
+import { compactLanes, flattenLanes, normalizeStoryLanes } from "../scene/lanes";
 import { Exporters, ExportHost } from "../export/exporters";
 
 /** 诊断计数器（卡死排查用）：window.__fyDiag 实时可读。
@@ -922,7 +922,10 @@ export class FangyuMapView extends ItemView {
       openNote: (path) => this.openNoteFile(path),
       revealLayers: () => this.dock?.revealTool("layers"),
       revealProps: () => this.dock?.revealTool("props"),
+      redraw: () => this.invalidate(),
       refreshProps: () => this.dock?.refreshToolBody("props"),
+      pushOp: (label, undo, redo) => this.pushOp(label, undo, redo),
+      writeRaw: (path, raw) => this.writeRaw(path, raw),
       clearMapSelection: () => this.clearMapSelection(),
       syncStatus: () => this.updateStatus(),
       switchShow: async (path, name) => {
@@ -1120,7 +1123,7 @@ export class FangyuMapView extends ItemView {
     }
     const f = this.app.vault.getAbstractFileByPath(active);
     const fm = f instanceof TFile ? this.app.metadataCache.getFileCache(f)?.frontmatter : null;
-    this.storyLanes = normalizeStoryLanes(fm?.["轨道"] ?? fm?.tracks, this.plugin.index.storyTexts ?? [], this.plugin.index.storyCameras ?? []);
+    this.storyLanes = compactLanes(normalizeStoryLanes(fm?.["轨道"] ?? fm?.tracks, this.plugin.index.storyTexts ?? [], this.plugin.index.storyCameras ?? []));
   }
 
   private buildShowData(): ShowData {
@@ -1136,12 +1139,11 @@ export class FangyuMapView extends ItemView {
     const rawTracks = sceneFm?.["轨道"] ?? sceneFm?.tracks;
     // 谱面素材只认场景笔记的 `轨道:`。没选故事 = 谱面是空的：演出台播的是故事，
     // 标点 / 路线是随时可建的静态素材，把它们各铺一轨凑成「全库总谱」既播不了也写不回（轨道: 没地方落）。
-    const lanes = active ? normalizeStoryLanes(rawTracks, meta?.texts ?? [], meta?.cameras ?? []) : [];
+    const lanes = active ? compactLanes(normalizeStoryLanes(rawTracks, meta?.texts ?? [], meta?.cameras ?? [])) : [];
     const trackKeys = flattenLanes(lanes);
-    // 轨道锁 / 静默是编辑视图状态，和 rowHidden 一样放 settings：
+    // 轨道锁是编辑视图状态，和 rowHidden 一样放 settings：
     // 写场景笔记 frontmatter 会触发索引重建 + metadataCache 竞态，拖锁时整页会卡。
     const lockedKeys = Object.keys(s.rowLocked ?? {}).filter((k) => !!s.rowLocked?.[k]);
-    const mutedKeys = Object.keys(s.rowMuted ?? {}).filter((k) => !!s.rowMuted?.[k]);
     const layers: ShowLayerInfo[] = [...s.layers]
       .sort((a, b) => b.order - a.order)
       .map((l) => ({
@@ -1169,7 +1171,6 @@ export class FangyuMapView extends ItemView {
       trackKeys,
       lanes,
       lockedKeys,
-      mutedKeys,
       rowHidden: s.rowHidden || {},
       texts: meta?.texts ?? [],
       schedule: meta?.schedule ?? null,

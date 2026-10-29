@@ -144,8 +144,6 @@ export interface FangyuSettings {
   rowHidden?: Record<string, boolean>;
   /** 轨道锁：p:<id> / r:<path> / camera；演出台轨道头用 */
   rowLocked?: Record<string, boolean>;
-  /** 轨道静默：p:<id> / r:<path> / camera；演出台轨道头用 */
-  rowMuted?: Record<string, boolean>;
   /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
   basemapMode: "outline" | "online";
   tileStyle: string;

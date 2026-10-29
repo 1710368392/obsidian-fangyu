@@ -41,6 +41,13 @@ export function flattenLanes(lanes: string[][]): string[] {
   return lanes.flat();
 }
 
+/** 谱面显示/保存前压缩空轨：只留非空轨 + 末尾一条空轨作为落点。 */
+export function compactLanes(lanes: string[][]): string[][] {
+  const out = lanes.filter((lane) => lane.length);
+  out.push([]);
+  return out;
+}
+
 /** 文字按时间做 first-fit 打包；后出现的重叠层放到更上面的轨（更靠前）。
  *  返回从下到上的轨序，调用方再决定放到哪一段。 */
 function packItems(items: Array<{ key: string; from: number; to: number }>): string[][] {

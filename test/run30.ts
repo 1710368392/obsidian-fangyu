@@ -1,5 +1,5 @@
 // 第 30 组：通用轨道（一轨多条 / 轨序定层级 / 文字自动打包）
-import { flattenLanes, normalizeStoryLanes, parseLanes } from "../src/scene/lanes";
+import { compactLanes, flattenLanes, normalizeStoryLanes, parseLanes } from "../src/scene/lanes";
 
 let pass = 0;
 let fail = 0;
@@ -67,6 +67,14 @@ const check = (name: string, cond: boolean, extra = "") => {
 {
   const lanes = normalizeStoryLanes(undefined, [{ id: "t1", from: 184, to: 200 }], [{ id: "c1", from: 190, to: 210 }]);
   check("文字/镜头按时间打包", lanes.length === 2 && flattenLanes(lanes).includes("c:c1"), JSON.stringify(lanes));
+}
+
+// 7) 保存前压缩空轨：只留非空轨 + 末尾一条空轨
+{
+  const lanes = compactLanes([["t:a"], [], ["t:b"], [], []]);
+  check("空轨被压缩", lanes.length === 3 && lanes[0][0] === "t:a" && lanes[1][0] === "t:b" && lanes[2].length === 0, JSON.stringify(lanes));
+  const allEmpty = compactLanes([[], []]);
+  check("全空仍留一条落点", allEmpty.length === 1 && allEmpty[0].length === 0, JSON.stringify(allEmpty));
 }
 
 console.log(`\n通用轨道：${pass} 项通过，${fail} 项失败`);
