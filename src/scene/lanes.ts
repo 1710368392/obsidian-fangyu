@@ -42,8 +42,15 @@ export function flattenLanes(lanes: string[][]): string[] {
 }
 
 /** 谱面显示/保存前压缩空轨：只留非空轨 + 末尾一条空轨作为落点。 */
+/** 只裁掉末尾多余的空轨，保留中间的空行。
+ *  中间空行是用户拖出来的「放置位置」：把最底下的素材往下拖一层时，
+ *  旧行会空出来——全删掉会让素材又被顶回原处，表现就是「后面几行放不了」。
+ *  末尾仍只留一条空轨作为底部落点。 */
 export function compactLanes(lanes: string[][]): string[][] {
-  const out = lanes.filter((lane) => lane.length);
+  const out = lanes.map((lane) => lane.filter(Boolean));
+  let end = out.length;
+  while (end > 0 && !out[end - 1].length) end--;
+  out.length = end;
   out.push([]);
   return out;
 }

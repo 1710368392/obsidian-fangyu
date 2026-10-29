@@ -69,10 +69,14 @@ const check = (name: string, cond: boolean, extra = "") => {
   check("文字/镜头按时间打包", lanes.length === 2 && flattenLanes(lanes).includes("c:c1"), JSON.stringify(lanes));
 }
 
-// 7) 保存前压缩空轨：只留非空轨 + 末尾一条空轨
+// 7) 保存前压缩空轨：内部空行保留，末尾只留一条落点
 {
   const lanes = compactLanes([["t:a"], [], ["t:b"], [], []]);
-  check("空轨被压缩", lanes.length === 3 && lanes[0][0] === "t:a" && lanes[1][0] === "t:b" && lanes[2].length === 0, JSON.stringify(lanes));
+  check(
+    "内部空轨保留、尾部只留一条落点",
+    lanes.length === 4 && lanes[0][0] === "t:a" && lanes[1].length === 0 && lanes[2][0] === "t:b" && lanes[3].length === 0,
+    JSON.stringify(lanes)
+  );
   const allEmpty = compactLanes([[], []]);
   check("全空仍留一条落点", allEmpty.length === 1 && allEmpty[0].length === 0, JSON.stringify(allEmpty));
 }
