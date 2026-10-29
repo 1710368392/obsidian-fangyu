@@ -2958,7 +2958,9 @@ export class ShowEditor {
     /** 一次移动的全部计算：吸附 → 落轨结算 → 画。 */
     const applyMove = (e: PointerEvent) => {
       const dx = e.clientX - x0;
-      if (!moved && Math.abs(dx) < 2) return;
+      const dy = e.clientY - y0;
+      // 换轨是纯上下拖：起手判定不能只看 x，否则竖直拖动会被当成「没动」
+      if (!moved && Math.abs(dx) < 2 && (mode !== "move" || Math.abs(dy) < 2)) return;
       moved = true;
       lastX = e.clientX;
       lastY = e.clientY;
