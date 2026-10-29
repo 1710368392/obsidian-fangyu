@@ -1,4 +1,4 @@
-import { rewriteCoord } from "../src/map/mapView";
+import { rewriteCoord } from "../src/index/coordWrite";
 
 let failed = 0;
 function check(name: string, cond: boolean, extra?: string) {

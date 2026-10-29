@@ -215,13 +215,14 @@
 模块全貌、依赖方向与数据流见 Obsidian 库 `工作区/方舆/02-架构.md`（与本文件同步到 2026-10-29）。骨架：
 
 ```
-src/                                36,732 行 / 98 个 ts（2026-10-29 实测）
+src/                                36,734 行 / 99 个 ts（2026-10-29 实测）
   main.ts               插件入口、31 个命令、批量坐标化流程、fangyu:diag-* 三个诊断命令
   settings.ts           设置页（含笔刷库管理一节）、toolDock/layerOrder/rowLocked 持久化
   ai/                   ⚠ 目录名是历史包袱，里面没有任何 AI：
                         extract（frontmatter 行级改写工具）/ gazetteer（离线地名匹配）
   index/                placeIndex（全库扫描 + 容错解析 + scope 过滤 + 停靠站名解析 +
                         路线预设与样式覆盖；rebuild 每次全量重扫，只有 debounce，没有增量）
+                        coordWrite（坐标行级回写：按 source.index 定位，支持字符串/对象/百分比）
                         routeBook（路线册 YAML 读写）/ routeBookMigrate（旧路线整理）
                         routeBrushes（笔刷库 + 数据消毒）/ routeOps（反向/插入/复制/拆分/合并）
                         routeStops（停靠列表的行级改写）/ styleBlock（样式与逐段样式块）
@@ -238,7 +239,7 @@ src/                                36,732 行 / 98 个 ts（2026-10-29 实测�
                         greatcircle（大圆）；零 Obsidian 依赖
                         axis（Shift 拖拽的射线约束，屏幕空间数学，与地理无关）
   map/                  mapView（视图全包：建壳 + 纸面装饰 + 键盘/Esc + 时间条 + 面板宿主
-                        + 渲染主循环 + 路线编辑闭环 + 坐标回写 + 故事文字绘制入口）
+                        + 渲染主循环 + 路线编辑闭环 + 故事文字绘制入口）
                         interaction（指针交互 + 预览卡 + 文字层拖拽；键盘不在这里）
                         layers（层匹配与锁定判定纯逻辑）/ stack（栈序合并）
                         sceneRuntime（播放头 + 故事调度 + 运镜片段）/ camera / lod / units
@@ -272,13 +273,13 @@ src/                                36,732 行 / 98 个 ts（2026-10-29 实测�
   util/                 color / str / diagTrace（卡死排查：三档追踪 + 3MB 轮转，写 diag-trace.log）
 data/                 中国轮廓 469KB · 世界 110m 271KB · 世界 10m 5.76MB · 外国一级区 3.66MB
                       · 外国二级区 world-admin2/ 890KB · 地名库 1.21MB · icons.json 4KB
-test/run*.ts          29 组逻辑单测（`npm test` 串跑，生成 test/out*；需要 obsidian 的组用 test/stub.ts 顶掉）
+test/run*.ts          29 组逻辑单测（`npm test` 串跑；输出到系统临时目录，跑完清理；需要 obsidian 的组用 test/stub.ts 顶掉）
 ```
 
 `test/` `tools/` `data/` `verify/` `mockups/` 的用途与清理约定见 `工作区/方舆/02-架构.md` §三末「目录基线」。`verify/` 与 `test/out*` 都是本地产物、不进 git。
 
 **已知的结构味道**（下次动到这块时顺手收拾，别专门为它开一次返工）：
-`rewriteCoord()` 是 frontmatter 行级改写，却住在 `map/mapView.ts`，被 `main.ts` 和 `test/run.ts` 直接 import，该归 `index/`；
+`rewriteCoord()` 已归 `index/coordWrite.ts`（2026-10-29 搬出 mapView）；
 `ui/brushLibrary.ts` 是设置页 UI 住在地图 UI 目录里；`geo/axis.ts` 与地理无关；`ai/` 这个目录名本身；
 注记绘制分散在 `map/overlay.ts`（真画法）与 `map/render/labels.ts`（选数据 + 转发）两处；
 轮廓缓存有四处（`outline` / `worldOutline` / `remoteOutline` / `worldAdmin2`），`buildRings`、`ringBox`、GCJ 偏移逻辑各写了一遍；

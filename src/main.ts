@@ -1,6 +1,7 @@
 import { initDiagTrace, diagFile } from "./util/diagTrace";
 import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
-import { FangyuMapView, rewriteCoord, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
+import { FangyuMapView, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
+import { rewriteCoord } from "./index/coordWrite";
 import { PlaceIndex } from "./index/placeIndex";
 import { CoordEdit, EditHistory } from "./edit/history";
 import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
