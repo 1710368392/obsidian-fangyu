@@ -1,8 +1,8 @@
 import type { Player } from "../anim/player";
 import { exitPoseLive, poseLive } from "../anim/enter";
 import type { EnterFx } from "../anim/enter";
-import type { Act } from "../scene/types";
-import { sampleCamera } from "./camera";
+import { easeOf } from "../anim/ease";
+import type { Act, CameraClip } from "../scene/types";
 import { countryNe } from "./countryNames";
 import { formatYear } from "../geo/year";
 import type { Place } from "../index/placeIndex";
@@ -25,6 +25,8 @@ export interface SceneRuntimeHost {
   activeRoute: string | null;
   routeInOut: boolean;
   cameraFollow: boolean;
+  /** 当前播放头命中的运镜片段（已按轨序选优先级） */
+  activeCamera(y: number): CameraClip | null;
   minZoom: number;
   maxZoom: number;
   center: { lng: number; lat: number };
@@ -39,6 +41,8 @@ export interface SceneRuntimeHost {
   activeAct: Act | null;
   actEnter: { at: number; fx: EnterFx; layers: Set<string> } | null;
   actExit: { at: number; layers: Set<string> } | null;
+  /** 演出当前要求上场的层（纯屏幕态）。null = 演出没说话，层显隐仍归图层面板 */
+  showLayers: Set<string> | null;
   actFxRaf: number;
   stillExport: boolean;
   exportingFrames: boolean;
@@ -56,6 +60,10 @@ export interface SceneRuntimeHost {
 }
 
 export class SceneRuntime {
+  private storyKey = "";
+  private scheduleSig = "";
+  private textSig = "";
+
   constructor(private host: SceneRuntimeHost) {}
 
   yearText(y: number) {
@@ -147,17 +155,21 @@ export class SceneRuntime {
     this.host.invalidate();
   }
 
-  /** 按 `镜头:` 采样中心与缩放。没有镜头数据 / 关闭跟随时不动。
-   *  只在镜头关键帧覆盖的年份区间内生效：超出后松开镜头，用户可自由查看其它年代。 */
+  /** 按当前播放头命中的运镜片段插值中心与缩放；没有命中就不动。 */
   applyCamera(y: number) {
-    if (!this.host.cameraFollow) return;
-    const hit = sampleCamera(this.host.plugin.index.camera, y, {
-      minZoom: this.host.minZoom,
-      maxZoom: this.host.maxZoom,
-    });
-    if (!hit) return;
-    this.host.center = { lng: hit.lng, lat: hit.lat };
-    this.host.zoom = hit.zoom;
+    const clip = this.host.activeCamera(y);
+    if (!clip) return;
+    const span = Math.max(1e-9, clip.to - clip.from);
+    const u = Math.min(1, Math.max(0, (y - clip.from) / span));
+    const e = easeOf(clip.ease)(u);
+    this.host.center = {
+      lng: clip.start.lng + (clip.end.lng - clip.start.lng) * e,
+      lat: clip.start.lat + (clip.end.lat - clip.start.lat) * e,
+    };
+    this.host.zoom = Math.min(
+      this.host.maxZoom,
+      Math.max(this.host.minZoom, clip.start.zoom + (clip.end.zoom - clip.start.zoom) * e)
+    );
   }
 
   // ---------- 分镜引擎（2026-10-25 批次②）：播放/拖动进幕区间 = 自动切幕 ----------
@@ -187,16 +199,60 @@ export class SceneRuntime {
     this.host.actFxRaf = requestAnimationFrame(step);
   }
 
-  /** 找 y 落在哪一幕（区间可重叠，取列表中最后一个 = 后写的优先）。
-   *  与当前幕相同 / 无激活幕 / y 为空 = 不动。 */
+  /** 播放头进入文字素材 = 套用它的调度覆盖；没有覆盖就跟随故事默认。
+   *  调度只在「合并结果」变化时落地，拖时间不会反复切层/拽镜头。 */
   private syncAct(y: number | null) {
-    const acts = this.host.plugin.index.tempo?.acts ?? [];
-    if (!acts.length || y == null) return;
-    let act: Act | null = null;
-    for (const a of acts) if (y >= a.from && y < a.to) act = a;
-    if (!act || act === this.host.activeAct) return;
-    this.host.activeAct = act;
-    this.applyAct(act);
+    const idx = this.host.plugin.index;
+    if (idx.storyPath !== this.storyKey) {
+      this.storyKey = idx.storyPath;
+      this.scheduleSig = "";
+      this.textSig = "";
+      this.host.activeAct = null;
+      // 换场 / 熄灭：上一场的上场层覆盖立刻作废，画面交还图层面板
+      this.host.showLayers = null;
+    }
+    if (!idx.storyPath || y == null) return;
+    const texts = idx.storyTexts ?? [];
+    const active = texts.filter((t) => y >= t.from && y < t.to);
+    let layers = idx.storySchedule?.layers;
+    let focus = idx.storySchedule?.focus;
+    let view = idx.storySchedule?.view;
+    for (const t of active) {
+      if (t.layers?.length) layers = t.layers;
+      if (t.focus) focus = t.focus;
+      if (t.view) view = t.view;
+    }
+    const text = active[active.length - 1] ?? null;
+    // 状态栏的字幕读数跟着当前文字走（与调度是否变化无关）
+    const textSig = `${idx.storyPath}|${text?.id ?? ""}`;
+    if (textSig !== this.textSig) {
+      this.textSig = textSig;
+      this.host.activeAct = text
+        ? {
+            name: text.text,
+            from: text.from,
+            to: text.to,
+            tone: text.tone,
+            layers: text.layers,
+            focusText: text.focus,
+            view: text.view,
+            enter: text.enter,
+          }
+        : null;
+    }
+    if (!layers?.length && !focus && !view) return;
+    const sig = JSON.stringify({ layers: layers ?? null, focus: focus ?? null, view: view ?? null });
+    if (sig === this.scheduleSig) return;
+    this.scheduleSig = sig;
+    this.applyAct({
+      name: text?.text ?? "",
+      from: text?.from ?? this.host.timeMin,
+      to: text?.to ?? this.host.timeMax,
+      layers,
+      focusText: focus,
+      view,
+      enter: text?.enter,
+    });
   }
 
   /** 幕的层字段 → 层 id（层名优先、id 兜底，运行时映射）。
@@ -224,27 +280,31 @@ export class SceneRuntime {
   /** 切幕：层显隐切换（新出现的层记进入场）→ 聚焦 → 镜头缓动到幕取景。
    *  用户 2026-10-25 拍板：拖动滑杆跨幕也切幕、也拽镜头——幕边界即导演接管。 */
   private applyAct(act: Act) {
-    const s = this.host.plugin.settings;
     const ids = this.resolveActLayers(act);
     if (ids) {
-      const before = new Set(s.layers.filter((l) => !l.hidden).map((l) => l.id));
-      for (const l of s.layers) l.hidden = !ids.includes(l.id);
+      // 上场层是「临时覆盖」，不改写 settings.layers[].hidden：图层面板的状态原封不动，
+      // 熄灭演出就回到用户自己管的那套。点亮期间面板那些控件置灰（见 layerPanel）。
+      const before = this.host.showLayers ?? new Set<string>();
+      this.host.showLayers = new Set(ids);
       const entered = ids.filter((id) => !before.has(id));
       // 演出只上屏幕：导出（图版/帧序列）与降级模式下层显隐瞬时切换，可复现优先
       const liveFx = !this.host.stillExport && !this.host.exportingFrames && !this.host.player?.degraded;
       if (entered.length && liveFx) {
         this.host.actEnter = { at: performance.now(), fx: act.enter ?? "fade", layers: new Set(entered) };
       }
-      // ④ 退场：这轮被收掉的层——hidden 已落，但出场窗口内 visiblePlaces 豁免，
+      // ④ 退场：这轮被收掉的层——覆盖已落，但出场窗口内 visiblePlaces 豁免，
       // 让它们在画上淡出下沉，窗口过了才真的不画
       const exited = [...before].filter((id) => !ids.includes(id));
       if (exited.length && liveFx) {
         this.host.actExit = { at: performance.now(), layers: new Set(exited) };
       }
       if (liveFx && (entered.length || exited.length)) this.driveActFx();
+    } else {
+      // 调度里没写层、或层名全没匹配上：不接管显隐，别把地图清空
+      this.host.showLayers = null;
     }
-    if (act.focusText !== undefined) s.focus = this.resolveActFocus(act.focusText);
-    trace("applyAct", `${act.name} enter=${act.enter ?? "-"}`);
+    if (act.focusText !== undefined) this.host.plugin.settings.focus = this.resolveActFocus(act.focusText);
+    trace("applyAct", `${act.name} enter=${act.enter ?? "-"} layers=${ids ? ids.length : "-"}`);
     // 保存 → 视图刷新链（saveSettings → refreshViews → refresh → fitToFocus）会重取景，
     // **在它之后**再落镜头，幕的取景才是最终权威（2026-10-25 实测：顺序反了
     // 会被刷新链的取景覆盖，幕写的缩放根本落不了地）

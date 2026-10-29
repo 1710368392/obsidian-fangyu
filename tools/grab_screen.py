@@ -1,7 +1,7 @@
 """把标题含指定关键字的窗口置前并截屏（方舆 UI 验证用）。
 
 用法：python tools/grab_screen.py [标题关键字] [输出路径]
-抓到的图再用 crop_png.py 按 1:1 裁局部——读图工具会缩图，直接看全屏会误判。
+抓到的图再用 tools/crop_png.py 按 1:1 裁局部——读图工具会缩图，直接看全屏会误判。
 """
 import os, sys, ctypes
 

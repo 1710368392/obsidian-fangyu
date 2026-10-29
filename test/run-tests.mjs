@@ -62,5 +62,9 @@ run("node node_modules/esbuild/bin/esbuild test/run27.ts --bundle --platform=nod
 run("node test/out27.mjs");
 run("node node_modules/esbuild/bin/esbuild test/run28.ts --bundle --platform=node --format=esm --alias:obsidian=./test/stub.ts --outfile=test/out28.mjs --log-level=error");
 run("node test/out28.mjs");
+run("node node_modules/esbuild/bin/esbuild test/run29.ts --bundle --platform=node --format=esm --outfile=test/out29.mjs --log-level=error");
+run("node test/out29.mjs");
+run("node node_modules/esbuild/bin/esbuild test/run30.ts --bundle --platform=node --format=esm --outfile=test/out30.mjs --log-level=error");
+run("node test/out30.mjs");
 
 console.log("\n全部测试通过");

@@ -39,7 +39,7 @@ export interface InteractionHost {
   component: Component;
   canvas: HTMLCanvasElement;
   mapWrap: HTMLElement;
-  hudEl: HTMLElement;
+  setHudMessage(msg: string | null): void;
   panel: LayerPanel;
   propsPanel: PropsPanel;
   dock: ToolDock;
@@ -75,6 +75,15 @@ export interface InteractionHost {
   routeAddMode: boolean;
   focusLayerScroll: boolean;
   routeAt(mx: number, my: number): FangyuRoute | null;
+  /** 画布坐标落在哪条文字素材上（文字盖在标点之上，命中它就不该再选标点） */
+  textHitAt(mx: number, my: number): string | null;
+  /** 单击画布上的文字 = 选中出框；双击 = 顺带进打字态 */
+  onTextCanvasClick(id: string, edit: boolean): void;
+  /** 点画布空白 = 退出选中 */
+  onCanvasBlankClick(): void;
+  /** 地图上选中了标点 / 路线：演出台那份选中跟着走（全局只有一份，最后点到的那个） */
+  onMapPlaceSelect(p: Place): void;
+  onMapRouteSelect(r: FangyuRoute): void;
   selectRouteFromMap(r: FangyuRoute): void;
   clearRouteSelection(): void;
   routeStopHit(mx: number, my: number): { route: FangyuRoute; index: number } | null;
@@ -91,7 +100,6 @@ export interface InteractionHost {
   layerOf(p: Place): DockLayer | null;
   invalidate(): void;
   updateStatus(force?: boolean): void;
-  syncGridBtn(): void;
   animateTo(center: { lng: number; lat: number }, zoom: number, ms: number): void;
   fitToPlaces(places: Place[], animate?: boolean): void;
   commitPlaceCoord(p: Place, lat: number, lng: number): Promise<void>;
@@ -259,7 +267,7 @@ export class Interaction {
         if (!p) return; // 连自由点都在球外：没有地理意义，忽略这一帧
         this.host.dragCoord = { lat: p.lat, lng: p.lng };
         const lock = angle !== null ? ` · ⇧ ${angleLabel(angle)}` : "";
-        this.host.hudEl.setText(`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}${lock} · 松手写回笔记`);
+        this.host.setHudMessage(`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}${lock} · 松手写回笔记`);
         this.host.invalidate();
         return;
       }
@@ -361,6 +369,7 @@ export class Interaction {
       if (!this.host.dragging) return;
       this.host.dragging = false;
       this.host.rotating = false; // R5.2：松手那一帧就把一级区/省界/省名补回来
+      this.host.setHudMessage(null);
       c.removeClass("is-dragging");
       try {
         c.releasePointerCapture(ev.pointerId);
@@ -434,7 +443,6 @@ export class Interaction {
         const dz = -ev.deltaY * 0.0022;
         this.host.interactions++;
         this.host.zoom = clamp(this.host.zoom + dz, this.host.minZoom, this.host.maxZoom);
-        this.host.syncGridBtn();
         const after = this.host.unproject(mx, my);
         // 光标下的地理点不动：经度偏移走最短差值，跨日界线缩放不会跳一圈
         // （球模式光标在球面外时 before/after 为 null，跳过校正只缩放）
@@ -449,10 +457,26 @@ export class Interaction {
       { passive: false }
     );
 
+    // 单击画布上的文字素材 = 选中它（出编辑框）；点空白 = 退出选中
+    c.addEventListener("click", (ev: MouseEvent) => {
+      if (ev.detail >= 2) return;   // 双击由下面接管
+      const rect = c.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+      const id = this.host.textHitAt(mx, my);
+      if (id) { this.host.onTextCanvasClick(id, false); return; }
+      // 压在标点或路线上不算「点空白」：上面 pointerup 那次 handleClick 已经把选中推给演出台了
+      if (this.hitTest(mx, my) || this.host.routeAt(mx, my)) return;
+      this.host.onCanvasBlankClick();
+    });
+
     c.addEventListener("dblclick", (ev: MouseEvent) => {
       const rect = c.getBoundingClientRect();
       const mx = ev.clientX - rect.left;
       const my = ev.clientY - rect.top;
+      // 双击落在文字素材上 = 进打字态，不再当作「放大一档」
+      const id = this.host.textHitAt(mx, my);
+      if (id) { this.host.onTextCanvasClick(id, true); return; }
       const p = this.host.unproject(mx, my);
       if (!p) return; // 球模式双击在球面外：不飞
       this.host.animateTo(p, clamp(this.host.zoom + 1.4, this.host.minZoom, this.host.maxZoom), 260);
@@ -460,6 +484,8 @@ export class Interaction {
   }
 
   private hitTest(mx: number, my: number): Place | null {
+    // 文字素材画在标点之上：落在文字上就不算点到标点，否则一次点击同时选中两个东西
+    if (this.host.textHitAt(mx, my)) return null;
     if (this.host.bubbles.length > 0 || this.host.effectiveTier(this.host.visiblePlaces()) > 0) return null;
     const places = this.host.visiblePlaces();
     let best: Place | null = null;
@@ -652,6 +678,8 @@ export class Interaction {
       this.host.selectedLayerId = l?.id ?? null;
       this.host.panel.revealPlaceRow(p, l?.id ?? null);
       this.host.refreshTracks();
+      // 先让演出台跟上，再刷属性面板：面板里那段演出检视要按新选中画
+      this.host.onMapPlaceSelect(p);
     } else {
       this.host.panel.clearItemSelection();
     }
@@ -684,6 +712,7 @@ export class Interaction {
       this.host.invalidate();
     }
     this.host.selectedRoutePath = r.path;
+    this.host.onMapRouteSelect(r);
     const gl = this.host.plugin.settings.layers.find((l) => l.name === r.layer);
     this.host.selectedLayerId = gl?.id ?? null;
     this.host.focusLayerScroll = true;

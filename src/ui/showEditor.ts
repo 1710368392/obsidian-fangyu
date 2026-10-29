@@ -1,15 +1,16 @@
-/** 演出台：基于场景笔记的『演出』编辑器。
+/** 演出台：基于故事笔记的『演出』编辑器。
  *
- *  场景 = 一场演出；左侧播放列表直接切场景；中间是年谱（幕 / 节奏 / 事件 / 素材轨 / 镜头）；
- *  右侧素材架 + 检视器。标点的 `关键帧:` 在这里编辑并写回笔记；区间仍写 `存在:`。
+ *  故事 = 一场演出；左侧播放列表直接切故事；中间是年谱（文字 / 素材轨 / 镜头）；
+ *  文字是普通素材，可拖、可拉长；上场层 / 聚焦 / 取景是故事默认调度 + 文字覆盖。
  *
  *  和旧 TimeTracks 的关系：它把图层镜像成轨道，这里把「素材」变成可编排的轨；
- *  播放、时间域、幕、镜头、事件都继续复用 anim/TimeMap + Player + scene/*。
+ *  播放、时间域、文字调度、镜头、事件都继续复用 anim/TimeMap + Player + scene/*。
  *  美术语言：B1 总谱（暖纸 / 朱印 / 等宽注记）。
  */
-import { App, Menu, Modal, Notice, TFile } from "obsidian";
+import { App, Menu, Modal, Notice, TFile, setIcon } from "obsidian";
 import type { Place, FangyuRoute } from "../index/placeIndex";
-import type { Act, CameraKey, PlaceKeyframe, TempoData } from "../scene/types";
+import type FangyuPlugin from "../main";
+import type { CameraClip, PlaceKeyframe, StorySchedule, TextMaterial } from "../scene/types";
 import type { SceneEvent } from "../index/eventBook";
 import type { AnimProps } from "../anim/track";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
@@ -18,8 +19,10 @@ import { formatYearShort, parseYearToken } from "../geo/year";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { playGlyph, parseYearText, TRANSPORT_TITLE, yearFieldHTML } from "./transport";
-// 16 号批 4：镜头帧写回场景笔记的 `镜头:`
-import { addAct, addCameraKey, dropAct, dropCameraKey, updateAct, updateTempo } from "../scene/write";
+// 16 号批 4：镜头帧写回故事笔记的 `镜头:`
+import { newCameraId, newTextId, setSceneCameras, setSceneLanes, setSceneStoryFields, setSceneTexts, setStorySchedule, setStoryTimebase } from "../scene/write";
+import { parseCameraClips, parseTexts } from "../scene/parse";
+import { parseLanes } from "../scene/lanes";
 
 export interface ShowSceneMeta {
   path: string;
@@ -28,7 +31,10 @@ export interface ShowSceneMeta {
   mtime: number;
   range?: { start: number; end: number } | null;
   acts?: number;
-  tempo?: TempoData | null;
+  texts?: TextMaterial[];
+  schedule?: StorySchedule | null;
+  /** 固定时基：1 秒 = N 年 */
+  timebase?: number | null;
 }
 
 export interface ShowLayerInfo {
@@ -48,17 +54,36 @@ export interface ShowData {
   routes: FangyuRoute[];
   layers: ShowLayerInfo[];
   events: SceneEvent[];
-  tempo: TempoData | null;
-  camera: CameraKey[];
+  /** 运镜片段：普通素材，可拖 / 可换轨 */
+  cameras: CameraClip[];
   sceneRange: { start: number; end: number } | null;
   allRange: { min: number; max: number };
   sceneSource: string;
+  /** 这场演出谱面里的素材：p:<place id> / r:<route path> / t:<text id>；由 lanes 派生 */
+  trackKeys: string[];
+  /** 通用轨道：一条轨可以放多条素材；数组顺序 = 从上到下 = 从前往后叠放 */
+  lanes: string[][];
+  /** 锁定的轨道（不能拖/改区间/关键帧） */
+  lockedKeys: string[];
+  /** 静默的轨道（谱面压暗，不参与活动高亮） */
+  mutedKeys: string[];
   rowHidden: Record<string, boolean>;
+  /** 当前故事的文字素材（旧 `节奏.幕` 已在索引里折成文字） */
+  texts: TextMaterial[];
+  /** 故事级默认调度：上场层 / 聚焦 / 取景 */
+  schedule: StorySchedule | null;
+  /** 固定时基：1 秒 = N 年；这是唯一的播放时间映射 */
+  timebase: number | null;
 }
 
 export interface ShowHost {
+  plugin: FangyuPlugin;
   getData(): ShowData;
   refresh(): void;
+  /** 让地图上的文字编辑框盯住某条文字素材（null = 收起） */
+  setTextTarget(id: string | null): void;
+  /** 让画布上的编辑框进入打字态（双击素材） */
+  enterTextTarget(): void;
   setYear(y: number | null): void;
   getYear(): number | null;
   isPlaying(): boolean;
@@ -70,8 +95,7 @@ export interface ShowHost {
   toggleLoop(): void;
   /** 镜头跟随（16 号批 1 从取景面板挪过来的，播放时才有意义） */
   getCamFollow(): boolean;
-  toggleCameraFollow(): void;
-  playWindow(start: number, end: number): void;
+  toggleCameraFollow(): void;  playWindow(start: number, end: number): void;
   pause(): void;
   canUndo(): boolean;
   canRedo(): boolean;
@@ -83,7 +107,19 @@ export interface ShowHost {
   focusRoute(r: FangyuRoute): void;
   openRouteStudio(path: string): void;
   openEventEditor(): void;
+  /** 属性面板切到事件检视；null = 清除 */
+  inspectEvent(e: SceneEvent | null): void;
   openNote(path: string): void;
+  /** 把右侧工具坞切到「图层」：素材统一从图层面板拖进谱面 */
+  revealLayers(): void;
+  /** 把右侧工具坞切到「属性」：素材的完整属性在属性面板 */
+  revealProps(): void;
+  /** 选中落到谱面独有素材（文字 / 运镜 / 调度 / 时基）：地图那边的标点、路线要退选 */
+  clearMapSelection(): void;
+  /** 演出台的选中变了，属性面板里那块检视器要重画 */
+  refreshProps(): void;
+  /** 谱面选中变了就刷一次顶部状态栏：「选中了什么」只在那一处报 */
+  syncStatus(): void;
   /** 当前视图（拍镜头帧用）：中心 + 缩放 */
   getView(): { lng: number; lat: number; zoom: number };
   /** 跑一个插件命令（导出这类入口统一收在 ⋯ 里，别再各自摊在面板上） */
@@ -100,25 +136,52 @@ export interface ShowHost {
   close(): void;
   getShowHeight(): number;
   saveShowHeight(h: number): void;
+  /** 演出册（左列）宽度：可拖动，最窄只剩层号 */
+  getShowPlWidth(): number;
+  saveShowPlWidth(w: number): void;
   app: App;
 }
 
 const MIN_SHOW_H = 280;
+/** 演出册列宽：拉到最窄只剩层号（01 / 02 / 03），默认 198，上限看谱面还剩多少 */
+const PL_MINI_W = 46;
+const PL_DEFAULT_W = 198;
+const PL_MAX_W = 420;
+const ZOOM_MIN = 2;
+const ZOOM_MAX = 2000;
+
+/** 拖拽落轨提示：目标轨序号，或者明确要求在最上/最下新开一条。 */
+interface DropHint {
+  preferred?: number;
+  create?: "top" | "bottom";
+}
+
+/** 拖拽开始时量好的一条轨：谱面里第几条 + 屏幕上的上下边界。
+ *  virtual = 这一层还没有真轨道，是面板剩余高度里「假装」出来的空位。 */
+interface LaneBand {
+  dom: number;
+  top: number;
+  bottom: number;
+  virtual?: boolean;
+}
 
 type ShowSel =
   | { kind: "place"; id: string; prop: keyof Omit<AnimProps, "trail">; keyT?: number }
   | { kind: "route"; path: string }
-  | { kind: "camera"; keyT?: number }
+  | { kind: "text"; id: string }
+  | { kind: "schedule" }
+  | { kind: "camera"; id: string }
   | { kind: "event"; id: string }
-  | { kind: "act"; idx: number }
   | { kind: "tempo" }
   | null;
 
 interface TrackRow {
   key: string;
-  kind: "place" | "route";
+  kind: "place" | "route" | "text" | "camera";
   place?: Place;
   route?: FangyuRoute;
+  text?: TextMaterial;
+  cam?: CameraClip;
   name: string;
   layerName: string;
   color: string;
@@ -138,8 +201,6 @@ const safeColor = (v: unknown, fallback: string): string => {
 };
 
 const pad = (n: number, w = 2): string => String(n).padStart(w, "0");
-const FERMATA =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 15a8 8 0 0 1 16 0"></path><circle cx="12" cy="18" r="1.4" fill="currentColor" stroke="none"></circle></svg>';
 
 const PROPS: Array<[keyof Omit<AnimProps, "trail">, string, number, number, number, string]> = [
   ["opacity", "透明度", 0, 1, 0.01, ""],
@@ -177,6 +238,12 @@ function fmtSecs(s: number): string {
   if (!isFinite(s)) return "—";
   return s < 60 ? s.toFixed(1) + "s" : `${Math.floor(s / 60)}:${pad(Math.round(s % 60))}`;
 }
+/** 标尺上的整秒刻度：0:38，负值（视窗落在本场之前）带 − */
+function fmtSecTick(s: number): string {
+  const neg = s < -1e-6;
+  const x = Math.round(Math.abs(s));
+  return `${neg ? "−" : ""}${Math.floor(x / 60)}:${pad(x % 60)}`;
+}
 function monthSnap(y: number): number {
   return Math.round(y * 12) / 12;
 }
@@ -200,28 +267,6 @@ function sampleProp(keys: PlaceKeyframe[] | undefined, prop: string, year: numbe
   }
   return (arr[arr.length - 1].props as any)[prop];
 }
-function cameraAt(keys: CameraKey[], year: number): { zoom: number; lng: number; lat: number } | null {
-  if (!keys.length) return null;
-  if (year <= keys[0].t) return { zoom: keys[0].zoom, lng: keys[0].lng, lat: keys[0].lat };
-  if (year >= keys[keys.length - 1].t) {
-    const k = keys[keys.length - 1];
-    return { zoom: k.zoom, lng: k.lng, lat: k.lat };
-  }
-  for (let i = 1; i < keys.length; i++) {
-    const b = keys[i], a = keys[i - 1];
-    if (year <= b.t) {
-      const span = b.t - a.t;
-      const u = span > 0 ? (year - a.t) / span : 1;
-      const e = easeOf(b.ease)(u);
-      return {
-        zoom: a.zoom + (b.zoom - a.zoom) * e,
-        lng: a.lng + (b.lng - a.lng) * e,
-        lat: a.lat + (b.lat - a.lat) * e,
-      };
-    }
-  }
-  return null;
-}
 function niceStep(raw: number): number {
   const list = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
   return list.find((s) => s >= raw) ?? 200;
@@ -232,10 +277,10 @@ function sceneWinOf(d: ShowData): { start: number; end: number } {
   if (d.sceneRange && sane(d.sceneRange.start, d.sceneRange.end)) {
     return { start: d.sceneRange.start, end: Math.max(d.sceneRange.end, d.sceneRange.start + 0.25) };
   }
-  const acts = d.tempo?.acts ?? [];
-  if (acts.length) {
-    const a = Math.min(...acts.map((x) => x.from));
-    const b = Math.max(...acts.map((x) => x.to));
+  const texts = d.texts ?? [];
+  if (texts.length) {
+    const a = Math.min(...texts.map((x) => x.from));
+    const b = Math.max(...texts.map((x) => x.to));
     if (b - a >= 0.25) return { start: a, end: b };
   }
   let lo = Infinity, hi = -Infinity;
@@ -258,16 +303,10 @@ function sceneWinOf(d: ShowData): { start: number; end: number } {
 }
 function sceneTMOf(d: ShowData): TimeMap {
   const w = sceneWinOf(d);
-  return new TimeMap(w.start, w.end, {
-    rate: d.tempo?.rate,
-    segments: d.tempo?.segments,
-    holds: d.tempo?.holds,
-  });
+  return new TimeMap(w.start, w.end, { rate: d.timebase ?? DEFAULT_RATE });
 }
-function rateAt(d: ShowData, y: number): number {
-  let r = d.tempo?.rate ?? DEFAULT_RATE;
-  for (const s of d.tempo?.segments ?? []) if (y >= s.from && y < s.to) r = s.rate;
-  return r;
+function rateAt(d: ShowData, _y: number): number {
+  return d.timebase ?? DEFAULT_RATE;
 }
 
 export class ShowEditor {
@@ -275,16 +314,23 @@ export class ShowEditor {
   private host: ShowHost;
   private data: ShowData | null = null;
   private open = false;
-  private winMode: "scene" | "all" = "scene";
+  /** 谱面视窗：viewStart 起、viewSpan 跨多少年；默认本场存在区间，可横向平移 */
+  private viewStart = 0;
+  private viewSpan = 1;
+  private lastSceneKey = "";
+  private panRaf = 0;
+  private zoomRaf = 0;
   private sel: ShowSel = null;
-  private railTab: "lib" | "insp" = "insp";
-  private libTab: "place" | "route" | "event" = "place";
-  private query = "";
+  /** 检视器现在住在工具坞「属性」面板里的那块容器（null = 没挂上） */
+  private propsEl: HTMLElement | null = null;
+  /** 挂过委托监听的检视容器：同一块容器只挂一次（WeakSet：面板重建掉的文件自动走） */
+  private propsWired = new WeakSet<HTMLElement>();
   private prop: keyof Omit<AnimProps, "trail"> = "opacity";
   private height = 540;
+  /** 演出册列宽（px）；<= PL_MINI 时收成只剩层号 */
+  private plWidth = PL_DEFAULT_W;
   private raf = 0;
-  private lastActive: string | null = null;
-  private lastSig = "";
+  private lastActive: string | null = null;  private lastSig = "";
   private dragging: null | {
     kind: "move" | "start" | "end" | "playhead" | "kf" | "curve";
     x0: number;
@@ -297,23 +343,39 @@ export class ShowEditor {
     key?: PlaceKeyframe;
     s0?: number;
     e0?: number;
+    curS?: number;
+    curE?: number;
     t0?: number;
     win?: { start: number; end: number };
     guide?: HTMLElement;
   } = null;
-  private pop?: HTMLElement;
   private dragMat: { kind: "place" | "route"; id: string; name: string } | null = null;
   private suppressClick = false;
+  /** 拖拽期间来的重绘：先记下，松手后补一次 */
+  private renderDeferred = false;
+  /** 拖拽中的浮层被重建冲掉时，用它把条重新拎出来 */
+  private dragRestore: (() => void) | null = null;
+  /** 拖到「假装的轨」上落下来后，把那一层滚进视野 */
+  private scrollLaneAfterRender: number | null = null;
   private scrollSel = false;
-  private folded = new Set<string>();
   private laneW = 900;
 
   constructor(parent: HTMLElement, host: ShowHost) {
     this.host = host;
     this.height = Math.max(MIN_SHOW_H, Math.round(host.getShowHeight() || 540));
+    this.plWidth = clamp(Math.round(host.getShowPlWidth() || PL_DEFAULT_W), PL_MINI_W, PL_MAX_W);
     this.root = parent.createDiv({ cls: "fy-show is-hidden" });
     this.applyHeight();
     this.root.addEventListener("click", (ev) => this.onClick(ev));
+    // 双击谱面上的文字条 = 直接进打字态（与画布上双击一致）；单击仍然只是选中出框
+    this.root.addEventListener("dblclick", (ev) => {
+      const bar = (ev.target as HTMLElement).closest("[data-bar]") as HTMLElement | null;
+      const key = bar?.dataset.bar ?? "";
+      if (!key.startsWith("t:")) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.selectTextFromCanvas(key.slice(2), true);
+    });
     this.root.addEventListener("dblclick", (ev) => this.onDblClick(ev));
     this.root.addEventListener("pointerdown", (ev) => this.onPointerDown(ev));
     this.root.addEventListener("input", (ev) => this.onInput(ev));
@@ -323,6 +385,7 @@ export class ShowEditor {
     this.root.addEventListener("dragleave", () => this.hideDrag());
     this.root.addEventListener("drop", (ev) => this.onDrop(ev));
     this.root.addEventListener("dragend", () => this.hideDrag());
+    this.root.addEventListener("wheel", (ev) => this.onWheel(ev), { passive: false });
   }
 
   get visible(): boolean {
@@ -339,6 +402,8 @@ export class ShowEditor {
       this.startRaf();
     } else {
       this.stopRaf();
+      // 属性面板里那块检视器是演出台画的：台子收了，它也得跟着退场
+      this.host.refreshProps();
     }
   }
 
@@ -360,16 +425,40 @@ export class ShowEditor {
 
   /** 地图索引 / 场景 / 槽位变化后重取数据 */
   refresh() {
-    this.data = this.host.getData();
+    this.invalidateRows();
+    const next = this.host.getData();
+    // 写回在飞：索引回来的可能还是改动前的快照，
+    // 这几列以本地为准，否则刚乐观上屏的落点会被打回原位（拖完跳一下就是这个）
+    if (this.pendingWrites > 0 && this.data && next.activePath === this.data.activePath) {
+      next.lanes = this.data.lanes;
+      next.trackKeys = this.data.trackKeys;
+      next.texts = this.data.texts;
+      next.cameras = this.data.cameras;
+      // 标点 / 路线的区间写在各自那篇笔记里，索引要等重建才追上；
+      // 不保住本地这两列，写完这一次 refresh 就会把条打回旧位置，重建后再跳回来（闪）
+      next.places = this.data.places;
+      next.routes = this.data.routes;
+      next.schedule = this.data.schedule;
+      next.timebase = this.data.timebase;
+    }
+    this.data = next;
     const active = this.data.activePath;
     if (active !== this.lastActive) {
       this.lastActive = active;
       this.sel = null;
-      this.winMode = "scene";
-      this.railTab = "insp";
-      // 全库总览不强行改年份；具体一场演出才把播放头放到开场
+        // 全库总览不强行改年份；具体一场演出才把播放头放到开场
       if (this.open && active) this.host.setYear(this.sceneWin().start);
     }
+    // 视窗跟着当前场景的 `存在:` 走；场景换了/范围变了就重置到本场，
+    // 同一场里的平移（panbar）不会被普通 refresh 冲掉。
+    const wv = this.sceneWin();
+    const sceneKey = `${active}|${wv.start}|${wv.end}`;
+    if (sceneKey !== this.lastSceneKey) {
+      this.lastSceneKey = sceneKey;
+      this.viewStart = wv.start;
+      this.viewSpan = Math.max(1, wv.end - wv.start);
+    }
+    this.clampViewToContent();
     if (this.open && this.host.getYear() == null) {
       this.host.setYear(this.sceneWin().start);
     }
@@ -411,8 +500,105 @@ export class ShowEditor {
     return sceneWinOf(this.data);
   }
   private viewWin(): { start: number; end: number } {
-    if (!this.data) return { start: 0, end: 1 };
-    return this.winMode === "all" ? { start: this.data.allRange.min, end: this.data.allRange.max } : this.sceneWin();
+    return { start: this.viewStart, end: this.viewStart + this.viewSpan };
+  }
+
+  /** 时间轴内容边界 = 本场存在区间 ∪ 各素材区间（各向外扩一个素材宽度）∪ 镜头帧。
+   *  没素材时就是本场区间，滑块铺满、没有可滚的空白。 */
+  private contentExtent(): { min: number; max: number } {
+    const d = this.data;
+    if (!d) return { min: 0, max: 1 };
+    const base = this.sceneWin();
+    let min = base.start;
+    let max = base.end;
+    const add = (s: number | null | undefined, e: number | null | undefined, margin = true) => {
+      if (s == null || !isFinite(s)) return;
+      const be = e == null || !isFinite(e) ? s + 0.5 : e;
+      const dur = Math.max(0.5, be - s);
+      min = Math.min(min, s - (margin ? dur : 0));
+      max = Math.max(max, be + (margin ? dur : 0));
+    };
+    for (const c of this.rows()) add(c.start, c.end);
+    const drag = this.dragging;
+    if (drag && drag.curS != null && drag.curE != null) add(drag.curS, drag.curE);
+    return { min, max };
+  }
+
+  private clampViewToContent(): void {
+    const ext = this.contentExtent();
+    const span = this.viewSpan;
+    if (ext.max - ext.min <= span) this.viewStart = (ext.min + ext.max - span) / 2;
+    else this.viewStart = clamp(this.viewStart, ext.min, ext.max - span);
+  }
+
+  private zoomPct(span: number): number {
+    const lo = Math.log(ZOOM_MIN);
+    const hi = Math.log(ZOOM_MAX);
+    return clamp(((Math.log(clamp(span, ZOOM_MIN, ZOOM_MAX)) - lo) / (hi - lo)) * 100, 0, 100);
+  }
+
+  private spanAtPct(pct: number): number {
+    const lo = Math.log(ZOOM_MIN);
+    const hi = Math.log(ZOOM_MAX);
+    return Math.exp(lo + (clamp(pct, 0, 100) / 100) * (hi - lo));
+  }
+
+  /** 缩放时保持视窗中心；立即改状态，DOM 下一帧重渲染 */
+  private setViewSpan(span: number, center = this.viewStart + this.viewSpan / 2): void {
+    this.viewSpan = clamp(span, ZOOM_MIN, ZOOM_MAX);
+    this.viewStart = center - this.viewSpan / 2;
+    this.clampViewToContent();
+    if (this.zoomRaf) return;
+    this.zoomRaf = requestAnimationFrame(() => {
+      this.zoomRaf = 0;
+      this.rerenderScore();
+    });
+  }
+
+  private zoomBy(factor: number): void {
+    this.setViewSpan(this.viewSpan / factor);
+  }
+
+  /** 滚轮手势：Ctrl/⌘+滚轮 = 缩放（停着以光标为锚，播放中以播放头为锚）；
+   *  Shift+滚轮或触控板横滚 = 横向浏览；普通竖滚不接管，留给轨道纵向滚动。 */
+  private onWheel(ev: WheelEvent): void {
+    const score = (ev.target as HTMLElement).closest(".fy-show-score") as HTMLElement | null;
+    if (!score || !this.data) return;
+    const rl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
+    const rect = rl?.getBoundingClientRect();
+    if (!rect || rect.width < 8) return;
+    const horizontal = Math.abs(ev.deltaX) > Math.abs(ev.deltaY);
+    if (ev.ctrlKey || ev.metaKey) {
+      ev.preventDefault();
+      const factor = Math.exp(-ev.deltaY * 0.0016);
+      this.zoomAt(ev.clientX, this.viewSpan / factor);
+      return;
+    }
+    if (ev.shiftKey || horizontal) {
+      ev.preventDefault();
+      const px = horizontal ? ev.deltaX : ev.deltaY;
+      this.viewStart += (px / rect.width) * this.viewSpan;
+      this.clampViewToContent();
+      this.scheduleScoreRender();
+    }
+  }
+
+  /** 缩放锚点：停着看时光标在哪就锚哪（直接Manipulation）；
+   *  播放中锚在播放头上，免得缩放一下把正在演的位置甩出画面。 */
+  private zoomAt(clientX: number, span: number): void {
+    const rl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
+    const rect = rl?.getBoundingClientRect();
+    if (!rect) return;
+    const w = this.viewWin();
+    const old = Math.max(1e-6, w.end - w.start);
+    const by = this.host.getYear();
+    let frac = clamp((clientX - rect.left) / rect.width, 0, 1);
+    if (by != null && this.host.isPlaying()) frac = clamp((by - w.start) / old, 0, 1);
+    const next = clamp(span, ZOOM_MIN, ZOOM_MAX);
+    this.viewSpan = next;
+    this.viewStart = w.start + frac * old - frac * next;
+    this.clampViewToContent();
+    this.scheduleScoreRender();
   }
   private tm(): TimeMap {
     return this.data ? sceneTMOf(this.data) : new TimeMap(0, 1, {});
@@ -421,21 +607,58 @@ export class ShowEditor {
     if (!this.data) return null;
     return this.data.scenes.find((s) => s.path === this.data!.activePath) ?? null;
   }
-  private actAt(y: number | null): Act | null {
-    if (!this.data || y == null) return null;
-    const acts = this.data.tempo?.acts ?? [];
-    let hit: Act | null = null;
-    for (const a of acts) if (y >= a.from && y < a.to) hit = a;
-    return hit;
+  private rowsMemo: { data: ShowData; lanes: TrackRow[][] } | null = null;
+
+  /** 一次 pointermove 会把 rowsByLane 用好些遍（吸附、落轨结算、轨号换算、边界）。
+   *  数据没换就复用上一份；渲染 / 写回时作废。 */
+  private invalidateRows(): void {
+    this.rowsMemo = null;
   }
-  private rows(): TrackRow[] {
+
+  private rowsByLane(): TrackRow[][] {
     if (!this.data) return [];
+    if (this.rowsMemo && this.rowsMemo.data === this.data) return this.rowsMemo.lanes;
     const d = this.data;
     const layerOf = (name: string) => d.layers.find((l) => l.name === name);
-    const all: TrackRow[] = [];
+    // 通用轨：素材归属只看 `轨道:` 的二维排布，不再按图层分组。
+    // 文字天然属于故事；标点/路线仍只接受当前故事文件夹里的素材。
+    const ownFolder = d.activePath ? d.activePath.split("/").slice(0, -1).join("/") : "";
+    const inOwnFolder = (path: string) => !ownFolder || path.startsWith(ownFolder + "/");
+    const pool = new Map<string, TrackRow>();
+    for (const t of d.texts ?? []) {
+      pool.set("t:" + t.id, {
+        key: "t:" + t.id,
+        kind: "text",
+        text: t,
+        name: t.text,
+        layerName: "文字",
+        color: safeColor(t.tone, "#b08442"),
+        hidden: !!d.rowHidden["t:" + t.id],
+        start: t.from,
+        end: t.to,
+        keys: [],
+        order: 10000,
+      });
+    }
+    for (const c of d.cameras ?? []) {
+      pool.set("c:" + c.id, {
+        key: "c:" + c.id,
+        kind: "camera",
+        cam: c,
+        name: c.name || "镜头",
+        layerName: "镜头",
+        color: "#7f8fae",
+        hidden: !!d.rowHidden["c:" + c.id],
+        start: c.from,
+        end: c.to,
+        keys: [],
+        order: 10000,
+      });
+    }
     for (const p of d.places) {
+      if (d.activePath && !inOwnFolder(p.path)) continue;
       const l = layerOf(p.layer);
-      all.push({
+      pool.set("p:" + p.id, {
         key: "p:" + p.id,
         kind: "place",
         place: p,
@@ -450,8 +673,9 @@ export class ShowEditor {
       });
     }
     for (const r of d.routes) {
+      if (d.activePath && !inOwnFolder(r.path)) continue;
       const l = layerOf(r.layer || "");
-      all.push({
+      pool.set("r:" + r.path, {
         key: "r:" + r.path,
         kind: "route",
         route: r,
@@ -465,11 +689,296 @@ export class ShowEditor {
         order: l ? l.order : -998,
       });
     }
-    all.sort((a, b) => b.order - a.order || (a.kind === b.kind ? a.name.localeCompare(b.name, "zh") : a.kind === "place" ? -1 : 1));
-    return all;
+    const lanes: TrackRow[][] = [];
+    for (const lane of d.lanes ?? []) {
+      const clips = lane
+        .map((key) => pool.get(key))
+        .filter((r): r is TrackRow => !!r)
+        .sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || a.name.localeCompare(b.name, "zh"));
+      lanes.push(clips);   // 空轨照样是一层，谱面要占一行，落位才对得上
+    }
+    this.rowsMemo = { data: d, lanes };
+    return lanes;
   }
+
+  /** 当前所有轨上的素材（拍平），用于选择 / 边界 / 吸附。 */
+  private rows(): TrackRow[] {
+    return this.rowsByLane().flat();
+  }
+
+  /** 当前通用轨（上→下）；一条轨可以有多条素材。 */
+  private laneRows(): TrackRow[][] {
+    return this.rowsByLane();
+  }
+
   private rowOf(key: string): TrackRow | null {
     return this.rows().find((r) => r.key === key) ?? null;
+  }
+  /** 素材在 `轨道:` 里的真实轨号（不是渲染出来的第几条——空轨不渲染，两套序号会错位）。 */
+  private laneIndexOf(key: string): number {
+    return this.laneMatrix().findIndex((lane) => lane.includes(key));
+  }
+
+  /** `轨道:` 的层序和谱面渲染出来的行序现在是一比一的（空轨也占一行），
+   *  所以轨号可以直接用；越界（拖到下面假装出来的层）返回 -1 让调用方走浮层。 */
+  private domLaneIndexOf(rawIdx: number): number {
+    const rendered = this.rowsByLane();
+    return rawIdx >= 0 && rawIdx < rendered.length ? rawIdx : -1;
+  }
+
+  /** 指针命中的那条渲染行 ↔ `轨道:` 里的层号。 */
+  private rawLaneOfDom(domIdx: number): number {
+    return domIdx;
+  }
+
+  private laneIntervals(override?: { key: string; from: number | null; to: number | null }): Map<string, { from: number | null; to: number | null }> {
+    const map = new Map<string, { from: number | null; to: number | null }>();
+    for (const r of this.rows()) map.set(r.key, { from: r.start, to: r.end });
+    if (override) map.set(override.key, { from: override.from, to: override.to });
+    return map;
+  }
+
+  private clipsOverlap(
+    a: { from: number | null; to: number | null } | undefined,
+    b: { from: number | null; to: number | null } | undefined
+  ): boolean {
+    if (!a || !b || a.from == null || b.from == null) return false;
+    const ae = a.to ?? a.from + 0.5;
+    const be = b.to ?? b.from + 0.5;
+    return a.from < be - 1e-9 && b.from < ae - 1e-9;
+  }
+
+  private laneHasConflict(
+    lanes: string[][],
+    laneIdx: number,
+    key: string,
+    from: number | null,
+    to: number | null,
+    intervals: Map<string, { from: number | null; to: number | null }>
+  ): boolean {
+    const interval = { from, to };
+    return (lanes[laneIdx] ?? []).some((k) => k !== key && this.clipsOverlap(interval, intervals.get(k)));
+  }
+
+  /** 同轨撞时间就找最近的空轨；一条空轨都没有时在最上面新开一条。
+   *  返回新的轨道数组（可能与原数组相同）。 */
+  private settleLane(key: string, from: number | null, to: number | null, hint?: DropHint): string[][] {
+    return this.settleLaneAt(key, from, to, hint).lanes;
+  }
+
+  /** 落轨结算，并且回答「素材真正会落到哪」。
+   *  `hint` = 拖拽时的目标轨（指针所在轨 / 明确要求新开轨）；
+   *  目标轨被占就按就近空轨回退，全都被占就新开。预览和提交共用它，落点才所见即所得。 */
+  private settleLaneAt(
+    key: string,
+    from: number | null,
+    to: number | null,
+    hint?: DropHint
+  ): { lanes: string[][]; index: number; create: "top" | "bottom" | null; virtual: boolean } {
+    const base = this.laneMatrix();
+    const lanes = base.map((lane) => [...lane]);
+    const intervals = this.laneIntervals({ key, from, to });
+    const current = lanes.findIndex((lane) => lane.includes(key));
+    const strip = () => {
+      if (current >= 0) lanes[current] = lanes[current].filter((k) => k !== key);
+    };
+    const done = (create: "top" | "bottom" | null) => {
+      // 轨号按 `轨道:` 原样报（空轨也是一层），预览才指得准谱面上那条轨；
+      // virtual = 这一层谱面还没渲染出来，得靠浮层画
+      const index = lanes.findIndex((lane) => lane.includes(key));
+      const shown = this.root.querySelectorAll(".fy-show-score .trk[data-lane-idx]").length;
+      return { lanes, index, create, virtual: index >= shown };
+    };
+
+    if (hint?.create === "top") {
+      strip();
+      lanes.unshift([key]);
+      return done("top");
+    }
+    if (hint?.create === "bottom" || (hint?.preferred != null && hint.preferred >= lanes.length)) {
+      // 落到「假装」出来的下面几层：中间补空轨，素材就停在指针那一层
+      strip();
+      while (lanes.length < (hint?.preferred ?? lanes.length)) lanes.push([]);
+      lanes.push([key]);
+      return done(null);
+    }
+
+    const start = hint?.preferred ?? current;
+    if (start >= 0 && !this.laneHasConflict(lanes, start, key, from, to, intervals)) {
+      if (current !== start) {
+        strip();
+        lanes[start].push(key);
+      }
+      return done(null);
+    }
+
+    strip();
+    const origin = start >= 0 ? start : 0;
+    const n = lanes.length;
+    let target = -1;
+    for (let dist = 0; dist < Math.max(1, n); dist++) {
+      for (const idx of dist === 0 ? [origin] : [origin - dist, origin + dist]) {
+        if (idx < 0 || idx >= n || target >= 0) continue;
+        if (!this.laneHasConflict(lanes, idx, key, from, to, intervals)) target = idx;
+      }
+      if (target >= 0) break;
+    }
+    if (target >= 0) lanes[target].push(key);
+    else {
+      lanes.unshift([key]);
+      return done("top");
+    }
+    return done(null);
+  }
+
+  /** 把一条素材移到指定轨；目标轨时间撞了就拒绝（返回 null）。 */
+  private moveToLane(key: string, target: number): string[][] | null {
+    const lanes = this.laneMatrix().map((lane) => [...lane]);
+    const row = this.rowOf(key);
+    if (!row) return null;
+    const intervals = this.laneIntervals();
+    if (target < 0 || target >= lanes.length) return null;
+    if (this.laneHasConflict(lanes, target, key, row.start, row.end, intervals)) return null;
+    const cur = lanes.findIndex((lane) => lane.includes(key));
+    if (cur === target) return lanes;
+    if (cur >= 0) lanes[cur] = lanes[cur].filter((k) => k !== key);
+    lanes[target].push(key);
+    return lanes;   // 搬空的轨留着，不顺手抹掉一层
+  }
+
+  private lanesEqual(a: string[][], b: string[][]): boolean {
+    return a.length === b.length && a.every((lane, i) => lane.length === (b[i]?.length ?? -1) && lane.every((k, j) => k === b[i][j]));
+  }
+
+  /** 只把轨道排布写进内存（不落盘、不重绘）：和素材时间同一帧生效，
+   *  否则写回中间会出现「时间已改、还在旧轨」的跳回帧。 */
+  private stageLanes(next: string[][]): void {
+    if (!this.data) return;
+    const clean = next.map((lane) => lane.filter(Boolean));
+    this.data.lanes = clean;
+    this.data.trackKeys = clean.flat();
+    this.invalidateRows();
+  }
+
+  private async writeLanes(next: string[][], refresh = true): Promise<boolean> {    const live = this.host.getData();
+    const path = live.activePath || this.data?.activePath || "";
+    if (!path) return false;
+    // 空轨是有效的一层（拖到下面「假装」的层落下来就是它），只清脏 key 不丢空层
+    const clean = next.map((lane) => lane.filter(Boolean));
+    const owner = this.data && this.data.activePath === path ? this.data : null;
+    const prev = owner ? { lanes: owner.lanes, keys: owner.trackKeys } : null;
+    if (owner) {
+      owner.lanes = clean;
+      owner.trackKeys = clean.flat();
+      this.invalidateRows();
+      this.render();  // 先上屏：落位提示到真正生效之间不该有一秒多的空档
+    }
+    const ok = await setSceneLanes(this.host.app, path, clean);
+    if (!ok) {
+      if (owner && prev) {
+        owner.lanes = prev.lanes;
+        owner.trackKeys = prev.keys;
+        this.invalidateRows();
+        this.render();
+      }
+      new Notice("方舆：轨道写回失败（故事笔记没有 frontmatter？）");
+      return false;
+    }
+    if (refresh) this.host.refresh();
+    return true;
+  }
+  /** 一次上屏 + 一次写回：素材列表与 `轨道:` 分两趟写会触发两次 metadataCache changed，
+   *  中间那个「索引还没追上就又改一次」的窗口正是我们被咬过的地方（连改丢编辑、半提交）。
+   *  实测合并省掉第二次 processFrontMatter 的全部等待。 */
+  private async writeFields(next: { texts?: TextMaterial[]; cameras?: CameraClip[]; lanes?: string[][] }): Promise<boolean> {
+    const live = this.host.getData();
+    const path = live.activePath || this.data?.activePath || "";
+    if (!path) return false;
+    const idx = this.host.plugin.index;
+    const meta = idx.sceneNotes.find((x) => x.path === path);
+    const owner = this.data && this.data.activePath === path ? this.data : null;
+    const sameStory = idx.storyPath === path;
+    const clean = next.lanes ? next.lanes.map((lane) => lane.filter(Boolean)) : null;
+    const prev = {
+      ownerTexts: owner?.texts, metaTexts: meta?.texts, storyTexts: sameStory ? idx.storyTexts : null,
+      ownerCams: owner?.cameras, metaCams: meta?.cameras, storyCams: sameStory ? idx.storyCameras : null,
+      ownerLanes: owner?.lanes, ownerKeys: owner?.trackKeys,
+    };
+    const put = (texts: TextMaterial[] | undefined, cams: CameraClip[] | undefined, lanes: string[][] | null) => {
+      if (texts) {
+        if (owner) owner.texts = texts;
+        if (meta) meta.texts = texts;
+        if (sameStory) idx.storyTexts = texts;
+      }
+      if (cams) {
+        if (owner) owner.cameras = cams;
+        if (meta) meta.cameras = cams;
+        if (sameStory) idx.storyCameras = cams;
+      }
+      if (lanes && owner) {
+        owner.lanes = lanes;
+        owner.trackKeys = lanes.flat();
+      }
+      this.invalidateRows();
+    };
+    put(next.texts, next.cameras, clean);
+    this.render();
+    const r = await setSceneStoryFields(this.host.app, path, { texts: next.texts, cameras: next.cameras, lanes: next.lanes });
+    if (!r.ok) {
+      put(prev.ownerTexts, prev.ownerCams, prev.ownerLanes ? prev.ownerLanes.map((l) => [...l]) : null);
+      if (meta && prev.metaTexts) meta.texts = prev.metaTexts;
+      if (meta && prev.metaCams) meta.cameras = prev.metaCams;
+      if (prev.storyTexts) idx.storyTexts = prev.storyTexts;
+      if (prev.storyCams) idx.storyCameras = prev.storyCams;
+      this.invalidateRows();
+      this.render();
+      new Notice("方舆：写回失败（故事笔记没有 frontmatter？）");
+      return false;
+    }
+    // 首次写回可能把旧 `节奏.幕` 并进文字列表，长度变了要按实际写入的那份再画一次
+    if (next.texts && r.texts.length !== next.texts.length) {
+      put(r.texts, undefined, null);
+      this.render();
+    }
+    return true;
+  }
+
+  /** 松手那一帧就把新区间落进内存（含索引里的那一份），画面立刻是最终态。
+   *  不这么做的话：释放时视窗会被「落点在视窗外就把视窗带过去」那段挪一下，
+   *  而条还按旧区间画 → 先闪到一个错位，等几十毫秒后写回回来再跳第二次。
+   *  真正的写回稍后在队列里确认，失败由 writeFields 回滚。 */
+  private stageInterval(row: TrackRow, from: number, to: number): void {
+    const d = this.data;
+    if (!d) return;
+    const idx = this.host.plugin.index;
+    const meta = idx.sceneNotes.find((x) => x.path === d.activePath);
+    if (row.text) {
+      const list = d.texts.map((t) => (t.id === row.text!.id ? { ...t, from, to } : t));
+      d.texts = list;
+      if (meta) meta.texts = list;
+      if (idx.storyPath === d.activePath) idx.storyTexts = list;
+    } else if (row.cam) {
+      const list = d.cameras.map((c) => (c.id === row.cam!.id ? { ...c, from, to } : c));
+      d.cameras = list;
+      if (meta) meta.cameras = list;
+      if (idx.storyPath === d.activePath) idx.storyCameras = list;
+    } else if (row.place) {
+      row.place.start = from;
+      row.place.end = to;
+    } else if (row.route) {
+      row.route.start = from;
+      row.route.end = to;
+    }
+    this.invalidateRows();
+  }
+
+  private selectedText(): TextMaterial | null {
+    if (!this.sel || this.sel.kind !== "text" || !this.data) return null;
+    return this.data.texts.find((t) => t.id === (this.sel as any).id) ?? null;
+  }
+  private selectedCamera(): CameraClip | null {
+    if (!this.sel || this.sel.kind !== "camera" || !this.data) return null;
+    return this.data.cameras.find((c) => c.id === (this.sel as any).id) ?? null;
   }
   private selectedPlace(): Place | null {
     if (!this.sel || this.sel.kind !== "place" || !this.data) return null;
@@ -483,6 +992,8 @@ export class ShowEditor {
     if (!this.sel) return null;
     if (this.sel.kind === "place") return this.rows().find((r) => r.place?.id === (this.sel as any).id) ?? null;
     if (this.sel.kind === "route") return this.rows().find((r) => r.route?.path === (this.sel as any).path) ?? null;
+    if (this.sel.kind === "text") return this.rows().find((r) => r.text?.id === (this.sel as any).id) ?? null;
+    if (this.sel.kind === "camera") return this.rows().find((r) => r.cam?.id === (this.sel as any).id) ?? null;
     return null;
   }
   private activeRateLabel(): string {
@@ -490,10 +1001,24 @@ export class ShowEditor {
     const y = this.host.getYear();
     return y == null ? "—" : rateAt(this.data, y).toFixed(2);
   }
+  /** 当前生效的「1 秒 = N 年」 */
+  private timebaseOf(d: ShowData | null = this.data): number {
+    return d?.timebase ?? DEFAULT_RATE;
+  }
+  /** 按当前时间映射折算一段年份的播放秒数 */
+  private secSpan(a: number | null | undefined, b: number | null | undefined): number {
+    if (a == null || b == null) return 0;
+    const tm = this.tm();
+    return Math.max(0, tm.playAt(b) - tm.playAt(a));
+  }
 
   // ---------- 渲染 ----------
 
   private render() {
+    // 拖拽中途来的整块重绘先挂起：它会把浮层里的条换回原位的旧节点，
+    // 表现就是「本体留在原地，只有虚线框在跟手」
+    if (this.dragging) { this.renderDeferred = true; return; }
+    this.invalidateRows();
     if (!this.data) return;
     const d = this.data;
     const idx = Math.max(0, d.scenes.findIndex((s) => s.path === d.activePath));
@@ -505,6 +1030,20 @@ export class ShowEditor {
     this.bindIcons();
     this.wireYearInput();
     this.applyPlayhead();
+    this.scrollToShowLane();
+    this.repaintProps();
+    this.dragRestore?.();
+  }
+
+  /** 刚拖出来的那一层如果只露了一半，把它整条滚进视野。 */
+  private scrollToShowLane(): void {
+    const want = this.scrollLaneAfterRender;
+    if (want == null) return;
+    this.scrollLaneAfterRender = null;
+    requestAnimationFrame(() => {
+      const trk = this.root.querySelector(`.fy-show-score .trk[data-lane-idx="${want}"]`) as HTMLElement | null;
+      trk?.scrollIntoView({ block: "nearest" });
+    });
   }
 
   /** 年份框：回车生效、Esc 还原、失焦提交。
@@ -549,37 +1088,40 @@ export class ShowEditor {
     const meta = this.activeMeta();
     const w = this.sceneWin();
     const range = fmtSpan(w.start, w.end);
-    const acts = d.tempo?.acts?.length ?? 0;
+    const texts = d.texts?.length ?? 0;
     const year = this.host.getYear();
     const tm = this.tm();
     const play = year == null ? 0 : tm.playAt(year) - tm.playAt(w.start);
     const dur = tm.duration;
     const playing = this.host.isPlaying();
     const loop = this.host.getLoop();
-    const camFollow = this.host.getCamFollow();
     const canU = this.host.canUndo();
     const canR = this.host.canRedo();
     return `<header class="fy-show-head">
       <div class="fy-show-id">
         <div class="kicker">FY · 演出台 <em>NO. ${pad(idx + 1)} / ${pad(Math.max(n, 1))}</em></div>
-        <div class="title-row"><h2>${esc(d.activeName || "全库 · 总谱")}</h2><span class="tag">${d.activePath ? "场景" : "总览"}</span></div>
-        <div class="note">${esc(d.activeFolder || "所有笔记")} · ${range} · ${acts} 幕${meta?.mtime ? " · " + new Date(meta.mtime).toLocaleDateString("zh-CN") : ""}</div>
+        <div class="title-row"><h2>${esc(d.activeName || "未选演出")}</h2><button class="tag" data-open-scene ${d.activePath ? "" : "disabled"} title="打开故事笔记（文字 / 时基 / 调度 / 镜头在 frontmatter）">${d.activePath ? "故事" : "未选"}</button></div>
+        <div class="note">${esc(d.activeFolder || "未选故事")} · ${range} · ${texts} 条文字${meta?.mtime ? " · " + new Date(meta.mtime).toLocaleDateString("zh-CN") : ""}</div>
       </div>
+      ${this.editLeftHTML(d)}
       <div class="fy-show-transport">
-        <button class="tbtn" data-tr="home" title="回到本场起点">⏮</button>
-        <button class="tbtn" data-tr="back" title="${TRANSPORT_TITLE.back}">◀</button>
-        <button class="tbtn play" data-tr="play" title="${TRANSPORT_TITLE.play}">${playGlyph(playing)}</button>
-        <button class="tbtn" data-tr="fwd" title="${TRANSPORT_TITLE.fwd}">▶</button>
-        <button class="tbtn" data-tr="end" title="到本场终点">⏭</button>
-        <div class="clock"><span class="c"><b data-clock>${fmtClock(play)}</b><small> / ${fmtClock(dur)}</small></span><span class="y">年 ${yearFieldHTML(year)} · <span data-rate>${this.activeRateLabel()}</span> 年/秒 · <span data-loopword>${loop ? "循环" : "一次"}</span></span></div>
-        <button class="tbtn small" data-tr="speed" data-speed title="${TRANSPORT_TITLE.speed}">${this.host.getSpeed()}×</button>
-        <button class="tbtn small ${loop ? "on" : ""}" data-tr="loop" data-loop title="${TRANSPORT_TITLE.loop}">LOOP</button>
-        <button class="tbtn small ${camFollow ? "on" : ""}" data-tr="camfollow" data-camfollow title="镜头跟随：播放/拖时间时按「镜头:」取景">🎥</button>
+        <div class="tgrp playgrp">
+          <button class="tbtn" data-tr="home" title="回到本场起点">⏮</button>
+          <button class="tbtn step" data-tr="back" title="${TRANSPORT_TITLE.back}">‹</button>
+          <button class="tbtn play" data-tr="play" title="${TRANSPORT_TITLE.play}">${playGlyph(playing)}</button>
+          <button class="tbtn step" data-tr="fwd" title="${TRANSPORT_TITLE.fwd}">›</button>
+          <button class="tbtn" data-tr="end" title="到本场终点">⏭</button>
+        </div>
+        <div class="clock"><span class="c"><b data-clock>${fmtClock(play)}</b><small> / ${fmtClock(dur)}</small></span><span class="y">年 ${yearFieldHTML(year)} · <span class="rate" data-tempo title="时基：1 秒 = N 年（点击修改）">1秒=<span data-rate>${this.activeRateLabel()}</span>年</span> · <span data-loopword>${loop ? "循环" : "一次"}</span></span></div>
+        <div class="tgrp optgrp">
+          <button class="tbtn small" data-tr="speed" data-speed title="${TRANSPORT_TITLE.speed}">${this.host.getSpeed()}×</button>
+          <button class="tbtn small ${loop ? "on" : ""}" data-tr="loop" data-loop title="${TRANSPORT_TITLE.loop}">LOOP</button>
+        </div>
       </div>
+      ${this.editRightHTML(d)}
       <div class="fy-show-actions">
         <button class="abtn" data-undo ${canU ? "" : "disabled"} title="撤销（Ctrl+Z）">↶</button>
         <button class="abtn" data-redo ${canR ? "" : "disabled"} title="重做（Ctrl+Shift+Z）">↷</button>
-        <button class="abtn text" data-open-scene ${d.activePath ? "" : "disabled"} title="打开场景笔记（幕 / 节奏 / 镜头都在 frontmatter）">场景笔记</button>
         <button class="abtn" data-show-more title="导出与更多">⋯</button>
         <button class="abtn text" data-close title="收起演出台">收起</button>
       </div>
@@ -589,35 +1131,35 @@ export class ShowEditor {
   private bodyHTML(d: ShowData, idx: number, n: number): string {
     return `<div class="fy-show-body">
       ${this.playlistHTML(d, idx, n)}
+      <div class="fy-show-split" data-plsplit title="拖动调演出册宽度 · 双击收起 / 展开"></div>
       ${this.scoreHTML(d)}
-      ${this.railHTML(d)}
     </div>`;
   }
 
   private playlistHTML(d: ShowData, idx: number, n: number): string {
     const rows = d.scenes.map((s, i) => {
       const active = s.path === d.activePath;
-      const range = s.range ?? (s.tempo?.acts?.length ? { start: Math.min(...s.tempo.acts.map((a) => a.from)), end: Math.max(...s.tempo.acts.map((a) => a.to)) } : null);
+      const storyTexts = s.texts ?? [];
+      const range = s.range ?? (storyTexts.length ? { start: Math.min(...storyTexts.map((t) => t.from)), end: Math.max(...storyTexts.map((t) => t.to)) } : null);
       const dur = (() => {
         if (!range) return "—";
         try {
-          const tm = new TimeMap(range.start, range.end, { rate: s.tempo?.rate, segments: s.tempo?.segments, holds: s.tempo?.holds });
+          const tm = new TimeMap(range.start, range.end, { rate: s.timebase ?? DEFAULT_RATE });
           return fmtSecs(tm.duration);
         } catch (e) { return "—"; }
       })();
-      const acts = s.tempo?.acts ?? [];
-      const bands = acts.length
-        ? acts.map((a) => `<i style="flex:${Math.max(0.2, a.to - a.from)} 1 0;background:${safeColor(a.tone, "#8a8f98")}"></i>`).join("")
+      const bands = storyTexts.length
+        ? storyTexts.map((t) => `<i style="flex:${Math.max(0.2, t.to - t.from)} 1 0;background:${safeColor(t.tone, "#b08442")}"></i>`).join("")
         : `<i style="flex:1 1 0;background:var(--fy-show-line)"></i>`;
       return `<div class="row ${active ? "is-on" : ""}" data-show="${esc(s.path)}" data-show-name="${esc(s.name)}" title="${esc(s.name)} · ${esc(s.folder)}">
         <span class="no">${pad(i + 1)}</span>
         <span class="main">
           <span class="line"><span class="name">${esc(s.name)}</span><span class="dots"></span><span class="time">${dur}</span></span>
-          <span class="meta">${range ? fmtSpan(range.start, range.end) : "未写存在"} · ${s.acts ?? 0} 幕 · ${esc(s.folder || "根目录")}</span>
+          <span class="meta">${range ? fmtSpan(range.start, range.end) : "未写存在"} · ${storyTexts.length} 条文字 · ${esc(s.folder || "根目录")}</span>
           <span class="bands">${bands}</span>
         </span>
         <button class="row-more" data-show-menu="${esc(s.path)}" data-show-name="${esc(s.name)}" title="打开 / 复制">⋯</button>
-        <button class="row-play" data-show-play="${esc(s.path)}" data-show-name="${esc(s.name)}" title="切到这一场并试演">▶</button>
+        <button class="row-play" data-show-play="${esc(s.path)}" data-show-name="${esc(s.name)}" title="切到这个故事并试演">▶</button>
       </div>`;
     }).join("");
     const total = (() => {
@@ -625,45 +1167,43 @@ export class ShowEditor {
       for (const s of d.scenes) {
         const range = s.range;
         if (!range) continue;
-        try { t += new TimeMap(range.start, range.end, { rate: s.tempo?.rate, segments: s.tempo?.segments, holds: s.tempo?.holds }).duration; } catch (e) {}
+        try { t += new TimeMap(range.start, range.end, { rate: s.timebase ?? DEFAULT_RATE }).duration; } catch (e) {}
       }
       return t;
     })();
-    const allActive = !d.activePath;
-    return `<aside class="fy-show-pl">
-      <div class="head"><b>演出册</b><span>PLAYBILL</span><span class="n">${n} 场</span></div>
+    const mini = this.plWidth <= PL_MINI_W + 6;
+    return `<aside class="fy-show-pl${mini ? " is-mini" : ""}" style="flex:0 0 ${this.plWidth}px">
+      <div class="head"><b>演出册</b><span>PLAYBILL</span><span class="n">${n} 个故事</span></div>
       <div class="list">
         ${rows}
-        <div class="allrow ${allActive ? "is-on" : ""}" data-show="" data-show-name="全库 · 总谱" title="所有笔记的总览；不是一场演出">
-          <span class="no">—</span><span class="main"><span class="line"><span class="name">全库 · 总谱</span><span class="dots"></span><span class="time">—</span></span><span class="meta">所有笔记 · ${d.allRange.min}–${d.allRange.max} · ${d.places.length} 标点</span></span>
-        </div>
-        <div class="colophon"><span>本册 ${n} 场 · 合计 ${fmtSecs(total)}</span><span>FOLIO ${pad(idx + 1)}</span></div>
+        <div class="colophon"><span>本册 ${n} 个故事 · 合计 ${fmtSecs(total)}</span><span>FOLIO ${pad(idx + 1)}</span></div>
       </div>
-      <button class="new" data-new-show>＋ 新演出</button>
+      <button class="new" data-new-show>＋ 新故事</button>
     </aside>`;
   }
 
   private scoreHTML(d: ShowData): string {
     const w = this.viewWin();
     const cell = this.rangeTicks(w);
-    const acts = this.actsHTML(d, w);
-    const tempo = this.tempoHTML(d, w);
-    const events = this.eventsHTML(d, w);
     const rows = this.rowsHTML(d, w);
     const by = this.host.getYear();
-    const pct = by == null ? 0 : ((by - w.start) / Math.max(1e-6, w.end - w.start)) * 100;
+    const rawPct = by == null ? 0 : ((by - w.start) / Math.max(1e-6, w.end - w.start)) * 100;
+    const pct = clamp(rawPct, 0, 100);
+    const ext = this.contentExtent();
+    const extSpan = Math.max(1e-6, ext.max - ext.min);
+    const panLeft = clamp(((this.viewStart - ext.min) / extSpan) * 100, 0, 100);
+    const panWidth = Math.max(3, Math.min(100, (this.viewSpan / extSpan) * 100));
+    const zoomPct = this.zoomPct(this.viewSpan);
     return `<main class="fy-show-score">
-      <div class="ruler"><div class="corner">
-        <button class="fit ${this.winMode === "scene" ? "on" : ""}" data-fit="scene">场景</button>
-        <button class="fit ${this.winMode === "all" ? "on" : ""}" data-fit="all">全部</button>
-        <span class="span">${fmtSpan(w.start, w.end)}</span>
-        <span class="unit">年</span>
-      </div><div class="rl" data-ruler>${cell}<span class="chip" data-chip style="left:${pct}%">${by == null ? "—" : fmtYear(by)}</span></div></div>
-      <div class="acts"><div class="cell"><b>幕</b><span>ACT</span><span class="live" data-actnow>${this.actAt(by)?.name ?? "—"}</span></div><div class="lane">${acts}</div></div>
-      <div class="tempo"><div class="cell" data-tempo title="点这里改节奏：基础速率 / 分段 / 停顿"><b>节奏</b><span>TEMPO</span><span class="live" data-temponow>${this.activeRateLabel()}</span></div><div class="lane">${tempo}</div></div>
-      <div class="events"><div class="cell"><b>事件</b><span>CUE</span><button class="add" data-add-event title="打开事件册，在播放头附近新建">＋</button></div><div class="lane">${events}</div></div>
+      <div class="ruler"><div class="rl" data-ruler>${cell}<span class="chip" data-chip style="left:${pct}%">${by == null ? "—" : fmtYear(by)}</span></div></div>
       <div class="rows" data-rows><div class="inner">${rows}<div class="drop-hint">把素材拖到谱面 · 落点即入点</div></div></div>
-      <div class="playhead" data-playhead style="left:calc(var(--trkw) + (100% - var(--trkw)) * ${(pct / 100).toFixed(6)})"></div>
+      <div class="panbar">
+        <button class="zoombtn" data-zoomdir="-1" data-ico="minus" title="缩小比例：看更多年"></button>
+        <div class="zoom-track" data-zoomtrack title="轨道比例 · Ctrl+滚轮在光标处缩放"><div class="zoom-thumb" data-zoomthumb style="left:${zoomPct}%"></div></div>
+        <button class="zoombtn" data-zoomdir="1" data-ico="plus" title="放大比例：看更细"></button>
+        <div class="pan-track" data-panbar title="拖动 / 点击横向浏览时间轴 · Shift+滚轮平移"><div class="pan-thumb" data-panthumb style="left:${panLeft}%;width:${panWidth}%"></div></div>
+      </div>
+      <div class="playhead" data-playhead style="left:${pct}%"></div>
       <div class="guide" data-guide></div>
     </main>`;
   }
@@ -672,285 +1212,222 @@ export class ShowEditor {
     const span = Math.max(1e-6, w.end - w.start);
     const step = niceStep(span / 5);
     const minor = step / 4;
+    const tm = this.tm();
+    const sw = this.sceneWin();
+    const base = tm.playAt(sw.start);
     let out = "";
     for (let y = Math.ceil(w.start / minor) * minor; y <= w.end + 1e-6; y += minor) {
       if (Math.abs(y / step - Math.round(y / step)) < 1e-6) continue;
       out += `<i class="tick" style="left:${((y - w.start) / span) * 100}%"></i>`;
     }
     for (let y = Math.ceil(w.start / step) * step; y <= w.end + 1e-6; y += step) {
-      out += `<i class="tick major" style="left:${((y - w.start) / span) * 100}%"><span>${fmtYear(y)}</span></i>`;
+      // 场外的年份不标秒，免得两边全是 0:00 / 总时长
+      const sec = y < sw.start - 1e-6 || y > sw.end + 1e-6 ? null : tm.playAt(y) - base;
+      out += `<i class="tick major" style="left:${((y - w.start) / span) * 100}%"><span>${fmtYear(y)}<em>${sec == null ? "" : fmtSecTick(sec)}</em></span></i>`;
     }
     return out;
-  }
-
-  private actsHTML(d: ShowData, w: { start: number; end: number }): string {
-    const acts = d.tempo?.acts ?? [];
-    if (!acts.length) return `<span class="rail-empty">这一场没有写幕</span>`;
-    const span = Math.max(1e-6, w.end - w.start);
-    const y = this.host.getYear();
-    // 幕与幕的空窗画淡斜纹：读作「休止」，而不是幕行缺了一块
-    const cov = acts
-      .map((a) => [Math.max(a.from, w.start), Math.min(a.to, w.end)] as [number, number])
-      .filter(([a, b]) => b - a > 1e-9)
-      .sort((a, b) => a[0] - b[0]);
-    let gaps = "";
-    let cur = w.start;
-    for (const [a, b] of cov) {
-      if (a - cur > 1e-9) gaps += `<i class="actgap" style="left:${(((cur - w.start) / span) * 100).toFixed(3)}%;width:${(((a - cur) / span) * 100).toFixed(3)}%"></i>`;
-      cur = Math.max(cur, b);
-    }
-    if (w.end - cur > 1e-9) gaps += `<i class="actgap" style="left:${(((cur - w.start) / span) * 100).toFixed(3)}%;width:${(((w.end - cur) / span) * 100).toFixed(3)}%"></i>`;
-    return gaps + acts.map((a, i) => {
-      const l = Math.max(0, ((a.from - w.start) / span) * 100);
-      const r = Math.min(100, ((a.to - w.start) / span) * 100);
-      if (r <= 0 || l >= 100) return "";
-      const on = y != null && y >= a.from && y < a.to;
-      const roman = ["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ"][i] ?? String(i + 1);
-      const width = r - l;
-      return `<div class="act ${on ? "on" : ""}" data-act="${i}" style="left:${l}%;width:${width}%;--tone:${safeColor(a.tone, "#8a8f98")}" title="${esc(a.name)} ${fmtYear(a.from)}–${fmtYear(a.to)}｜点击跳到这一幕">
-        <span class="no">${roman}</span>${width > 8 ? `<span class="nm">${esc(a.name)}</span>` : ""}${width > 18 ? `<span class="rng">${fmtYear(a.to)}</span>` : ""}
-      </div>`;
-    }).join("");
-  }
-
-  private tempoHTML(d: ShowData, w: { start: number; end: number }): string {
-    const span = Math.max(1e-6, w.end - w.start);
-    const segs = this.rateSegments(d, w);
-    const mn = Math.min(...segs.map((s) => s.rate));
-    const mx = Math.max(...segs.map((s) => s.rate));
-    const gy = (r: number) => 3 + (1 - (r - mn) / Math.max(1e-6, mx - mn)) * 10;
-    const y = this.host.getYear();
-    let out = "";
-    segs.forEach((s, i) => {
-      const l = ((s.from - w.start) / span) * 100;
-      const width = ((s.to - s.from) / span) * 100;
-      const on = y != null && y >= s.from && y < s.to;
-      out += `<div class="rate ${on ? "on" : ""}" style="left:${l}%;width:${width}%;top:${gy(s.rate)}px" title="${fmtYear(s.from)}–${fmtYear(s.to)} · ${s.rate.toFixed(2)} 年/秒"></div>`;
-      if (i < segs.length - 1) {
-        const y1 = gy(s.rate), y2 = gy(segs[i + 1].rate);
-        out += `<i class="step" style="left:${l + width}%;top:${Math.min(y1, y2)}px;height:${Math.abs(y1 - y2)}px"></i>`;
-      }
-    });
-    for (const h of d.tempo?.holds ?? []) {
-      if (h.year < w.start || h.year > w.end) continue;
-      out += `<div class="hold" style="left:${((h.year - w.start) / span) * 100}%" title="${fmtYear(h.year)} · 停顿 ${h.seconds.toFixed(1)} 秒">${FERMATA}</div>`;
-    }
-    if (y != null) out += `<i class="now" data-temponow-dot style="left:${((y - w.start) / span) * 100}%;top:${gy(rateAt(d, y)) - 2}px"></i>`;
-    return out;
-  }
-
-  private rateSegments(d: ShowData, w: { start: number; end: number }): Array<{ from: number; to: number; rate: number }> {
-    const bps = new Set<number>([w.start, w.end]);
-    for (const s of d.tempo?.segments ?? []) {
-      if (s.from > w.start && s.from < w.end) bps.add(s.from);
-      if (s.to > w.start && s.to < w.end) bps.add(s.to);
-    }
-    const ys = Array.from(bps).sort((a, b) => a - b);
-    const out: Array<{ from: number; to: number; rate: number }> = [];
-    for (let i = 0; i < ys.length - 1; i++) {
-      if (ys[i + 1] - ys[i] < 1e-9) continue;
-      out.push({ from: ys[i], to: ys[i + 1], rate: rateAt(d, (ys[i] + ys[i + 1]) / 2) });
-    }
-    return out;
-  }
-
-  private eventsHTML(d: ShowData, w: { start: number; end: number }): string {
-    const span = Math.max(1e-6, w.end - w.start);
-    const y = this.host.getYear();
-    const out = d.events
-      .filter((e) => e.year >= w.start - 1e-6 && e.year <= w.end + 1e-6)
-      .map((e, i) => {
-        const l = ((e.year - w.start) / span) * 100;
-        const on = y != null && Math.abs(y - e.year) < 0.25;
-        const sel = this.sel?.kind === "event" && (this.sel as any).id === e.id;
-        const flip = l > 78;
-        return `<button class="ev ${on ? "on" : ""} ${sel ? "sel" : ""} ${flip ? "flip" : ""}" data-ev="${esc(e.id)}" style="left:${l}%" title="${esc(e.name)} · ${fmtYear(e.year)}${e.where ? " · " + esc(e.where) : ""}｜双击打开事件册">
-          <i class="d"></i><span class="no">${pad(i + 1)}</span><span class="nm">${esc(e.name)}</span>
-        </button>`;
-      }).join("");
-    return out || `<span class="rail-empty">这一场没有事件</span>`;
   }
 
   private rowsHTML(d: ShowData, w: { start: number; end: number }): string {
     const span = Math.max(1e-6, w.end - w.start);
-    const rows = this.rows();
+    const lanes = this.laneRows();
     const y = this.host.getYear();
-    const rowHTML = (r: TrackRow, i: number): string => {
-      const sel = this.sel && ((this.sel.kind === "place" && r.place?.id === (this.sel as any).id) || (this.sel.kind === "route" && r.route?.path === (this.sel as any).path));
+    const clipHTML = (r: TrackRow): string => {
+      const sel = this.sel && ((this.sel.kind === "place" && r.place?.id === (this.sel as any).id) || (this.sel.kind === "route" && r.route?.path === (this.sel as any).path) || (this.sel.kind === "text" && r.text?.id === (this.sel as any).id) || (this.sel.kind === "camera" && r.cam?.id === (this.sel as any).id));
       const live = y != null && r.start != null && y >= r.start && (r.end == null || y <= r.end);
+      const locked = this.isLocked(r.key);
+      const muted = this.isMuted(r.key);
       const primary = this.sel && this.sel.kind === "place" && r.place?.id === (this.sel as any).id ? (this.sel as any).prop : "opacity";
       const kfs = r.place ? keysFor(r.keys, primary).filter((k) => k.t >= w.start - 1e-6 && k.t <= w.end + 1e-6) : [];
       const kfHTML = kfs.map((k) => {
         const on = sel && this.sel?.kind === "place" && (this.sel as any).keyT != null && Math.abs((this.sel as any).keyT - k.t) < 1e-6;
         return `<button class="kf ${on ? "on" : ""}" data-kf-year="${k.t}" data-kf-row="${esc(r.key)}" data-kf-prop="${primary}" style="left:${((k.t - w.start) / span) * 100}%" title="${fmtYear(k.t)} · ${propDef(primary as any)[1]} ${Number((k.props as any)[primary] ?? 0).toFixed(2)}"></button>`;
       }).join("");
-      // 层名已经在组头里；行副标题只留区间（路线保留「路线」前缀区分条形语言）
-      const sub = r.kind === "route" ? `路线 · ${fmtRange(r.start, r.end)}` : fmtRange(r.start, r.end);
-      const bar = r.start == null
-        ? `<button class="undated ${sel ? "on" : ""}" data-row="${esc(r.key)}">＋ 年代</button>`
-        : (() => {
-            const l = Math.max(0, ((r.start! - w.start) / span) * 100);
-            const right = Math.min(100, (((r.end ?? r.start! + 0.5) - w.start) / span) * 100);
-            const widthPct = Math.max(0.3, right - l);
-            const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${fmtYear(r.start)}${r.end != null ? "–" + fmtYear(r.end) : ""}</em>` : "";
-            return `<div class="bar ${r.kind === "route" ? "route" : ""} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start! + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}">
-              <span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
-            </div>`;
-          })();
-      return `<div class="trk ${sel ? "sel" : ""} ${r.hidden ? "hid" : ""}" data-track="${esc(r.key)}" style="--c:${r.color}">
-        <div class="head" data-row="${esc(r.key)}">
-          <span class="idx">${pad(i + 1)}</span><span class="dot"></span>
-          <span class="main"><span class="nm">${esc(r.name)}</span><span class="sub">${esc(sub)}</span></span>
-          <button class="eye" data-eye="${esc(r.kind === "place" ? r.place!.id : r.route!.path)}" title="${r.hidden ? "显示这一行" : "隐藏这一行"}">${r.hidden ? "○" : "◉"}</button>
-        </div>
-        <div class="lane" data-lane="${esc(r.key)}">${bar}${kfHTML}</div>
-      </div>`;
+      if (r.start == null) {
+        return `<button class="undated ${sel ? "on" : ""}" data-row="${esc(r.key)}">＋ 年代</button>`;
+      }
+      const l = Math.max(0, ((r.start - w.start) / span) * 100);
+      const right = Math.min(100, (((r.end ?? r.start + 0.5) - w.start) / span) * 100);
+      const widthPct = Math.max(0.3, right - l);
+      const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${fmtYear(r.start)}${r.end != null ? "–" + fmtYear(r.end) : ""}</em>` : "";
+      const kindCls = r.kind === "route" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
+      const icon = r.kind === "route" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
+      const kindName = r.kind === "route" ? "路线" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点";
+      return `<div class="bar ${kindCls} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""} ${muted ? "muted" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}" title="${esc(r.name)} · ${kindName} · ${fmtRange(r.start, r.end)}">
+        <span class="clip-thumb" data-ico="${icon}"></span><span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
+      </div>${kfHTML}`;
     };
-    // 图层分组：rows() 已按层序排序，同名层必相邻；组头可折叠（状态按层名记）
-    const groups: Array<{ name: string; rows: TrackRow[] }> = [];
-    for (const r of rows) {
-      const last = groups[groups.length - 1];
-      if (last && last.name === r.layerName) last.rows.push(r);
-      else groups.push({ name: r.layerName, rows: [r] });
-    }
     let list = "";
-    let no = 0;
-    for (const g of groups) {
-      const fold = this.folded.has(g.name);
-      list += `<div class="trkgrp ${fold ? "fold" : ""}" data-grp="${esc(g.name)}" title="${fold ? "展开" : "折叠"}这一组 · 点组头切换">
-        <span class="caret"></span><i class="gdot" style="--c:${esc(g.rows[0].color)}"></i>
-        <span class="gnm">${esc(g.name)}</span><span class="gcount">${g.rows.length} 轨</span>
-      </div>`;
-      if (!fold) for (const r of g.rows) list += rowHTML(r, no++);
-    }
-    const cam = this.cameraRowHTML(d, w, no);
-    const empty = !rows.length ? `<div class="empty">把左侧素材拖进谱面：标点 / 路线会在这里生成轨道。</div>` : "";
-    return list + cam + empty;
-  }
-
-  private cameraRowHTML(d: ShowData, w: { start: number; end: number }, idx: number): string {
-    const keys = (d.camera ?? []).slice().sort((a, b) => a.t - b.t);
-    const span = Math.max(1e-6, w.end - w.start);
-    const sel = this.sel?.kind === "camera" ? (this.sel as any) : null;
-    if (!keys.length) {
-      return `<div class="trk cam" data-track="camera"><div class="head"><span class="idx">${pad(idx + 1)}</span><span class="dot"></span><span class="main"><span class="nm">镜头</span><span class="sub">CAMERA · 无镜头帧</span></span></div><div class="lane"><span class="rail-empty">场景笔记里没有写「镜头:」</span></div></div>`;
-    }
-    const minZ = Math.min(...keys.map((k) => k.zoom));
-    const maxZ = Math.max(...keys.map((k) => k.zoom));
-    const yOf = (z: number) => 5 + (1 - (z - minZ) / Math.max(1e-6, maxZ - minZ)) * 30;
-    let pathD = "";
-    const n = 46;
-    for (let i = 0; i <= n; i++) {
-      const yy = w.start + ((w.end - w.start) * i) / n;
-      const hit = cameraAt(keys, yy);
-      if (!hit) continue;
-      const x = (i / n) * 100;
-      const y = 5 + (1 - (hit.zoom - minZ) / Math.max(1e-6, maxZ - minZ)) * 30;
-      pathD += (i ? "L" : "M") + x.toFixed(2) + " " + y.toFixed(2);
-    }
-    const dots = keys
-      .filter((k) => k.t >= w.start - 1e-6 && k.t <= w.end + 1e-6)
-      .map((k) => {
-        const on = sel && sel.keyT != null && Math.abs(sel.keyT - k.t) < 1e-6;
-        // 曲线画在 viewBox 40 高里按行高缩放；点用百分比定位才能贴住曲线
-        return `<button class="camk ${on ? "on" : ""}" data-cam-key="${k.t}" style="left:${((k.t - w.start) / span) * 100}%;top:${((yOf(k.zoom) / 40) * 100).toFixed(2)}%" title="${fmtYear(k.t)} · ${k.zoom.toFixed(2)}×"></button>`;
-      }).join("");
-    const y = this.host.getYear();
-    const now = y != null ? cameraAt(keys, y) : null;
-    const nowDot = now ? `<i class="camnow" style="left:${((y! - w.start) / span) * 100}%;top:${((yOf(now.zoom) / 40) * 100).toFixed(2)}%"></i>` : "";
-    return `<div class="trk cam" data-track="camera" style="--c:#7f8fae">
-      <div class="head"><span class="idx">${pad(idx + 1)}</span><span class="dot"></span><span class="main"><span class="nm">镜头</span><span class="sub">CAMERA · ${keys.length} 帧 · ${now ? now.zoom.toFixed(2) + "×" : "—"}</span></span></div>
-      <div class="lane"><svg class="camcurve" viewBox="0 0 100 40" preserveAspectRatio="none"><path d="${pathD}"></path></svg>${dots}${nowDot}</div>
-    </div>`;
+    lanes.forEach((clips, laneIdx) => {
+      list += `<div class="trk" data-lane-idx="${laneIdx}"><div class="lane" data-lane="${laneIdx}">${clips.map(clipHTML).join("")}</div></div>`;
+    });
+    // 没选故事和「选了故事但谱面还空」是两件事：前者没有可写 `轨道:` 的地方，
+    // 提示要指向「建故事」，别让人往一个写不进去的谱面上拖素材。
+    const empty = lanes.length
+      ? ""
+      : `<div class="empty">${d.activePath
+        ? "谱面是空的：从右侧「图层」把标点 / 路线拖进来，或点上方「T / 镜头」加素材。"
+        : "还没选演出：演出台播的是故事。点演出册底部「+ 新故事」建一场，再把标点 / 路线拖进谱面。"}</div>`;
+    return list + empty;
   }
 
   private footHTML(d: ShowData): string {
-    const acts = d.tempo?.acts?.length ?? 0;
+    const texts = d.texts?.length ?? 0;
     const rows = this.rows();
     const places = rows.filter((r) => r.kind === "place").length;
     const routes = rows.filter((r) => r.kind === "route").length;
     return `<footer class="fy-show-foot">
-      <span>${esc(d.activeName)} · ${fmtSpan(this.sceneWin().start, this.sceneWin().end)} · ${acts} 幕</span>
-      <span>${places} 标点 · ${routes} 路线 · ${d.events.length} 事件 · ${d.camera.length} 镜头帧</span>
+      <span>${esc(d.activeName)} · ${fmtSpan(this.sceneWin().start, this.sceneWin().end)} · ${texts} 条文字</span>
+      <span>${places} 标点 · ${routes} 路线 · ${d.events.length} 事件 · ${d.cameras.length} 段运镜</span>
       <span>笔记即真源 · 关键帧 / 区间即时写回</span>
     </footer>`;
   }
 
-  private bindIcons() {
-    /* 目前全用几何字符；保留钩子，以后换 lucide 不动布局 */
+  private bindIcons(scope?: ParentNode) {
+    (scope ?? this.root).querySelectorAll<HTMLElement>("[data-ico]").forEach((el) => {
+      const name = el.dataset.ico;
+      if (name) setIcon(el, name);
+    });
   }
 
-  // ---------- 右栏：素材架 / 检视 ----------
+  // ---------- 剪辑条 / 剪辑浮窗 ----------
 
-  private railHTML(d: ShowData): string {
-    const count = d.places.length + d.routes.length + d.events.length;
-    return `<aside class="fy-show-rail">
-      <div class="tabs">
-        <button class="${this.railTab === "lib" ? "on" : ""}" data-rail="lib">素材 <span>${count}</span></button>
-        <button class="${this.railTab === "insp" ? "on" : ""}" data-rail="insp">检视</button>
-      </div>
-      <div class="rbody">${this.railTab === "lib" ? this.libraryHTML(d) : this.inspectorHTML(d)}</div>
-    </aside>`;
+  /** 走带下面的剪辑条：只放当前选中对象的常用剪辑动作；
+   *  完整的表单（属性曲线 / 文字字段 / 调度 / 时基 / 镜头帧）进「详细剪辑…」浮窗。 */
+  private editLeftHTML(d: ShowData): string {
+    const sel = this.sel;
+    const p = sel?.kind === "place" ? this.selectedPlace() : null;
+    const r = sel?.kind === "route" ? this.selectedRoute() : null;
+    const t = sel?.kind === "text" ? this.selectedText() : null;
+    const c = sel?.kind === "camera" ? this.selectedCamera() : null;
+    const has = !!(p || r || t || c);
+    const rowKey = p ? `p:${p.id}` : r ? `r:${r.path}` : t ? `t:${t.id}` : c ? `c:${c.id}` : "";
+    const locked = has && this.isLocked(rowKey);
+    const row = has ? this.rowOf(rowKey) : null;
+    const hidden = !!row?.hidden;
+    const muted = has && this.isMuted(rowKey);
+    const eyeKey = p ? p.id : r ? r.path : t ? `t:${t.id}` : c ? `c:${c.id}` : "";
+    const laneIdx = has ? this.laneIndexOf(rowKey) : -1;
+    const canKf = !!p && !locked;
+    const canDel = !!(sel?.kind === "place" && (sel as any).keyT != null && !locked);
+    const inScore = has && this.rows().some((x) => x.key === rowKey);
+    // 这里只摆功能键：「选中了什么」由顶部状态栏的「选中」章统一报，两处各写一份迟早对不上
+    return `<div class="fy-show-editleft">
+      <button class="eb-ico" data-add-text data-ico="type" title="在播放头添加一条文字素材" ${d.activePath ? "" : "disabled"}></button>
+      <button class="eb-ico" data-add-cam data-ico="video" title="在播放头添加一段运镜（起景=止景=当前视图）" ${d.activePath ? "" : "disabled"}></button>
+      <button class="eb-ico" data-add-kf data-ico="plus" title="给选中的标点加关键帧（播放头处）" ${canKf ? "" : "disabled"}></button>
+      <button class="eb-ico" data-del-kf data-ico="minus" title="删掉选中的关键帧" ${canDel ? "" : "disabled"}></button>
+      <button class="eb-ico" data-props data-ico="sliders-horizontal" title="在属性面板检视这条素材" ${has ? "" : "disabled"}></button>
+      <span class="eb-sep"></span>
+      <button class="eb-ico" data-eye="${esc(eyeKey)}" data-ico="${hidden ? "eye-off" : "eye"}" title="${hidden ? "显示这条素材" : "隐藏这条素材"}" ${has ? "" : "disabled"}></button>
+      <button class="eb-ico ${locked ? "on" : ""}" data-lock="${esc(rowKey)}" data-ico="${locked ? "lock" : "unlock"}" title="${locked ? "解锁" : "锁定：禁止拖拽 / 改区间"}" ${has ? "" : "disabled"}></button>
+      <button class="eb-ico ${muted ? "on" : ""}" data-mute="${esc(rowKey)}" data-ico="${muted ? "volume-x" : "volume-2"}" title="${muted ? "取消静默" : "静默：压暗、不参与播放高亮"}" ${has ? "" : "disabled"}></button>
+      <button class="eb-ico" data-lane-up data-ico="chevrons-up" title="上移一层：更靠前（压住下面的轨）" ${laneIdx >= 0 ? "" : "disabled"}></button>
+      <button class="eb-ico" data-lane-down data-ico="chevrons-down" title="下移一层：更靠后" ${laneIdx >= 0 ? "" : "disabled"}></button>
+      <button class="eb-ico" data-remove-track="${esc(rowKey)}" data-ico="trash-2" title="${t ? "删除这条文字素材" : c ? "删除这段运镜" : "从本场谱面移除（素材笔记不动）"}" ${inScore && !locked ? "" : "disabled"}></button>
+    </div>`;
   }
 
+  private editRightHTML(d: ShowData): string {
+    const sel = this.sel;
+    const text = sel?.kind === "text" ? this.selectedText() : null;
+    const cam = sel?.kind === "camera" ? this.selectedCamera() : null;
+    const ev = sel?.kind === "event" ? d.events.find((x) => x.id === (sel as any).id) ?? null : null;
+    const readout = text
+      ? `文字 · ${fmtYear(text.from)}–${fmtYear(text.to)}`
+      : sel?.kind === "schedule"
+      ? `调度 · ${d.schedule ? "故事默认" : "未设"}`
+      : sel?.kind === "tempo"
+      ? `时基 · 1秒=${this.timebaseOf(d).toFixed(2)}年`
+      : cam
+      ? `镜头 · ${fmtYear(cam.from)}–${fmtYear(cam.to)}`
+      : ev
+      ? `事件 · ${ev.name}`
+      : "未选演出项";
+    return `<div class="fy-show-editright">
+      <span class="eb-k">演出</span>
+      <span class="who ${text || cam || sel ? "" : "is-off"}" title="${esc(readout)}">${text ? `<i class="tx"></i>` : cam ? `<i class="cam"></i>` : ""}${esc(readout)}</span>
+      <button class="eb-ico ${sel?.kind === "schedule" ? "on" : ""}" data-open-mode="schedule" data-ico="clapperboard" title="调度：故事默认上场层 / 聚焦 / 取景" ${d.activePath ? "" : "disabled"}></button>
+      <button class="eb-ico ${sel?.kind === "tempo" ? "on" : ""}" data-open-mode="tempo" data-ico="gauge" title="时基：1 秒 = N 年" ${d.activePath ? "" : "disabled"}></button>
+      <button class="eb-ico ${cam ? "on" : ""}" data-open-mode="camera" data-ico="camera" title="运镜片段：起景 / 止景 / 缓动" ${cam ? "" : "disabled"}></button>
+      <button class="eb-ico" data-open-event data-ico="flag" title="打开事件册" ${d.activePath ? "" : "disabled"}></button>
+    </div>`;
+  }
+
+  /** 只刷新剪辑条，不重建谱面（保留滚动位置） */
   private renderRail() {
     if (!this.data) return;
-    const old = this.root.querySelector(".fy-show-rail");
-    if (!old) return;
-    const wrap = document.createElement("div");
-    wrap.innerHTML = this.railHTML(this.data);
-    const next = wrap.firstElementChild as HTMLElement;
-    old.replaceWith(next);
+    const d = this.data;
+    const el = this.root.querySelector(".fy-show-editleft");
+    if (el) el.outerHTML = this.editLeftHTML(d);
+    const er = this.root.querySelector(".fy-show-editright");
+    if (er) er.outerHTML = this.editRightHTML(d);
+    // outerHTML 换进来的是没有图标的空壳：不补一次 setIcon，整组按钮就成了看不见的空盒子，
+    // 表现就是「图标有时候消失」。只补这两个容器，别在播放头循环里全量重挂。
+    this.root.querySelectorAll(".fy-show-editleft, .fy-show-editright")
+      .forEach((n) => this.bindIcons(n));
+    this.applyPlayhead();
   }
 
-  private libraryHTML(d: ShowData): string {
-    const tabs: Array<["place" | "route" | "event", string, number]> = [
-      ["place", "标点", d.places.length],
-      ["route", "路线", d.routes.length],
-      ["event", "事件", d.events.length],
-    ];
-    const q = this.query.trim().toLowerCase();
-    let items = "";
-    if (this.libTab === "place") {
-      items = d.places
-        .filter((p) => !q || `${p.label || p.title} ${p.title} ${p.layer}`.toLowerCase().includes(q))
-        .map((p) => {
-          const layer = d.layers.find((l) => l.name === p.layer);
-          const sel = this.sel?.kind === "place" && (this.sel as any).id === p.id;
-          return `<div class="mat ${sel ? "on" : ""}" draggable="true" data-mat="p:${esc(p.id)}" title="${esc(p.label || p.title)} · 拖到谱面改入点">
-            <i class="dot" style="background:${safeColor(layer?.color, "#8a8f98")}"></i>
-            <span class="main"><span class="nm">${esc(p.label || p.title)}</span><span class="sub">${esc(p.layer)} · ${fmtRange(p.start, p.end)}</span></span>
-            <span class="grip">⋮⋮</span>
-          </div>`;
-        }).join("");
-    } else if (this.libTab === "route") {
-      items = d.routes
-        .filter((r) => !q || `${r.name} ${r.layer || ""}`.toLowerCase().includes(q))
-        .map((r) => {
-          const sel = this.sel?.kind === "route" && (this.sel as any).path === r.path;
-          return `<div class="mat ${sel ? "on" : ""}" draggable="true" data-mat="r:${esc(r.path)}" title="${esc(r.name)} · 拖到谱面改入点">
-            <i class="dot route"></i>
-            <span class="main"><span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.layer || "未挂靠")} · ${fmtRange(r.start, r.end)}</span></span>
-            <span class="grip">⋮⋮</span>
-          </div>`;
-        }).join("");
-    } else {
-      items = d.events
-        .filter((e) => !q || `${e.name} ${e.where || ""}`.toLowerCase().includes(q))
-        .map((e) => {
-          const sel = this.sel?.kind === "event" && (this.sel as any).id === e.id;
-          return `<div class="mat ${sel ? "on" : ""}" data-ev-mat="${esc(e.id)}" title="${esc(e.name)}｜单击定位，双击打开事件册">
-            <i class="dot ev"></i>
-            <span class="main"><span class="nm">${esc(e.name)}</span><span class="sub">${fmtYear(e.year)}${e.where ? " · " + esc(e.where) : ""}</span></span>
-          </div>`;
-        }).join("");
-    }
-    return `<div class="lib">
-      <div class="cats">${tabs.map(([k, label, n]) => `<button class="${this.libTab === k ? "on" : ""}" data-libtab="${k}">${label}·${n}</button>`).join("")}</div>
-      <label class="search"><span>⌕</span><input data-search placeholder="搜素材 / 图层" value="${esc(this.query)}"></label>
-      <div class="mats">${items || `<div class="rail-empty">没有匹配的素材</div>`}</div>
-      <div class="hint">点 = 定位 · 拖到谱面 = 改入点<br>事件单击定位，双击打开事件册</div>
-    </div>`;
+  /** 演出台独占属性面板的素材：地图那套身份属性里没有它们 */
+  private static readonly OWN = new Set(["text", "camera", "schedule", "tempo"]);
+  private ownsProps(): boolean {
+    return !!this.open && !!this.sel && ShowEditor.OWN.has(this.sel.kind);
+  }
+
+  /** 工具坞「属性」面板问：这块归演出台画吗？归就顺手画掉。 */
+  renderPropsInto(container: HTMLElement): boolean {
+    if (!this.data || !this.ownsProps()) return false;
+    this.paintProps(container, false);
+    return true;
+  }
+
+  /** 标点 / 路线：地图那边已经铺好身份属性，这里往下接演出段（时间 / 动画 / 缓动）。
+   *  两边必须是同一条素材——谱面选着 A、画布选着 B 时不接，免得一块面板说两件事。 */
+  appendPropsInto(container: HTMLElement, id: string): void {
+    if (!this.data || !this.sel || !this.open) return;
+    if (this.sel.kind !== "place" && this.sel.kind !== "route") return;
+    const same = this.sel.kind === "place"
+      ? this.selectedPlace()?.id === id
+      : this.selectedRoute()?.path === id;
+    if (!same) return;
+    this.paintProps(container, true);
+  }
+
+  private paintProps(container: HTMLElement, headless: boolean) {
+    if (!this.data) return;
+    const box = this.propsEl?.isConnected && this.propsEl.parentElement === container
+      ? this.propsEl
+      : container.createDiv({ cls: "fy-show-rail fy-props-show" });
+    this.propsEl = box;
+    box.toggleClass("is-part", headless);
+    box.innerHTML = `<div class="rbody">${this.inspectorHTML(this.data)}</div>`;
+    this.wireProps(box);
+    this.bindIcons(box);
+  }
+
+  /** render() 只重建演出台；挂在工具坞里的检视器要自己跟一帧 */
+  private repaintProps() {
+    const box = this.propsEl;
+    if (!box?.isConnected || !this.data || !this.sel) return;
+    box.innerHTML = `<div class="rbody">${this.inspectorHTML(this.data)}</div>`;
+    this.bindIcons(box);
+  }
+
+  /** 检视器不在 this.root 底下，事件委托得在它自己身上再挂一份 */
+  private wireProps(box: HTMLElement) {
+    if (this.propsWired.has(box)) return;
+    this.propsWired.add(box);
+    box.addEventListener("click", (ev) => this.onClick(ev));
+    box.addEventListener("dblclick", (ev) => this.onDblClick(ev));
+    box.addEventListener("pointerdown", (ev) => this.onPointerDown(ev));
+    box.addEventListener("input", (ev) => this.onInput(ev));
+    box.addEventListener("change", (ev) => this.onChange(ev));
+  }
+
+  /** 检视器节点的实际宿主：浮窗时代它一直住在 root 里，搬进工具坞后两处都可能 */
+  private inspScope(): HTMLElement {
+    return this.propsEl?.isConnected ? this.propsEl : this.root;
   }
 
   private inspectorHTML(d: ShowData): string {
@@ -962,12 +1439,16 @@ export class ShowEditor {
       const r = this.selectedRoute();
       if (r) return this.routeInspector(d, r);
     }
-    if (this.sel?.kind === "tempo") return this.tempoInspector(d);
-    if (this.sel?.kind === "act") {
-      const a = d.tempo?.acts?.[this.sel.idx];
-      if (a) return this.actInspector(d, a, this.sel.idx);
+    if (this.sel?.kind === "text") {
+      const t = this.selectedText();
+      if (t) return this.textInspector(d, t);
     }
-    if (this.sel?.kind === "camera") return this.cameraInspector(d);
+    if (this.sel?.kind === "schedule") return this.scheduleInspector(d);
+    if (this.sel?.kind === "tempo") return this.tempoInspector(d);
+    if (this.sel?.kind === "camera") {
+      const c = this.selectedCamera();
+      if (c) return this.cameraInspector(d, c);
+    }
     if (this.sel?.kind === "event") {
       const e = d.events.find((x) => x.id === (this.sel as any).id);
       if (e) return this.eventInspector(e);
@@ -977,29 +1458,34 @@ export class ShowEditor {
 
   private sceneInspector(d: ShowData): string {
     const w = this.sceneWin();
-    const acts = d.tempo?.acts ?? [];
-    const rate = d.tempo?.rate;
+    const texts = d.texts?.length ?? 0;
     return `<div class="insp">
-      <div class="ins-head"><span class="code">SCENE</span><div class="title"><div class="nm">${esc(d.activeName || "全库 · 总谱")}</div><div class="kind">${d.activePath ? esc(d.activeFolder || "根目录") : "所有笔记"} · ${fmtSpan(w.start, w.end)}</div></div></div>
-      <div class="ins-sec"><div class="k">这一场</div>
-        <div class="kv"><span>幕</span><b>${acts.length}</b></div>
-        <div class="kv"><span>节奏</span><b>${rate ? rate.toFixed(2) + " 年/秒" : "默认速度"}</b></div>
-        <div class="kv"><span>停顿</span><b>${d.tempo?.holds?.length ?? 0}</b></div>
-        <div class="kv"><span>镜头帧</span><b>${d.camera.length}</b></div>
+      <div class="ins-head"><span class="code">STORY</span><div class="title"><div class="nm">${esc(d.activeName || "未选演出")}</div><div class="kind">${d.activePath ? esc(d.activeFolder || "根目录") : "未选故事 · 点演出册底部「+ 新故事」"} · ${fmtSpan(w.start, w.end)}</div></div></div>
+      <div class="ins-sec"><div class="k">这个故事</div>
+        <div class="kv"><span>文字</span><b>${texts}</b></div>
+        <div class="kv"><span>时基</span><b>1秒=${this.timebaseOf(d).toFixed(2)}年</b></div>
+        <div class="kv"><span>总时长</span><b>${fmtSecs(this.tm().duration)}</b></div>
+        <div class="kv"><span>运镜</span><b>${d.cameras.length}</b></div>
         <div class="kv"><span>事件</span><b>${d.events.length}</b></div>
         <div class="kv"><span>素材</span><b>${d.places.length} 标点 / ${d.routes.length} 路线</b></div>
       </div>
+      <div class="ins-sec"><div class="k">固定时基 <span class="r">1 秒 = ${this.timebaseOf(d).toFixed(2)} 年</span></div>
+        <label class="frow"><span>1 秒</span><input class="fin" type="number" min="0.1" step="0.1" data-timebase value="${this.timebaseOf(d).toFixed(2)}" ${d.activePath ? "" : "disabled"} /><span class="tiny">年</span></label>
+        <div class="tiny">年份轴与播放秒数线性对应；全场约 ${fmtSecs(this.tm().duration)}。</div>
+      </div>
       <div class="ins-sec"><div class="k">怎么改</div>
-        <div class="tips">· 点谱面上的标点条 / 菱形，或在左侧素材里选一条。<br>· 关键帧写回标点笔记的 <code>关键帧:</code>；区间写回 <code>存在:</code>。<br>· 点「镜头」轨可以在当前视图<b>拍一帧</b>（写回场景笔记的 <code>镜头:</code>）；幕 / 节奏仍按 <b>场景笔记</b> 改。</div>
-        <div class="btns"><button class="b" data-open-scene ${d.activePath ? "" : "disabled"}>打开场景笔记</button></div>
+        <div class="tips">· 文字就是普通素材：在谱面上拖、放、拉长；内容 / 位置 / 样式在检视里改。<br>· 上场层 / 聚焦 / 取景是故事默认（调度），每条文字可以单独覆盖。<br>· 关键帧写回标点笔记的 <code>关键帧:</code>；区间写回 <code>存在:</code>。</div>
+        <div class="btns"><button class="b" data-open-scene ${d.activePath ? "" : "disabled"}>打开故事笔记</button></div>
       </div>
       <div class="ins-sec last"><div class="k">来源</div><div class="src">${esc(d.sceneSource || "—")}</div></div>
     </div>`;
   }
 
   private placeInspector(d: ShowData, p: Place): string {
-    const row = this.rows().find((r) => r.place?.id === p.id);
-    const idx = row ? this.rows().indexOf(row) + 1 : 0;
+    // rows() 每次都是新对象，别用 indexOf(row) 算序号——永远是 -1（会显示 PL-00）
+    const all = this.rows();
+    const idx = all.findIndex((r) => r.place?.id === p.id) + 1;
+    const row = idx > 0 ? all[idx - 1] : null;
     const sel = this.sel as { kind: "place"; id: string; prop: keyof Omit<AnimProps, "trail">; keyT?: number };
     const prop = sel.prop || "opacity";
     const def = propDef(prop);
@@ -1022,7 +1508,7 @@ export class ShowEditor {
         <div class="tstrip">
           <span>起</span><input data-field="start" data-place="${esc(p.id)}" value="${p.start == null ? "" : fmtYear(p.start)}" placeholder="未设">
           <span class="arr">→</span><span>止</span><input data-field="end" data-place="${esc(p.id)}" value="${p.end == null ? "" : fmtYear(p.end)}" placeholder="未设">
-          <span class="dur">${p.start != null ? `${Math.max(0, (p.end ?? p.start) - p.start).toFixed(2)} 年` : ""}</span>
+          <span class="dur">${p.start != null ? `${Math.max(0, (p.end ?? p.start) - p.start).toFixed(2)} 年 · ${fmtSecs(this.secSpan(p.start, p.end ?? p.start))}` : ""}</span>
         </div>
         <div class="tiny">区间只写笔记；<b>有关键帧时，透明度/缩放的接管会盖过存在区间。</b></div>
       </div>
@@ -1048,7 +1534,7 @@ export class ShowEditor {
     return `<div class="insp">
       <div class="ins-head"><span class="code">RT-${pad(idx)}</span><div class="title"><div class="nm">${esc(r.name)}</div><div class="kind">路线 · ${esc(r.layer || "未挂靠")} · ${fmtRange(r.start, r.end)}</div></div><button class="x" data-deselect title="收起">×</button></div>
       <div class="ins-sec"><div class="k">时间 <span class="r">存在 / 年</span></div>
-        <div class="tstrip"><span>起</span><input data-field="start" data-route="${esc(r.path)}" value="${r.start == null ? "" : fmtYear(r.start)}" placeholder="未设"><span class="arr">→</span><span>止</span><input data-field="end" data-route="${esc(r.path)}" value="${r.end == null ? "" : fmtYear(r.end)}" placeholder="未设"></div>
+        <div class="tstrip"><span>起</span><input data-field="start" data-route="${esc(r.path)}" value="${r.start == null ? "" : fmtYear(r.start)}" placeholder="未设"><span class="arr">→</span><span>止</span><input data-field="end" data-route="${esc(r.path)}" value="${r.end == null ? "" : fmtYear(r.end)}" placeholder="未设"><span class="dur">${r.start != null ? fmtSecs(this.secSpan(r.start, r.end ?? r.start)) : ""}</span></div>
         <div class="tiny">写回路线笔记 / 路线册的 <code>存在:</code>。</div>
       </div>
       <div class="ins-sec"><div class="k">路线</div>
@@ -1061,216 +1547,498 @@ export class ShowEditor {
     </div>`;
   }
 
-  /** 节奏检视器（16 号批 4c）：基础速率 + 分段 + 停顿，改完写回 `节奏:`。
-   *  注意 `幕` 就在同一个 `节奏` 块里——写回只碰速度/分段/停顿，别把它抹了。 */
+  /** 时基检视器：唯一的时间映射，1 秒 = N 年。 */
   private tempoInspector(d: ShowData): string {
-    const rate = d.tempo?.rate ?? 1;
-    const segs = d.tempo?.segments ?? [];
-    const holds = d.tempo?.holds ?? [];
-    const segRows = segs
-      .map(
-        (s, i) =>
-          `<div class="frow frow-4"><span>${i + 1}</span><input class="fin" data-seg-from value="${fmtYear(s.from)}" /><input class="fin" data-seg-to value="${fmtYear(s.to)}" /><input class="fin" data-seg-rate value="${s.rate}" /><button class="x" data-seg-del="${i}" title="删掉这一分段">×</button></div>`
-      )
-      .join("");
-    const holdRows = holds
-      .map(
-        (h, i) =>
-          `<div class="frow frow-4"><span>${i + 1}</span><input class="fin" data-hold-year value="${fmtYear(h.year)}" /><input class="fin" data-hold-sec value="${h.seconds}" /><span class="tiny">秒</span><button class="x" data-hold-del="${i}" title="删掉这个停顿">×</button></div>`
-      )
-      .join("");
+    const tb = this.timebaseOf(d);
     return `<div class="insp">
-      <div class="ins-head"><span class="code">TEMPO</span><div class="title"><div class="nm">节奏</div><div class="kind">播放快慢与停顿</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-head"><span class="code">TIMEBASE</span><div class="title"><div class="nm">时基</div><div class="kind">1 秒 = ${tb.toFixed(2)} 年 · 全场 ${fmtSecs(this.tm().duration)}</div></div><button class="x" data-deselect title="收起">×</button></div>
       <div class="ins-sec">
-        <label class="frow"><span>速率</span><input class="fin" data-tempo-rate value="${rate}" /><span class="tiny">年/秒</span></label>
-        <div class="tiny">有分段时按分段走；分段之外用这个速率。</div>
+        <label class="frow"><span>1 秒</span><input class="fin" type="number" min="0.1" step="0.1" data-timebase value="${tb.toFixed(2)}" /><span class="tiny">年</span></label>
+        <div class="tiny">年份轴与播放秒数线性对应：全 ${(this.sceneWin().end - this.sceneWin().start).toFixed(0)} 年 ≈ ${fmtSecs(this.tm().duration)}。</div>
       </div>
-      <div class="ins-sec"><div class="k">分段 <span class="r">${segs.length} 段</span></div>
-        ${segRows || `<div class="rail-empty">没有分段：整场按上面的速率播</div>`}
-        <div class="btns"><button class="b" data-seg-add>＋ 加一段</button></div>
-      </div>
-      <div class="ins-sec"><div class="k">停顿 <span class="r">${holds.length} 处</span></div>
-        ${holdRows || `<div class="rail-empty">没有停顿</div>`}
-        <div class="btns"><button class="b" data-hold-add>＋ 在播放头加停顿</button></div>
-      </div>
-      <div class="ins-sec last"><div class="tiny">写回场景笔记的 <code>节奏:</code>。同一块里的 <code>幕</code> 不会被这次改动碰掉。</div></div>
+      <div class="ins-sec last"><div class="tiny">写回故事笔记的 <code>时基:</code>，例如 <code>1秒=2.5年</code>。</div></div>
     </div>`;
   }
 
-  /** 幕检视器（16 号批 4b）：这一幕的字段都能改，改完写回 `节奏.幕`。
-   *  以前改幕必须开场景笔记手改 YAML，这里是「在谱面上直接改脚本」的那一半。 */
-  private actInspector(d: ShowData, a: Act, idx: number): string {
-    const picked = new Set(a.layers ?? []);
+  /** 文字检视：内容 / 时间 / 位置 / 样式 / 入场 / 调度覆盖。全部即时写回 `文字:`。 */
+  private textInspector(d: ShowData, t: TextMaterial): string {
+    const idx = this.rows().findIndex((r) => r.text?.id === t.id) + 1;
+    const picked = new Set(t.layers ?? []);
     const chips = d.layers
-      .map(
-        (l) =>
-          `<button class="chip ${picked.has(l.name) ? "on" : ""}" data-act-layer="${esc(l.name)}">${esc(l.name)}</button>`
-      )
+      .map((l) => `<button class="chip ${picked.has(l.name) ? "on" : ""}" data-text-layer="${esc(l.name)}">${esc(l.name)}</button>`)
       .join("");
     const ENTERS: Array<[string, string]> = [
       ["", "无"],
-      ["fade", "淡入上浮"],
-      ["grow", "炸开"],
-      ["flyin", "自顶飞入"],
+      ["fade", "淡入"],
+      ["grow", "放大"],
+      ["flyin", "自上飞入"],
       ["slide", "自左滑入"],
     ];
-    const enterOpts = ENTERS.map(
-      ([v, label]) => `<option value="${v}"${(a.enter ?? "") === v ? " selected" : ""}>${label}</option>`
-    ).join("");
+    const enterOpts = ENTERS.map(([v, label]) => `<option value="${v}"${(t.enter ?? "") === v ? " selected" : ""}>${label}</option>`).join("");
+    const map = t.space === "map";
+    const xLabel = map ? "经" : "横";
+    const yLabel = map ? "纬" : "纵";
+    const defFocus = d.schedule?.focus ? `默认：${d.schedule.focus}` : "不接管";
+    const defLayers = d.schedule?.layers?.length ? `默认：${d.schedule.layers.join(" / ")}` : "默认不接管";
     return `<div class="insp">
-      <div class="ins-head"><span class="code">ACT ${idx + 1}</span><div class="title"><div class="nm">${esc(a.name || "未命名幕")}</div><div class="kind">${fmtYear(a.from)}–${fmtYear(a.to)}</div></div><button class="x" data-deselect title="收起">×</button></div>
-      <div class="ins-sec">
-        <label class="frow"><span>名称</span><input class="fin" data-act-name value="${esc(a.name || "")}" /></label>
-        <label class="frow"><span>起</span><input class="fin" data-act-from value="${fmtYear(a.from)}" /></label>
-        <label class="frow"><span>止</span><input class="fin" data-act-to value="${fmtYear(a.to)}" /></label>
-        <label class="frow"><span>色调</span><input class="fin" type="color" data-act-tone value="${a.tone || "#8a8f98"}" /></label>
-        <label class="frow"><span>入场</span><select class="fin" data-act-enter>${enterOpts}</select></label>
+      <div class="ins-head"><span class="code">TX-${pad(idx)}</span><div class="title"><div class="nm">${esc(t.text)}</div><div class="kind">文字 · ${fmtYear(t.from)}–${fmtYear(t.to)}</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-sec"><div class="k">内容</div>
+        <textarea class="fin tx-body" data-text-body rows="2">${esc(t.text)}</textarea>
+        <div class="frow"><span>对齐</span><select class="fin" data-text-align>
+          <option value="left"${t.align === "left" ? " selected" : ""}>左</option>
+          <option value="center"${t.align === "center" ? " selected" : ""}>中</option>
+          <option value="right"${t.align === "right" ? " selected" : ""}>右</option>
+        </select></div>
+        <div class="frow"><span>字号</span><input class="fin" type="number" min="0.4" max="4" step="0.05" data-text-size value="${t.size}" /><span class="tiny">倍</span></div>
+        <div class="frow"><span>颜色</span><input class="fin" type="color" data-text-color value="${safeColor(t.color, "#3a342b")}" /></div>
       </div>
-      <div class="ins-sec"><div class="k">上场层 <span class="r">${picked.size ? picked.size + " 层" : "不接管"}</span></div><div class="chips">${chips || `<div class="rail-empty">还没有图层</div>`}</div><div class="tiny">勾上的层在这一幕上场；一个都不勾 = 不接管显隐。</div></div>
-      <div class="ins-sec"><div class="k">聚焦 / 取景</div>
-        <label class="frow"><span>聚焦</span><input class="fin" data-act-focus value="${esc(a.focusText || "")}" placeholder="中国/湖北省" /></label>
-        <div class="btns"><button class="b" data-act-cam>用当前视图</button>${a.view ? `<button class="b" data-act-camclear>清掉取景</button>` : ""}</div>
-        <div class="tiny">${a.view ? `取景 ${a.view.lat.toFixed(3)}, ${a.view.lng.toFixed(3)} · ${a.view.zoom.toFixed(2)}×` : "没有取景：这一幕不接管镜头"}</div>
+      <div class="ins-sec"><div class="k">时间 <span class="r">可拖条带 / 改这里</span></div>
+        <div class="tstrip">
+          <span>起</span><input data-text-from value="${fmtYear(t.from)}"><span class="arr">→</span><span>止</span><input data-text-to value="${fmtYear(t.to)}">
+          <span class="dur">${Math.max(0, t.to - t.from).toFixed(2)} 年 · ${fmtSecs(this.secSpan(t.from, t.to))}</span>
+        </div>
+        <div class="tiny">按当前时基 1 秒 = ${this.timebaseOf(d).toFixed(2)} 年折算。</div>
       </div>
-      <div class="ins-sec last"><div class="btns"><button class="b pri" data-act-new>在后面加一幕</button><button class="b" data-act-del>删掉这一幕</button></div></div>
+      <div class="ins-sec"><div class="k">位置</div>
+        <div class="frow"><span>锚定</span><select class="fin" data-text-space>
+          <option value="screen"${!map ? " selected" : ""}>屏幕</option>
+          <option value="map"${map ? " selected" : ""}>地图</option>
+        </select></div>
+        <div class="frow"><span>${xLabel}</span><input class="fin" type="number" step="0.01" data-text-x value="${map ? t.x.toFixed(4) : t.x.toFixed(3)}" /><span>${yLabel}</span><input class="fin" type="number" step="0.01" data-text-y value="${map ? t.y.toFixed(4) : t.y.toFixed(3)}" /></div>
+        <div class="btns"><button class="b" data-text-center>${map ? "用当前视图中心" : "回到下方居中"}</button></div>
+        <div class="tiny">${map ? "地图锚定：纬度 / 经度，跟着图一起走。" : "屏幕锚定：横 / 纵都是 0–1 的画面比例。"}</div>
+      </div>
+      <div class="ins-sec"><div class="k">入场 / 纸色</div>
+        <div class="frow"><span>入场</span><select class="fin" data-text-enter>${enterOpts}</select></div>
+        <div class="frow"><span>色调</span><input class="fin" type="color" data-text-tone value="${safeColor(t.tone, "#d8b98a")}" /><button class="b" data-text-toneclear ${t.tone ? "" : "disabled"}>清掉</button></div>
+        <div class="tiny">色调给年代上色；入场按播放头进入区间时演。</div>
+      </div>
+      <div class="ins-sec"><div class="k">调度覆盖 <span class="r">${picked.size ? picked.size + " 层" : defLayers}</span></div>
+        <div class="chips">${chips || `<div class="rail-empty">还没有图层</div>`}</div>
+        <div class="tiny">勾上的层在这条文字期间上场；不勾 = 跟随故事默认。</div>
+        <label class="frow"><span>聚焦</span><input class="fin" data-text-focus value="${esc(t.focus || "")}" placeholder="${esc(defFocus)}" /></label>
+        <div class="btns"><button class="b" data-text-cam>用当前视图</button>${t.view ? `<button class="b" data-text-camclear>清掉取景</button>` : ""}</div>
+        <div class="tiny">${t.view ? `覆盖取景 ${t.view.lat.toFixed(3)}, ${t.view.lng.toFixed(3)} · ${t.view.zoom.toFixed(2)}×` : "没有取景覆盖：跟随故事默认（或不动镜头）"}</div>
+      </div>
+      <div class="ins-sec last"><div class="btns"><button class="b" data-deselect>取消选中</button><button class="b" data-text-del>删掉这条文字</button></div></div>
     </div>`;
   }
 
-  private cameraInspector(d: ShowData): string {
-    const keys = d.camera.slice().sort((a, b) => a.t - b.t);
-    const y = this.host.getYear() ?? this.sceneWin().start;
-    const now = cameraAt(keys, y);
-    const sel = this.sel as { kind: "camera"; keyT?: number };
-    const selKey = keys.find((k) => sel.keyT != null && Math.abs(k.t - sel.keyT) < 1e-6) ?? null;
-    const list = keys
-      .map(
-        (k) =>
-          `<div class="camrow ${selKey === k ? "on" : ""}" data-cam-row="${k.t}"><span>${fmtYear(k.t)}</span><span>${k.zoom.toFixed(2)}×</span><span>${k.lng.toFixed(2)}, ${k.lat.toFixed(2)}</span><button class="x" data-cam-del="${k.t}" title="删掉这一帧">×</button></div>`
-      )
+  /** 故事默认调度：播放时先落这一份，再按文字覆盖。 */
+  private scheduleInspector(d: ShowData): string {
+    const s = d.schedule;
+    const picked = new Set(s?.layers ?? []);
+    const chips = d.layers
+      .map((l) => `<button class="chip ${picked.has(l.name) ? "on" : ""}" data-schedule-layer="${esc(l.name)}">${esc(l.name)}</button>`)
       .join("");
     return `<div class="insp">
-      <div class="ins-head"><span class="code">CAM</span><div class="title"><div class="nm">镜头</div><div class="kind">场景镜头 · ${keys.length} 帧${now ? ` · 当前 ${now.zoom.toFixed(2)}×` : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
-      <div class="ins-sec"><div class="k">镜头帧</div><div class="camlist">${list || `<div class="rail-empty">还没有镜头帧：调好视图，点下面「拍一帧」。</div>`}</div></div>
-      <div class="ins-sec last">
-        <div class="btns"><button class="b pri" data-cam-shoot ${d.activePath ? "" : "disabled"}>在当前视图拍一帧</button></div>
-        <div class="tiny">写进场景笔记的 <code>镜头:</code>：年 = 当前播放头（${fmtYear(y)}），中心与缩放 = 当前视图。同年已有帧会被覆盖；播放时开 🎥 才看得到镜头动。</div>
+      <div class="ins-head"><span class="code">CUE</span><div class="title"><div class="nm">调度</div><div class="kind">故事默认 · 文字可覆盖</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-sec"><div class="k">上场层 <span class="r">${picked.size ? picked.size + " 层" : "不接管"}</span></div>
+        <div class="chips">${chips || `<div class="rail-empty">还没有图层</div>`}</div>
+        <div class="tiny">播放头停在这个故事里时，默认只上这些层；一条文字勾了层就按文字来。</div>
       </div>
+      <div class="ins-sec"><div class="k">聚焦 / 取景</div>
+        <label class="frow"><span>聚焦</span><input class="fin" data-schedule-focus value="${esc(s?.focus || "")}" placeholder="中国/湖北省" /></label>
+        <div class="btns"><button class="b" data-schedule-cam>用当前视图</button>${s?.view ? `<button class="b" data-schedule-camclear>清掉取景</button>` : ""}</div>
+        <div class="tiny">${s?.view ? `取景 ${s.view.lat.toFixed(3)}, ${s.view.lng.toFixed(3)} · ${s.view.zoom.toFixed(2)}×` : "没有取景：不接管镜头"}</div>
+      </div>
+      <div class="ins-sec last"><div class="tiny">写回故事笔记的 <code>调度:</code>。这是故事级默认，不是一条文字。</div></div>
     </div>`;
   }
 
-  /** 拍一帧：当前播放头 + 当前视图 → 场景笔记的 `镜头:`（16 号批 4） */
-  private async shootCamera() {
-    const d = this.data;
-    if (!d?.activePath) {
-      new Notice("方舆：先在左侧选一场场景");
-      return;
-    }
-    const y = this.host.getYear();
-    if (y == null) {
-      new Notice("方舆：先把播放头停在一个年份上");
-      return;
-    }
-    const v = this.host.getView();
-    const ok = await addCameraKey(this.host.app, d.activePath, { t: y, lng: v.lng, lat: v.lat, zoom: v.zoom });
-    new Notice(ok ? `方舆：已在 ${fmtYear(y)} 拍下这一帧` : "方舆：写回失败（场景笔记没有 frontmatter？）");
-    if (ok) this.host.refresh();
-    this.renderRail();
+  private cameraInspector(d: ShowData, c: CameraClip): string {
+    const idx = this.rows().findIndex((r) => r.cam?.id === c.id) + 1;
+    const easeOpts = EASES.map(([k, label]) => `<option value="${k}"${(c.ease || "inOut") === k ? " selected" : ""}>${label}</option>`).join("");
+    const viewText = (v: { lat: number; lng: number; zoom: number }) => `${v.lat.toFixed(3)}, ${v.lng.toFixed(3)} · ${v.zoom.toFixed(2)}×`;
+    return `<div class="insp">
+      <div class="ins-head"><span class="code">CAM-${pad(idx)}</span><div class="title"><div class="nm">${esc(c.name || "镜头")}</div><div class="kind">运镜 · ${fmtYear(c.from)}–${fmtYear(c.to)}</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-sec">
+        <label class="frow"><span>名称</span><input class="fin" data-cam-name value="${esc(c.name || "")}" placeholder="镜头" /></label>
+      </div>
+      <div class="ins-sec"><div class="k">时间 <span class="r">可拖条带 / 改这里</span></div>
+        <div class="tstrip"><span>起</span><input data-cam-from value="${fmtYear(c.from)}"><span class="arr">→</span><span>止</span><input data-cam-to value="${fmtYear(c.to)}"><span class="dur">${Math.max(0, c.to - c.from).toFixed(2)} 年 · ${fmtSecs(this.secSpan(c.from, c.to))}</span></div>
+      </div>
+      <div class="ins-sec"><div class="k">起景</div>
+        <div class="tiny">${viewText(c.start)}</div>
+        <div class="btns"><button class="b" data-cam-set="start">用当前视图设起景</button></div>
+      </div>
+      <div class="ins-sec"><div class="k">止景</div>
+        <div class="tiny">${viewText(c.end)}</div>
+        <div class="btns"><button class="b" data-cam-set="end">用当前视图设止景</button></div>
+      </div>
+      <div class="ins-sec"><div class="k">缓动</div>
+        <select class="fin" data-cam-ease>${easeOpts}</select>
+        <div class="tiny">播放时镜头在起景、止景之间按这个曲线推拉。</div>
+      </div>
+      <div class="ins-sec last"><div class="btns"><button class="b" data-cam-delete>删除这段运镜</button></div></div>
+    </div>`;
   }
 
-  /** 删掉某一年的镜头帧 */
-  private async dropCameraFrame(t: number) {
-    const d = this.data;
-    if (!d?.activePath) return;
-    const ok = await dropCameraKey(this.host.app, d.activePath, t);
-    new Notice(ok ? `方舆：已删掉 ${fmtYear(t)} 那一帧` : "方舆：删除失败");
-    if (ok) this.host.refresh();
-    this.renderRail();
+  /** 写回整份 `文字:`；旧 `节奏.幕` 由写回函数顺手摘掉。
+   *  路径以宿主当前活故事为准：切故事后索引/演出台可能差半拍，别写进上一个故事。 */
+  private async writeTexts(next: TextMaterial[]): Promise<boolean> {
+    const live = this.host.getData();
+    const path = live.activePath || this.data?.activePath || "";
+    if (!path) return false;
+    // 先上屏再落盘：索引有防抖、写盘要等 metadataCache 回来，等它回来才画就是
+    // 「松手后先叠错位置、过一秒才闪现到落点」
+    const idx = this.host.plugin.index;
+    const meta = idx.sceneNotes.find((x) => x.path === path);
+    const owner = this.data && this.data.activePath === path ? this.data : null;
+    const prev = { ownerTexts: owner?.texts, metaTexts: meta?.texts, story: idx.storyPath === path ? idx.storyTexts : null };
+    const put = (list: TextMaterial[]) => {
+      if (owner) owner.texts = list;
+      if (meta) meta.texts = list;
+      if (idx.storyPath === path) idx.storyTexts = list;
+      this.invalidateRows();
+    };
+    put(next);
+    this.render();
+    const saved = await setSceneTexts(this.host.app, path, next);
+    if (!saved) {
+      put(prev.ownerTexts ?? []);
+      if (meta) meta.texts = prev.metaTexts;
+      if (prev.story) idx.storyTexts = prev.story;
+      this.invalidateRows();
+      this.render();
+      new Notice("方舆：文字写回失败（故事笔记没有 frontmatter？）");
+      return false;
+    }
+    if (saved.length !== next.length) {
+      put(saved);
+      this.render();  // 写回时合并进了旧幕，长度变了才需要再画一次
+    }
+    return true;
   }
 
-  /** 改节奏并写回 `节奏:`（16 号批 4c） */
-  private async patchTempo(patch: { 基础速度?: number; 分段?: any[]; 停顿?: any[] }) {
-    const d = this.data;
-    if (!d?.activePath) return;
-    const ok = await updateTempo(this.host.app, d.activePath, patch);
+  private async writeCameras(next: CameraClip[]): Promise<boolean> {
+    const live = this.host.getData();
+    const path = live.activePath || this.data?.activePath || "";
+    if (!path) return false;
+    const idx = this.host.plugin.index;
+    const meta = idx.sceneNotes.find((x) => x.path === path);
+    const owner = this.data && this.data.activePath === path ? this.data : null;
+    const prev = { cams: owner?.cameras, metaCams: meta?.cameras, story: idx.storyPath === path ? idx.storyCameras : null };
+    const put = (list: CameraClip[]) => {
+      if (owner) owner.cameras = list;
+      if (meta) meta.cameras = list;
+      if (idx.storyPath === path) idx.storyCameras = list;
+      this.invalidateRows();
+    };
+    put(next);
+    this.render();
+    const ok = await setSceneCameras(this.host.app, path, next);
     if (!ok) {
-      new Notice("方舆：写回失败（场景笔记没有 frontmatter？）");
-      return;
+      put(prev.cams ?? []);
+      if (meta) meta.cameras = prev.metaCams;
+      if (prev.story) idx.storyCameras = prev.story;
+      this.invalidateRows();
+      this.render();
+      new Notice("方舆：运镜写回失败（故事笔记没有 frontmatter？）");
+      return false;
     }
+    return true;
+  }
+
+  /** 索引重建有防抖（150ms），`host.getData()` 可能还是上一次的快照。
+   *  同一个故事就以编辑器手里的副本为准——否则连改两条素材时，
+   *  后一次写回会把整列 `文字:` / `运镜:` / `轨道:` 覆盖成旧值（编辑丢失）。 */
+  private adoptLive(live: ShowData): void {
+    if (!this.data || live.activePath !== this.data.activePath) this.data = live;
+  }
+
+  private fmOf(path: string): Record<string, unknown> | null {
+    if (!path) return null;
+    const f = this.host.app.vault.getAbstractFileByPath(path);
+    return f instanceof TFile ? this.host.app.metadataCache.getFileCache(f)?.frontmatter ?? null : null;
+  }
+
+  /** 索引重建的那一瞬间 `meta` 可能是空的，直接拿它写回会把这次的改动静默丢掉。
+   *  所以整列写回前按「本地副本 → 索引 → 笔记本身」找最新的一份。 */
+  private pickTexts(live: ShowData): TextMaterial[] {
+    const local = this.data?.texts ?? [];
+    if (local.length) return local;
+    const fromLive = live.texts ?? [];
+    if (fromLive.length) return fromLive;
+    return parseTexts(this.fmOf(live.activePath || "")?.["文字"]) ?? [];
+  }
+  private pickCameras(live: ShowData): CameraClip[] {
+    const local = this.data?.cameras ?? [];
+    if (local.length) return local;
+    const fromLive = live.cameras ?? [];
+    if (fromLive.length) return fromLive;
+    return parseCameraClips(this.fmOf(live.activePath || "")?.["运镜"]) ?? [];
+  }
+  /** 轨道矩阵同理：拿到空矩阵就写回，等于把整张轨道表抹掉。 */
+  private laneMatrix(): string[][] {
+    const local = this.data?.lanes ?? [];
+    if (local.length) return local;
+    return parseLanes(this.fmOf(this.data?.activePath || "")?.["轨道"]);
+  }
+
+  private writeChain: Promise<unknown> = Promise.resolve();
+  /** 在飞的写回数量：这段时间里索引可能拿着旧快照回来 refresh，会把刚上屏的排布打回去 */
+  private pendingWrites = 0;
+
+  /** 故事笔记的「读—改—整列写回」必须一次只跑一个：
+   *  前一次还没落盘时后一次拿到的是旧快照，会把前一次覆盖掉（连拖两条必踩）。
+   *  事务内部请直调 xxxNow，不要再经过队列。 */
+  private queue<T>(task: () => Promise<T>): Promise<T> {
+    // 入队时盯死目标笔记：队列是串行的，前面一长串写回 + 索引重建能把这条任务推到几秒后，
+    // 那会儿用户可能已经从演出册切到另一场了。届时 live 和本地副本会一起变成新故事，
+    // 「路径对得上」的自检形同虚设，改动会落到别人的笔记上。
+    const want = this.data?.activePath ?? this.host.getData().activePath ?? null;
+    const run = async () => {
+      if (want && (this.host.getData().activePath ?? null) !== want) {
+        new Notice("方舆：演出台已经切场，这次改动没有写进笔记");
+        this.render();
+        return undefined as T;
+      }
+      this.pendingWrites++;
+      try {
+        // 兜底：万一某次 processFrontMatter 挂住（等不到 changed 事件），
+        // 十秒后放行，否则整条写回队列永久堵死，演出台就再也拖不动了
+        return await Promise.race([
+          task(),
+          new Promise<T>((_, rej) => setTimeout(() => rej(new Error("写回超时")), 10000)),
+        ]);
+      } finally {
+        this.pendingWrites--;
+      }
+    };
+    const next = this.writeChain.then(run, run);
+    this.writeChain = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  private async commitInterval(row: TrackRow, start: number, end: number, drop?: DropHint, orig?: { from: number; to: number }): Promise<void> {
+    try {
+      await this.queue(() => this.applyIntervalNow(row, start, end, drop));
+    } catch (e) {
+      // 拖拽路径已经乐观落位过，写回失败要把内存里的区间退回去，否则画面和笔记不一致
+      if (orig) this.stageInterval(row, orig.from, orig.to);
+      new Notice(`方舆：这次改动没写进笔记（${String((e as Error).message || e)}），已保留画面上的结果`);
+      this.render();
+    }
+  }
+  private async patchText(id: string, patch: Partial<TextMaterial>, drop?: DropHint): Promise<void> {
+    await this.queue(() => this.patchTextNow(id, patch, drop));
+  }
+  private async patchCamera(id: string, patch: Partial<CameraClip>, drop?: DropHint): Promise<void> {
+    await this.queue(() => this.patchCameraNow(id, patch, drop));
+  }
+  private async addText(): Promise<void> { await this.queue(() => this.addTextNow()); }
+  private async addCameraClip(): Promise<void> { await this.queue(() => this.addCameraClipNow()); }
+  private async deleteText(id: string, ask = true): Promise<void> { await this.queue(() => this.deleteTextNow(id, ask)); }
+  private async deleteCamera(id: string): Promise<void> { await this.queue(() => this.deleteCameraNow(id)); }
+  private async moveSelectedLane(dir: -1 | 1): Promise<void> { await this.queue(() => this.moveSelectedLaneNow(dir)); }
+  private async addTrack(key: string, from: number | null, to: number | null): Promise<boolean> {
+    return this.queue(() => this.addTrackNow(key, from, to));
+  }
+  private async removeTrack(key: string): Promise<void> { await this.queue(() => this.removeTrackNow(key)); }
+
+  private async patchCameraNow(id: string, patch: Partial<CameraClip>, drop?: DropHint) {
+    if (this.isLocked("c:" + id)) { new Notice("轨道已锁定：先解锁再改运镜"); return; }
+    const live = this.host.getData();
+    if (!this.data || live.activePath !== this.data.activePath) return;
+    const cams = this.pickCameras(live);
+    const cur = cams.find((c) => c.id === id);
+    if (!cur) return;
+    const next = cams.map((c) => (c.id === id ? { ...c, ...patch } : c));
+    const from = patch.from ?? cur.from;
+    const to = patch.to ?? cur.to;
+    const nextLanes = this.settleLane("c:" + id, from, to, drop);
+    const laneChanged = !this.lanesEqual(nextLanes, this.data.lanes ?? []);
+    if (!(await this.writeFields({ cameras: next, lanes: laneChanged ? nextLanes : undefined }))) return;
     this.host.refresh();
-    this.renderRail();
-  }
-
-  /** 加一段：接在最后一段之后，默认跨 20 年、沿用上一段的速度 */
-  private async addTempoSeg() {
-    const d = this.data;
-    if (!d?.activePath) return;
-    const w = this.sceneWin();
-    const segs = (d.tempo?.segments ?? []).map((s) => ({ 起: s.from, 止: s.to, 速度: s.rate }));
-    const last = segs[segs.length - 1];
-    const from = last ? last.止 : w.start;
-    segs.push({
-      起: from,
-      止: Math.min(w.end, from + 20),
-      速度: last?.速度 ?? d.tempo?.rate ?? 1,
-    });
-    await this.patchTempo({ 分段: segs });
-  }
-
-  /** 在播放头加一个停顿 */
-  private async addTempoHold() {
-    const d = this.data;
-    if (!d?.activePath) return;
-    const y = this.host.getYear();
-    if (y == null) {
-      new Notice("方舆：先把播放头停在一个年份上");
-      return;
-    }
-    const holds = (d.tempo?.holds ?? []).map((h) => ({ 年: h.year, 秒: h.seconds }));
-    holds.push({ 年: y, 秒: 1 });
-    holds.sort((a, b) => a.年 - b.年);
-    await this.patchTempo({ 停顿: holds });
-  }
-
-  /** 改一幕的字段并写回 `节奏.幕`（16 号批 4b） */
-  private async patchAct(idx: number, patch: Record<string, any>) {
-    const d = this.data;
-    if (!d?.activePath) return;
-    const ok = await updateAct(this.host.app, d.activePath, idx, patch);
-    if (!ok) {
-      new Notice("方舆：写回失败（场景笔记没有 frontmatter？）");
-      return;
-    }
-    this.host.refresh();
-    this.renderRail();
-  }
-
-  /** 在当前幕后面插一幕（起止自动接上前后幕） */
-  private async addActAfter(idx: number) {
-    const d = this.data;
-    if (!d?.activePath) return;
-    const ok = await addAct(this.host.app, d.activePath, idx);
-    if (!ok) {
-      new Notice("方舆：写回失败");
-      return;
-    }
-    this.host.refresh();
-    this.sel = { kind: "act", idx: idx + 1 };
     this.render();
   }
 
-  /** 删一幕。笔记改动不进 undo 栈，所以先问一句 */
-  private async deleteAct(idx: number) {
-    const d = this.data;
-    if (!d?.activePath) return;
-    const name = d.tempo?.acts?.[idx]?.name || "这一幕";
-    if (!window.confirm(`删掉「${name}」？会直接改场景笔记，不进撤销栈。`)) return;
-    const ok = await dropAct(this.host.app, d.activePath, idx);
+  /** 在播放头加一段运镜：起景=止景=当前视图，区间默认故事长度的一小段。 */
+  private async addCameraClipNow() {
+    const live = this.host.getData();
+    if (!live.activePath) { new Notice("先在演出册里选一个故事"); return; }
+    this.adoptLive(live);
+    const cams = this.pickCameras(live);
+    const w = sceneWinOf(live);
+    const y = clamp(this.host.getYear() ?? w.start, w.start, w.end);
+    const dur = clamp((w.end - w.start) * 0.15, 4, 30);
+    const v = this.host.getView();
+    const c: CameraClip = {
+      id: newCameraId(cams),
+      name: "镜头",
+      from: y,
+      to: y + dur,
+      start: { lat: v.lat, lng: v.lng, zoom: v.zoom },
+      end: { lat: v.lat, lng: v.lng, zoom: v.zoom },
+      ease: "inOut",
+    };
+    const nextLanes = this.settleLane("c:" + c.id, c.from, c.to);
+    const ok = await this.writeCameras([...cams, c]);
+    if (!ok) return;
+    await this.writeLanes(nextLanes, false);
+    this.sel = { kind: "camera", id: c.id };
+    this.host.inspectEvent(null);
+    this.host.clearMapSelection();
+    this.host.revealProps();
+    this.host.refresh();
+    this.render();
+    new Notice(`已加一段运镜 · ${fmtYear(c.from)}–${fmtYear(c.to)}`);
+  }
+
+  private async deleteCameraNow(id: string) {
+    if (this.isLocked("c:" + id)) { new Notice("轨道已锁定：先解锁再删运镜"); return; }
+    const live = this.host.getData();
+    if (!live.activePath) return;
+    if (this.data && live.activePath !== this.data.activePath) return;
+    this.adoptLive(live);
+    const cams = this.pickCameras(live);
+    const c = cams.find((x) => x.id === id);
+    if (!c) return;
+    if (!window.confirm(`删掉运镜「${c.name || "镜头"}」？会直接改故事笔记，不进撤销栈。`)) return;
+    const ok = await this.writeCameras(cams.filter((x) => x.id !== id));
+    if (!ok) return;
+    const nextLanes = this.laneMatrix()
+      .map((lane) => lane.filter((k) => k !== "c:" + id))
+      .filter((lane) => lane.length);
+    await this.writeLanes(nextLanes, false);
+    this.sel = null;
+    this.host.refreshProps();
+    this.host.refresh();
+    this.render();
+  }
+
+  private async patchTextNow(id: string, patch: Partial<TextMaterial>, drop?: DropHint) {    if (this.isLocked("t:" + id)) { new Notice("轨道已锁定：先解锁再改文字"); return; }
+    const live = this.host.getData();
+    if (!this.data || live.activePath !== this.data.activePath) return;
+    const texts = this.pickTexts(live);
+    const cur = texts.find((t) => t.id === id);
+    if (!cur) return;
+    const next = texts.map((t) => (t.id === id ? { ...t, ...patch } : t));
+    const from = patch.from ?? cur.from;
+    const to = patch.to ?? cur.to;
+    const nextLanes = this.settleLane("t:" + id, from, to, drop);
+    const laneChanged = !this.lanesEqual(nextLanes, this.data.lanes ?? []);
+    if (!(await this.writeFields({ texts: next, lanes: laneChanged ? nextLanes : undefined }))) return;
+    this.host.refresh();
+  }
+
+  /** 在播放头加一条文字；区间默认给故事长度的一小段，后面随便拖。 */
+  private async addTextNow() {
+    const live = this.host.getData();
+    if (!live.activePath) { new Notice("先在演出册里选一个故事"); return; }
+    this.adoptLive(live);
+    const texts = this.pickTexts(live);
+    const w = sceneWinOf(live);
+    const y = clamp(this.host.getYear() ?? w.start, w.start, w.end);
+    const dur = clamp((w.end - w.start) * 0.06, 1, 8);
+    const t: TextMaterial = {
+      id: newTextId(texts),
+      text: "新文字",
+      from: y,
+      to: y + dur,
+      space: "screen",
+      x: 0.5,
+      y: 0.86,
+      size: 1,
+      align: "center",
+      enter: "fade",
+    };
+    const nextLanes = this.settleLane("t:" + t.id, t.from, t.to);
+    const ok = await this.writeTexts([...texts, t]);
+    if (!ok) return;
+    await this.writeLanes(nextLanes, false);
+    this.sel = { kind: "text", id: t.id };
+    this.host.inspectEvent(null);
+    this.host.clearMapSelection();
+    this.host.revealProps();
+    this.host.refresh();
+    this.render();
+    new Notice(`已加一条文字 · ${fmtYear(t.from)}–${fmtYear(t.to)}`);
+  }
+
+  private async deleteTextNow(id: string, ask = true) {
+    if (this.isLocked("t:" + id)) { new Notice("轨道已锁定：先解锁再删文字"); return; }
+    const live = this.host.getData();
+    if (!live.activePath) return;
+    if (this.data && live.activePath !== this.data.activePath) return;
+    this.adoptLive(live);
+    const texts = this.pickTexts(live);
+    const t = texts.find((x) => x.id === id);
+    if (!t) return;
+    if (ask && !window.confirm(`删掉文字「${t.text}」？会直接改故事笔记，不进撤销栈。`)) return;
+    const ok = await this.writeTexts(texts.filter((x) => x.id !== id));
+    if (!ok) return;
+    const nextLanes = this.laneMatrix()
+      .map((lane) => lane.filter((k) => k !== "t:" + id))
+      .filter((lane) => lane.length);
+    await this.writeLanes(nextLanes, false);
+    if (this.sel?.kind === "text" && (this.sel as any).id === id) this.sel = null;
+    this.host.refreshProps();
+    this.host.refresh();
+    this.render();
+  }
+
+  /** 改固定时基：1 秒 = N 年 */
+  private async patchTimebase(n: number) {
+    const live = this.host.getData();
+    const path = live.activePath || this.data?.activePath || "";
+    if (!path) return;
+    const ok = await setStoryTimebase(this.host.app, path, n);
     if (!ok) {
-      new Notice("方舆：删除失败");
+      new Notice("方舆：时基写回失败（故事笔记没有 frontmatter？）");
       return;
     }
+    // 先改本地索引/数据，宿主 refresh 才会用新时基重建 TimeMap
+    if (this.data?.activePath === path) this.data.timebase = n;
+    const meta = this.host.plugin.index.sceneNotes.find((x) => x.path === path);
+    if (meta) meta.timebase = n;
+    if (this.host.plugin.index.storyPath === path) this.host.plugin.index.storyTimebase = n;
     this.host.refresh();
-    this.sel = null;
+    this.render();
+    new Notice(`时基：1 秒 = ${n} 年（全场约 ${fmtSecs(this.tm().duration)}）`);
+  }
+
+  /** 选中片段上下移一层；越过最上/最下就新开一轨。 */
+  private async moveSelectedLaneNow(dir: -1 | 1) {
+    const row = this.selRow();
+    if (!row) return;
+    if (this.isLocked(row.key)) { new Notice("轨道已锁定：先解锁再移层"); return; }
+    const lanes = this.laneMatrix().map((lane) => [...lane]);
+    const cur = this.laneIndexOf(row.key);
+    if (cur < 0) return;
+    const target = cur + dir;
+    let next: string[][];
+    if (target < 0 || target >= lanes.length) {
+      const cleaned = lanes.map((lane) => lane.filter((k) => k !== row.key));
+      next = target < 0 ? [[row.key], ...cleaned] : [...cleaned, [row.key]];
+    } else {
+      const moved = this.moveToLane(row.key, target);
+      if (!moved) { new Notice("目标轨这个时间已经被占了"); return; }
+      next = moved;
+    }
+    await this.writeLanes(next);
+  }
+
+  private async patchSchedule(patch: Partial<StorySchedule>) {
+    const live = this.host.getData();
+    const path = live.activePath || this.data?.activePath || "";
+    if (!path) return;
+    const base = live.schedule ?? this.data?.schedule ?? {};
+    const next: StorySchedule = { ...base, ...patch };
+    if (!next.layers?.length) delete next.layers;
+    if (!next.focus) delete next.focus;
+    if (!next.view) delete next.view;
+    const ok = await setStorySchedule(this.host.app, path, next);
+    if (!ok) {
+      new Notice("方舆：调度写回失败（故事笔记没有 frontmatter？）");
+      return;
+    }
+    const clean = Object.keys(next).length ? next : null;
+    if (this.data?.activePath === path) this.data.schedule = clean;
+    const meta = this.host.plugin.index.sceneNotes.find((x) => x.path === path);
+    if (meta) meta.schedule = clean;
+    if (this.host.plugin.index.storyPath === path) this.host.plugin.index.storySchedule = clean;
     this.render();
   }
 
@@ -1330,36 +2098,164 @@ export class ShowEditor {
 
   // ---------- 选择 ----------
 
+  /** 谱面 → 地图 → 谱面 是一圈共享选中：发起方自己那一次通知要吞掉，
+   *  否则 pickPlace 刚写进去的 keyT（选中的关键帧）会被回推的那一下抹平。 */
+  private echo = false;
+
+  /** 地图上点中一个标点：演出台的选中跟着走。不回推地图，它本来就是发起方。 */
+  pickPlaceFromMap(p: Place): void {
+    if (this.echo) return;
+    this.prop = this.sel?.kind === "place" && (this.sel as any).id === p.id ? this.prop : "opacity";
+    this.sel = { kind: "place", id: p.id, prop: this.prop };
+    this.scrollSel = true;
+    this.renderIfOpen();
+  }
+
+  pickRouteFromMap(r: FangyuRoute): void {
+    if (this.echo) return;
+    this.sel = { kind: "route", path: r.path };
+    this.scrollSel = true;
+    this.renderIfOpen();
+  }
+
+  /** 台子收起时只记选中，不重建那块看不见的谱面 DOM */
+  private renderIfOpen() {
+    if (this.open) this.render();
+  }
+
   private pickPlace(p: Place, prop?: keyof Omit<AnimProps, "trail">, keyT?: number) {
     this.prop = prop ?? (this.sel?.kind === "place" && (this.sel as any).id === p.id ? this.prop : "opacity");
     this.sel = { kind: "place", id: p.id, prop: this.prop, keyT };
-    this.railTab = "insp";
-    this.host.selectPlace(p);
+    this.echo = true;
+    try { this.host.selectPlace(p); } finally { this.echo = false; }
     this.scrollSel = true;
     this.render();
   }
   private pickRoute(r: FangyuRoute) {
     this.sel = { kind: "route", path: r.path };
-    this.railTab = "insp";
-    this.host.selectRoute(r);
+    this.echo = true;
+    try { this.host.selectRoute(r); } finally { this.echo = false; }
     this.scrollSel = true;
     this.render();
   }
-  private pickCamera(t?: number) {
-    this.sel = { kind: "camera", keyT: t };
-    this.railTab = "insp";
+  private pickText(t: TextMaterial, seek = false) {
+    this.sel = { kind: "text", id: t.id };
+    this.host.inspectEvent(null);
+    this.host.clearMapSelection();
+    this.scrollSel = true;
+    if (seek) { this.host.pause(); this.host.setYear(t.from); }
+    this.render();
+  }
+  private pickCamera(id: string) {
+    this.sel = { kind: "camera", id };
+    this.host.inspectEvent(null);
+    this.host.clearMapSelection();
+    this.scrollSel = true;
+    this.render();
+  }
+  /** 调度 / 时基这类「整场设置」：不指着某条素材，但同样要把属性面板占下来 */
+  private pickGlobal(kind: "schedule" | "tempo") {
+    this.sel = { kind };
+    this.host.inspectEvent(null);
+    this.host.clearMapSelection();
+    this.host.revealProps();
     this.render();
   }
   private pickEvent(e: SceneEvent) {
     this.sel = { kind: "event", id: e.id };
-    this.railTab = "insp";
+    this.host.inspectEvent(e);
     this.render();
+  }
+
+  /** 画布上的文字编辑框盯住当前选中的文字素材；换选 / 取消就收起。
+   *  播放指针是「当前画面」的唯一标准：指针不在这条素材的区间里，选中也不许把它召唤到画面上。
+   *  去重键必须带上故事路径——素材 id 是 t1/t2 这种短号，两场演出必然撞车；
+   *  只按 id 去重的话，切场时不会重推目标，旧框拿着上一场的 size 继续活着，
+   *  下一次失焦就把改动写进了新故事的笔记里。 */
+  private lastTextTarget: string | null | undefined;
+  private syncTextTarget(): void {
+    const id = this.sel?.kind === "text" ? this.sel.id : null;
+    const y = this.host.getYear();
+    const t = id ? (this.data?.texts ?? []).find((x) => x.id === id) : null;
+    const shown = t && y != null && y >= t.from && y < t.to ? t.id : null;
+    const key = shown ? `${this.data?.activePath ?? ""}|${shown}` : null;
+    if (key === this.lastTextTarget) return;
+    this.lastTextTarget = key;
+    this.host.setTextTarget(shown);
+  }
+
+  /** 这份谱面当前的成员（`p:<id>` / `r:<path>` / `t:<id>` / `c:<id>`）。
+   *  地图用它判「点亮期间该不该画这个素材」——不在谱面里就不画。 */
+  scoreKeys(): string[] {
+    return this.data?.trackKeys ?? [];
+  }
+
+  /** 顶部状态栏的「选中」章用它补位并染色：文字 / 镜头在图上没有对应元素，路线只在这里有行。
+   *  颜色直接取谱面那条的 `--c`，所以章色 = 条色。标点由地图那侧报（它带层名和坐标）。 */
+  selectionTint(): { text: string; color: string } | null {
+    const sel = this.sel;
+    if (!sel) return null;
+    const key =
+      sel.kind === "route" ? `r:${(sel as any).path}` :
+      sel.kind === "text" ? `t:${(sel as any).id}` :
+      sel.kind === "camera" ? `c:${(sel as any).id}` : "";
+    const color = key ? this.rowOf(key)?.color ?? "" : "";
+    if (sel.kind === "route") {
+      const r = this.selectedRoute();
+      return r ? { text: `路线 · ${r.name}`, color } : null;
+    }
+    if (sel.kind === "text") {
+      const t = this.selectedText();
+      return t ? { text: `文字 · ${t.text} · ${fmtYear(t.from)}–${fmtYear(t.to)}`, color } : null;
+    }
+    if (sel.kind === "camera") {
+      const c = this.selectedCamera();
+      return c ? { text: `镜头 · ${c.name || "镜头"} · ${fmtYear(c.from)}–${fmtYear(c.to)}`, color } : null;
+    }
+    return null;
+  }
+
+  /** 画布上点 / 双击文字素材：点＝选中出框，edit=true（双击）＝直接进打字态。
+   *  指针不在它区间里时画布本来就没画它，也就点不到——播放指针是显示的第一标准。 */
+  selectTextFromCanvas(id: string, edit = false): void {
+    const t = (this.data?.texts ?? []).find((x) => x.id === id);
+    if (!t) return;
+    this.pickText(t);
+    this.sync();
+    this.host.syncStatus();
+    if (edit) this.host.enterTextTarget();
+  }
+
+  /** 画布点了空白：退出选中，编辑框随之收起 */
+  clearSelectionFromCanvas(): void {
+    if (!this.sel) return;
+    this.sel = null;
+    this.render();
+    this.host.refreshProps();
+    this.host.syncStatus();
+  }
+
+  /** 画布自己收了编辑框（Esc / 丢弃）：清掉去重标记，否则再点同一条不会出框。 */
+  noteTextTargetGone(): void {
+    this.lastTextTarget = undefined;
+  }
+
+  /** 画布编辑框的写回入口：和演出台自己的改动走同一条队列。 */
+  applyCanvasTextEdit(id: string, patch: Partial<TextMaterial>): Promise<void> {
+    return this.patchText(id, patch).catch((e: Error) => {
+      new Notice(`方舆：文字改动没写进笔记（${String(e?.message || e)}），画面上先保留`);
+      this.render();
+    });
   }
 
   private selectTrack(key: string, ev?: MouseEvent) {
     const row = this.rowOf(key);
     if (!row) return;
-    if (row.place) {
+    if (row.text) {
+      this.pickText(row.text);
+    } else if (row.cam) {
+      this.pickCamera(row.cam.id);
+    } else if (row.place) {
       this.pickPlace(row.place);
       if (row.place.start != null && (this.host.getYear() == null || this.host.getYear()! < row.place.start || this.host.getYear()! > (row.place.end ?? row.place.start))) {
         this.host.setYear(row.place.start);
@@ -1369,6 +2265,7 @@ export class ShowEditor {
       if (row.route.start != null && this.host.getYear() == null) this.host.setYear(row.route.start);
     }
     this.sync();
+    this.host.syncStatus();
   }
 
   private scrollSelectedRow() {
@@ -1378,7 +2275,8 @@ export class ShowEditor {
     if (!row) return;
     const rowsEl = this.root.querySelector(".fy-show-score .rows") as HTMLElement | null;
     if (!rowsEl) return;
-    const trk = Array.from(rowsEl.querySelectorAll(".trk")).find((el) => (el as HTMLElement).dataset.track === row.key) as HTMLElement | undefined;
+    const bar = rowsEl.querySelector(`.bar[data-bar="${CSS.escape(row.key)}"]`) as HTMLElement | null;
+    const trk = bar?.closest(".trk") as HTMLElement | null;
     if (!trk) return;
     const top = trk.offsetTop;
     if (top < rowsEl.scrollTop) rowsEl.scrollTop = top;
@@ -1395,50 +2293,68 @@ export class ShowEditor {
     if (!d) return;
     const tr = t.closest("[data-tr]") as HTMLElement | null;
     if (tr) { this.onTransport(tr.dataset.tr!); return; }
-    // 镜头帧：拍一帧 / 删一帧（16 号批 4）
-    if (t.closest("[data-cam-shoot]")) { void this.shootCamera(); return; }
-    const camDel = t.closest("[data-cam-del]") as HTMLElement | null;
-    if (camDel) { void this.dropCameraFrame(Number(camDel.dataset.camDel)); return; }
-    // 节奏的按钮（16 号批 4c）
-    if (this.sel?.kind === "tempo") {
-      const segDel = t.closest("[data-seg-del]") as HTMLElement | null;
-      if (segDel) {
-        const i = Number(segDel.dataset.segDel);
-        const segs = (this.data?.tempo?.segments ?? []).filter((_, k) => k !== i);
-        void this.patchTempo({ 分段: segs.map((s) => ({ 起: s.from, 止: s.to, 速度: s.rate })) });
-        return;
+    // 文字 / 调度的按钮
+    if (this.sel?.kind === "text") {
+      const text = this.selectedText();
+      if (text) {
+        const layerBtn = t.closest("[data-text-layer]") as HTMLElement | null;
+        if (layerBtn) {
+          const name = layerBtn.dataset.textLayer!;
+          const cur = new Set<string>(text.layers ?? []);
+          if (cur.has(name)) cur.delete(name);
+          else cur.add(name);
+          void this.patchText(text.id, { layers: cur.size ? Array.from(cur) : undefined });
+          return;
+        }
+        if (t.closest("[data-text-cam]")) {
+          const v = this.host.getView();
+          void this.patchText(text.id, { view: { lat: v.lat, lng: v.lng, zoom: v.zoom } });
+          return;
+        }
+        if (t.closest("[data-text-camclear]")) { void this.patchText(text.id, { view: undefined }); return; }
+        if (t.closest("[data-text-center]")) {
+          if (text.space === "map") {
+            const v = this.host.getView();
+            void this.patchText(text.id, { x: v.lng, y: v.lat });
+          } else void this.patchText(text.id, { x: 0.5, y: 0.86 });
+          return;
+        }
+        if (t.closest("[data-text-toneclear]")) { void this.patchText(text.id, { tone: undefined }); return; }
+        if (t.closest("[data-text-del]")) { void this.deleteText(text.id); return; }
       }
-      const holdDel = t.closest("[data-hold-del]") as HTMLElement | null;
-      if (holdDel) {
-        const i = Number(holdDel.dataset.holdDel);
-        const holds = (this.data?.tempo?.holds ?? []).filter((_, k) => k !== i);
-        void this.patchTempo({ 停顿: holds.map((h) => ({ 年: h.year, 秒: h.seconds })) });
-        return;
-      }
-      if (t.closest("[data-seg-add]")) { void this.addTempoSeg(); return; }
-      if (t.closest("[data-hold-add]")) { void this.addTempoHold(); return; }
     }
-    // 幕的按钮（16 号批 4b）
-    if (this.sel?.kind === "act") {
-      const idx = this.sel.idx;
-      const layerBtn = t.closest("[data-act-layer]") as HTMLElement | null;
+    if (this.sel?.kind === "schedule") {
+      const schedule = this.data.schedule ?? {};
+      const layerBtn = t.closest("[data-schedule-layer]") as HTMLElement | null;
       if (layerBtn) {
-        const name = layerBtn.dataset.actLayer!;
-        const cur = new Set<string>(this.data?.tempo?.acts?.[idx]?.layers ?? []);
+        const name = layerBtn.dataset.scheduleLayer!;
+        const cur = new Set<string>(schedule.layers ?? []);
         if (cur.has(name)) cur.delete(name);
         else cur.add(name);
-        void this.patchAct(idx, { 层: cur.size ? Array.from(cur) : undefined });
+        void this.patchSchedule({ layers: cur.size ? Array.from(cur) : undefined });
         return;
       }
-      if (t.closest("[data-act-cam]")) {
+      if (t.closest("[data-schedule-cam]")) {
         const v = this.host.getView();
-        void this.patchAct(idx, { 取景: `${v.lat.toFixed(5)}, ${v.lng.toFixed(5)}, ${v.zoom.toFixed(2)}` });
+        void this.patchSchedule({ view: { lat: v.lat, lng: v.lng, zoom: v.zoom } });
         return;
       }
-      if (t.closest("[data-act-camclear]")) { void this.patchAct(idx, { 取景: undefined }); return; }
-      if (t.closest("[data-act-new]")) { void this.addActAfter(idx); return; }
-      if (t.closest("[data-act-del]")) { void this.deleteAct(idx); return; }
+      if (t.closest("[data-schedule-camclear]")) { void this.patchSchedule({ view: undefined }); return; }
     }
+    if (t.closest("[data-add-text]")) { void this.addText(); return; }
+    if (t.closest("[data-add-cam]")) { void this.addCameraClip(); return; }
+    if (t.closest("[data-cam-delete]")) { const c = this.selectedCamera(); if (c) void this.deleteCamera(c.id); return; }
+    const camSet = t.closest("[data-cam-set]") as HTMLElement | null;
+    if (camSet) {
+      const c = this.selectedCamera();
+      if (c) {
+        const v = this.host.getView();
+        void this.patchCamera(c.id, camSet.dataset.camSet === "end" ? { end: { lat: v.lat, lng: v.lng, zoom: v.zoom } } : { start: { lat: v.lat, lng: v.lng, zoom: v.zoom } });
+      }
+      return;
+    }
+    if (t.closest("[data-lane-up]")) { void this.moveSelectedLane(-1); return; }
+    if (t.closest("[data-lane-down]")) { void this.moveSelectedLane(1); return; }
     if (t.closest("[data-undo]")) { void this.host.undo(); return; }
     if (t.closest("[data-redo]")) { void this.host.redo(); return; }
     // 导出与更多（16 号批 5）：截图 / 图版 / 帧序列不再各摊一块，统一从这个 ⋯ 进
@@ -1465,8 +2381,8 @@ export class ShowEditor {
       ev.stopPropagation();
       const path = more.dataset.showMenu!;
       const menu = new Menu();
-      menu.addItem((i) => i.setTitle("打开场景笔记").setIcon("file-text").onClick(() => this.host.openNote(path)));
-      menu.addItem((i) => i.setTitle("复制一场").setIcon("copy").onClick(() => void this.duplicateScene()));
+      menu.addItem((i) => i.setTitle("打开故事笔记").setIcon("file-text").onClick(() => this.host.openNote(path)));
+      menu.addItem((i) => i.setTitle("复制一个故事").setIcon("copy").onClick(() => void this.duplicateScene()));
       menu.showAtMouseEvent(ev);
       return;
     }
@@ -1478,15 +2394,13 @@ export class ShowEditor {
     }
     const showRow = t.closest("[data-show]") as HTMLElement | null;
     if (showRow) {
-      void this.switchTo(showRow.dataset.show ?? "", showRow.dataset.showName || "");
+      const p = showRow.dataset.show ?? "";
+      // 已经点亮的那行再点一次 = 熄灭（回到未选演出）；▶ 按钮走 playScene，不受这条影响
+      if (p && this.data && p === this.data.activePath) { void this.switchTo("", ""); return; }
+      void this.switchTo(p, showRow.dataset.showName || "");
       return;
     }
     if (t.closest("[data-new-show]")) { this.openNewScene(); return; }
-
-    const rail = t.closest("[data-rail]") as HTMLElement | null;
-    if (rail) { this.railTab = rail.dataset.rail as any; this.renderRail(); return; }
-    const libtab = t.closest("[data-libtab]") as HTMLElement | null;
-    if (libtab) { this.libTab = libtab.dataset.libtab as any; this.railTab = "lib"; this.renderRail(); return; }
 
     const mat = t.closest("[data-mat]") as HTMLElement | null;
     if (mat) {
@@ -1509,57 +2423,23 @@ export class ShowEditor {
 
     const eye = t.closest("[data-eye]") as HTMLElement | null;
     if (eye) { this.host.toggleRowHidden(eye.dataset.eye!); this.refresh(); return; }
+    const lock = t.closest("[data-lock]") as HTMLElement | null;
+    if (lock) { this.toggleLock(lock.dataset.lock!); return; }
+    const mute = t.closest("[data-mute]") as HTMLElement | null;
+    if (mute) { this.toggleMute(mute.dataset.mute!); return; }
 
-    if (t.closest("[data-tempo]")) {
-      this.sel = { kind: "tempo" };
-      this.railTab = "insp";
-      this.render();
+    const zbtn = t.closest("[data-zoomdir]") as HTMLElement | null;
+    if (zbtn) {
+      this.zoomBy(Number(zbtn.dataset.zoomdir) > 0 ? 1.35 : 1 / 1.35);
       return;
     }
-    const act = t.closest("[data-act]") as HTMLElement | null;
-    if (act) {
-      const idx = Number(act.dataset.act);
-      const a = d.tempo?.acts?.[idx];
-      if (a) {
-        this.host.pause();
-        this.host.setYear(a.from);
-        // 点一下同时选中：右栏换成这一幕的检视（16 号批 4b）
-        this.sel = { kind: "act", idx };
-        this.railTab = "insp";
-        this.render();
-      }
-      return;
-    }
+    if (t.closest("[data-tempo]")) { this.pickGlobal("tempo"); return; }
     const evEl = t.closest("[data-ev]") as HTMLElement | null;
     if (evEl) {
       const e = d.events.find((x) => x.id === evEl.dataset.ev);
       if (e) { this.host.pause(); this.host.setYear(e.year); this.pickEvent(e); this.sync(); }
       return;
     }
-    if (t.closest("[data-add-event]")) { this.host.openEventEditor(); return; }
-
-    const camKey = t.closest("[data-cam-key]") as HTMLElement | null;
-    if (camKey) {
-      const kt = Number(camKey.dataset.camKey);
-      this.host.pause();
-      this.host.setYear(kt);
-      this.pickCamera(kt);
-      this.sync();
-      return;
-    }
-    const camRow = t.closest("[data-cam-row]") as HTMLElement | null;
-    if (camRow) {
-      const kt = Number(camRow.dataset.camRow);
-      this.host.pause();
-      this.host.setYear(kt);
-      this.pickCamera(kt);
-      this.sync();
-      return;
-    }
-    // 点镜头轨的其余部分（轨名 / 曲线）也进镜头检视。
-    // 以前只有帧点能选中，而帧点是个 6px 的圆——想改镜头得先点中它，太难了。
-    if (t.closest('[data-track="camera"]')) { this.pickCamera(); return; }
-
     const kf = t.closest("[data-kf-year]") as HTMLElement | null;
     if (kf) {
       const row = this.rowOf(kf.dataset.kfRow!);
@@ -1573,25 +2453,32 @@ export class ShowEditor {
       return;
     }
 
-    const grp = t.closest("[data-grp]") as HTMLElement | null;
-    if (grp && ev.detail < 2) {
-      const n = grp.dataset.grp!;
-      if (this.folded.has(n)) this.folded.delete(n);
-      else this.folded.add(n);
-      this.render();
-      this.sync();
-      return;
-    }
-
     const rowEl = t.closest("[data-row]") as HTMLElement | null;
     if (rowEl) { this.selectTrack(rowEl.dataset.row!); return; }
     const bar = t.closest("[data-bar]") as HTMLElement | null;
     if (bar) { this.selectTrack(bar.dataset.bar!); return; }
 
-    const fit = t.closest("[data-fit]") as HTMLElement | null;
-    if (fit) { this.winMode = fit.dataset.fit as any; this.render(); this.sync(); return; }
-
-    if (t.closest("[data-deselect]")) { this.sel = null; this.railTab = "lib"; this.render(); return; }
+    if (t.closest("[data-deselect]")) {
+      this.sel = null;
+      this.host.inspectEvent(null);
+      this.render();
+      this.host.refreshProps();
+      this.host.syncStatus();
+      return;
+    }
+    const openMode = t.closest("[data-open-mode]") as HTMLElement | null;
+    if (openMode) {
+      const k = openMode.dataset.openMode;
+      if (k === "camera") { if (this.sel?.kind !== "camera") return; }
+      else if (k === "tempo" || k === "schedule") { this.pickGlobal(k); return; }
+      else return;
+      this.host.revealProps();
+      this.render();
+      return;
+    }
+    const removeTrack = t.closest("[data-remove-track]") as HTMLElement | null;
+    if (removeTrack) { void this.removeTrack(removeTrack.dataset.removeTrack!); return; }
+    if (t.closest("[data-props]")) { this.host.revealProps(); return; }
     const prop = t.closest("[data-prop]") as HTMLElement | null;
     if (prop) {
       if (this.sel?.kind === "place") {
@@ -1636,6 +2523,7 @@ export class ShowEditor {
 
   private onDblClick(ev: MouseEvent) {
     const t = ev.target as HTMLElement;
+    if (t.closest("[data-plsplit]")) { this.togglePlMini(); return; }
     const evMat = t.closest("[data-ev-mat]") as HTMLElement | null;
     if (evMat) { this.host.openEventEditor(); return; }
     const evEl = t.closest("[data-ev]") as HTMLElement | null;
@@ -1668,7 +2556,6 @@ export class ShowEditor {
     else if (action === "fwd") this.host.stepYear(0.1);
     else if (action === "speed") this.host.cycleSpeed();
     else if (action === "loop") this.host.toggleLoop();
-    else if (action === "camfollow") this.host.toggleCameraFollow();
     this.sync();
   }
 
@@ -1685,10 +2572,7 @@ export class ShowEditor {
       await new Promise((r) => setTimeout(r, 110));
       const d = this.host.getData();
       if (d.activePath === path) {
-        this.lastActive = path;
         this.sel = null;
-        this.winMode = "scene";
-        this.railTab = "insp";
         this.refresh();
         return;
       }
@@ -1708,12 +2592,16 @@ export class ShowEditor {
     const res = await this.host.duplicateShow();
     if (!res) return;
     await this.switchTo(res.path, res.name);
-    new Notice("已复制一场演出：" + res.name);
+    new Notice("已复制一个故事：" + res.name);
   }
 
   private openNewScene() {
     const w = this.sceneWin();
+    const n = (this.data?.scenes.length ?? 0) + 1;
+    const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+    const defaultName = `故事${CN[n - 1] ?? n}`;
     const modal = new NewShowModal(this.host.app, {
+      defaultName,
       defaultFolder: this.data?.activeFolder || "",
       defaultStart: w.start,
       defaultEnd: w.end,
@@ -1730,6 +2618,7 @@ export class ShowEditor {
   // ---------- 写回 ----------
 
   private async commitKeys(p: Place, keys: PlaceKeyframe[]) {
+    if (this.isLocked("p:" + p.id)) { new Notice("轨道已锁定：先解锁再改关键帧"); this.host.refresh(); return; }
     const sorted = keys.slice().sort((a, b) => a.t - b.t);
     const prev = p.keys;
     p.keys = sorted;
@@ -1742,31 +2631,59 @@ export class ShowEditor {
     this.host.refresh();
   }
 
-  private async commitInterval(row: TrackRow, start: number, end: number) {
-    const s = monthSnap(Math.min(start, end));
-    const e = monthSnap(Math.max(start, end));
+  private async applyIntervalNow(row: TrackRow, start: number, end: number, drop?: DropHint) {
+    if (this.isLocked(row.key)) { new Notice("轨道已锁定：先解锁再改区间"); this.host.refresh(); return; }
+    const s = this.quantEdge(Math.min(start, end), row.key);
+    const e = this.quantEdge(Math.max(start, end), row.key);
     if (e - s < 1 / 12) { this.render(); return; }
+    if (row.text) {
+      const text = row.text;
+      await this.patchTextNow(text.id, { from: s, to: e }, drop);
+      return;
+    }
+    if (row.cam) {
+      await this.patchCameraNow(row.cam.id, { from: s, to: e }, drop);
+      return;
+    }
+    const prevLanes = this.laneMatrix();
+    const nextLanes = this.settleLane(row.key, s, e, drop);
+    const laneChanged = !this.lanesEqual(nextLanes, prevLanes);
+    if (laneChanged) this.stageLanes(nextLanes);   // 时间和轨道同一帧生效，再慢慢落盘
     if (row.place) {
       const p = row.place;
       const ps = p.start, pe = p.end;
       p.start = s; p.end = e;
+      this.invalidateRows();
       this.render();
       const ok = await this.host.writePlaceInterval(p, s, e);
-      if (!ok) { p.start = ps; p.end = pe; new Notice("存在区间写回失败：笔记里没有 frontmatter"); }
+      if (!ok) {
+        p.start = ps; p.end = pe;
+        if (laneChanged) this.stageLanes(prevLanes);
+        this.invalidateRows();
+        new Notice("存在区间写回失败：笔记里没有 frontmatter");
+      }
     } else if (row.route) {
       const r = row.route;
       const rs = r.start, re = r.end;
       r.start = s; r.end = e;
+      this.invalidateRows();
       this.render();
       const ok = await this.host.writeRouteInterval(r, s, e);
-      if (!ok) { r.start = rs; r.end = re; new Notice("路线区间写回失败"); }
+      if (!ok) {
+        r.start = rs; r.end = re;
+        if (laneChanged) this.stageLanes(prevLanes);
+        this.invalidateRows();
+        new Notice("路线区间写回失败");
+      }
     }
+    if (laneChanged) await this.writeLanes(nextLanes, false);
     this.host.refresh();
   }
 
   private async setEase(k: string) {
     if (this.sel?.kind !== "place") return;
     const p = this.selectedPlace();
+    if (p && this.isLocked("p:" + p.id)) { new Notice("轨道已锁定：先解锁再改缓动"); return; }
     const t = (this.sel as any).keyT;
     if (!p || t == null) return;
     const key = (p.keys ?? []).find((x) => Math.abs(x.t - t) < 1e-6);
@@ -1786,8 +2703,9 @@ export class ShowEditor {
   private async addKey() {
     if (this.sel?.kind !== "place") return;
     const p = this.selectedPlace();
+    if (p && this.isLocked("p:" + p.id)) { new Notice("轨道已锁定：先解锁再加关键帧"); return; }
     const y = this.host.getYear();
-    if (!p || y == null) { new Notice("先把播放头放到这一场里"); return; }
+    if (!p || y == null) { new Notice("先把播放头放到这个故事里"); return; }
     const win = this.sceneWin();
     if (y < win.start - 1e-6 || y > win.end + 1e-6) { new Notice("播放头不在本场范围内"); return; }
     const prop = (this.sel as any).prop as keyof Omit<AnimProps, "trail">;
@@ -1816,6 +2734,7 @@ export class ShowEditor {
   private async deleteKey() {
     if (this.sel?.kind !== "place") return;
     const p = this.selectedPlace();
+    if (p && this.isLocked("p:" + p.id)) { new Notice("轨道已锁定：先解锁再删关键帧"); return; }
     const t = (this.sel as any).keyT;
     if (!p || t == null) return;
     const keys = (p.keys ?? []).filter((k) => Math.abs(k.t - t) > 1e-6);
@@ -1823,8 +2742,10 @@ export class ShowEditor {
     await this.commitKeys(p, keys);
   }
 
-  private async setIntervalFromFields(place: Place | null, route: FangyuRoute | null) {
-    const fields = Array.from(this.root.querySelectorAll<HTMLInputElement>(".tstrip input"));
+  private async setIntervalFromFields(place: Place | null, route: FangyuRoute | null, anchor?: HTMLElement) {
+    // 剪辑条和「详细剪辑」浮窗里都可能有起止输入：只读触发这一组，别串到另一组
+    const strip = anchor?.closest(".tstrip") ?? this.root.querySelector(".tstrip");
+    const fields = strip ? Array.from(strip.querySelectorAll<HTMLInputElement>("input")) : [];
     if (fields.length < 2) return;
     const a = parseYearToken(fields[0].value);
     const b = parseYearToken(fields[1].value);
@@ -1846,6 +2767,12 @@ export class ShowEditor {
     if (ev.button !== 0) return;
     const t = ev.target as HTMLElement;
     if (t.closest("input,textarea,select,.fy-show-resize")) return;
+    const split = t.closest("[data-plsplit]") as HTMLElement | null;
+    if (split) { this.startPlResize(ev); return; }
+    const zt = t.closest("[data-zoomtrack]") as HTMLElement | null;
+    if (zt) { this.startZoomDrag(ev, zt); return; }
+    const pan = t.closest("[data-panbar]") as HTMLElement | null;
+    if (pan) { this.startPan(ev, pan); return; }
     const ruler = t.closest("[data-ruler]") as HTMLElement | null;
     const chip = t.closest("[data-chip]") as HTMLElement | null;
     if (ruler || chip) {
@@ -1879,6 +2806,91 @@ export class ShowEditor {
     window.addEventListener("pointerup", u);
   }
 
+  /** 缩放滑块：拖 thumb → 改 viewSpan（对数刻度），中心保持 */
+  private startZoomDrag(ev: PointerEvent, track: HTMLElement) {
+    const rect = track.getBoundingClientRect();
+    const apply = (clientX: number) => {
+      const u = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+      this.setViewSpan(this.spanAtPct(u * 100));
+    };
+    apply(ev.clientX);
+    this.windowDrag(ev, (e) => apply(e.clientX), () => this.sync());
+  }
+
+  /** 横向滑块：拖 thumb / 点轨道 → 平移 viewStart；滚动条本身随 score 重渲染 */
+  private startPan(ev: PointerEvent, track: HTMLElement) {
+    const d = this.data;
+    if (!d) return;
+    const rect = track.getBoundingClientRect();
+    const ext = this.contentExtent();
+    const extSpan = Math.max(1e-6, ext.max - ext.min);
+    const thumb = track.querySelector("[data-panthumb]") as HTMLElement | null;
+    const tr = thumb?.getBoundingClientRect();
+    const onThumb = !!(ev.target as HTMLElement).closest("[data-panthumb]");
+    const grab = onThumb && tr ? ev.clientX - tr.left : (tr?.width ?? 30) / 2;
+    const apply = (clientX: number) => {
+      const u = clamp((clientX - grab - rect.left) / Math.max(1, rect.width), 0, 1);
+      this.viewStart = ext.min + u * extSpan;
+      this.clampViewToContent();
+      this.scheduleScoreRender();
+    };
+    apply(ev.clientX);
+    this.windowDrag(ev, (e) => apply(e.clientX), () => this.sync());
+  }
+
+  private scheduleScoreRender() {
+    if (this.panRaf) return;
+    this.panRaf = requestAnimationFrame(() => {
+      this.panRaf = 0;
+      this.rerenderScore();
+    });
+  }
+
+  private rerenderScore() {
+    if (!this.data) return;
+    const old = this.root.querySelector(".fy-show-score");
+    if (!old) return;
+    const rows = old.querySelector(".rows") as HTMLElement | null;
+    const scroll = rows?.scrollTop || 0;
+    const wrap = document.createElement("div");
+    wrap.innerHTML = this.scoreHTML(this.data);
+    const next = wrap.firstElementChild;
+    if (!next) return;
+    old.replaceWith(next);
+    const rows2 = next.querySelector(".rows") as HTMLElement | null;
+    if (rows2) rows2.scrollTop = scroll;
+    this.bindIcons();
+    this.sync();
+    this.dragRestore?.();   // 缩放/平移滑块会在拖拽中途重建谱面
+  }
+
+  /** 只按当前视窗重摆已有节点（标尺重建，条/关键帧改 left/width）。
+   *  拖拽滚屏时用它，别整块重建谱面——重建会把正在拖的条换成新节点，
+   *  条会闪回原位、落点虚影也会跟着掉一帧，手感就是从这里来的。 */
+  private refreshPositions(): void {
+    const w = this.viewWin();
+    const span = Math.max(1e-6, w.end - w.start);
+    const rl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
+    if (rl) {
+      const chip = rl.querySelector("[data-chip]");
+      rl.innerHTML = this.rangeTicks(w) + (chip ? chip.outerHTML : "");
+    }
+    this.root.querySelectorAll<HTMLElement>(".fy-show-score .bar[data-bar]:not(.dragging)").forEach((el) => {
+      const s = parseFloat(el.dataset.start || "");
+      if (!isFinite(s)) return;
+      const e = parseFloat(el.dataset.end || "");
+      const l = Math.max(0, ((s - w.start) / span) * 100);
+      const r = Math.min(100, ((isFinite(e) ? e : s + 0.5) - w.start) / span * 100);
+      el.style.left = l + "%";
+      el.style.width = Math.max(0.3, r - l) + "%";
+    });
+    this.root.querySelectorAll<HTMLElement>(".fy-show-score .kf[data-kf-year]").forEach((el) => {
+      const t = parseFloat(el.dataset.kfYear || "");
+      if (isFinite(t)) el.style.left = ((t - w.start) / span) * 100 + "%";
+    });
+    this.sync();
+  }
+
   private startScrub(ev: PointerEvent, rl: HTMLElement) {
     const rect = rl.getBoundingClientRect();
     const w = this.viewWin();
@@ -1893,52 +2905,296 @@ export class ShowEditor {
   }
 
   private startBarDrag(ev: PointerEvent, bar: HTMLElement, mode: "move" | "start" | "end") {
+    const row0 = this.rowOf(bar.dataset.bar || "");
+    if (row0 && this.isLocked(row0.key)) { new Notice("轨道已锁定：先解锁再拖"); return; }
     const row = this.rowOf(bar.dataset.bar || "");
     if (!row || row.start == null) return;
     ev.stopPropagation();
     const lane = bar.parentElement!;
     const rect = lane.getBoundingClientRect();
-    const w = this.viewWin();
-    const ppy = rect.width / Math.max(1e-6, w.end - w.start);
+    // 每帧量一次轨道边界（一帧一次计算，成本可忽略）：拖出边界不再插占位轨，
+    // 轨道不会因为预览而自己挤位，量到的就是用户看到的
+    const bandsOf = (): LaneBand[] => {
+      const out: LaneBand[] = Array.from(this.root.querySelectorAll<HTMLElement>(".fy-show-score .trk[data-lane-idx]")).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { dom: Number(el.dataset.laneIdx), top: r.top, bottom: r.bottom };
+      });
+      const rows = this.root.querySelector(".fy-show-score .rows") as HTMLElement | null;
+      if (!rows || !out.length) return out;
+      // 面板拉得高 = 能看见更多层：下面没排满的空位也当成「假装的轨」，哪怕只露出一条边
+      const rowH = Math.max(8, out[0].bottom - out[0].top);
+      const visible = rows.getBoundingClientRect().bottom;
+      for (let top = out[out.length - 1].bottom; top < visible - 2; top += rowH) {
+        out.push({ dom: out.length, top, bottom: top + rowH, virtual: true });
+      }
+      return out;
+    };
+    const w0 = this.viewWin();
+    const ppy = rect.width / Math.max(1e-6, w0.end - w0.start);
     const x0 = ev.clientX;
-    const s0 = row.start, e0 = row.end ?? row.start + 0.5;
+    const y0 = ev.clientY;
+    const score = this.root.querySelector(".fy-show-score") as HTMLElement | null;
+    const scoreBox = score?.getBoundingClientRect();
+    const barBox = bar.getBoundingClientRect();
+    const laneLeft0 = rect.left - (scoreBox?.left ?? 0);   // 轨道区相对谱面盒子的左边
+    const top0 = barBox.top - (scoreBox?.top ?? 0);        // 起手时条的上沿
+    const dur0 = (row.end ?? row.start + 0.5) - row.start;
+    const MIN_DUR = 1 / 12;
+    let s0 = row.start, e0 = row.end ?? row.start + 0.5;
+    let barEl = bar;
     let moved = false;
     let curS = s0, curE = e0;
-    this.dragging = { kind: mode, x0, ppy, moved, label: "", bar, row, win: w, s0, e0 };
-    this.windowDrag(ev, (e) => {
+    let lastX = ev.clientX;
+    let lastY = ev.clientY;
+    let hint: DropHint | null = null;
+    let land: { index: number; create: "top" | "bottom" | null; virtual: boolean } | null = null;
+    let raf = 0;
+    let layer: HTMLElement | null = null;
+
+    /** 把条拎进浮层：上下自由跟手（跟剪映一样），不再吸附到某一行的格子里。 */
+    const scoreEl = () => this.root.querySelector(".fy-show-score") as HTMLElement | null;
+    const ensureFloat = () => {
+      const sc = scoreEl();
+      if (mode !== "move" || layer || !sc) return;
+      layer = document.createElement("div");
+      layer.className = "drag-layer";
+      sc.appendChild(layer);
+      layer.appendChild(barEl);
+      barEl.classList.add("dragging");
+    };
+    const putBack = () => {
+      if (!layer) return;
+      const home = this.laneElAtRaw(this.laneIndexOf(row.key));
+      if (home) home.appendChild(barEl);
+      barEl.classList.remove("dragging");
+      barEl.style.top = "";
+      barEl.style.left = "";
+      barEl.style.width = "";
+      barEl.style.position = "";
+      layer.remove();
+      layer = null;
+    };
+
+    /** 一帧只画东西，不写盘：条体位置、标签、吸附线、落位框 */
+    const paint = () => {
+      const win = this.viewWin();
+      const span = Math.max(1e-6, win.end - win.start);
+      barEl.classList.add("dragging");
+      if (layer) {
+        // 横向按时间算（吸附要看得见），纵向完全跟手
+        barEl.style.left = Math.round(laneLeft0 + (curS - win.start) * ppy) + "px";
+        barEl.style.width = Math.max(3, Math.round((curE - curS) * ppy)) + "px";
+        barEl.style.top = Math.round(top0 + (lastY - y0)) + "px";
+      } else {
+        const l = Math.max(0, ((curS - win.start) / span) * 100);
+        const r = Math.min(100, ((curE - win.start) / span) * 100);
+        barEl.style.left = l + "%";
+        barEl.style.width = Math.max(0.3, r - l) + "%";
+      }
+      const lb = barEl.querySelector(".lb");
+      if (lb) lb.innerHTML = `${esc(row.name)} <em>${fmtYear(curS)}–${fmtYear(curE)}</em>`;
+      this.showGuide(curS, `${row.name} · ${fmtYear(curS)}–${fmtYear(curE)}`);
+      if (mode !== "move") return;
+      land = this.settleLaneAt(row.key, curS, curE, hint);
+      this.paintLanding(land, curS, curE, row);
+    };
+
+    /** 谱面被重建（缩放/平移滑块、上一条写回迟到）时，把条重新拎进新的浮层。 */
+    this.dragRestore = () => {
+      if (mode !== "move" || !this.dragging) return;
+      const fresh = this.root.querySelector(`.fy-show-score .bar[data-bar="${CSS.escape(row.key)}"]:not(.ghost)`) as HTMLElement | null;
+      if (!fresh) return;
+      barEl = fresh;
+      layer = null;
+      ensureFloat();
+      paint();
+      if (this.dragging) this.dragging.bar = barEl;
+    };
+
+    /** 自动滚屏：rAF 驱动，速度跟指针进入热区的深度成比例。
+     *  平移视窗时把素材区间一起平移，素材才钉在指针下、时间轴从它下面滚过去。 */
+    const panFrame = () => {
+      raf = 0;
+      if (!this.dragging || !moved) return;
+      const edge = 44;
+      const rel = lastX - rect.left;
+      const dir = rel < edge ? -1 : rel > rect.width - edge ? 1 : 0;
+      if (!dir) return;
+      const depth = Math.max(0, dir < 0 ? rel : rect.width - rel);
+      const years = (12 * Math.max(0.2, 1 - depth / edge)) / Math.max(1e-6, ppy);
+      const before = this.viewStart;
+      this.viewStart += dir * years;
+      this.clampViewToContent();
+      const shift = this.viewStart - before;
+      if (!shift) return;
+      s0 += shift; e0 += shift; curS += shift; curE += shift;
+      if (this.dragging) { this.dragging.curS = curS; this.dragging.curE = curE; }
+      this.refreshPositions();
+      paint();
+    };
+
+    this.dragging = { kind: mode, x0, ppy, moved, label: "", bar: barEl, row, win: w0, s0, e0, curS, curE };
+    /** 一次移动的全部计算：吸附 → 落轨结算 → 画。 */
+    const applyMove = (e: PointerEvent) => {
       const dx = e.clientX - x0;
       if (!moved && Math.abs(dx) < 2) return;
       moved = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
       if (this.dragging) this.dragging.moved = true;
+      ensureFloat();
       let ns = s0, ne = e0;
       if (mode === "start") ns = s0 + dx / ppy;
       else if (mode === "end") ne = e0 + dx / ppy;
-      else { ns = s0 + dx / ppy; ne = ns + (e0 - s0); }
-      if (ne - ns < 1 / 12) { if (mode === "end") ne = ns + 1 / 12; else ns = ne - 1 / 12; }
-      const sn = this.snapYear(mode === "move" ? ns : mode === "start" ? ns : ne, row.key);
-      if (mode === "move") { const d = sn - ns; ns = sn; ne += d; }
-      else if (mode === "start") ns = sn;
-      else ne = sn;
-      const min = this.data!.allRange.min, max = this.data!.allRange.max;
-      ns = clamp(ns, min, max - 1 / 12);
-      ne = clamp(ne, ns + 1 / 12, max);
+      else { ns = s0 + dx / ppy; ne = ns + dur0; }
+
+      if (mode === "move") {
+        // 起止两边一起投票，谁近吸谁，整段跟着平移，长度不变
+        const d = this.snapEdges(ns, ne, row.key);
+        if (d != null) { ns += d; ne += d; }
+        else { ns = monthSnap(ns); ne = ns + dur0; }
+        if (ne - ns < MIN_DUR) ns = ne - MIN_DUR;
+      } else {
+        if (ne - ns < MIN_DUR) { if (mode === "end") ne = ns + MIN_DUR; else ns = ne - MIN_DUR; }
+        if (mode === "start") ns = this.snapYear(ns, row.key);
+        else ne = this.snapYear(ne, row.key);
+        // 裁剪不许压到同轨邻居（撞轨换轨在裁剪时很意外）
+        const lim = this.trimLimit(row, mode);
+        ns = clamp(ns, lim.lo, (row.end ?? e0) - MIN_DUR);
+        ne = clamp(ne, (row.start ?? s0) + MIN_DUR, lim.hi);
+      }
+
       curS = ns; curE = ne;
-      bar.style.left = (Math.max(0, ((ns - w.start) / (w.end - w.start)) * 100)) + "%";
-      bar.style.width = (Math.max(0.3, ((Math.min(ne, w.end) - Math.max(ns, w.start)) / (w.end - w.start)) * 100)) + "%";
-      const lb = bar.querySelector(".lb");
-      if (lb) lb.innerHTML = `${esc(row.name)} <em>${fmtYear(ns)}${ne != null ? "–" + fmtYear(ne) : ""}</em>`;
-      this.showGuide(sn, `${row.name} · ${fmtYear(ns)}–${fmtYear(ne)}`);
-    }, () => {
+      if (this.dragging) { this.dragging.curS = curS; this.dragging.curE = curE; }
+      if (mode === "move") hint = this.laneDropAt(lastY, bandsOf());
+      paint();
+      if (!raf) raf = requestAnimationFrame(panFrame);
+    };
+    // 鼠标一帧能报好几次，算一次就够：多算的那几次就是「跟不上手」的来源
+    let moveRaf = 0;
+    let pending: PointerEvent | null = null;
+    this.windowDrag(ev, (e) => {
+      pending = e;
+      if (moveRaf) return;
+      moveRaf = requestAnimationFrame(() => {
+        moveRaf = 0;
+        const p = pending;
+        pending = null;
+        if (p) applyMove(p);
+      });
+    }, (e) => {
+      if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      applyMove(e); // 以松手那一点为准，别差一帧
       this.hideGuide();
+      putBack();
+      this.clearLanding();
       this.dragging = null;
+      this.dragRestore = null;
+      // 乐观落位要在任何重排之前：否则这一帧的条是「旧区间 × 新视窗」，闪一下再跳
+      const orig = { from: row.start, to: row.end ?? row.start + 0.5 };
+      if (moved) this.stageInterval(row, curS, curE);
+      if (this.renderDeferred) { this.renderDeferred = false; this.render(); }
       if (!moved) { this.selectTrack(row.key); return; }
       this.suppressClick = true;
-      void this.commitInterval(row, curS, curE);
+      // 落点在视窗外面：把视窗带过去，不然条会变成贴在边缘的 3px 细条，
+      // 用户既看不见也再抓不到（表现为「拖完东西消失了」）
+      const vw = this.viewWin();
+      const vspan = Math.max(1, this.viewSpan);
+      if (curE < vw.start || curS > vw.end) {
+        this.viewStart = curS < vw.start ? curS - vspan * 0.15 : curE - vspan * 0.85;
+        this.clampViewToContent();
+        this.rerenderScore();
+      }
+      let drop: DropHint | undefined;
+      if (mode === "move" && land) {
+        drop = land.create ? { create: land.create } : { preferred: land.index };
+        if (land.virtual) this.scrollLaneAfterRender = land.index;
+      }
+      void this.commitInterval(row, curS, curE, drop, moved ? orig : undefined);
     });
+  }
+
+  /** 把图层面板里的素材加进当前故事谱面（写回故事笔记的 `轨道:`）。
+   *  只接受当前故事笔记所在文件夹里的素材；落点时间决定进哪条轨（撞了就换空轨）。 */
+  private async addTrackNow(key: string, from: number | null, to: number | null): Promise<boolean> {
+    const d = this.data;
+    if (!d?.activePath) {
+      new Notice("先在演出册里选一个故事");
+      return false;
+    }
+    const own = d.activePath.split("/").slice(0, -1).join("/");
+    const path = key.startsWith("p:")
+      ? d.places.find((x) => "p:" + x.id === key)?.path ?? ""
+      : key.startsWith("r:")
+      ? key.slice(2)
+      : "";
+    if (!path) {
+      new Notice("找不到这条素材");
+      return false;
+    }
+    if (!path.startsWith(own + "/")) {
+      new Notice("只接受当前演出文件夹里的素材");
+      return false;
+    }
+    if (d.trackKeys.includes(key)) return true;
+    const next = this.settleLane(key, from, to);
+    const ok = await this.writeLanes(next, false);
+    if (!ok) return false;
+    this.render();
+    return true;
+  }
+
+  /** 从当前演出谱面移除一条素材；文字是故事自己的素材，走删除。 */
+  private async removeTrackNow(key: string): Promise<void> {
+    const d = this.data;
+    if (!d?.activePath) return;
+    if (this.isLocked(key)) { new Notice("轨道已锁定：先解锁再移除"); return; }
+    if (key.startsWith("t:")) { await this.deleteTextNow(key.slice(2)); return; }
+    if (key.startsWith("c:")) { await this.deleteCameraNow(key.slice(2)); return; }
+    const next = (d.lanes ?? []).map((lane) => lane.filter((k) => k !== key)).filter((lane) => lane.length);
+    const ok = await this.writeLanes(next);
+    if (!ok) return;
+    this.sel = null;
+    this.render();
+    new Notice("已从谱面移除；素材本身还在图层面板里");
+  }
+
+  private isLocked(key: string): boolean {
+    return !!key && !!this.data?.lockedKeys.includes(key);
+  }
+
+  private isMuted(key: string): boolean {
+    return !!key && !!this.data?.mutedKeys.includes(key);
+  }
+
+  private toggleLock(key: string): void {
+    const d = this.data;
+    if (!d?.activePath || !key) return;
+    const s = this.host.plugin.settings;
+    const m = (s.rowLocked ??= {});
+    if (m[key]) delete m[key];
+    else m[key] = true;
+    d.lockedKeys = Object.keys(m).filter((k) => !!m[k]);
+    void this.host.plugin.saveSettings();
+    this.render();
+  }
+
+  private toggleMute(key: string): void {
+    const d = this.data;
+    if (!d?.activePath || !key) return;
+    const s = this.host.plugin.settings;
+    const m = (s.rowMuted ??= {});
+    if (m[key]) delete m[key];
+    else m[key] = true;
+    d.mutedKeys = Object.keys(m).filter((k) => !!m[k]);
+    void this.host.plugin.saveSettings();
+    this.render();
   }
 
   private startKfDrag(ev: PointerEvent, el: HTMLElement) {
     const row = this.rowOf(el.dataset.kfRow || "");
+    if (row && this.isLocked(row.key)) { new Notice("轨道已锁定：先解锁再拖关键帧"); return; }
     const p = row?.place;
     if (!p) return;
     const prop = el.dataset.kfProp as keyof Omit<AnimProps, "trail">;
@@ -1948,7 +3204,6 @@ export class ShowEditor {
     ev.stopPropagation();
     this.sel = { kind: "place", id: p.id, prop, keyT: t0 };
     this.prop = prop;
-    this.railTab = "insp";
     const lane = el.parentElement!;
     const rect = lane.getBoundingClientRect();
     const win = this.viewWin();
@@ -2068,112 +3323,144 @@ export class ShowEditor {
     window.addEventListener("pointerup", up);
   }
 
+  /** 演出册列宽：只改 flex-basis，不重建 DOM（谱面是按百分比摆的，自动跟着变） */
+  private setPlWidth(w: number): void {
+    this.plWidth = clamp(Math.round(w), PL_MINI_W, PL_MAX_W);
+    const pl = this.root.querySelector(".fy-show-pl") as HTMLElement | null;
+    if (!pl) return;
+    pl.style.flex = `0 0 ${this.plWidth}px`;
+    pl.classList.toggle("is-mini", this.plWidth <= PL_MINI_W + 6);
+  }
+
+  private startPlResize(ev: PointerEvent): void {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const x0 = ev.clientX;
+    const w0 = this.plWidth;
+    const body = this.root.querySelector(".fy-show-body") as HTMLElement | null;
+    const room = (body?.getBoundingClientRect().width ?? 900) - 300;   // 给谱面至少留 300px
+    const hi = Math.max(PL_MINI_W + 40, Math.min(PL_MAX_W, room));
+    let dirty = false;
+    this.windowDrag(ev, (e) => {
+      if (Math.abs(e.clientX - x0) >= 1) dirty = true;
+      this.setPlWidth(clamp(w0 + (e.clientX - x0), PL_MINI_W, hi));
+    }, () => {
+      if (dirty) this.host.saveShowPlWidth(this.plWidth);
+    });
+  }
+
+  /** 双击分界线：在「只剩层号」和默认宽度之间来回切。 */
+  private togglePlMini(): void {
+    const mini = this.plWidth <= PL_MINI_W + 6;
+    this.setPlWidth(mini ? PL_DEFAULT_W : PL_MINI_W);
+    this.host.saveShowPlWidth(this.plWidth);
+  }
+
   // ---------- 输入 ----------
 
   private onInput(ev: Event) {
     const t = ev.target as HTMLInputElement;
     if (t.matches("[data-search]")) {
-      this.query = t.value;
       this.renderRail();
       const next = this.root.querySelector("[data-search]") as HTMLInputElement | null;
       if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
       return;
     }
     if (t.matches("[data-slider]")) {
-      const v = this.root.querySelector("[data-slval]");
+      // 滑杆和它的读数在同一个检视器里，而检视器可能住在工具坞的属性面板
+      const scope = (t.closest(".fy-show-rail") as HTMLElement) ?? this.root;
+      const v = scope.querySelector("[data-slval]");
       if (v) v.textContent = Number(t.value).toFixed(2);
-      const vv = this.root.querySelector("[data-val]");
+      const vv = scope.querySelector("[data-val]");
       if (vv) vv.textContent = Number(t.value).toFixed(2);
     }
   }
 
   private onChange(ev: Event) {
     const t = ev.target as HTMLInputElement;
-    // 幕的字段（16 号批 4b）：改完直接写回 `节奏.幕`
-    if (this.sel?.kind === "act") {
-      const idx = this.sel.idx;
-      if (t.matches("[data-act-name]")) {
-        void this.patchAct(idx, { 名称: t.value.trim() });
-        return;
-      }
-      if (t.matches("[data-act-from]") || t.matches("[data-act-to]")) {
-        const isFrom = t.matches("[data-act-from]");
-        const y = parseYearText(t.value);
-        // 认不出来就还原，别把起止改成一个莫名其妙的数
-        if (y === undefined || y === null) {
-          this.renderRail();
+    const d = this.data;
+    // 运镜片段：名称 / 起止 / 缓动
+    if (this.sel?.kind === "camera" && d) {
+      const c = this.selectedCamera();
+      if (c) {
+        if (t.matches("[data-cam-name]")) { void this.patchCamera(c.id, { name: t.value.trim() || "镜头" }); return; }
+        if (t.matches("[data-cam-from]") || t.matches("[data-cam-to]")) {
+          const y = parseYearText(t.value);
+          if (y === undefined || y === null) { this.renderRail(); return; }
+          const from = t.matches("[data-cam-from]") ? y : c.from;
+          const to = t.matches("[data-cam-to]") ? y : c.to;
+          if (to - from < 1 / 12) { new Notice("运镜止年要在起年之后"); this.renderRail(); return; }
+          void this.patchCamera(c.id, { from, to });
           return;
         }
-        void this.patchAct(idx, isFrom ? { 起: y } : { 止: y });
-        return;
+        if (t.matches("[data-cam-ease]")) { void this.patchCamera(c.id, { ease: t.value }); return; }
       }
-      if (t.matches("[data-act-tone]")) {
-        void this.patchAct(idx, { 色调: t.value });
-        return;
+    }
+    // 文字：改完直接写回 `文字:`
+    if (this.sel?.kind === "text" && d) {
+      const text = this.selectedText();
+      if (text) {
+        if (t.matches("[data-text-body]")) {
+          const v = t.value.trim();
+          if (!v) { this.renderRail(); return; }
+          void this.patchText(text.id, { text: v });
+          return;
+        }
+        if (t.matches("[data-text-from]") || t.matches("[data-text-to]")) {
+          const y = parseYearText(t.value);
+          if (y === undefined || y === null) { this.renderRail(); return; }
+          const from = t.matches("[data-text-from]") ? y : text.from;
+          const to = t.matches("[data-text-to]") ? y : text.to;
+          if (to - from < 1 / 12) { new Notice("文字止年要在起年之后"); this.renderRail(); return; }
+          void this.patchText(text.id, { from, to });
+          return;
+        }
+        if (t.matches("[data-text-size]")) {
+          const v = Number(t.value);
+          if (!isFinite(v) || v <= 0) { this.renderRail(); return; }
+          void this.patchText(text.id, { size: clamp(v, 0.4, 4) });
+          return;
+        }
+        if (t.matches("[data-text-color]")) { void this.patchText(text.id, { color: t.value }); return; }
+        if (t.matches("[data-text-tone]")) { void this.patchText(text.id, { tone: t.value }); return; }
+        if (t.matches("[data-text-align]")) { void this.patchText(text.id, { align: t.value as TextMaterial["align"] }); return; }
+        if (t.matches("[data-text-enter]")) { void this.patchText(text.id, { enter: (t.value || undefined) as TextMaterial["enter"] }); return; }
+        if (t.matches("[data-text-space]")) {
+          if (t.value === "map") {
+            const v = this.host.getView();
+            void this.patchText(text.id, { space: "map", x: v.lng, y: v.lat });
+          } else void this.patchText(text.id, { space: "screen", x: 0.5, y: 0.86 });
+          return;
+        }
+        if (t.matches("[data-text-x]") || t.matches("[data-text-y]")) {
+          const v = Number(t.value);
+          if (!isFinite(v)) { this.renderRail(); return; }
+          void this.patchText(text.id, t.matches("[data-text-x]") ? { x: v } : { y: v });
+          return;
+        }
+        if (t.matches("[data-text-focus]")) { void this.patchText(text.id, { focus: t.value.trim() || undefined }); return; }
       }
-      if (t.matches("[data-act-enter]")) {
-        void this.patchAct(idx, { 入场: t.value || undefined });
-        return;
-      }
-      if (t.matches("[data-act-focus]")) {
-        void this.patchAct(idx, { 聚焦: t.value.trim() || undefined });
+    }
+    // 故事默认调度
+    if (this.sel?.kind === "schedule") {
+      if (t.matches("[data-schedule-focus]")) {
+        void this.patchSchedule({ focus: t.value.trim() || undefined });
         return;
       }
     }
-    // 节奏的字段（16 号批 4c）
-    if (this.sel?.kind === "tempo") {
-      if (t.matches("[data-tempo-rate]")) {
-        const v = Number(t.value);
-        if (isFinite(v) && v > 0) void this.patchTempo({ 基础速度: v });
-        else this.renderRail();
-        return;
-      }
-      if (t.matches("[data-seg-from]") || t.matches("[data-seg-to]") || t.matches("[data-seg-rate]")) {
-        const row = t.closest("[data-seg]") as HTMLElement | null;
-        const i = Number(row?.dataset.seg ?? -1);
-        const segs = (this.data?.tempo?.segments ?? []).map((s) => ({ ...s }));
-        if (i < 0 || !segs[i]) return;
-        const n = t.matches("[data-seg-rate]") ? Number(t.value) : parseYearText(t.value);
-        if (typeof n !== "number" || !isFinite(n)) {
-          this.renderRail();
-          return;
-        }
-        if (t.matches("[data-seg-from]")) segs[i].from = n;
-        else if (t.matches("[data-seg-to]")) segs[i].to = n;
-        else segs[i].rate = n;
-        void this.patchTempo({ 分段: segs.map((s) => ({ 起: s.from, 止: s.to, 速度: s.rate })) });
-        return;
-      }
-      if (t.matches("[data-hold-year]") || t.matches("[data-hold-sec]")) {
-        const row = t.closest("[data-hold]") as HTMLElement | null;
-        const i = Number(row?.dataset.hold ?? -1);
-        const holds = (this.data?.tempo?.holds ?? []).map((h) => ({ ...h }));
-        if (i < 0 || !holds[i]) return;
-        if (t.matches("[data-hold-year]")) {
-          const n = parseYearText(t.value);
-          if (typeof n !== "number") {
-            this.renderRail();
-            return;
-          }
-          holds[i].year = n;
-        } else {
-          const s = Number(t.value);
-          if (!isFinite(s) || s < 0) {
-            this.renderRail();
-            return;
-          }
-          holds[i].seconds = s;
-        }
-        void this.patchTempo({ 停顿: holds.map((h) => ({ 年: h.year, 秒: h.seconds })) });
-        return;
-      }
+    // 固定时基：1 秒 = N 年
+    if (t.matches("[data-timebase]")) {
+      const v = Number(t.value);
+      if (!isFinite(v) || v <= 0) { this.renderRail(); return; }
+      void this.patchTimebase(v);
+      return;
     }
     if (t.matches("[data-field]")) {
       const placeId = t.dataset.place;
       const routePath = t.dataset.route;
       const p = placeId ? this.data?.places.find((x) => x.id === placeId) ?? null : null;
       const r = routePath ? this.data?.routes.find((x) => x.path === routePath) ?? null : null;
-      void this.setIntervalFromFields(p, r);
+      void this.setIntervalFromFields(p, r, t as HTMLElement);
       return;
     }
     if (t.matches("[data-slider]") && this.sel?.kind === "place") {
@@ -2215,11 +3502,12 @@ export class ShowEditor {
   }
 
   private onDragOver(ev: DragEvent) {
-    const score = (ev.target as HTMLElement).closest(".fy-show-score");
+    const score = (ev.target as HTMLElement).closest(".fy-show-score") as HTMLElement | null;
     if (!score) return;
     const types = ev.dataTransfer?.types;
-    if (!types || (!types.includes("text/plain") && !types.includes("Text"))) return;
+    if (!types || (!types.includes("text/plain") && !types.includes("Text") && !types.includes("application/x-fangyu-material"))) return;
     ev.preventDefault();
+    score.classList.add("is-drop-target");
     try { if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy"; } catch (e) {}
     const rl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
     if (!rl) return;
@@ -2230,35 +3518,63 @@ export class ShowEditor {
     this.showGuide(y, `${this.dragMat?.name || "素材"} · ${fmtYear(y)}`);
   }
 
-  private onDrop(ev: DragEvent) {
+  private async onDrop(ev: DragEvent) {
     ev.preventDefault();
     const score = (ev.target as HTMLElement).closest(".fy-show-score");
     if (!score) return;
     const rl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
     if (!rl) return;
-    const raw = (() => { try { return ev.dataTransfer?.getData("text/plain") || ""; } catch (e) { return ""; } })();
+    const raw = (() => {
+      try {
+        return (
+          ev.dataTransfer?.getData("application/x-fangyu-material") ||
+          ev.dataTransfer?.getData("text/plain") ||
+          ""
+        );
+      } catch (e) {
+        return "";
+      }
+    })();
     this.hideDrag();
     const rect = rl.getBoundingClientRect();
     const win = this.viewWin();
     const u = clamp((ev.clientX - rect.left) / rect.width, 0, 1);
     const y = this.snapYear(win.start + u * (win.end - win.start), "");
-    let row: TrackRow | null = null;
-    if (raw.startsWith("p:")) {
-      const p = this.data?.places.find((x) => x.id === raw.slice(2));
-      if (p) row = this.rows().find((r) => r.place?.id === p.id) ?? null;
-    } else if (raw.startsWith("r:")) {
-      const r = this.data?.routes.find((x) => x.path === raw.slice(2));
-      if (r) row = this.rows().find((x) => x.route?.path === r.path) ?? null;
-    } else if (raw) {
-      const hit = this.host.resolveMaterial(raw);
-      if (hit?.kind === "place") row = this.rows().find((r) => r.place?.id === hit.place.id) ?? null;
-      else if (hit?.kind === "route") row = this.rows().find((r) => r.route?.path === hit.route.path) ?? null;
+    const findRow = (key: string): TrackRow | null => {
+      if (key.startsWith("p:")) {
+        const p = this.data?.places.find((x) => x.id === key.slice(2));
+        return p ? this.rows().find((r) => r.place?.id === p.id) ?? null : null;
+      }
+      if (key.startsWith("r:")) {
+        const r = this.data?.routes.find((x) => x.path === key.slice(2));
+        return r ? this.rows().find((x) => x.route?.path === r.path) ?? null : null;
+      }
+      const hit = raw ? this.host.resolveMaterial(raw) : null;
+      if (hit?.kind === "place") return this.rows().find((r) => r.place?.id === hit.place.id) ?? null;
+      if (hit?.kind === "route") return this.rows().find((r) => r.route?.path === hit.route.path) ?? null;
+      return null;
+    };
+    let key = raw;
+    if (key && !key.startsWith("p:") && !key.startsWith("r:")) {
+      const hit = this.host.resolveMaterial(key);
+      if (hit?.kind === "place") key = "p:" + hit.place.id;
+      else if (hit?.kind === "route") key = "r:" + hit.route.path;
+    }
+    const placeMat = key.startsWith("p:") ? this.data?.places.find((x) => "p:" + x.id === key) ?? null : null;
+    const routeMat = key.startsWith("r:") ? this.data?.routes.find((x) => "r:" + x.path === key) ?? null : null;
+    const matStart = placeMat?.start ?? routeMat?.start ?? null;
+    const matEnd = placeMat?.end ?? routeMat?.end ?? null;
+    const dur = matStart != null ? Math.max(0.5, (matEnd ?? matStart + 1) - matStart) : 1.5;
+    const s = monthSnap(y);
+    const e = s + dur;
+    let row = findRow(key);
+    if (!row && key) {
+      const ok = await this.addTrack(key, s, e);
+      if (!ok) return;
+      row = findRow(key);
     }
     if (!row) { new Notice("把标点或路线拖到谱面上"); return; }
-    const dur = row.start != null ? Math.max(0.5, (row.end ?? row.start + 1) - row.start) : 1.5;
-    const all = this.data!.allRange;
-    const s = clamp(monthSnap(y), all.min, all.max - dur);
-    const e = Math.min(all.max, s + dur);
+    // 时间轴边界由素材自己撑开：落点在哪就写哪，不再用 allRange 卡住
     if (row.place) this.pickPlace(row.place);
     else if (row.route) this.pickRoute(row.route);
     void this.commitInterval(row, s, e);
@@ -2268,6 +3584,7 @@ export class ShowEditor {
   private hideDrag() {
     this.dragMat = null;
     this.hideGuide();
+    this.root.querySelectorAll(".fy-show-score.is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
   }
 
   private showGuide(y: number, label: string) {
@@ -2277,7 +3594,7 @@ export class ShowEditor {
     const w = this.viewWin();
     const pct = clamp(((y - w.start) / Math.max(1e-6, w.end - w.start)) * 100, 0, 100);
     guide.style.display = "block";
-    guide.style.left = `calc(var(--trkw) + (100% - var(--trkw)) * ${(pct / 100).toFixed(6)})`;
+    guide.style.left = `${pct}%`;
     guide.innerHTML = `<span>${esc(label)}</span>`;
   }
   private hideGuide() {
@@ -2285,40 +3602,183 @@ export class ShowEditor {
     if (guide) { guide.style.display = "none"; guide.innerHTML = ""; }
   }
 
-  private snapYear(raw: number, ignoreKey: string): number {
-    if (!this.data) return monthSnap(raw);
+  /** 吸附容差按像素算（6px），所以无论缩放到什么比例，手感都一样。 */
+  private snapTolerance(): number {
     const w = this.viewWin();
     const rl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
     const px = rl ? rl.getBoundingClientRect().width : 800;
-    const tol = 6 / Math.max(1e-6, px / Math.max(1e-6, w.end - w.start));
+    return 6 / Math.max(1e-6, px / Math.max(1e-6, w.end - w.start));
+  }
+
+  /** 吸附候选年份：其它片段两端、事件两端、播放头。 */
+  /** 提交时的量化：拖拽吸附给的精确边（贴着别的素材 / 事件 / 播放头）原样保留，其余才圆到月格。
+   *  一律 monthSnap 会把贴死的边往回挪小半个月：用「头」去接别人的「尾」时就落进邻居区间，
+   *  松手被换轨；而落点预览用的是吸附值，所以看着明明接上了。反向（尾接首）是往外让，
+   *  只会留条缝，不冲突——这就是两个方向手感不一样的原因。 */
+  private quantEdge(v: number, exceptKey: string): number {
+    for (const c of this.snapCandidates(exceptKey)) if (Math.abs(v - c) < 1e-6) return c;
+    return monthSnap(v);
+  }
+
+  private snapCandidates(ignoreKey: string): number[] {
     const cands: number[] = [];
-    for (const a of this.data.tempo?.acts ?? []) cands.push(a.from, a.to);
-    for (const e of this.data.events) cands.push(e.year, e.end ?? e.year);
-    for (const r of this.rows()) {
-      if (r.key === ignoreKey || r.start == null) continue;
-      cands.push(r.start, r.end ?? r.start);
+    if (this.data) {
+      for (const e of this.data.events) cands.push(e.year, e.end ?? e.year);
+      for (const r of this.rows()) {
+        if (r.key === ignoreKey || r.start == null) continue;
+        cands.push(r.start, r.end ?? r.start);
+      }
     }
+    const y = this.host.getYear();
+    if (y != null) cands.push(y);
+    return cands;
+  }
+
+  private snapYear(raw: number, ignoreKey: string): number {
+    if (!this.data) return monthSnap(raw);
+    const tol = this.snapTolerance();
     let best: number | null = null;
     let bd = tol;
-    for (const c of cands) {
+    for (const c of this.snapCandidates(ignoreKey)) {
       const d = Math.abs(c - raw);
       if (d < bd) { bd = d; best = c; }
     }
     return best != null ? best : monthSnap(raw);
   }
 
+  /** 两边一起投票：起止哪个边离吸附点最近就吸哪个，片段长度不变。
+   *  这样能把一个条「顶」到后面那条的起点上，而不只是对齐它的头。 */
+  private snapEdges(start: number, end: number, ignoreKey: string): number | null {
+    const tol = this.snapTolerance();
+    let best: number | null = null;
+    let bd = tol;
+    const cands = this.snapCandidates(ignoreKey);
+    for (const edge of [start, end]) {
+      for (const c of cands) {
+        const d = Math.abs(c - edge);
+        if (d < bd) { bd = d; best = c - edge; }
+      }
+    }
+    return best;
+  }
+
+  // ---------- 拖拽落点预览 ----------
+
+  /** 指针 y → 目标轨：落在某轨上=进该轨；明显越出上/下边界=在那一头新开一条。
+   *  bands 由调用方每帧量一次传进来——预览不改动轨道布局，量到的就是看到的，
+   *  不会出现「拖过去又弹回来」。 */
+  private laneDropAt(clientY: number, bands: LaneBand[]): DropHint | null {
+    if (!bands.length) return { create: "bottom" };
+    const hit = bands.find((b) => clientY >= b.top && clientY <= b.bottom);
+    if (hit) return { preferred: this.rawLaneOfDom(hit.dom) };
+    const first = bands[0];
+    const half = Math.max(14, (first.bottom - first.top) / 2);
+    if (clientY < first.top) return clientY < first.top - half ? { create: "top" } : { preferred: this.rawLaneOfDom(first.dom) };
+    const last = bands[bands.length - 1];
+    return clientY > last.bottom + half ? { create: "bottom" } : { preferred: this.rawLaneOfDom(last.dom) };
+  }
+
+  /** `轨道:` 层号 → 谱面上那条轨的 .lane；还没建出来的层用浮层临时画一条。 */
+  private laneElAtRaw(rawIdx: number): HTMLElement | null {
+    const score = this.root.querySelector(".fy-show-score") as HTMLElement | null;
+    const dom = this.domLaneIndexOf(rawIdx);
+    if (dom >= 0) return (score?.querySelector(`.trk[data-lane-idx="${dom}"] .lane`) as HTMLElement | null) ?? null;
+    return this.virtualLaneEl(rawIdx);
+  }
+
+  /** 「假装的轨」：绝对定位浮在面板下方的空位上。不占布局，所以不会把下面的轨挤走。 */
+  private virtualLaneEl(rawIdx: number): HTMLElement | null {
+    const inner = this.root.querySelector(".fy-show-score .rows .inner") as HTMLElement | null;
+    if (!inner) return null;
+    const real = Array.from(inner.querySelectorAll<HTMLElement>(".trk[data-lane-idx]"));
+    if (!real.length) return null;
+    const first = real[0].getBoundingClientRect();
+    const rowH = Math.max(8, first.height);
+    const trk = document.createElement("div");
+    trk.className = "trk virtual";
+    trk.style.cssText = `position:absolute;left:0;right:0;top:${first.top - inner.getBoundingClientRect().top + rawIdx * rowH}px;height:${rowH}px`;
+    trk.innerHTML = `<div class="lane"></div>`;
+    inner.appendChild(trk);
+    return trk.firstElementChild as HTMLElement;
+  }
+
+  /** 最上 / 最下那条已渲染的轨：拖出边界时条就挂在这儿，靠角标说明「松手会新开一条轨」。
+   *  不插占位轨——那会把下面所有轨挤走，命中区和画面从此对不上，就是「拖过去又弹回来」。 */
+  private edgeLane(which: "top" | "bottom"): HTMLElement | null {
+    const score = this.root.querySelector(".fy-show-score") as HTMLElement | null;
+    const trks = score?.querySelectorAll(".trk[data-lane-idx]") ?? [];
+    if (!trks.length) return null;
+    const trk = which === "top" ? trks[0] : trks[trks.length - 1];
+    return (trk.querySelector(".lane") as HTMLElement | null) ?? null;
+  }
+
+  /** 撤掉拖拽期间的临时层（落位框 / 高亮 / 新轨角标 / 假装轨）。条在浮层里，不受影响。 */
+  private clearLanding(): void {
+    this.root.querySelectorAll(".fy-show-score .trk.virtual").forEach((el) => el.remove());
+    this.root.querySelectorAll(".fy-show-score .bar.ghost").forEach((el) => el.remove());
+    this.root.querySelectorAll(".fy-show-score .trk.drop-on").forEach((el) => el.classList.remove("drop-on"));
+    this.root.querySelectorAll(".fy-show-score .trk.will-new").forEach((el) => el.classList.remove("will-new", "will-new-top", "will-new-bottom"));
+  }
+
+  /** 落位框：条拎在浮层里跟着手自由走，框单独说「松手会落到哪一层、哪段时间」。
+   *  框永远画在手那条轨之外——跟剪映一样，即使落点就是当前这层，也要给个准星。 */
+  private paintLanding(land: { index: number; create: "top" | "bottom" | null }, from: number, to: number, row: TrackRow): void {
+    this.clearLanding();
+    const n = this.laneMatrix().length;
+    const lane = land.create === "top" ? this.edgeLane("top") : this.laneElAtRaw(land.create === "bottom" ? n : land.index);
+    if (!lane) return;
+    const trk = lane.closest(".trk");
+    trk?.classList.add("drop-on");
+    if (land.create === "top") trk?.classList.add("will-new", "will-new-top");
+    const w = this.viewWin();
+    const span = Math.max(1e-6, w.end - w.start);
+    const l = Math.max(0, ((from - w.start) / span) * 100);
+    const r = Math.min(100, ((to - w.start) / span) * 100);
+    const box = document.createElement("div");
+    box.className = "bar ghost";
+    box.style.left = l + "%";
+    box.style.width = Math.max(0.3, r - l) + "%";
+    box.style.setProperty("--c", row.color);
+    box.innerHTML = `<span class="lb">${esc(row.name)} <em>${fmtYear(from)}–${fmtYear(to)}</em></span>`;
+    lane.appendChild(box);
+  }
+
+  /** 裁剪不许压到同轨邻居：邻居边界就是手柄的行程上限（撞轨换轨在裁剪时很意外）。 */
+  private trimLimit(row: TrackRow, mode: "start" | "end"): { lo: number; hi: number } {
+    const out = { lo: -Infinity, hi: Infinity };
+    const idx = this.laneIndexOf(row.key);
+    if (idx < 0 || row.start == null) return out;
+    const e0 = row.end ?? row.start + 0.5;
+    for (const k of this.laneMatrix()[idx] ?? []) {
+      if (k === row.key) continue;
+      const other = this.rowOf(k);
+      if (!other || other.start == null) continue;
+      const oe = other.end ?? other.start + 0.5;
+      if (mode === "start" && oe <= row.start + 1e-9) out.lo = Math.max(out.lo, oe);
+      if (mode === "end" && other.start >= e0 - 1e-9) out.hi = Math.min(out.hi, other.start);
+    }
+    return out;
+  }
+
   // ---------- 同步 ----------
 
   private sync() {
     if (!this.open || !this.data) return;
+    this.syncTextTarget();
     const d = this.data;
     const w = this.viewWin();
     const y = this.host.getYear();
-    const pct = y == null ? 0 : clamp(((y - w.start) / Math.max(1e-6, w.end - w.start)) * 100, 0, 100);
+    const raw = y == null ? 0 : ((y - w.start) / Math.max(1e-6, w.end - w.start)) * 100;
+    const inView = raw >= -1e-6 && raw <= 100 + 1e-6;
+    const pct = clamp(raw, 0, 100);
     const line = this.root.querySelector("[data-playhead]") as HTMLElement | null;
-    if (line) line.style.left = `calc(var(--trkw) + (100% - var(--trkw)) * ${(pct / 100).toFixed(6)})`;
+    if (line) {
+      line.style.display = inView ? "" : "none";
+      line.style.left = `${pct}%`;
+    }
     const chip = this.root.querySelector("[data-chip]") as HTMLElement | null;
     if (chip) {
+      chip.style.display = inView ? "" : "none";
       chip.textContent = y == null ? "—" : fmtYear(y);
       // 两端夹紧：0%/100% 时章体一半会被 .rl 的 overflow 裁掉，按实测宽度收进来
       const rl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
@@ -2341,13 +3801,9 @@ export class ShowEditor {
     }
     const rateEl = this.root.querySelector("[data-rate]") as HTMLElement | null;
     if (rateEl) rateEl.textContent = y == null ? "—" : rateAt(d, y).toFixed(2);
-    const tn = this.root.querySelector("[data-temponow]") as HTMLElement | null;
-    if (tn) tn.textContent = y == null ? "—" : rateAt(d, y).toFixed(2);
     const playing = this.host.isPlaying();
     const playBtn = this.root.querySelector(".fy-show-transport .play") as HTMLElement | null;
     if (playBtn) playBtn.textContent = playGlyph(playing);
-    const camBtn = this.root.querySelector("[data-camfollow]") as HTMLElement | null;
-    if (camBtn) camBtn.classList.toggle("on", this.host.getCamFollow());
     const loop = this.host.getLoop();
     const loopBtn = this.root.querySelector("[data-loop]") as HTMLElement | null;
     if (loopBtn) loopBtn.classList.toggle("on", loop);
@@ -2359,43 +3815,28 @@ export class ShowEditor {
     if (undo) undo.disabled = !this.host.canUndo();
     const redo = this.root.querySelector("[data-redo]") as HTMLButtonElement | null;
     if (redo) redo.disabled = !this.host.canRedo();
-    const act = this.actAt(y);
-    const an = this.root.querySelector("[data-actnow]") as HTMLElement | null;
-    if (an) an.textContent = act?.name ?? "—";
-    this.root.querySelectorAll<HTMLElement>("[data-act]").forEach((el) => {
-      const a = d.tempo?.acts?.[Number(el.dataset.act)];
-      el.classList.toggle("on", !!a && y != null && y >= a.from && y < a.to);
-    });
-    this.root.querySelectorAll<HTMLElement>("[data-ev]").forEach((el) => {
-      const e = d.events.find((x) => x.id === el.dataset.ev);
-      el.classList.toggle("on", !!e && y != null && Math.abs(y - e.year) < 0.25);
-    });
     const rowMap = new Map(this.rows().map((r) => [r.key, r]));
     this.root.querySelectorAll<HTMLElement>(".bar").forEach((bar) => {
       const row = rowMap.get(bar.dataset.bar || "");
       if (!row || row.start == null) return;
       bar.classList.toggle("live", y != null && y >= row.start && (row.end == null || y <= row.end));
     });
-    const tempDot = this.root.querySelector("[data-temponow-dot]") as HTMLElement | null;
-    if (tempDot && y != null) {
-      // 速率 y 位置在渲染时已算；同步时只挪 x，速率段变化由下一次渲染接
-      tempDot.style.left = pct + "%";
-    }
-    // 检视器里的实时值 / 播放头线
+    // 检视器里的实时值 / 播放头线（它住在工具坞的属性面板里，不在演出台内）
     if (this.sel?.kind === "place") {
       const p = this.selectedPlace();
       if (p) {
+        const insp = this.inspScope();
         const prop = (this.sel as any).prop as keyof Omit<AnimProps, "trail">;
         const v = y == null ? null : this.keyValue(p, prop, y);
-        const val = this.root.querySelector("[data-val]") as HTMLElement | null;
+        const val = insp.querySelector("[data-val]") as HTMLElement | null;
         if (val) val.textContent = v == null ? "—" : v.toFixed(2);
-        const sv = this.root.querySelector("[data-slval]") as HTMLElement | null;
+        const sv = insp.querySelector("[data-slval]") as HTMLElement | null;
         if (sv) sv.textContent = v == null ? "—" : v.toFixed(2);
-        const slider = this.root.querySelector("[data-slider]") as HTMLInputElement | null;
+        const slider = insp.querySelector("[data-slider]") as HTMLInputElement | null;
         if (slider && document.activeElement !== slider && v != null) {
           slider.value = String(clamp(v, Number(slider.min), Number(slider.max)));
         }
-        const gp = this.root.querySelector(".curve .gplay") as SVGLineElement | null;
+        const gp = insp.querySelector(".curve .gplay") as SVGLineElement | null;
         if (gp) {
           if (y != null && y >= sw.start && y <= sw.end) {
             gp.style.display = "";
@@ -2405,12 +3846,6 @@ export class ShowEditor {
           } else gp.style.display = "none";
         }
       }
-    }
-    // 镜头当前点
-    const camRow = this.root.querySelector('.trk.cam .sub') as HTMLElement | null;
-    if (camRow && y != null) {
-      const hit = cameraAt(d.camera, y);
-      if (hit) camRow.textContent = `CAMERA · ${d.camera.length} 帧 · ${hit.zoom.toFixed(2)}×`;
     }
   }
 
@@ -2433,6 +3868,7 @@ class NewShowModal extends Modal {
   constructor(
     app: App,
     private opts: {
+      defaultName?: string;
       defaultFolder: string;
       defaultStart: number;
       defaultEnd: number;
@@ -2440,6 +3876,7 @@ class NewShowModal extends Modal {
     }
   ) {
     super(app);
+    this.name = opts.defaultName || "";
     this.folder = opts.defaultFolder;
     this.from = formatYearShort(opts.defaultStart);
     this.to = formatYearShort(opts.defaultEnd);
@@ -2449,7 +3886,7 @@ class NewShowModal extends Modal {
     const c = this.contentEl;
     c.empty();
     c.addClass("fy-show-new");
-    this.titleEl.setText("新建演出");
+    this.titleEl.setText("新建故事");
     const row = (label: string, value: string, ph: string, on: (v: string) => void): HTMLInputElement => {
       const r = c.createDiv({ cls: "f" });
       r.createEl("label", { text: label });
@@ -2459,9 +3896,9 @@ class NewShowModal extends Modal {
       input.addEventListener("input", () => on(input.value));
       return input;
     };
-    const nameIn = row("名称", "", "例：赤壁 · 火攻", (v) => { this.name = v; });
+    const nameIn = row("名称", this.name, "例：三国 · 图志叙事", (v) => { this.name = v; });
     setTimeout(() => nameIn.focus(), 0);
-    row("素材文件夹", this.folder, "留空 = 根目录（这场能用的标点/路线所在目录）", (v) => { this.folder = v; });
+    row("素材文件夹", this.folder, "留空 = 根目录（这个故事能用的标点/路线所在目录）", (v) => { this.folder = v; });
     const years = c.createDiv({ cls: "f years" });
     years.createEl("label", { text: "年段" });
     const fromIn = years.createEl("input", { type: "text" });
@@ -2469,7 +3906,7 @@ class NewShowModal extends Modal {
     years.createEl("span", { text: "→" });
     const toIn = years.createEl("input", { type: "text" });
     toIn.value = this.to;
-    c.createDiv({ cls: "hint", text: "存在: 年段写进场景笔记，作为这场演出的入点/出点。幕 / 节奏 / 镜头之后在场景笔记 frontmatter 里补。" });
+    c.createDiv({ cls: "hint", text: "存在: 年段写进故事笔记，作为这个故事的入点/出点。文字 / 时基 / 调度 / 镜头之后在故事笔记 frontmatter 里补。" });
     const bar = c.createDiv({ cls: "bar" });
     const cancel = bar.createEl("button", { text: "取消" });
     cancel.onclick = () => this.close();
@@ -2477,7 +3914,7 @@ class NewShowModal extends Modal {
     ok.onclick = async () => {
       if (this.busy) return;
       const name = this.name.trim();
-      if (!name) { new Notice("给这场演出写个名字"); return; }
+      if (!name) { new Notice("给这个故事写个名字"); return; }
       const a = parseYearToken(fromIn.value);
       const b = parseYearToken(toIn.value);
       if (a == null || b == null || b <= a) { new Notice("年段写清楚，例：205 → 209-07"); return; }

@@ -7,16 +7,20 @@ import type { AnimProps } from "../anim/track";
 import { parseCoord } from "../geo/coord";
 import { parseYearToken } from "../geo/year";
 import { normKey, numOr, toStr } from "../util/str";
-import type { Act, PlaceFx, PlaceKeyframe, RawCameraKey, TempoData } from "./types";
+import type { Act, CameraClip, PlaceFx, PlaceKeyframe, RawCameraKey, StorySchedule, TempoData, TextMaterial } from "./types";
 
 const FX_KEYS = ["动效", "动画", "fx", "anim", "animation"];
 const KEYFRAME_KEYS = ["关键帧", "keyframes", "frames"];
 const TEMPO_KEYS = ["节奏", "tempo", "pacing"];
 const ACT_KEYS = ["幕", "幕次", "acts", "chapters"];
 const CAMERA_KEYS = ["镜头", "camera", "cameras", "运镜"];
+const CAMERA_CLIP_KEYS = ["运镜", "cameraclips", "camerashots", "镜头片段"];
 const SCENE_TYPE_KEYS = ["类型", "type", "kind"];
+const TEXT_KEYS = ["文字", "字幕", "texts", "text"];
+const SCHEDULE_KEYS = ["调度", "schedule"];
+const TIMEBASE_KEYS = ["时基", "timebase", "timeBase"];
 
-export { FX_KEYS, KEYFRAME_KEYS, TEMPO_KEYS, ACT_KEYS, CAMERA_KEYS, SCENE_TYPE_KEYS };
+export { FX_KEYS, KEYFRAME_KEYS, TEMPO_KEYS, ACT_KEYS, CAMERA_KEYS, CAMERA_CLIP_KEYS, SCENE_TYPE_KEYS, TEXT_KEYS, SCHEDULE_KEYS, TIMEBASE_KEYS };
 
 const FX_FIELD: Record<string, string> = {
   原语: "prim",
@@ -253,6 +257,286 @@ export function parseTempo(v: any): TempoData | undefined {
   return any ? data : undefined;
 }
 
+/** `取景:` 两种写法：`lat, lng, zoom` 或 `{中心: lat,lng; 缩放: x}` */
+function parseViewInput(v: any): { lat: number; lng: number; zoom: number } | undefined {
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    let lat: number | undefined;
+    let lng: number | undefined;
+    let zoom: number | undefined;
+    for (const [k, val] of Object.entries(v as Record<string, any>)) {
+      const nk = normKey(k);
+      if (nk === "中心" || nk === "center") {
+        const c = parseCoord(val);
+        if (c) {
+          lat = c[0];
+          lng = c[1];
+        }
+      } else if (nk === "缩放" || nk === "zoom") zoom = numOr(val);
+    }
+    if (lat !== undefined && lng !== undefined && zoom !== undefined) return { lat, lng, zoom };
+    return undefined;
+  }
+  const m = String(v).match(/(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)/);
+  return m ? { lat: Number(m[1]), lng: Number(m[2]), zoom: Number(m[3]) } : undefined;
+}
+
+/** `层: 名 / [名, 名] / 名,名` → 字符串数组（层名优先、id 兜底，原文存） */
+function parseLayerInput(v: any): string[] | undefined {
+  if (Array.isArray(v)) {
+    const out = v.map((x) => toStr(x)).filter(Boolean);
+    return out.length ? out : undefined;
+  }
+  const one = toStr(v);
+  const out = one ? one.split(/[,，;；]/).map((x) => x.trim()).filter(Boolean) : [];
+  return out.length ? out : undefined;
+}
+
+const TEXT_ALIGN: Record<string, TextMaterial["align"]> = {
+  left: "left",
+  center: "center",
+  right: "right",
+  左: "left",
+  中: "center",
+  居中: "center",
+  右: "right",
+};
+
+const TEXT_ENTER: Record<string, NonNullable<TextMaterial["enter"]>> = {
+  fade: "fade",
+  grow: "grow",
+  flyin: "flyin",
+  slide: "slide",
+  淡入: "fade",
+  放大: "grow",
+  飞入: "flyin",
+  滑入: "slide",
+};
+
+/** 字体预设：图纸宋体 / 黑体 / 等宽。 */
+const TEXT_FONT: Record<string, NonNullable<TextMaterial["font"]>> = {
+  serif: "serif", 宋: "serif", 宋体: "serif", 图纸: "serif", 衬线: "serif",
+  sans: "sans", 黑: "sans", 黑体: "sans", 无衬线: "sans", 雅黑: "sans",
+  mono: "mono", 等宽: "mono", monospace: "mono",
+};
+
+/** 逗号分词，但括号里的逗号不算分隔（rgba(0,0,0,.5), 3 → 两段） */
+function splitArgs(v: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of v) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+const isNum = (s: string) => s !== "" && !isNaN(Number(s));
+
+/** `描边: 颜色, 宽度`（也认 { 颜色:, 宽度: }） */
+function parseStroke(v: any): TextMaterial["stroke"] {
+  if (!v) return undefined;
+  if (typeof v === "object" && !Array.isArray(v)) {
+    const o = v as Record<string, any>;
+    const color = toStr(o["颜色"] ?? o.color);
+    const width = numOr(o["宽度"] ?? o["宽"] ?? o.width);
+    if (!color && width == null) return undefined;
+    return { color: color || "rgba(247,241,227,0.9)", width: width ?? 2 };
+  }
+  const parts = splitArgs(String(v));
+  if (!parts.length) return undefined;
+  const color = parts.find((p) => !isNum(p)) ?? "";
+  const width = parts.find(isNum);
+  if (!color && width == null) return undefined;
+  return { color: color || "rgba(247,241,227,0.9)", width: numOr(width) ?? 2 };
+}
+
+/** `阴影: 颜色, 模糊, x, y`（也认 { 颜色:, 模糊:, 偏移: }） */
+function parseShadow(v: any): TextMaterial["shadow"] {
+  if (!v) return undefined;
+  if (typeof v === "object" && !Array.isArray(v)) {
+    const o = v as Record<string, any>;
+    const off = splitArgs(toStr(o["偏移"] ?? o.offset ?? ""));
+    return {
+      color: toStr(o["颜色"] ?? o.color) || "rgba(22,24,27,0.45)",
+      blur: numOr(o["模糊"] ?? o["blur"]) ?? 6,
+      x: numOr(off[0] ?? o.x) ?? 0,
+      y: numOr(off[1] ?? o.y) ?? 2,
+    };
+  }
+  const parts = splitArgs(String(v));
+  if (!parts.length) return undefined;
+  const color = parts.find((p) => !isNum(p)) ?? "rgba(22,24,27,0.45)";
+  const nums = parts.filter(isNum).map(Number);
+  return { color, blur: nums[0] ?? 6, x: nums[1] ?? 0, y: nums[2] ?? 2 };
+}
+
+/** `文字:`：故事里的字幕 / 标题素材。旧写法 `节奏.幕` 由 textsFromActs 兼容。 */
+export function parseTexts(v: any): TextMaterial[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: TextMaterial[] = [];
+  const used = new Set<string>();
+  const asYear = (x: any): number | undefined => (typeof x === "number" ? x : parseYearToken(String(x)) ?? numOr(x));
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    let text = "";
+    let from: number | undefined;
+    let to: number | undefined;
+    let space: TextMaterial["space"] = "screen";
+    let x = 0.5;
+    let y = 0.86;
+    let size = 1;
+    let color = "";
+    let align: TextMaterial["align"] = "center";
+    let enter: TextMaterial["enter"];
+    let tone = "";
+    let layers: string[] | undefined;
+    let focus = "";
+    let view: TextMaterial["view"];
+    let id = "";
+    let anchor: [number, number] | null = null;
+    let w: number | undefined;
+    let font: TextMaterial["font"];
+    let weight: number | undefined;
+    let italic = false;
+    let lineGap: number | undefined;
+    let trackGap: number | undefined;
+    let opacity: number | undefined;
+    let stroke: TextMaterial["stroke"];
+    let shadow: TextMaterial["shadow"];
+    let bg = "";
+    for (const [k, val] of Object.entries(raw as Record<string, any>)) {
+      const nk = normKey(k);
+      if (nk === "id" || nk === "键") id = toStr(val);
+      else if (nk === "内容" || nk === "文字" || nk === "text" || nk === "名称" || nk === "name") text = toStr(val);
+      else if (nk === "起" || nk === "始" || nk === "from" || nk === "start") from = asYear(val);
+      else if (nk === "止" || nk === "终" || nk === "至" || nk === "to" || nk === "end") to = asYear(val);
+      else if (nk === "位置" || nk === "space" || nk === "anchorSpace") {
+        const s = toStr(val).toLowerCase();
+        space = /map|地图|geo/i.test(s) ? "map" : "screen";
+      } else if (nk === "锚点" || nk === "anchor" || nk === "anchor2") {
+        const nums = String(val).match(/-?\d+(?:\.\d+)?/g);
+        if (nums && nums.length >= 2) anchor = [Number(nums[0]), Number(nums[1])];
+      } else if (nk === "横" || nk === "x") x = numOr(val) ?? x;
+      else if (nk === "纵" || nk === "y") y = numOr(val) ?? y;
+      else if (nk === "经度" || nk === "lng") {
+        x = numOr(val) ?? x;
+        space = "map";
+      } else if (nk === "纬度" || nk === "lat") {
+        y = numOr(val) ?? y;
+        space = "map";
+      } else if (nk === "字号" || nk === "size" || nk === "scale") size = numOr(val) ?? size;
+      else if (nk === "颜色" || nk === "color") color = toStr(val);
+      else if (nk === "对齐" || nk === "align") align = TEXT_ALIGN[normKey(val)] ?? align;
+      else if (nk === "入场" || nk === "enter" || nk === "特效") enter = TEXT_ENTER[toStr(val).toLowerCase()] ?? enter;
+      else if (nk === "色调" || nk === "tone" || nk === "色") tone = toStr(val);
+      else if (nk === "层" || nk === "图层" || nk === "layers") layers = parseLayerInput(val);
+      else if (nk === "聚焦" || nk === "focus") focus = toStr(val);
+      else if (nk === "取景" || nk === "view" || nk === "机位") view = parseViewInput(val);
+      else if (nk === "框宽" || nk === "宽" || nk === "w" || nk === "width") w = numOr(val);
+      else if (nk === "字体" || nk === "font" || nk === "fontfamily") font = TEXT_FONT[toStr(val).toLowerCase()] ?? TEXT_FONT[normKey(val)] ?? font;
+      else if (nk === "字重" || nk === "weight") weight = numOr(val);
+      else if (nk === "粗体" || nk === "加粗" || nk === "bold") weight = val === false ? 400 : 700;
+      else if (nk === "斜体" || nk === "italic") italic = val !== false && val !== "false";
+      else if (nk === "行距" || nk === "linegap" || nk === "lh") lineGap = numOr(val);
+      else if (nk === "字距" || nk === "trackgap" || nk === "letterspacing" || nk === "ls") trackGap = numOr(val);
+      else if (nk === "不透明度" || nk === "opacity" || nk === "透明") {
+        const raw = numOr(val);
+        if (raw != null) opacity = raw > 1 ? raw / 100 : raw;
+      } else if (nk === "描边" || nk === "stroke") stroke = parseStroke(val);
+      else if (nk === "阴影" || nk === "shadow") shadow = parseShadow(val);
+      else if (nk === "背景" || nk === "底" || nk === "bg" || nk === "background") bg = toStr(val);
+    }
+    if (!text || from === undefined || to === undefined || !(to > from)) continue;
+    // 锚点按最终「位置」解释：屏幕 = 横,纵；地图 = 纬度,经度（与取景同一读法）
+    if (anchor) {
+      if (space === "map") {
+        y = anchor[0];
+        x = anchor[1];
+      } else {
+        x = anchor[0];
+        y = anchor[1];
+      }
+    }
+    let finalId = id || `t${out.length + 1}`;
+    while (used.has(finalId)) finalId = `${finalId}b`;
+    used.add(finalId);
+    out.push({
+      id: finalId,
+      text,
+      from,
+      to,
+      space,
+      x,
+      y,
+      size: size > 0 ? size : 1,
+      color: color || undefined,
+      align,
+      enter,
+      tone: tone || undefined,
+      layers,
+      focus: focus || undefined,
+      view,
+      w: w && w > 8 ? w : undefined,
+      font,
+      weight: weight && weight >= 100 ? weight : undefined,
+      italic: italic || undefined,
+      lineGap: lineGap && lineGap >= 0.8 ? lineGap : undefined,
+      trackGap: trackGap != null && trackGap !== 0 ? trackGap : undefined,
+      opacity: opacity != null ? Math.max(0, Math.min(1, opacity)) : undefined,
+      stroke,
+      shadow,
+      bg: bg || undefined,
+    });
+  }
+  out.sort((a, b) => a.from - b.from || a.id.localeCompare(b.id));
+  return out.length ? out : undefined;
+}
+
+/** `调度:`：故事级默认上场层 / 聚焦 / 取景。 */
+export function parseSchedule(v: any): StorySchedule | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const out: StorySchedule = {};
+  for (const [k, val] of Object.entries(v as Record<string, any>)) {
+    const nk = normKey(k);
+    if (nk === "层" || nk === "图层" || nk === "layers") out.layers = parseLayerInput(val);
+    else if (nk === "聚焦" || nk === "focus") out.focus = toStr(val) || undefined;
+    else if (nk === "取景" || nk === "view" || nk === "机位") out.view = parseViewInput(val);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** 旧 `节奏.幕` → 文字素材。幕名就是字幕内容，调度字段原样变成覆盖。
+ *  这里只做读时兼容；真正写回时 setSceneTexts 会顺手删掉 `节奏.幕`。 */
+export function textsFromActs(acts: Act[] | undefined): TextMaterial[] {
+  if (!acts?.length) return [];
+  return acts
+    .map((a, i) => ({
+      id: `t${i + 1}`,
+      text: a.name,
+      from: a.from,
+      to: a.to,
+      space: "screen" as const,
+      x: 0.5,
+      y: 0.86,
+      size: 1,
+      align: "center" as const,
+      enter: a.enter,
+      tone: a.tone,
+      layers: a.layers,
+      focus: a.focusText,
+      view: a.view,
+    }))
+    .sort((a, b) => a.from - b.from || a.id.localeCompare(b.id));
+}
+
 export function parseCamera(v: any): RawCameraKey[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: RawCameraKey[] = [];
@@ -290,6 +574,56 @@ export function parseCamera(v: any): RawCameraKey[] | undefined {
     out.push({ t, lng, lat, hierarchy, zoom, ease });
   }
   out.sort((a, b) => a.t - b.t);
+  return out.length ? out : undefined;
+}
+
+/** `时基:`：固定换算，1 秒 = N 年。写成 `1秒=2.6年` 或直接写 2.6 都认。
+ *  有它就忽略 `节奏.分段 / 停顿`——固定比例和变速是两套时间观，不能同时生效。 */
+export function parseTimebase(v: any): number | null {
+  if (v == null) return null;
+  if (typeof v === "number") return isFinite(v) && v > 0 ? v : null;
+  const s = toStr(v);
+  if (!s) return null;
+  const eq = s.match(/=\s*(\d+(?:\.\d+)?)/);
+  const n = eq ? Number(eq[1]) : Number(s);
+  return isFinite(n) && n > 0 ? n : null;
+}
+
+/** `运镜:`：运镜片段列表。每段 = 起止年份 + 起景/止景 + 缓动。 */
+export function parseCameraClips(v: any): CameraClip[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: CameraClip[] = [];
+  const used = new Set<string>();
+  const asYear = (x: any): number | undefined => (typeof x === "number" ? x : parseYearToken(String(x)) ?? numOr(x));
+  for (const raw of v) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    let id = "";
+    let name = "";
+    let from: number | undefined;
+    let to: number | undefined;
+    let start: CameraClip["start"] | undefined;
+    let end: CameraClip["end"] | undefined;
+    let ease = "";
+    for (const [k, val] of Object.entries(raw as Record<string, any>)) {
+      const nk = normKey(k);
+      if (nk === "id" || nk === "键") id = toStr(val);
+      else if (nk === "名称" || nk === "name" || nk === "标题") name = toStr(val);
+      else if (nk === "起" || nk === "始" || nk === "from" || nk === "start") from = asYear(val);
+      else if (nk === "止" || nk === "终" || nk === "至" || nk === "to" || nk === "end") to = asYear(val);
+      else if (nk === "起景" || nk === "startview" || nk === "fromview" || nk === "起点") start = parseViewInput(val);
+      else if (nk === "止景" || nk === "endview" || nk === "toview" || nk === "终点") end = parseViewInput(val);
+      else if (nk === "缓动" || nk === "ease" || nk === "easing") ease = toStr(val);
+    }
+    if (from === undefined || to === undefined || !(to > from)) continue;
+    const sv = start ?? end;
+    const ev = end ?? start;
+    if (!sv || !ev) continue;
+    let finalId = id || `c${out.length + 1}`;
+    while (used.has(finalId)) finalId = `${finalId}b`;
+    used.add(finalId);
+    out.push({ id: finalId, name: name || "镜头", from, to, start: sv, end: ev, ease: ease || undefined });
+  }
+  out.sort((a, b) => a.from - b.from || a.id.localeCompare(b.id));
   return out.length ? out : undefined;
 }
 

@@ -5,5 +5,5 @@
   "minAppVersion": "1.5.0",
   "description": "把笔记标在地图与时间轴上：坐标、图层、层级聚合、年代滑杆，支持自定义底图。",
   "author": "lin",
-  "isDesktopOnly": false
+  "isDesktopOnly": true
 }

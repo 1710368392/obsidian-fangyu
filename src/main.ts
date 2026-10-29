@@ -9,9 +9,10 @@ import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
 import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
 import { RouteBookMigrateModal } from "./ui/routeBookMigrateModal";
 import { migrateLegacyRoutes, LegacyRouteCandidate } from "./index/routeBookMigrate";
+import { migrateStoryTimebase } from "./scene/migrateTimebase";
+import { clearLegacyCamera } from "./scene/write";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
-import type { GlobeViewMode } from "./map/globe";
 import { setCustomIcons } from "./map/icons";
 import { setCustomRouteBrushes } from "./index/routeBrushes";
 import {
@@ -55,12 +56,12 @@ export default class FangyuPlugin extends Plugin {
           activeLeafType: (this.app.workspace.activeLeaf as any)?.view?.getViewType?.() ?? null,
           documentHidden: document.hidden,
           fyDiag: d ? { ...d } : null,
-          // 分镜引擎状态（排查「幕为什么不切」）+ 演出窗口（③入场/④出场）
+          // 文字调度状态（排查「文字为什么不切」）+ 演出窗口（③入场/④出场）
           act: {
             active: (view as unknown as { activeAct?: { name: string } | null })?.activeAct?.name ?? null,
-            actCount: this.index.tempo?.acts?.length ?? 0,
-            tempoSource: this.index.tempoSource,
-            acts: (this.index.tempo?.acts ?? []).map((a) => ({ name: a.name, from: a.from, to: a.to, layers: a.layers?.length ?? 0, hasView: !!a.view, enter: a.enter ?? null })),
+            textCount: this.index.storyTexts.length,
+            timebase: this.index.storyTimebase,
+            texts: this.index.storyTexts.map((t) => ({ text: t.text, from: t.from, to: t.to, layers: t.layers?.length ?? 0, hasView: !!t.view, enter: t.enter ?? null })),
             actEnter: (() => {
               const e = (view as unknown as { actEnter?: { at: number; fx: string; layers: Set<string> } | null }).actEnter;
               return e ? { fx: e.fx, layers: [...e.layers], ms: Math.round(performance.now() - e.at) } : null;
@@ -158,11 +159,11 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
-    // 诊断命令：分镜引擎回归——seek 每幕中点年，记录「该幕是否激活 + 聚焦 + 相机」。
-    // 用法：库里有带 `幕:` 的场景笔记时，REST 触发本命令后读 diag.json 的 actTest 段。
+    // 诊断命令：文字调度回归——seek 每条文字中点年，记录「是否激活 + 聚焦 + 相机」。
+    // 用法：库里有带 `文字:` 的故事笔记时，REST 触发本命令后读 diag.json 的 actTest 段。
     this.addCommand({
       id: "diag-act-test",
-      name: "诊断：分镜引擎回归（seek 每幕中点年）",
+      name: "诊断：文字调度回归（seek 每条文字中点年）",
       callback: async () => {
         try {
           const view = await this.ensureView();
@@ -170,9 +171,9 @@ export default class FangyuPlugin extends Plugin {
             new Notice("方舆：地图视图创建失败");
             return;
           }
-          const acts = view.plugin.index.tempo?.acts ?? [];
+          const acts = view.plugin.index.storyTexts ?? [];
           if (!acts.length) {
-            new Notice("方舆：当前场景没有幕——先在场景笔记写 `幕:`");
+            new Notice("方舆：当前故事没有文字素材——先在演出台加一条文字");
             return;
           }
           const v = view as unknown as {
@@ -188,7 +189,7 @@ export default class FangyuPlugin extends Plugin {
             v.setYear(y);
             await sleep(700); // 等 animateTo 落定（420ms）+ 余量
             steps.push({
-              want: a.name,
+              want: a.text,
               year: y,
               hit: v.activeAct?.name ?? null,
               focus: JSON.stringify(view.plugin.settings.focus),
@@ -202,7 +203,7 @@ export default class FangyuPlugin extends Plugin {
             `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
             JSON.stringify({ t: Date.now(), actTest: steps, actCount: acts.length })
           );
-          new Notice(`方舆：分镜回归完成（${steps.length} 幕）→ diag.json`);
+          new Notice(`方舆：文字调度回归完成（${steps.length} 条）→ diag.json`);
         } catch (e: any) {
           console.error("[fangyu] act test failed", e);
           await this.app.vault.adapter.write(
@@ -287,7 +288,7 @@ export default class FangyuPlugin extends Plugin {
     });
     this.addCommand({
       id: "edit-event-book",
-      name: "编辑事件册（当前场景）",
+      name: "编辑事件册（当前故事）",
       callback: async () => {
         const v = await this.mapView();
         v?.openEventBook();
@@ -439,19 +440,6 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "cycle-globe-view",
-      name: "切换球体视图模式（自动 / 始终球体 / 始终平面）",
-      callback: async () => {
-        const order: GlobeViewMode[] = ["auto", "globe", "flat"];
-        const next = order[(order.indexOf(this.settings.globeView) + 1) % order.length];
-        this.settings.globeView = next;
-        await this.saveSettings();
-        const label = next === "auto" ? "自动（球 ↔ 平面）" : next === "globe" ? "始终球体" : "始终平面";
-        new Notice(`方舆：球体视图 → ${label}`);
-      },
-    });
-
-    this.addCommand({
       id: "toggle-graticule",
       name: "切换球面经纬网（赤道 / 本初子午线 / 南北极）",
       callback: async () => {
@@ -515,7 +503,7 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "export-plates",
-      name: "批量导出图版（按场景的 `图版:` 年份）",
+      name: "批量导出图版（按故事的 `图版:` 年份）",
       callback: async () => {
         const view = await this.ensureView();
         if (!view) {
@@ -569,11 +557,11 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "export-pack",
-      name: "导出地图包（当前场景 → <场景>.fangyu）",
+      name: "导出地图包（当前故事 → <故事>.fangyu）",
       callback: async () => {
         const scope = this.index.scope;
         if (!this.settings.activeScene || !scope) {
-          new Notice("方舆：先切到一个场景再打包（命令「切换图志范围」）");
+          new Notice("方舆：先切到一个故事再打包（命令「切换图志范围」）");
           return;
         }
         try {
@@ -605,8 +593,6 @@ export default class FangyuPlugin extends Plugin {
         for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
           const v = leaf.view;
           if (v instanceof FangyuMapView) {
-            v.syncFocusCountryOptions();
-            v.syncFocusAdmin1Options();
             v.fitToFocus();
             v.invalidate();
           }
@@ -616,15 +602,61 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "migrate-timebase",
+      name: "维护：旧故事升级到固定时基（保总时长）",
+      callback: async () => {
+        const scenes = this.index.sceneNotes.slice();
+        let changed = 0;
+        let skipped = 0;
+        const rows: string[] = [];
+        for (const s of scenes) {
+          try {
+            const r = await migrateStoryTimebase(this.app, s);
+            if (!r) continue;
+            if (r.skipped) skipped++;
+            else {
+              changed++;
+              rows.push(`${r.name} → 1秒=${r.timebase}年 · ${r.texts} 条文字`);
+            }
+          } catch (e) {
+            console.error("[fangyu] migrate timebase failed", s.path, e);
+          }
+        }
+        await this.rebuildIndex();
+        this.refreshViews();
+        new Notice(`方舆：${changed} 个故事已升级到固定时基${skipped ? `（${skipped} 个已有）` : ""}`);
+        if (rows.length) console.info("[fangyu] timebase migration\n" + rows.join("\n"));
+      },
+    });
+
+    this.addCommand({
+      id: "clear-legacy-camera",
+      name: "维护：清空旧镜头关键帧（镜头改为运镜片段）",
+      callback: async () => {
+        let n = 0;
+        for (const s of this.index.sceneNotes.slice()) {
+          try {
+            if (await clearLegacyCamera(this.app, s.path)) n++;
+          } catch (e) {
+            console.error("[fangyu] clear camera failed", s.path, e);
+          }
+        }
+        await this.rebuildIndex();
+        this.refreshViews();
+        new Notice(`方舆：已清空 ${n} 个故事的旧镜头关键帧`);
+      },
+    });
+
+    this.addCommand({
       id: "switch-scene",
-      name: "切换图志范围（全库 / 某个场景）",
+      name: "切换图志范围（全库 / 某个故事）",
       callback: () => {
         const items: SceneChoice[] = [{ path: "", name: "全库一图", folder: "" }];
         for (const s of this.index.sceneNotes) {
           items.push({ path: s.path, name: s.name, folder: s.folder });
         }
         if (items.length === 1) {
-          new Notice("方舆：还没发现 `类型: 场景` 的笔记");
+          new Notice("方舆：还没发现 `类型: 故事` 的笔记");
           return;
         }
         new SceneSwitchModal(this.app, items, (c) => void this.switchScope(c.path, c.name)).open();
@@ -1047,6 +1079,11 @@ export default class FangyuPlugin extends Plugin {
       : Math.round(this.settings.outlineDepth);
     this.settings.outlineLevels = levelsFromDepth(this.settings.outlineDepth);
     if (before !== this.settings.outlineDepth) await this.saveData(this.settings);
+    // 球体视图固定「始终球体」（2026-10-28）：旧档的 auto / flat 一次性迁过来
+    if (this.settings.globeView !== "globe") {
+      this.settings.globeView = "globe";
+      await this.saveData(this.settings);
+    }
   }
 
   async saveSettings() {

@@ -1,21 +1,20 @@
 import { Menu, setIcon } from "obsidian";
-import { formatYear } from "../geo/year";
 import { depthName } from "../settings";
 
 export interface StatusBarModel {
   basemapMode: "outline" | "online";
   /** 图世界 / 球体 / 平面 */
   globe: string;
-  scopeText: string;
-  year: number | null;
+  showText: string;
   activeActName: string | null;
   solo: boolean;
-  count: number;
   graticule: boolean;
   provinceTiers: boolean;
   levelText: string;
   focusText: string;
   selectedText: string;
+  /** 「选中」章的素材色：跟谱面条同一套颜色（标点=层色 / 路线色 / 文字 / 镜头）；空 = 不染色 */
+  selectedColor: string;
   /** 选中标点的样式快照，用来让 key 感知样式编辑 */
   selectedStyleJson: string;
   selectedRoutePath: string;
@@ -30,6 +29,18 @@ export interface StatusBarHost {
   toggleTracks(): void;
   splitRight(): void;
   renderStyles(): void;
+  /** 底图切换：简图（离线轮廓）/ 在线（高德瓦片） */
+  setBasemap(mode: "outline" | "online"): void;
+  /** 球面经纬网开关（球体模式） */
+  toggleGraticule(): void;
+  /** 省名分层显示开关 */
+  toggleProvinceTiers(): void;
+  /** 打开聚焦选择器（国家 / 一级行政区） */
+  openFocusPicker(): void;
+  /** 自定义底图世界（⋯ 菜单里的手动切换） */
+  worlds(): Array<{ id: string; name: string }>;
+  currentWorld(): string;
+  setWorld(id: string): void;
   /** 当前边界档位：-1 关 / 0 洲 / 1 国 / 2 省 / 3 市 / 4 县 */
   depth(): number;
   /** 循环下一档：关 → 洲 → 国 → 省 → 市 → 县 → 关 */
@@ -68,30 +79,46 @@ export class StatusBar {
     setIcon(kebab, "more-vertical");
     kebab.title = "更多";
     kebab.onclick = (ev) => {
-      new Menu()
-        .addItem((mi) =>
-          mi.setTitle("重建索引").setIcon("refresh-cw").onClick(async () => {
-            await this.host.rebuildIndex();
-          })
-        )
-        .addItem((mi) =>
-          mi.setTitle("聚焦：重置为全世界").setIcon("globe").onClick(async () => {
-            await this.host.resetFocus();
-          })
-        )
-        .addItem((mi) =>
+      const menu = new Menu();
+      menu.addItem((mi) =>
+        mi.setTitle("重建索引").setIcon("refresh-cw").onClick(async () => {
+          await this.host.rebuildIndex();
+        })
+      );
+      menu.addItem((mi) =>
+        mi.setTitle("聚焦：重置为全世界").setIcon("globe").onClick(async () => {
+          await this.host.resetFocus();
+        })
+      );
+      menu.addItem((mi) =>
+        mi
+          .setTitle(this.host.tracksVisible() ? "隐藏时间轴轨道" : "显示时间轴轨道")
+          .setIcon("gantt-chart")
+          .onClick(() => this.host.toggleTracks())
+      );
+      menu.addItem((mi) =>
+        mi
+          .setTitle("向右分屏")
+          .setIcon("split-square-horizontal")
+          .onClick(() => this.host.splitRight())
+      );
+      // 地图切换（内置 / 自定义世界）：左上角只显示当前演出，地图入口收在这里
+      menu.addSeparator();
+      menu.addItem((mi) =>
+        mi
+          .setTitle("地图：内置 · 真实地理")
+          .setChecked(!this.host.currentWorld())
+          .onClick(() => this.host.setWorld(""))
+      );
+      for (const w of this.host.worlds()) {
+        menu.addItem((mi) =>
           mi
-            .setTitle(this.host.tracksVisible() ? "隐藏时间轴轨道" : "显示时间轴轨道")
-            .setIcon("gantt-chart")
-            .onClick(() => this.host.toggleTracks())
-        )
-        .addItem((mi) =>
-          mi
-            .setTitle("向右分屏")
-            .setIcon("split-square-horizontal")
-            .onClick(() => this.host.splitRight())
-        )
-        .showAtMouseEvent(ev);
+            .setTitle(`地图：${w.name}`)
+            .setChecked(this.host.currentWorld() === w.id)
+            .onClick(() => this.host.setWorld(w.id))
+        );
+      }
+      menu.showAtMouseEvent(ev);
     };
     this.update(true);
   }
@@ -102,14 +129,13 @@ export class StatusBar {
     const key = [
       m.basemapMode,
       m.globe,
-      m.scopeText,
-      m.year,
-      m.count,
+      m.showText,
       m.graticule,
       m.provinceTiers,
       m.levelText,
       m.focusText,
       m.selectedText,
+      m.selectedColor,
       m.selectedRoutePath,
       m.selectedStyleJson,
       m.solo,
@@ -118,30 +144,76 @@ export class StatusBar {
     if (!force && key === this.lastKey) return;
     this.lastKey = key;
 
-    if (this.brandName) this.brandName.setText(m.scopeText || "方舆 · 图志");
+    if (this.brandName) this.brandName.setText(m.showText || "方舆 · 图志");
 
     const chips = this.chips;
     chips.empty();
     const chip = (txt: string, cls?: string) =>
       chips.createSpan({ cls: "fy-chip" + (cls ? " " + cls : ""), text: txt });
-    chip(`视图：${m.basemapMode === "outline" ? "简图" : "在线"} · ${m.globe}`);
-    if (m.scopeText) chip(m.scopeText);
-    chip(m.year == null ? "全部年代" : formatYear(m.year));
-    if (m.activeActName) chip(`幕：${m.activeActName}`, "fy-chip-act");
+    // 视图章兼底图开关（图面面板那组分段按钮搬到这里）：两个形态，点一下换一个
+    const viewBtn = chips.createEl("button", {
+      cls: "fy-chip fy-sb-view",
+      text: `视图：${m.basemapMode === "outline" ? "简图" : "在线"} · ${m.globe}`,
+    });
+    viewBtn.title = "点一下切换底图：简图 ↔ 在线";
+    viewBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      viewBtn.blur();
+      this.host.setBasemap(m.basemapMode === "outline" ? "online" : "outline");
+    };
+    // 年份与地点数在地图左下角标（fy-hud）里有，也不再占章。
+    if (m.activeActName) chip(`文字：${m.activeActName}`, "fy-chip-act");
     if (m.solo) chip("单独查看", "fy-chip-act");
-    chip(`${m.count} 个地点`);
-    if (m.graticule) chip("经纬网 开");
-    if (m.provinceTiers) chip("省名 开");
+    // 地点数在地图左下角标（fy-hud）里有，状态栏不再重复
+    // 注记章兼开关（图面面板那组搬到这里）：关的时候也留着，否则没法再打开
+    const toggleChip = (txt: string, on: boolean, title: string, toggle: () => void) => {
+      const b = chips.createEl("button", {
+        cls: "fy-chip fy-sb-toggle" + (on ? "" : " off"),
+        text: txt,
+      });
+      b.title = title;
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        b.blur();
+        toggle();
+      };
+    };
+    toggleChip(
+      `经纬网 ${m.graticule ? "开" : "关"}`,
+      m.graticule,
+      "点一下开关球面经纬网（赤道 / 本初子午线 / 南北极）",
+      () => this.host.toggleGraticule()
+    );
+    toggleChip(
+      `省名 ${m.provinceTiers ? "开" : "关"}`,
+      m.provinceTiers,
+      "点一下开关省名分层显示",
+      () => this.host.toggleProvinceTiers()
+    );
     // 边界层级换成可以点的按钮组（原来只是「边界：洲国省」的只读文字）。
     // chips 是 flex 容器，appendChild 就是把它插到「省名」之后、「聚焦」之前。
     chips.appendChild(this.levelsEl);
     this.renderLevels();
-    if (m.focusText) chip(m.focusText);
-    chip(m.selectedText, m.selectedText === "未选中元素" ? "fy-chip-dim" : "fy-chip-sel");
+    // 聚焦章兼入口：没聚焦时也要留着（否则没有地方再设聚焦）
+    const focusBtn = chips.createEl("button", {
+      cls: "fy-chip fy-sb-focus",
+      text: m.focusText || "聚焦：全世界",
+    });
+    focusBtn.title = "点一下选择聚焦国家 / 一级行政区";
+    focusBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      focusBtn.blur();
+      this.host.openFocusPicker();
+    };
+    const selChip = chip(m.selectedText, m.selectedText === "未选中元素" ? "fy-chip-dim" : m.selectedColor ? "fy-chip-tint" : "fy-chip-sel");
+    // 颜色来自图层设置（用户可编辑），只认十六进制，别把任意字符串塞进 CSS 自定义属性
+    if (m.selectedColor && /^#[0-9a-f]{3,8}$/i.test(m.selectedColor)) selChip.style.setProperty("--tint", m.selectedColor);
 
-    // 窄窗溢出：放不下的 chip 收进「⋯」（保底保留首个「视图」与末尾「选中」）。
-    // clientWidth 为 0 = 还没布局（onOpen 首次调用），这时不判断，等 resize 的强制刷新
-    const chipEls = Array.from(chips.querySelectorAll<HTMLElement>(".fy-chip"));
+    // 窄窗溢出：放不下的**纯显示**章收进「⋯」（保底保留首个「视图」与末尾「选中」）。
+    // clientWidth 为 0 = 还没布局（onOpen 首次调用），这时不判断，等 resize 的强制刷新。
+    // 可点的章（视图 / 注记 / 聚焦）不能折：折进「⋯」就点不到了，而面板已经删掉，
+    // 这里是唯一入口；边界按钮也带 fy-chip 类但嵌在 fy-sb-levels 里，同样不在折叠范围。
+    const chipEls = Array.from(chips.querySelectorAll<HTMLElement>(":scope > .fy-chip:not(button)"));
     if (chipEls.length > 2 && chips.clientWidth > 0 && chips.scrollWidth > chips.clientWidth + 1) {
       const hidden: string[] = [];
       for (let i = chipEls.length - 2; i >= 1; i--) {

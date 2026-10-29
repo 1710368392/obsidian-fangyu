@@ -12,7 +12,8 @@
 import { App, parseYaml, stringifyYaml, TFile } from "obsidian";
 import { parseYearToken } from "../geo/year";
 import { numOr } from "../util/str";
-import type { RawCameraKey } from "./types";
+import { parseTempo, textsFromActs } from "./parse";
+import type { CameraClip, RawCameraKey, StorySchedule, TextMaterial } from "./types";
 
 /** frontmatter 的边界（与 index/eventBook.ts 同一套切法） */
 const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
@@ -89,94 +90,262 @@ export function cameraKeyOf(t: number, v: { lng: number; lat: number; zoom: numb
   return { t, lng: v.lng, lat: v.lat, zoom: v.zoom };
 }
 
-/* ─────────────────────────── 幕 ─────────────────────────── */
+/* ─────────────────────────── 文字 / 调度 ─────────────────────────── */
 
-/** 「幕」藏在 `节奏:` 底下（不是顶层）——这是真实笔记的样子，别按顶层写。
- *  create = true 时缺什么建什么。 */
-function actsArray(data: Record<string, any>, create = false): any[] | null {
-  let tempo = data["节奏"];
-  if (!tempo || typeof tempo !== "object" || Array.isArray(tempo)) {
-    if (!create) return null;
-    tempo = {};
-    data["节奏"] = tempo;
-  }
-  let acts = tempo["幕"];
-  if (!Array.isArray(acts)) {
-    if (!create) return null;
-    acts = [];
-    tempo["幕"] = acts;
-  }
-  return acts;
+const round3 = (n: number): number => Math.round(n * 1000) / 1000;
+
+/** 运镜片段 → YAML 项 */
+export function cameraToYaml(c: CameraClip): Record<string, any> {
+  return {
+    id: c.id,
+    ...(c.name ? { 名称: c.name } : {}),
+    起: round3(c.from),
+    止: round3(c.to),
+    起景: `${round3(c.start.lat)}, ${round3(c.start.lng)}, ${round3(c.start.zoom)}`,
+    止景: `${round3(c.end.lat)}, ${round3(c.end.lng)}, ${round3(c.end.zoom)}`,
+    ...(c.ease ? { 缓动: c.ease } : {}),
+  };
 }
 
-/** 改一幕的字段：只动这一个幕，其余幕原样保留。
- *  patch 的键用笔记里的中文字段名（名称/起/止/色调/层/聚焦/取景/入场）；
- *  值为 undefined 或空串 = 删掉这个键（而不是留个空字符串在 YAML 里）。 */
-export async function updateAct(
+/** 写出完整 `运镜:` 列表。 */
+export async function setSceneCameras(app: App, path: string, cameras: CameraClip[]): Promise<boolean> {
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) return false;
+  const fm = app.metadataCache.getFileCache(f)?.frontmatter;
+  if (!fm) return false;
+  const want = cameras.length ? cameras.map(cameraToYaml) : null;
+  // 内容没变就别写：processFrontMatter 等不到 changed 事件会一直挂着，把写回队列堵死
+  if (same(fm["运镜"], want)) return true;
+  await app.fileManager.processFrontMatter(f, (data) => {
+    if (want) data["运镜"] = want;
+    else delete data["运镜"];
+  });
+  return true;
+}
+
+/** 清掉旧 `镜头:` 关键帧（2026-10-28 起镜头改为可拖拽的 `运镜:` 片段）。 */
+export async function clearLegacyCamera(app: App, path: string): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    delete data["镜头"];
+  });
+}
+
+export function newCameraId(cameras: CameraClip[]): string {
+  const used = new Set(cameras.map((c) => c.id));
+  let id = "cx" + Date.now().toString(36);
+  let n = 2;
+  while (used.has(id)) id = "cx" + Date.now().toString(36) + n++;
+  return id;
+}
+
+/** 文字素材 → YAML 项。默认值不写，笔记保持可读。 */
+/** frontmatter 里的值是否已经和要写的一致（顺序、数值都要一致才算）。 */
+function same(cur: unknown, want: unknown): boolean {
+  if (cur === want) return true;
+  if (cur == null || want == null) return (cur ?? null) === (want ?? null);
+  try {
+    return JSON.stringify(cur) === JSON.stringify(want);
+  } catch (e) {
+    return false;
+  }
+}
+
+export function textToYaml(t: TextMaterial): Record<string, any> {
+  const o: Record<string, any> = {
+    id: t.id,
+    内容: t.text,
+    起: round3(t.from),
+    止: round3(t.to),
+  };
+  if (t.space === "map") {
+    o.位置 = "地图";
+    o.锚点 = `${round3(t.y)}, ${round3(t.x)}`; // 纬度, 经度
+  } else if (Math.abs(t.x - 0.5) > 1e-6 || Math.abs(t.y - 0.86) > 1e-6) {
+    o.锚点 = `${round3(t.x)}, ${round3(t.y)}`;
+  }
+  if (Math.abs(t.size - 1) > 1e-6) o.字号 = round3(t.size);
+  if (t.color) o.颜色 = t.color;
+  if (t.align !== "center") o.对齐 = t.align === "left" ? "左" : "右";
+  if (t.enter) o.入场 = t.enter;
+  if (t.tone) o.色调 = t.tone;
+  if (t.layers?.length) o.层 = t.layers;
+  if (t.focus) o.聚焦 = t.focus;
+  if (t.view) o.取景 = `${round3(t.view.lat)}, ${round3(t.view.lng)}, ${round3(t.view.zoom)}`;
+  if (t.w) o.框宽 = round3(t.w);
+  if (t.font) o.字体 = t.font;
+  if (t.weight && t.weight !== 500) o.字重 = t.weight;
+  if (t.italic) o.斜体 = true;
+  if (t.lineGap) o.行距 = round3(t.lineGap);
+  if (t.trackGap) o.字距 = round3(t.trackGap);
+  if (t.opacity != null && t.opacity < 1) o.不透明度 = round3(t.opacity);
+  if (t.stroke) o.描边 = `${t.stroke.color}, ${round3(t.stroke.width)}`;
+  if (t.shadow) o.阴影 = `${t.shadow.color}, ${round3(t.shadow.blur)}, ${round3(t.shadow.x)}, ${round3(t.shadow.y)}`;
+  if (t.bg) o.背景 = t.bg;
+  return o;
+}
+
+/** 在 processFrontMatter 的 data 上落 `文字:`（含旧 `节奏.幕` 的折叠与摘除）。
+ *  返回真正写进去的列表——首次写回可能把旧幕并进来了，跟传进来的不一定一样。 */
+function applyTextsField(data: Record<string, any>, texts: TextMaterial[]): TextMaterial[] {
+  let out = texts;
+  const tempo = data["节奏"];
+  const legacy = tempo && typeof tempo === "object" && !Array.isArray(tempo) && Array.isArray(tempo["幕"]) ? tempo["幕"] : null;
+  // 第一次把旧幕折成文字：UI 可能还没拿到旧幕（索引差半拍），这里兜底合并，
+  // 免得「加一条新文字」把旧幕全冲掉。
+  if (!Array.isArray(data["文字"]) && legacy?.length) {
+    const old = textsFromActs(parseTempo({ 基础速度: tempo["基础速度"], 幕: legacy })?.acts ?? []);
+    const legacyIds = new Set(old.map((t) => t.id));
+    // UI 已经拿到旧幕（id 对得上）= 这一份就是完整列表，别再合并；
+    // 索引差半拍、UI 只带着新文字时才把旧幕补进来，防止冲掉旧内容。
+    if (!out.some((t) => legacyIds.has(t.id))) out = [...old, ...out];
+  }
+  if (out.length) data["文字"] = out.map(textToYaml);
+  else delete data["文字"];
+  if (tempo && typeof tempo === "object" && !Array.isArray(tempo)) {
+    // 旧笔记的分段/停顿可能是解析时从幕推出来的（没显式写）：
+    // 摘幕之前先按同样的规则落成显式字段，播放手感才不会变。
+    // 只按旧幕落，不把刚加的文字算进去——新文字不该凭空多一个停顿。
+    if (legacy?.length) {
+      const acts = parseTempo({ 基础速度: tempo["基础速度"], 幕: legacy })?.acts ?? [];
+      const rate = numOr(tempo["基础速度"]) ?? 6;
+      if (!Array.isArray(tempo["分段"])) {
+        tempo["分段"] = acts.map((a) => ({ 起: round3(a.from), 止: round3(a.to), 速度: rate }));
+      }
+      if (!Array.isArray(tempo["停顿"])) {
+        tempo["停顿"] = acts.map((a) => ({ 年: round3(a.to), 秒: 1.2 }));
+      }
+    }
+    delete tempo["幕"];
+    if (!Object.keys(tempo).length) delete data["节奏"];
+  }
+  return out;
+}
+
+/** 写出完整 `文字:` 列表，并摘掉旧的 `节奏.幕`（幕 = 文字素材，不能两套并存）。
+ *  返回实际写入的列表（首次写回会把旧幕并进来）；失败返回 null。 */
+export async function setSceneTexts(app: App, path: string, texts: TextMaterial[]): Promise<TextMaterial[] | null> {
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) return null;
+  const cached = app.metadataCache.getFileCache(f)?.frontmatter;
+  if (!cached) return null;
+  const legacy = cached["节奏"];
+  const hasLegacyActs = !!legacy && typeof legacy === "object" && !Array.isArray(legacy) && Array.isArray(legacy["幕"]);
+  // 没变化就不写（还有旧 `节奏.幕` 要折叠时例外）：processFrontMatter 等不到
+  // changed 事件会一直挂着，演出台的写回队列会被这一条堵死
+  if (!hasLegacyActs && same(cached["文字"], texts.length ? texts.map(textToYaml) : null)) return texts;
+  let saved = texts;
+  await app.fileManager.processFrontMatter(f, (data) => {
+    saved = applyTextsField(data, texts);
+  });
+  return saved;
+}
+
+/** 写故事级默认调度（`调度:`）。空对象 = 整段删掉。 */
+export async function setStorySchedule(app: App, path: string, schedule: StorySchedule): Promise<boolean> {
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) return false;
+  if (!app.metadataCache.getFileCache(f)?.frontmatter) return false;
+  await app.fileManager.processFrontMatter(f, (data) => {
+    const out: Record<string, any> = {};
+    if (schedule.layers?.length) out["层"] = schedule.layers;
+    if (schedule.focus) out["聚焦"] = schedule.focus;
+    if (schedule.view) out["取景"] = `${round3(schedule.view.lat)}, ${round3(schedule.view.lng)}, ${round3(schedule.view.zoom)}`;
+    if (Object.keys(out).length) data["调度"] = out;
+    else delete data["调度"];
+  });
+  return true;
+}
+
+/** 写故事固定时基：1 秒 = N 年。null = 删掉，回到旧节奏。
+ *  不碰 `节奏:`——旧分段/停顿留在笔记里，撤销时基就恢复。 */
+export async function setStoryTimebase(app: App, path: string, n: number | null): Promise<boolean> {
+  if (n != null && (!isFinite(n) || n <= 0)) return false;
+  return editSceneFrontmatter(app, path, (data) => {
+    if (n == null) delete data["时基"];
+    else data["时基"] = `1秒=${round3(n)}年`;
+  });
+}
+
+/** 生成不会撞车的文字 id。新 id 用时间戳前缀，和旧幕迁移出的 t1/t2 分开，
+ *  首次写回时才能判断「UI 是否已经拿到旧幕」。 */
+export function newTextId(texts: TextMaterial[]): string {
+  const used = new Set(texts.map((t) => t.id));
+  let id = "tx" + Date.now().toString(36);
+  let n = 2;
+  while (used.has(id)) id = "tx" + Date.now().toString(36) + n++;
+  return id;
+}
+
+/* ─────────────────────────── 谱面素材 ─────────────────────────── */
+
+/** 写出通用轨道：二维数组，一条轨可以放多条素材。空轨/空列表 = 删掉字段。 */
+export async function setSceneLanes(app: App, path: string, lanes: string[][]): Promise<boolean> {
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) return false;
+  const cached = app.metadataCache.getFileCache(f)?.frontmatter;
+  if (!cached) return false;
+  // 空轨是有效的一层（拖到下面「假装」的层落下来就是它），只清脏 key 不丢空层
+  const clean = lanes.map((lane) => lane.map((k) => String(k)).filter(Boolean));
+  const want = clean.some((lane) => lane.length) ? clean : null;
+  if (same(cached["轨道"], want)) return true;
+  await app.fileManager.processFrontMatter(f, (data) => {
+    if (want) data["轨道"] = want;
+    else delete data["轨道"];
+  });
+  return true;
+}
+
+/** 一次 `processFrontMatter` 同时落 `文字:` / `运镜:` / `轨道:`（传哪个落哪个）。
+ *  拖一次素材本来要写两次：两次 changed、两个「索引还没追上来就又改一次」的竞态窗口，
+ *  而我们被这类窗口咬过（连改丢编辑、半提交）。实测合并能省掉第二次写的全部开销。 */
+export async function setSceneStoryFields(
   app: App,
   path: string,
-  idx: number,
-  patch: Record<string, any>
-): Promise<boolean> {
-  return editSceneFrontmatter(app, path, (data) => {
-    const acts = actsArray(data);
-    if (!acts || !acts[idx]) return;
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined || v === "") delete acts[idx][k];
-      else acts[idx][k] = v;
+  fields: { texts?: TextMaterial[]; cameras?: CameraClip[]; lanes?: string[][] }
+): Promise<{ ok: boolean; texts: TextMaterial[] }> {
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) return { ok: false, texts: fields.texts ?? [] };
+  const fm = app.metadataCache.getFileCache(f)?.frontmatter;
+  if (!fm) return { ok: false, texts: fields.texts ?? [] };
+
+  const legacy = fm["节奏"];
+  const hasLegacyActs = !!legacy && typeof legacy === "object" && !Array.isArray(legacy) && Array.isArray(legacy["幕"]);
+  const wantTexts = fields.texts ? (fields.texts.length ? fields.texts.map(textToYaml) : null) : undefined;
+  const doTexts = !!fields.texts && (hasLegacyActs || !same(fm["文字"], wantTexts ?? null));
+  const wantCams = fields.cameras ? (fields.cameras.length ? fields.cameras.map(cameraToYaml) : null) : undefined;
+  const doCams = !!fields.cameras && !same(fm["运镜"], wantCams ?? null);
+  // 空轨是有效的一层，只清脏 key 不丢空层
+  const cleanLanes = fields.lanes ? fields.lanes.map((lane) => lane.map((k) => String(k)).filter(Boolean)) : null;
+  const wantLanes = cleanLanes ? (cleanLanes.some((lane) => lane.length) ? cleanLanes : null) : undefined;
+  const doLanes = !!fields.lanes && !same(fm["轨道"], wantLanes ?? null);
+  if (!doTexts && !doCams && !doLanes) return { ok: true, texts: fields.texts ?? [] };
+
+  let saved = fields.texts ?? [];
+  await app.fileManager.processFrontMatter(f, (data) => {
+    if (doTexts && fields.texts) saved = applyTextsField(data, fields.texts);
+    if (doCams) {
+      if (wantCams) data["运镜"] = wantCams;
+      else delete data["运镜"];
+    }
+    if (doLanes) {
+      if (wantLanes) data["轨道"] = wantLanes;
+      else delete data["轨道"];
     }
   });
+  return { ok: true, texts: saved };
 }
 
-/** 删掉一幕 */
-export async function dropAct(app: App, path: string, idx: number): Promise<boolean> {
-  return editSceneFrontmatter(app, path, (data) => {
-    const acts = actsArray(data);
-    if (!acts || !acts[idx]) return;
-    acts.splice(idx, 1);
+/** 演出台谱面里的素材列表（旧一维写法，保留给迁移/兼容调用）。 */
+export async function setSceneTracks(app: App, path: string, keys: string[]): Promise<boolean> {
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) return false;
+  if (!app.metadataCache.getFileCache(f)?.frontmatter) return false;
+  // processFrontMatter 会等 metadataCache 一起更新；用 vault.modify 自己写的话，
+  // 文件一变触发的索引重建可能先读到旧缓存，刚拖进来的轨道会闪一下消失。
+  await app.fileManager.processFrontMatter(f, (data) => {
+    const next = keys.map((k) => String(k)).filter(Boolean);
+    if (next.length) data["轨道"] = next;
+    else delete data["轨道"];
   });
-}
-
-/* ─────────────────────────── 节奏 ─────────────────────────── */
-
-/** 改 `节奏:` 里的字段：基础速度 / 分段 / 停顿。
- *  没动到的键一律原样留着（`节奏.幕` 就在同一个对象里，别顺手抹了）。 */
-export async function updateTempo(
-  app: App,
-  path: string,
-  patch: { 基础速度?: number; 分段?: any[]; 停顿?: any[] }
-): Promise<boolean> {
-  return editSceneFrontmatter(app, path, (data) => {
-    let tempo = data["节奏"];
-    if (!tempo || typeof tempo !== "object" || Array.isArray(tempo)) {
-      tempo = {};
-      data["节奏"] = tempo;
-    }
-    if (patch.基础速度 != null) tempo["基础速度"] = Number(patch.基础速度.toFixed(3));
-    if (patch.分段) {
-      const segs = patch.分段.filter((s) => s && s.起 != null && s.止 != null);
-      // 空数组就删掉这个键：留 `分段: []` 会让人以为这里有配置
-      if (segs.length) tempo["分段"] = segs;
-      else delete tempo["分段"];
-    }
-    if (patch.停顿) {
-      const holds = patch.停顿.filter((h) => h && h.年 != null);
-      if (holds.length) tempo["停顿"] = holds;
-      else delete tempo["停顿"];
-    }
-  });
-}
-
-/** 在 afterIdx 之后插一幕：起 = 前一幕的止，止 = 再往后一幕的起（没有就顺延 20 年） */
-export async function addAct(app: App, path: string, afterIdx: number): Promise<boolean> {
-  return editSceneFrontmatter(app, path, (data) => {
-    const acts = actsArray(data, true)!;
-    const prev = acts[afterIdx] as any | undefined;
-    const next = acts[afterIdx + 1] as any | undefined;
-    const from = prev ? Number(prev["止"] ?? prev["起"] ?? 0) : 0;
-    const to = next ? Number(next["起"] ?? from + 20) : from + 20;
-    const act: Record<string, any> = { 名称: "新的一幕", 起: from, 止: to > from ? to : from + 20 };
-    act.止 = Math.max(Number(act.止), from + 1);
-    acts.splice(afterIdx + 1, 0, act);
-  });
+  return true;
 }

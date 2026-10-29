@@ -485,8 +485,22 @@ export function fmtYear(v: number): string {
   return formatYearShort(v);
 }
 
+/** 写 `存在:` 的「止」端。解析端把月份当「含该月末」（`asEnd` 会补一个月），
+ *  所以 126 年 2 月初这个瞬间要写成 `126-01`；沿用起点那套写法（+1 月）会让读回来的值
+ *  多 1/12 年——每拖一次标点，止端就累积漂一格。 */
+export function fmtYearEnd(v: number): string {
+  const MONTH = 1 / 12;
+  const whole = Math.floor(v + 1e-6);
+  const frac = v - whole;
+  const idx = Math.round(frac * 12);
+  if (frac > 1e-6 && Math.abs(frac - idx * MONTH) < 1e-5 && idx >= 1 && idx <= 12) {
+    return `${whole}-${String(idx).padStart(2, "0")}`;
+  }
+  return fmtYear(v);
+}
+
 export function fmtInterval(s: number, e: number): string {
-  return e - s <= 0.15 ? fmtYear(s) : `${fmtYear(s)}..${fmtYear(e)}`;
+  return e - s <= 0.15 ? fmtYear(s) : `${fmtYear(s)}..${fmtYearEnd(e)}`;
 }
 
 import { Notice } from "obsidian";

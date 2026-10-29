@@ -141,19 +141,22 @@ export function formatYear(y: number): string {
   if (!isFinite(y)) return "?";
   const neg = y < 0;
   const ay = Math.abs(y);
-  const whole = Math.floor(ay + EPS);
-  const frac = ay - whole;
+  // 沿数轴切年，不能先取绝对值：解析端是 `-Y-mm → -Y + (m-1)/12`（月往前推），
+  // 按绝对值切会把 -82.417 写成 "-82-06"，读回来变成 -81.583（负年份拖一次漂 5/6 年）。
+  const whole = Math.floor(y + EPS);
+  const frac = y - whole;
+  const dispYear = Math.abs(whole);
 
   // 月份边界：0 = 1 月，1/12 = 2 月……
   if (frac > EPS && frac < 1 - EPS) {
     const monthIndex = Math.round(frac * 12);
     if (monthIndex >= 1 && monthIndex <= 11 && Math.abs(frac - monthIndex * MONTH) < 1e-5) {
       const m = monthIndex + 1;
-      return neg ? `前 ${whole} 年 ${m} 月` : `${whole}-${String(m).padStart(2, "0")}`;
+      return neg ? `前 ${dispYear} 年 ${m} 月` : `${whole}-${String(m).padStart(2, "0")}`;
     }
   }
 
-  if (frac < EPS) return neg ? `前 ${whole} 年` : String(whole);
+  if (frac < EPS) return neg ? `前 ${dispYear} 年` : String(whole);
   return neg ? `前 ${ay.toFixed(1)} 年` : ay.toFixed(1);
 }
 

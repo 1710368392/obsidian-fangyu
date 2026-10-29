@@ -8,16 +8,25 @@ import { parseCoord, parsePercentPair } from "../geo/coord";
 import { toStr } from "../util/str";
 import {
   CAMERA_KEYS,
+  CAMERA_CLIP_KEYS,
   FX_KEYS,
   KEYFRAME_KEYS,
   SCENE_TYPE_KEYS,
+  SCHEDULE_KEYS,
   TEMPO_KEYS,
+  TEXT_KEYS,
+  TIMEBASE_KEYS,
   parseCamera,
+  parseCameraClips,
   parseFx,
   parseKeyframes,
   parsePlateYears,
   parseSceneWorld,
+  parseSchedule,
   parseTempo,
+  parseTexts,
+  parseTimebase,
+  textsFromActs,
 } from "../scene/parse";
 import { electPreferred, pickScene } from "../scene/elect";
 import {
@@ -33,7 +42,18 @@ import {
 import { isRouteBookFrontmatter, routeBookItemToRaw, routeItemId } from "./routeBook";
 import { isEventBookFrontmatter, parseEventBookEntries, type SceneEvent } from "./eventBook";
 import { parseEngagements, type EngagementDraft } from "./engagements";
-import type { Engagement, EngagementSide, PlaceFx, PlaceKeyframe, TempoData, CameraKey, RawCameraKey } from "../scene/types";
+import type {
+  CameraClip,
+  Engagement,
+  EngagementSide,
+  PlaceFx,
+  PlaceKeyframe,
+  TempoData,
+  CameraKey,
+  RawCameraKey,
+  StorySchedule,
+  TextMaterial,
+} from "../scene/types";
 
 export interface Place {
   /** 唯一 id：同一篇笔记可能有多个地点 */
@@ -535,7 +555,7 @@ export class PlaceIndex {
   scope: { folder: string; source: string } | null = null;
   /** 激活场景自带的底图世界（手绘平面图等）；null = 真实地理 */
   sceneWorld: { id: string; image: string | null; source: string } | null = null;
-  /** 库里所有 `类型: 场景` 的笔记，供切换用 */
+  /** 库里所有 `类型: 场景/故事` 的笔记，供切换用 */
   sceneNotes: Array<{
     path: string;
     name: string;
@@ -543,10 +563,18 @@ export class PlaceIndex {
     mtime: number;
     /** 场景笔记自己的 `存在:`：演出范围；没写时为空 */
     range?: { start: number; end: number } | null;
-    /** 这一场自己写的幕数（不是选举出来的那份） */
+    /** 这一场自己写的幕数（旧字段，只作兼容统计） */
     acts?: number;
     /** 这一场自己的节奏（不是选举出来的那份） */
     tempo?: TempoData | null;
+    /** 这一场的故事级默认调度（`调度:`） */
+    schedule?: StorySchedule | null;
+    /** 固定时基：1 秒 = N 年 */
+    timebase?: number | null;
+    /** 运镜片段（`运镜:`） */
+    cameras?: CameraClip[];
+    /** 文字素材（`文字:`）；旧 `节奏.幕` 在读取时已折成文字 */
+    texts?: TextMaterial[];
   }> = [];
   /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
   plateYears: number[] | null = null;
@@ -560,6 +588,14 @@ export class PlaceIndex {
   /** 场景主控笔记自己的 `存在:`：全局播放时当默认入点/出点，让一场戏能自动停 */
   sceneRange: { start: number; end: number } | null = null;
   sceneSource = "";
+  /** 当前激活故事的文字素材 + 默认调度（运行时按播放头取覆盖） */
+  storyTexts: TextMaterial[] = [];
+  storySchedule: StorySchedule | null = null;
+  /** 当前激活故事的运镜片段 */
+  storyCameras: CameraClip[] = [];
+  /** 当前激活故事的固定时基：1 秒 = N 年；null = 走旧节奏 */
+  storyTimebase: number | null = null;
+  storyPath = "";
   /** 最近一次 rebuild 的 activeScene；scheduleRebuild 续用它，避免笔记改动把图志范围打回全库 */
   private activeScenePath = "";
   /** 场景主控笔记的 `镜头:`，已解析成世界坐标 */
@@ -638,6 +674,10 @@ export class PlaceIndex {
       range?: { start: number; end: number } | null;
       acts?: number;
       tempo?: TempoData | null;
+      schedule?: StorySchedule | null;
+      timebase?: number | null;
+      cameras?: CameraClip[];
+      texts?: TextMaterial[];
     }> = [];
     let activeScope: { folder: string; source: string } | null = null;
     let activeWorld: { id: string; image: string | null; source: string } | null = null;
@@ -690,7 +730,7 @@ export class PlaceIndex {
       // 节奏 / 镜头：只认「场景主控」笔记（类型: 场景）。
       // 没有场景笔记时，取最近修改的带该字段的笔记——不再跨文件合并，导出才能复现。
       const typeStr = toStr(pick(fm, SCENE_TYPE_KEYS));
-      const isScene = /场景|scene/i.test(typeStr);
+      const isScene = /场景|故事|scene|story/i.test(typeStr);
       if (isScene) {
         const ownFolder = file.path.split("/").slice(0, -1).join("/");
         const rawScope = toStr(pick(fm, SCOPE_KEYS)).replace(/\/$/, "");
@@ -717,13 +757,18 @@ export class PlaceIndex {
       }
       const tp = parseTempo(pick(fm, TEMPO_KEYS));
       if (tp) tempoCandidates.push({ tempo: tp, source: file.path, mtime: file.stat.mtime, scene: isScene });
-      // 给演出台用：每场自己的范围/幕/节奏（选举结果只给当前激活场景用）
+      // 给演出台用：每场自己的范围/节奏/文字（选举结果只给当前激活场景用）
       if (isScene) {
         const entry = sceneNotes[sceneNotes.length - 1];
         if (entry && entry.path === file.path) {
           entry.range = baseIv.start != null ? { start: baseIv.start, end: baseIv.end ?? baseIv.start } : null;
           entry.tempo = tp ?? null;
           entry.acts = tp?.acts?.length ?? 0;
+          // 文字是新模型；老笔记只有 `节奏.幕`，读时折成文字素材（写回时再摘掉旧字段）
+          entry.texts = parseTexts(pick(fm, TEXT_KEYS)) ?? textsFromActs(tp?.acts);
+          entry.schedule = parseSchedule(pick(fm, SCHEDULE_KEYS)) ?? null;
+          entry.timebase = parseTimebase(pick(fm, TIMEBASE_KEYS));
+          entry.cameras = parseCameraClips(pick(fm, CAMERA_CLIP_KEYS)) ?? [];
         }
       }
       const cam = parseCamera(pick(fm, CAMERA_KEYS));
@@ -997,6 +1042,12 @@ export class PlaceIndex {
     this.scope = activeScope;
     this.sceneWorld = activeWorld;
     this.sceneNotes = sceneNotes;
+    const activeStory = activeScene ? sceneNotes.find((x) => x.path === activeScene) ?? null : null;
+    this.storyPath = activeStory?.path ?? "";
+    this.storyTexts = activeStory?.texts ?? [];
+    this.storySchedule = activeStory?.schedule ?? null;
+    this.storyTimebase = activeStory?.timebase ?? null;
+    this.storyCameras = activeStory?.cameras ?? [];
 
     // 创建序（ctime 升序）：栈视图/绘制的稳定秩——「排序从生成时就注定」，
     // 改笔记只动 mtime 不动 ctime，所以编辑不会让项跳来跳去（用户 2026-10-25）
@@ -1055,7 +1106,7 @@ export class PlaceIndex {
   }
 
   /** 笔记改动后延迟重建，避免频繁扫描 */
-  scheduleRebuild(onDone?: () => void, delay = 600) {
+  scheduleRebuild(onDone?: () => void, delay = 150) {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(async () => {
       this.timer = null;

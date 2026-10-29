@@ -17,7 +17,7 @@
 | 分组 | `分组:` 决定颜色与显隐（旧字段 `图层:` 兼容） |
 | 层级聚合 | 缩放自动在「国家 / 省 / 市」三档聚合，气泡带地名，点击钻取 |
 | 时间轴 | `存在:` 区间，拖到某年，当年不存在的点变灰留痕 |
-| 动画播放 | 统一播放头驱动出现/消失/脉冲；`节奏:` 可调分段速度与停顿 |
+| 动画播放 | 统一播放头驱动出现/消失/脉冲；故事用固定时基 `1秒=N年`，旧 `节奏:` 仍可被迁移 |
 | **路线** | 一条路线 = 一串停靠站；地图上点线选中、拖站点改坐标、加站删站、Ctrl+Z |
 | **路线册** | 一个场景一篇 `类型: 路线册`，多条路线收在 frontmatter 的 `路线:` 数组里；旧「一条一篇」仍兼容读，一键整理 |
 | **笔刷库** | 路线外观做成可复用的笔刷（线型/箭头/流动/纹理/锥度/衬底/发光），内置 12 个 + 自定义；设置页能改名、换组、导入导出 |
@@ -25,10 +25,11 @@
 | **战事编排** | `交战:` 多方会战，填表式编排；地图上演出部队推进→会战冲击→败方消散，时间轴上有 ⚔ 命中年刻度 |
 | **事件册** | 一个时刻（或区间）加一句说明，不画成路线：`类型: 事件册` 的 `事件:` 数组 → 时间轴「事件」组 → 地图菱形标记 → 填表编辑器 |
 | 路线生长 | 有日期的路线跟着播放头生长；无日期的路线退回独立行进动画 |
-| 节奏与镜头 | 一篇 `类型: 场景` 笔记写 `节奏:` 与 `镜头:`，控制快慢与取景 |
+| **故事 / 演出台** | 一场演出 = 一篇 `类型: 故事`（兼容 `场景`）：`时基` 定秒↔年，`文字` 是普通素材，`轨道` 一轨多条，`运镜` 是起景→止景片段；演出台可拖/拉/换轨/锁/静音，改动写回笔记 |
+| 文字层 | 字幕/标题是普通素材，有起止、屏幕或地图锚点、字号/颜色/对齐/入场/色调；画布上可直接编辑 |
 | 开图加载页 | 首开走完整揭示（纸面曝光 + 波前 + 数据窗），日常开图走短版 |
 | 点击预览 | 右侧渲染整篇笔记（含 `![[图片]]` 与内链） |
-| 编辑 | 右键新建地点、拖动标记改坐标、**Ctrl+Z / Ctrl+Y** 撤销重做、预览可钉住 |
+| 编辑 | 右键新建地点、拖动标记改坐标、**Ctrl+Z / Ctrl+Y** 撤销重做；文字层在画布上拖拽/编辑 |
 | 批量坐标化 | 扫全库，用离线地名库识别地名 → 弹窗勾选 → 写坐标（人在环） |
 | 年代叙事导出 | 把当年存在的清单导成一篇 Markdown 笔记 |
 | 自定义底图 | 手绘图 / 平面图当底图，笔记用 `世界:` + `位置:` 挂上去 |
@@ -39,6 +40,8 @@
 ---
 
 ## 安装
+
+> **平台**：只支持 Obsidian 桌面版（Windows / macOS / Linux）。移动端不加载，也不提供触屏适配。
 
 `main.js` 是构建产物、不在 git 里，两种装法：
 
@@ -158,35 +161,44 @@
     透明度: 1
     缩放: 1
 
-# 场景主控：只认一篇 `类型: 场景`，控制整段时间轴
-# 节奏与镜头
+# 故事主控：只认一篇 `类型: 故事`（兼容 `场景`），控制整场演出
 ```
 
 ```yaml
 ---
-类型: 场景
+类型: 故事
 存在: 184..280
-节奏:
-  基础速度: 2.6
-  分段:
-    - 起: 184
-      止: 208
-      速度: 3.2
-  停顿:
-    - 年: 208
-      秒: 1.2
-镜头:
-  - 年: 184
-    中心: 34.5, 112.5
-    缩放: 4.0
+时基: 1秒=2.6年              # 固定时基；也认纯数字 2.6。有它时旧 `节奏:` 不参与播放
+文字:                        # 普通素材：字幕 / 标题
+  - id: t1
+    内容: 群雄逐鹿
+    起: 184
+    止: 200
+    锚点: 屏幕, 0.5, 0.86     # 屏幕 0..1；地图锚点写「纬度, 经度」
+    字号: 2.2
+    入场: fade                # fade / grow / flyin / slide
+    色调: "#e9c88f"
+    层: [三国战事]             # 可选：覆盖故事默认调度
+    聚焦: 中国
+    取景: 34.5, 112.5, 6.0
+运镜:                        # 运镜片段：起景 → 止景
+  - id: c1
+    名称: 从华北推近赤壁
+    起: 184
+    止: 208
+    起景: 34.5, 112.5, 4.0
+    止景: 29.7, 113.9, 6.2
     缓动: outCubic
-  - 年: 280
-    层级: 中国/陕西          # 也可以给层级，取该层级地点的包围盒中心
-    缩放: 6.0
+轨道:                        # 二维：一轨多条；轨序 = 地图叠放顺序（上轨压下面）
+  - [t1, c1]
+  - [t2]
+调度:                        # 故事默认上场层 / 聚焦 / 取景；文字自己的覆盖优先
+  层: [三国战事, 三国都邑]
+  聚焦: 中国
 ---
 ```
 
-`节奏:` 只从一篇「场景主控」笔记读取：优先 `类型: 场景`，多篇时取最近修改的一篇；没有再退回最近修改的带 `节奏` 笔记。`镜头:` 同理。这样同一份数据两次播放的顺序一致。
+`时基:` / `调度:` / `文字:` / `运镜:` / `轨道:` 只从一篇「故事主控」笔记读取：优先 `类型: 故事`，其次 `场景`，多篇时取最近修改的一篇。这样同一份数据两次播放的顺序一致。旧数据的 `节奏:` / `节奏.幕` / `镜头:` 可通过维护命令「旧故事升级到固定时基」「清空旧镜头关键帧」迁移；迁移后旧字段删除，备份在 `.workbuddy/`。
 
 ---
 
@@ -216,12 +228,12 @@
 
 ## 架构
 
-模块全貌、依赖方向与数据流见 Obsidian 库 `工作区/方舆/02-架构.md`（与本文件同步到 2026-10-27）。骨架：
+模块全貌、依赖方向与数据流见 Obsidian 库 `工作区/方舆/02-架构.md`（与本文件同步到 2026-10-29）。骨架：
 
 ```
-src/                                30,150 行 / 90 个 ts（2026-10-27 实测）
-  main.ts               插件入口、26 个命令、批量坐标化流程、fangyu:diag-* 三个诊断命令
-  settings.ts           设置页（含笔刷库管理一节）、toolDock/layerOrder 持久化
+src/                                37,398 行 / 101 个 ts（2026-10-29 实测）
+  main.ts               插件入口、32 个命令、批量坐标化流程、fangyu:diag-* 三个诊断命令
+  settings.ts           设置页（含笔刷库管理一节）、toolDock/layerOrder/rowLocked 持久化
   ai/                   ⚠ 目录名是历史包袱，里面没有任何 AI：
                         extract（frontmatter 行级改写工具）/ gazetteer（离线地名匹配）
   index/                placeIndex（全库扫描 + 容错解析 + scope 过滤 + 停靠站名解析 +
@@ -231,18 +243,22 @@ src/                                30,150 行 / 90 个 ts（2026-10-27 实测�
                         routeStops（停靠列表的行级改写）/ styleBlock（样式与逐段样式块）
                         engagements（`交战:` 解析 + 回写，编排器与索引共用）
                         eventBook（`类型: 事件册` YAML + SceneEvent + 位置解析）
-  scene/                场景数据类型 / elect（哪篇场景笔记说了算）
-                        parse（把 metadataCache 已解析的对象归一化，不解析 YAML 文本）
-  anim/                 timeMap（播放秒↔世界年）/ player（统一播放头）/ track（关键帧轨道）
-                        enter（切幕入场出场）/ ease / frames；零 Obsidian 依赖
+  scene/                故事数据层：types（文字/运镜/调度/旧幕）/ parse（归一化，不解析 YAML 文本）
+                        write（processFrontMatter 写回 文字/轨道/运镜/调度/时基）
+                        lanes（二维轨道 + first-fit 打包）/ migrateTimebase（旧节奏→固定时基）
+                        elect（哪篇故事笔记说了算）
+  show/                 零 Obsidian 依赖的展示层：textLayout（文字折行/锚点/字体）
+                        keyframes（关键帧块格式化）
+  anim/                 timeMap（固定时基或旧分段 → 播放秒↔世界年）/ player（统一播放头）
+                        track（关键帧轨道）/ enter（切幕入场出场）/ ease / frames
   geo/                  mercator / year / gcj02 / wrap（经度环绕+主集群）/ polyline / coord
                         greatcircle（大圆）；零 Obsidian 依赖
                         axis（Shift 拖拽的射线约束，屏幕空间数学，与地理无关）
   map/                  mapView（视图全包：建壳 + 纸面装饰 + 键盘/Esc + 时间条 + 面板宿主
-                        + 渲染主循环 + 路线编辑闭环 + 坐标回写；导出侧只构造 Exporters
-                        并做六行转发）
-                        interaction（指针交互 + 预览卡；键盘不在这里）/ layers（层匹配与锁定判定纯逻辑）/ stack（栈序合并）
-                        sceneRuntime（播放头操作 + 分幕引擎）/ camera / lod / units
+                        + 渲染主循环 + 路线编辑闭环 + 坐标回写 + 故事文字绘制入口）
+                        interaction（指针交互 + 预览卡 + 文字层拖拽；键盘不在这里）
+                        layers（层匹配与锁定判定纯逻辑）/ stack（栈序合并）
+                        sceneRuntime（播放头 + 故事调度 + 运镜片段）/ camera / lod / units
                         palette / marker / icons
                         outline（中国轮廓，GCJ-02 单槽缓存）
                         worldOutline（世界 110m/10m 双精度缓存 + 一级区加载）
@@ -255,31 +271,35 @@ src/                                30,150 行 / 90 个 ts（2026-10-27 实测�
   pack/                 地图包（.fangyu/）导出——只有导出，没有导入
   export/               exporters（编排在这里，通过 ExportHost 接口反向读视图）
                         plate（A4 版式）/ plateGfx（图例·比例尺·图框）/ png（字节+指纹）
-  ui/                   toolDock（右侧工具坞：只管槽位/浮窗/拖拽，内容转发出去）
-                        propsPanel（路线工作室 库/当前 + 笔刷 + 批量 + 战事 + 图层样式
-                        + 事件册后端，含直接写盘与 rebuildIndex）
+  ui/                   showEditor（演出台：播放列表 + 年谱 + 剪辑条 + 检视器，3,934 行）
+                        toolDock（右侧工具坞：4 个工具 / 3 个默认槽；只管槽位/浮窗/拖拽）
+                        propsPanel（路线工作室 库/当前 + 笔刷 + 批量 + 战事 + 属性/笔记
+                        + 事件详情，含直接写盘与 rebuildIndex）
                         layerPanel / timeTracks（时间轴轨道 + 交战刻度 + 事件组入口）
-                        searchField（刻度尺式搜索框：图层/工作室/引入弹窗三处共用，只管输入与跳位手势）
-                        scrollRail（覆盖层竖轨：隐藏原生条，右缘 10px 带画梳齿+播放头；容器需预留 padding-right）
-                        statusBar / styleBar / loadingScreen
-                        newPlaceModal / newRouteModal / newIconModal / iconPickerModal
-                        pickPlacesModal / batchCoordModal / sceneSwitchModal / mergeRouteModal
-                        routeBookMigrateModal / engagementModal / eventBookModal
-                        routeBrushPreview / brushLibrary（⚠ 这一篇是设置页的区块，不是地图 UI）
+                        transport（时间条与演出台共用的播放控件/年份框）
+                        textEditOverlay（画布文字编辑框）/ focusModal（聚焦选择器）
+                        searchField（刻度尺式搜索框，只管输入与跳位手势）
+                        scrollRail（覆盖层竖轨；容器需预留 padding-right）
+                        statusBar（图名 + 视图/边界/经纬网/省名/聚焦/选中章 + ⋯ 菜单）
+                        styleBar / loadingScreen / newPlaceModal / newRouteModal / newIconModal
+                        iconPickerModal / pickPlacesModal / batchCoordModal / sceneSwitchModal
+                        mergeRouteModal / routeBookMigrateModal / engagementModal / eventBookModal
+                        routeBrushPreview / brushLibrary（⚠ 设置页区块，不是地图 UI）
   edit/history.ts       撤销/重做栈
   util/                 color / str / diagTrace（卡死排查：三档追踪 + 3MB 轮转，写 diag-trace.log）
 data/                 中国轮廓 469KB · 世界 110m 271KB · 世界 10m 5.76MB · 外国一级区 3.66MB
-                      · 外国二级区 world-admin2/ 890KB · 地名库 1.21MB · icons.json 1.4KB
-test/run*.ts          25 组逻辑单测（`npm test` 串跑；需要 obsidian 的 9 组用 test/stub.ts 顶掉）
+                      · 外国二级区 world-admin2/ 890KB · 地名库 1.21MB · icons.json 4KB
+test/run*.ts          30 组逻辑单测（`npm test` 串跑，生成 test/out*；需要 obsidian 的组用 test/stub.ts 顶掉）
 ```
 
+`test/` `tools/` `data/` `verify/` `mockups/` 的用途与清理约定见 `工作区/方舆/02-架构.md` §三末「目录基线」。`verify/` 与 `test/out*` 都是本地产物、不进 git。
+
 **已知的结构味道**（下次动到这块时顺手收拾，别专门为它开一次返工）：
-`rewriteCoord()` 是 frontmatter 行级改写，却住在 `map/mapView.ts`，被 `main.ts` 和 `test/run.ts` 直接 import，该归 `index/` 或 `ai/`；
-`ui/brushLibrary.ts` 是设置页 UI 住在地图 UI 目录里；
-`geo/axis.ts` 与地理无关；
-`ai/` 这个目录名本身。
+`rewriteCoord()` 是 frontmatter 行级改写，却住在 `map/mapView.ts`，被 `main.ts` 和 `test/run.ts` 直接 import，该归 `index/`；
+`ui/brushLibrary.ts` 是设置页 UI 住在地图 UI 目录里；`geo/axis.ts` 与地理无关；`ai/` 这个目录名本身；
 注记绘制分散在 `map/overlay.ts`（真画法）与 `map/render/labels.ts`（选数据 + 转发）两处；
-轮廓缓存有四处（`outline` / `worldOutline` / `remoteOutline` / `worldAdmin2`），`buildRings`、`ringBox`、GCJ 偏移逻辑在这四个文件里各写了一遍。
+轮廓缓存有四处（`outline` / `worldOutline` / `remoteOutline` / `worldAdmin2`），`buildRings`、`ringBox`、GCJ 偏移逻辑各写了一遍；
+`mapView.ts` 5,600 行、`showEditor.ts` 3,934 行是两个 god file，下一轮分别按「时间轴/相机/图层解析/故事绘制」与「谱面/检视器/剪辑条」拆。
 
 ## 开发
 
@@ -288,7 +308,7 @@ npm install
 npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）
 npm run build       # 打包到 main.js
 npm run deploy      # 打包 + 部署到库（含 data/ 全量）
-npm test            # 逻辑单测（坐标回写 + 地名匹配 + 动画/时间域解析）
+npm test            # 逻辑单测（30 组：坐标回写 / 地名 / 动画时间域 / 路线 / 故事文字与轨道）
 node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷贝 + 让 Obsidian 重载插件
 ```
 
@@ -300,7 +320,7 @@ node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷�
 - 验证脚本放 `verify/`（gitignore），命名 `<主题>-verify.mjs`；跑之前**快照**要动的状态（设置、选中态、相机、图层锁），跑完逐项还原并比对；
 - 会改笔记的验证一律在临时目录里造数据（如 `__fy-batch-verify/`），测完删掉，不碰用户的笔记；
 - 量几何看三件事：`scrollWidth == clientWidth`（有没有裁切）、元素是否落在容器内、canvas 有没有实际宽度（0 宽是老坑）；
-- 截图读图会被缩小导致误判，用 `crop_png.py` 按 1:1 裁局部再看；
+- 截图读图会被缩小导致误判，用 `tools/crop_png.py` 按 1:1 裁局部再看；
 - Obsidian 1.12 里插件 `Modal` 不在 `app.workspace.modals`、`app.modal` 也关不掉——脚本要关弹窗就给 `.modal` 派发 `Escape`；残留弹窗会污染下一次运行的选择器；
 - 时间轴分组展开态是内存 Set（`TimeTracks.openGroups`），组头上没有 `is-open` 类，看 caret 是 ▸ 还是 ▾ ；这类视图态最省事的还原办法是重载插件。
 - **窗口没在前台时（`document.hidden`）Chrome 把 `setTimeout` 节流到约 1 次/秒、`requestAnimationFrame` 完全停摆**。验证脚本里凡是「循环 + 小睡」的写法都会因此超时（不是插件卡死）：扫状态请**同步跑完再 settle 一次**，永远不要等 rAF。
@@ -311,10 +331,10 @@ node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷�
 
 **验证与排查工具**：
 
-- `crop_png.py`：按 1:1 裁截图局部再读图（读图工具会缩图导致误判）
+- `tools/crop_png.py`：按 1:1 裁截图局部再读图（读图工具会缩图导致误判）
 - `tools/freeze-probe*.{mjs,sh,ps1}` + `fangyu:diag-dump` 命令：卡死排查三件套（同步写盘的 diag-trace.log 能留住死亡现场）
 - **诊断落盘约定**：`diag-trace.log` 与 `diag.json` 在插件目录根（探针按这两个路径读，别挪）；导出与加载失败的落盘都在 `<插件目录>/diag/`（`export-progress.log`、`plate/plates/sheet/frames-error.txt`、`outline-error.txt`、`last-batch.json`）。追踪档位设置项三态：关 / 精简（默认，只记生命周期）/ 完整（含每次重绘与调用栈）；日志超 3MB 自动轮转，旧档只留一份 `.1`
-- `make_sanguo.py`：生成三国演示数据（184 黄巾 → 280 归晋），可重复运行
+- `tools/make_sanguo.py`：生成三国演示数据（184 黄巾 → 280 归晋），可重复运行
 - `tools/archive/`：历史补丁脚本与 NE 源数据包（`ne-10m-source-2026-10-24.zip`，重建数据管线用）
 
 ## 已知限制
@@ -325,15 +345,18 @@ node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷�
 - 路线批量操作（反向/复制/拆分/合并/按段插站）只支持路线册里的路线；旧「一条一篇」的路线入口禁用，先整理
 - 合并路线只允许同册内两条（一次写盘 = 一条撤销）；跨册要拆成两次写，暂时没做
 - 战事编排改的是 `交战:` 文本：从解析对象回写会丢 `站@lat,lng` 内联坐标，所以编排器读的是原文
-- 镜头跟随只在 `镜头:` 覆盖的年份区间内生效，超出后不再接管
+- 运镜片段始终接管（不再有 🎥 开关）；片段之外保持当前视图，旧 `镜头:` 关键帧已清空，仅保留 `map/camera.ts` 给旧档与单测
 - 关键帧只覆盖样式，不能改位置或路线行进曲线
 - 自定义世界：底图按正方形铺，非正方形会拉伸；不支持配准（旋转/仿射）；图片世界里不能有坐标站（拖动加站会拒绝）
 - 历史地图只能用自己的扫描件，没有内置历史边界（CHGIS 需学术授权）
 - 逆地理编码（坐标 → 层级）未做，需要地图服务商 key
 - 逐帧导出「字节级一致」不成立（像素肉眼无差，字节指纹疑似 Canvas 抗锯齿抖动）；帧序列内容以年份单调性验收
 - 事件册：事件标记**点不中**（没有命中测试与选中态）、没有事件图例，事件 ↔ 路线/交战之间也不能互相引用（三者各自独立）
-- 地图包只有导出：`.fangyu/` 靠把视图场景指进文件夹来「打开」，没有 importPack
-- `工作区/方舆/02-架构.md` 与本文同步维护（2026-10-26 一起重写）：**改结构当天改数字**，行数过期会误导排期
+- 地图包只有导出：`.fangyu/` 靠把视图故事指进文件夹来「打开」，没有 importPack
+- **只支持桌面端**：`manifest.json` 设 `isDesktopOnly: true`；方舆只做 Obsidian Desktop（Windows / macOS / Linux），**不做移动端 / 触屏适配**。`diagTrace` 的顶层 `fs/path` 因此保持原样，不需要懒加载
+- 演出台：删改素材/文字/运镜直接改笔记，**不进撤销栈**（拖拽过程中有内存态，松手才写）；「拍一帧」的按钮点击在自动化截图里还没验到
+- 文字素材的地图锚点是近似映射；画布文字与导出共用 `show/textLayout`，但不同 DPR 下仍可能出现 1–2px 偏移
+- `工作区/方舆/02-架构.md` 与本文同步维护（2026-10-29 重写）：**改结构当天改数字**，行数过期会误导排期
 
 ## 数据与合规
 

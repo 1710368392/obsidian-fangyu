@@ -108,7 +108,7 @@ export function rotateCamera(
  */
 export const GLOBE_SWITCH_ZOOM = 6.5;
 
-/** 球体视图设置：自动（按缩放切换）/ 始终球体 / 始终平面 */
+/** 球体视图模式：产品固定 globe（2026-10-28）；auto/flat 只为旧档与引擎兼容保留 */
 export type GlobeViewMode = "auto" | "globe" | "flat";
 
 /** 某一刻到底画不画球。在线瓦片与图片世界没有球面形态，一律平面。 */

@@ -7,6 +7,7 @@ import { NewIconModal } from "./newIconModal";
 import { IconPickerModal } from "./iconPickerModal";
 import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
+import type { SceneEvent } from "../index/eventBook";
 import { appendStopItem, removeStopItem, updateInlineStopCoord, updateInlineStopValue } from "../index/routeStops";
 import {
   appendRouteBookItem,
@@ -56,7 +57,8 @@ import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
 import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, setCustomIcons } from "../map/icons";
-import { formatSpan, formatYear, formatYearShort } from "../geo/year";
+import { formatSpan, formatYear } from "../geo/year";
+import { fmtInterval } from "./timeTracks";
 import { routeLayerOf } from "../map/layers";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
@@ -84,11 +86,16 @@ export interface PropsPanelHost {
   mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null;
   mapPickBarEl: HTMLElement | null;
   mapWrap: HTMLElement;
+  openEventBook(): void;
   panel: LayerPanel;
   plugin: FangyuPlugin;
   pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
   refresh(): void;
   refreshTracks(): void;
+  /** 演出台独占的素材（文字 / 运镜 / 调度 / 时基）：属性面板整块交给它画，返回是否接管 */
+  renderShowProps(container: HTMLElement): boolean;
+  /** 标点 / 路线：地图铺完身份属性，演出台接着往下挂演出段（时间 / 动画 / 缓动） */
+  appendShowProps(container: HTMLElement, id: string): void;
   routeColor(r: FangyuRoute): string;
   routeLocked(r: FangyuRoute): boolean;
   /** 进入「按段插站」的地图选点模式：新站插到第 at 位之前 */
@@ -141,6 +148,8 @@ export class PropsPanel {
   private routeBrushPos = 0;
   private routeStudioScope: number | null = null;
   private routeStudioPath: string | null = null;
+  /** 事件检视：演出台选中事件时，属性面板临时切成事件详情 */
+  private eventView: SceneEvent | null = null;
 
   constructor(private host: PropsPanelHost) {}
 
@@ -1383,13 +1392,9 @@ export class PropsPanel {
     return this.editRouteNote(route.path, (raw) => updateInlineStopCoord(raw, index, lat, lng), label);
   }
 
-  private fmtIntervalValue(s: number, e: number): string {
-    const fmt = (v: number) => formatYearShort(v);
-    return e - s <= 0.15 ? fmt(s) : `${fmt(s)}..${fmt(e)}`;
-  }
-
   async writeRouteInterval(route: FangyuRoute, s: number, e: number): Promise<boolean> {
-    const value = this.fmtIntervalValue(s, e);
+    // 用共用的那一个：自己另写一份会漏掉「止端月份含月末」的换算（每拖一次漂 1/12 年）
+    const value = fmtInterval(s, e);
     if (route.bookPath) {
       return this.editBookRoute(route, (item) => { item["存在"] = value; }, "路线 · 调整年代");
     }
@@ -1424,6 +1429,37 @@ export class PropsPanel {
 
   /** 「属性」面板 · 标点模式：地图/列表里选中一个点时，先给它的身份卡与常用入口。
    *  图层样式仍在同一面板里：点分组行右侧「图层样式 →」切回层模式。 */
+  /** 事件详情：只检视，不改事件字段（事件册才是编辑入口） */
+  private renderEventProps(container: HTMLElement, e: SceneEvent) {
+    const head = container.createDiv({ cls: "fy-props-head" });
+    const dot = head.createDiv({ cls: "fy-fly-dot" });
+    dot.style.background = "var(--fy-vermillion)";
+    head.createSpan({ cls: "fy-props-title", text: `事件 · ${e.name}` });
+    const close = head.createEl("button", { cls: "fy-btn fy-btn-mini", text: "×" });
+    close.title = "退出事件检视";
+    close.onclick = () => {
+      this.eventView = null;
+      this.host.dock.refreshToolBody("props");
+    };
+    const row = (label: string) => {
+      const el = container.createDiv({ cls: "fy-optrow fy-props-row" });
+      el.createSpan({ cls: "fy-props-label", text: label });
+      return el;
+    };
+    const value = (el: HTMLElement, text: string, mono = false) =>
+      el.createSpan({ cls: "fy-props-value" + (mono ? " is-mono" : ""), text });
+    value(row("年代"), e.yearText || (e.end != null ? `${e.year}–${e.end}` : String(e.year)));
+    if (e.where) value(row("地点"), e.where);
+    if (e.note) value(row("说明"), e.note);
+    value(row("来源"), e.path, true);
+    const actions = container.createDiv({ cls: "fy-props-actions" });
+    const open = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: "打开事件册" });
+    open.onclick = () => this.host.openEventBook();
+    const tip = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: "怎么改" });
+    tip.title = "事件在事件册里编辑；演出台只负责按年份摆到谱面上";
+    tip.onclick = () => new Notice("事件字段在「事件册」里编辑；演出台只负责把它摆到谱面上。");
+  }
+
   private renderPlaceProps(container: HTMLElement, p: Place) {
     const l = this.host.layerOf(p);
     const head = container.createDiv({ cls: "fy-props-head" });
@@ -1529,19 +1565,32 @@ export class PropsPanel {
 
   /** 「属性」面板：选中层的样式工作台（形状/颜色/大小/字号/描边/不透明度）。
    *  单独成面板而不是塞进图层行，是为了让层列表永远保持单行干净（方案 A）。 */
+  /** 演出台选中事件时调用；传 null 清除 */
+  showEvent(e: SceneEvent | null) {
+    this.eventView = e;
+  }
+
   renderPropsBody(container: HTMLElement) {
     container.empty();
+    // 一块面板只报「最后点到的那个」：文字 / 运镜 / 调度 / 时基只有演出台认，整块归它画
+    if (this.host.renderShowProps(container)) return;
+    if (this.eventView) {
+      this.renderEventProps(container, this.eventView);
+      return;
+    }
     // 选中路线时切「路线模式」：外观 + 归属 + 站序（坐标归地图、时间归轨道）
     const r = this.host.selectedRoutePath
       ? this.host.plugin.index.routes.find((x) => x.path === this.host.selectedRoutePath) ?? null
       : null;
     if (r) {
       this.renderRouteProps(container, r);
+      this.host.appendShowProps(container, r.path);
       return;
     }
     // 选中标点时切「标点模式」：先给这个点的身份与入口，不把属性页空在那儿
     if (this.host.selected) {
       this.renderPlaceProps(container, this.host.selected);
+      this.host.appendShowProps(container, this.host.selected.id);
       return;
     }
     const s = this.host.plugin.settings;

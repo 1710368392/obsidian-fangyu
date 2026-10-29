@@ -7,7 +7,7 @@ export interface SceneChoice {
   folder: string;
 }
 
-/** 切换「图志范围」：全库，或某篇场景笔记所辖的目录 */
+/** 切换「图志范围」：全库，或某个故事所辖的目录 */
 export class SceneSwitchModal extends SuggestModal<SceneChoice> {
   constructor(
     app: App,
@@ -15,7 +15,7 @@ export class SceneSwitchModal extends SuggestModal<SceneChoice> {
     private onPick: (c: SceneChoice) => void
   ) {
     super(app);
-    this.setPlaceholder("选择图志范围（输入可筛选；第一项恢复全库）");
+    this.setPlaceholder("选择故事 / 图志范围（输入可筛选；第一项恢复全库）");
   }
 
   getSuggestions(query: string): SceneChoice[] {

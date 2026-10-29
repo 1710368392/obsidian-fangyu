@@ -50,6 +50,8 @@ export interface LayerPanelHost {
   routesInGroup(name: string): FangyuRoute[];
   segSel: { path: string; idx: number } | null;
   select(p: Place | null): void;
+  /** 图层页选中了一个标点：演出台那份选中跟着走（全局只有一份，最后点到的那个） */
+  onMapPlaceSelect(p: Place): void;
   selected: Place | null;
   selectedLayerId: string | null;
   selectedRoutePath: string | null;
@@ -95,6 +97,9 @@ export class LayerPanel {
 
   constructor(private host: LayerPanelHost) {}
 
+  /** 点亮演出期间为真：显隐 / 眼睛 / 单独查看 / 不透明度 / 拖拽排序一律让位给演出 */
+  private taken = false;
+
   renderLayers() {    if (!this.host.layersEl) return;
     this.host.layersEl.empty();
     this.host.layersTopEl?.empty();
@@ -104,6 +109,15 @@ export class LayerPanel {
     this.renderLayersTop();
     this.host.refreshLayerIndex();
     const s = this.host.plugin.settings;
+    // 演出接管：面板显示的是用户自己那套（没被改写），只是暂时不生效，熄灭即还原
+    this.taken = !!(s.activeScene || "");
+    this.host.layersEl.toggleClass("is-taken", this.taken);
+    this.host.layersTopEl?.toggleClass("is-taken", this.taken);
+    if (this.taken) {
+      const nm = this.host.plugin.index.sceneNotes.find((n) => n.path === s.activeScene)?.name
+        || String(s.activeScene).split("/").pop()?.replace(/\.md$/i, "") || "";
+      this.host.layersEl.createDiv({ cls: "fy-layers-taken", text: `画面由《${nm}》接管 · 熄灭演出即还原` });
+    }
     const layers = [...s.layers].sort((a, b) => b.order - a.order);
     // 每层点数
     const counts = new Map<string, number>();
@@ -143,6 +157,8 @@ export class LayerPanel {
       // 拖拽排序（PS L1）：层序 = 绘制优先级（B1 上层优先），所以这是有语义的操作
       row.draggable = true;
       row.ondragstart = (ev) => {
+        // 接管期间叠放顺序由 `轨道:` 说了算，面板不再接受拖排
+        if (this.taken) { ev.preventDefault(); return; }
         this.dragLayerId = l.id;
         ev.dataTransfer?.setData("text/plain", l.id);
         if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
@@ -718,6 +734,7 @@ export class LayerPanel {
     this.host.invalidate();
     this.host.updateStatus(true);
     this.host.updateCard(null);
+    this.host.onMapPlaceSelect(p);
     // 属性页跟着换成这个点（面板里点条目与地图上点标记语义一致）
     this.host.dock!.refreshToolBody("props");
   }
@@ -1233,7 +1250,10 @@ export class LayerPanel {
       const ids = this.host.panelSelIds.has(id) && this.host.panelSelIds.size > 1 ? [...this.host.panelSelIds] : [id];
       this.dragRow = { kind, id, layerName, label: route ? route.name : place!.label || place!.title, ids };
       ev.dataTransfer?.setData("text/plain", id);
-      if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
+      // 演出台谱面只认这个类型：p:<place id> / r:<route path>。
+      // 图层行自己的拖拽仍靠 dragRow 状态，不依赖 dataTransfer。
+      ev.dataTransfer?.setData("application/x-fangyu-material", (route ? "r:" : "p:") + id);
+      if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copyMove";
       pr.addClass("is-dragging");
     };
     pr.ondragend = () => {

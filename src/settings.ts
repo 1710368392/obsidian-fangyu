@@ -1,6 +1,6 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type FangyuPlugin from "./main";
-import { GLOBE_SWITCH_ZOOM, type GlobeViewMode } from "./map/globe";
+import type { GlobeViewMode } from "./map/globe";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
 import { renderBrushLibrary } from "./ui/brushLibrary";
 
@@ -142,6 +142,10 @@ export interface FangyuSettings {
   /** 行级显隐（16 号 PS 结构：每行有自己的眼睛）：元素 id → true = 不画。
    *  与组显隐叠加（组藏全藏，行眼可单独再关）；图版导出同受其约束。 */
   rowHidden?: Record<string, boolean>;
+  /** 轨道锁：p:<id> / r:<path> / camera；演出台轨道头用 */
+  rowLocked?: Record<string, boolean>;
+  /** 轨道静默：p:<id> / r:<path> / camera；演出台轨道头用 */
+  rowMuted?: Record<string, boolean>;
   /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
   basemapMode: "outline" | "online";
   tileStyle: string;
@@ -156,6 +160,8 @@ export interface FangyuSettings {
   showTracks?: boolean;
   /** 演出台高度（px）；缺省 540，拖动上限随地图高度 */
   showHeight?: number;
+  /** 演出册（左列）宽度（px）；拉到最窄就只剩层号 */
+  showPlWidth?: number;
   /** 自定义世界（手绘图 / 扫描图） */
   worlds: WorldDef[];
   /** 简图：省名标注 */
@@ -176,8 +182,8 @@ export interface FangyuSettings {
    *  这是**唯一真源**；outlineLevels 由它展开（绘制和导出仍读那份，判断一行没改）。 */
   outlineDepth?: number;
   /**
-   * 球体视图：auto = 缩放过阈值自动在球/平面间切换（简图即球体）；
-   * globe = 始终球体；flat = 始终平面（老行为）。
+   * 球体视图：2026-10-28 起固定「始终球体」，不再提供自动/平面。
+   * 字段保留给旧档迁移与导出序列化；引擎的 auto/flat 分支仅为兼容旧数据。
    */
   globeView: GlobeViewMode;
   /** 底图聚焦：只画这个国家（及其一级行政区）。空 = 不聚焦 */
@@ -258,19 +264,17 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
   // 默认「省」：老默认就是 国 + 省，depth 2 展开正好是「洲国省」
   outlineDepth: 2,
-  globeView: "auto",
+  globeView: "globe",
   focus: { country: "", admin1: "" },
   toolDock: {
     mode: "collapsed",
-    // 默认分组与排序（16 号计划批 1 之后，上→下即栏内顺序）：
-    // 图层+路线 / 属性 / 历史 / 图面+预览。
-    // 老档里「底图 / 详细度 / 经纬网 / 省名 / 聚焦 / 取景」六个入口由
-    // migrateCanvasSlots 合并成「图面」，位置取最靠上的那个（保住用户排过的顺序）
+    // 默认分组与排序（上→下即栏内顺序）：图层+路线 / 属性 / 历史。
+    // 「图面」面板 2026-10-28 删除，能力全部搬到顶栏状态章；老档里的 canvas 槽
+    // 由 dropLegacyTools 清掉。
     slots: [
       { tools: ["layers", "routes"] },
       { tools: ["props"], open: false },
       { tools: ["history"] },
-      { tools: ["canvas", "preview"] },
     ],
     panelW: 300,
     railW: 30,
@@ -287,6 +291,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   /** 时间轴轨道面板：默认收起，需要时从时间条上的「轨道」按钮开 */
   showTracks: false,
   showHeight: 540,
+  showPlWidth: 198,
   activeScene: "",
   diagTrace: "lean",
 };
@@ -349,24 +354,7 @@ export class FangyuSettingTab extends PluginSettingTab {
         );
     }
 
-    // 球体视图：简图本身就是球，缩放过阈值自动展成平面
-    new Setting(containerEl)
-      .setName("球体视图")
-      .setDesc(
-        `自动：缩放低于 ${GLOBE_SWITCH_ZOOM} 画成球（拖拽旋转），以上展成平面——简图即球体。也可强制始终球体或始终平面。`
-      )
-      .addDropdown((d) =>
-        d
-          .addOption("auto", "自动（球 ↔ 平面）")
-          .addOption("globe", "始终球体")
-          .addOption("flat", "始终平面")
-          .setValue(this.plugin.settings.globeView)
-          .onChange(async (v) => {
-            this.plugin.settings.globeView = v as GlobeViewMode;
-            await this.plugin.saveSettings();
-            void this.plugin.applyBasemap();
-          })
-      );
+    // 球体视图固定在「始终球体」，不再给下拉（2026-10-28）
 
     // ---------- 边界数据 ----------
     containerEl.createEl("h3", { text: "边界数据" });
@@ -566,7 +554,7 @@ export class FangyuSettingTab extends PluginSettingTab {
       .setName("卡死追踪日志")
       .setDesc(
         "写 .obsidian/plugins/fangyu/diag-trace.log（超过 3MB 自动轮转，旧档留一份）。" +
-          "精简=只记开图/重绘入口/切场景/切幕这类生命周期；完整=连每次重绘与调用栈一起记，只在排查卡死时开，日志会长得快。"
+          "精简=只记开图/重绘入口/切故事/切文字这类生命周期；完整=连每次重绘与调用栈一起记，只在排查卡死时开，日志会长得快。"
       )
       .addDropdown((d) =>
         d

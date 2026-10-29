@@ -61,6 +61,62 @@ export interface Act {
   enter?: "fade" | "grow" | "flyin" | "slide";
 }
 
+/** 文字素材：故事里的一条字幕 / 标题。
+ *
+ *  2026-10-28 起「幕」不再是独立对象：一个幕就是一条带调度覆盖的文字素材。
+ *  文字和标点、路线一样是普通素材——有自己的区间，可在谱面上拖、放、拉长；
+ *  内容/位置/样式都只是它的属性，不预设层级。 */
+export interface TextMaterial {
+  id: string;
+  text: string;
+  from: number;
+  to: number;
+  /** 锚定方式：屏幕坐标（0..1）或地图坐标（x=经度, y=纬度） */
+  space: "screen" | "map";
+  x: number;
+  y: number;
+  /** 字号倍率，1 = 默认 */
+  size: number;
+  color?: string;
+  align: "left" | "center" | "right";
+  /** 入场：fade 淡入 / grow 放大 / flyin 自上飞入 / slide 自左滑入 */
+  enter?: "fade" | "grow" | "flyin" | "slide";
+  /** 年代色调（旧幕的「色调」原样落在这里） */
+  tone?: string;
+  /** 以下三项是调度覆盖：写了才接管，没写就跟随故事默认 */
+  layers?: string[];
+  focus?: string;
+  view?: { lat: number; lng: number; zoom: number };
+  // ---------- 样式（画布与画布上的编辑框共用同一份排版） ----------
+  /** 框宽（px @1×）：文字按它折行；不写 = 按画面宽度自动 */
+  w?: number;
+  /** 字体预设：图纸宋体 / 黑体 / 等宽 */
+  font?: "serif" | "sans" | "mono";
+  /** 字重（400 / 500 / 600 / 700）；不写 = 按字号推 */
+  weight?: number;
+  italic?: boolean;
+  /** 行距倍数，默认 1.36 */
+  lineGap?: number;
+  /** 字距（px @1×），默认 0 */
+  trackGap?: number;
+  /** 不透明度 0..1，默认 1 */
+  opacity?: number;
+  /** 描边：宽度 px @1× */
+  stroke?: { color: string; width: number };
+  /** 阴影：模糊 px @1× + 偏移 */
+  shadow?: { color: string; blur: number; x: number; y: number };
+  /** 文字底衬色（半透明色块） */
+  bg?: string;
+}
+
+/** 故事级默认调度：上场层 / 聚焦 / 取景。
+ *  播放头进入某条文字素材时，素材自己的覆盖字段优先。 */
+export interface StorySchedule {
+  layers?: string[];
+  focus?: string;
+  view?: { lat: number; lng: number; zoom: number };
+}
+
 export interface TempoData {
   /** 基础速度：年/秒 */
   rate: number;
@@ -77,6 +133,23 @@ export interface CameraKey {
   lat: number;
   zoom: number;
   ease?: EaseName;
+}
+
+/** 运镜片段：普通素材，一段从起景运到止景的镜头。 */
+export interface CameraView {
+  lat: number;
+  lng: number;
+  zoom: number;
+}
+
+export interface CameraClip {
+  id: string;
+  name?: string;
+  from: number;
+  to: number;
+  start: CameraView;
+  end: CameraView;
+  ease?: string;
 }
 
 /** 解析镜头：年 / 中心 / 层级 / 缩放 / 缓动。

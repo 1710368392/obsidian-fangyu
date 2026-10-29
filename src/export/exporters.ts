@@ -98,7 +98,7 @@ export interface ExportHost {
   bubbles: ExportBubble[];
   /** 预览面板没打开时未挂载（undefined） */
   previewEl: HTMLElement | undefined;
-  hudEl: HTMLElement;
+  setHudMessage(msg: string | null): void;
   interactions: number;
   hiddenRoutes: Set<string>;
   layerColors: Map<string, string>;
@@ -620,7 +620,7 @@ export class Exporters {
   async exportPlateBatch(opts: { years?: number[]; title?: string } = {}): Promise<string> {
     const years = opts.years ?? this.host.plugin.index.plateYears;
     if (!years || !years.length) {
-      new Notice("方舆：没有可导出的年份 —— 在场景笔记里写 `图版: [184, 208, 234, 280]` 或 `图版: 每20年`");
+      new Notice("方舆：没有可导出的年份 —— 在故事笔记里写 `图版: [184, 208, 234, 280]` 或 `图版: 每20年`");
       throw new Error("方舆：图版年份为空");
     }
     const src = this.host.plugin.index.sceneSource || this.host.plugin.index.plateSource;
@@ -635,11 +635,12 @@ export class Exporters {
         done++;
         // 批量导出自动补子号：`图版编号: 3` → 图 3-1、图 3-2…
         await this.exportPlate({ year: y, title, dir, figSub: done });
-        this.host.hudEl?.setText(`图版 ${done}/${years.length} · ${this.host.yearText(y)}`);
+        this.host.setHudMessage(`图版 ${done}/${years.length} · ${this.host.yearText(y)}`);
         await new Promise<void>((r) => window.setTimeout(r, 0));
       }
     } finally {
       this.host.year = saved;
+      this.host.setHudMessage(null);
       this.host.syncTimeBar();
       this.host.invalidate();
     }
@@ -657,7 +658,7 @@ export class Exporters {
   async exportPlateSheet(opts: { years?: number[]; title?: string; dir?: string } = {}): Promise<string> {
     const years = (opts.years ?? this.host.plugin.index.plateYears ?? []).slice(0, 4);
     if (!years.length) {
-      new Notice("方舆：没有可拼版的年份 —— 在场景笔记里写 `图版: [184, 208, 234, 280]`");
+      new Notice("方舆：没有可拼版的年份 —— 在故事笔记里写 `图版: [184, 208, 234, 280]`");
       throw new Error("方舆：图版年份为空");
     }
     if (years.length === 1) return this.exportPlate({ year: years[0], title: opts.title, dir: opts.dir });
@@ -731,13 +732,14 @@ export class Exporters {
         const rest = cap ? `${yt} · ${cap}` : yt;
         p.fillText(ellipsize(rest, cell.x + cell.w - lx, (str) => p.measureText(str).width), lx, cell.labelY);
 
-        this.host.hudEl?.setText(`拼版 ${i + 1}/${years.length} · ${yt}`);
+        this.host.setHudMessage(`拼版 ${i + 1}/${years.length} · ${yt}`);
         await new Promise<void>((r) => window.setTimeout(r, 0));
       }
     } finally {
       this.host.center = saveCenter;
       this.host.zoom = saveZoom;
       this.host.year = savedYear;
+      this.host.setHudMessage(null);
       this.host.syncTimeBar();
       this.host.invalidate();
       // 循环结束后把 10m 缓存还回去：屏幕在低缩放时不该常驻这 5.7MB
@@ -821,7 +823,7 @@ export class Exporters {
     const from = this.host.player?.inPoint ?? scene?.start ?? map.min;
     const to = this.host.player?.outPoint ?? scene?.end ?? map.max;
     if (!(to > from)) {
-      new Notice("方舆：场景入点/出点无效，无法导出");
+      new Notice("方舆：故事入点/出点无效，无法导出");
       throw new Error(`方舆：无效区间 ${from}..${to}`);
     }
 
@@ -928,7 +930,7 @@ export class Exporters {
         written++;
 
         if (i % 8 === 0) {
-          this.host.hudEl?.setText(`导出帧 ${i + 1}/${plan.count} · ${Math.round((100 * (i + 1)) / plan.count)}%`);
+          this.host.setHudMessage(`导出帧 ${i + 1}/${plan.count} · ${Math.round((100 * (i + 1)) / plan.count)}%`);
           await new Promise<void>((r) => window.setTimeout(r, 0));
         }
       }
@@ -978,6 +980,7 @@ export class Exporters {
       this.host.flowPhase = save.flowPhase;
       this.host.lastFit = save.lastFit;
       if (this.host.player) this.host.player.degraded = save.degraded;
+      this.host.setHudMessage(null);
       this.host.syncTimeBar();
       this.host.invalidate();
     }

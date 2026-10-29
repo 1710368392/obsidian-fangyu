@@ -43,6 +43,17 @@
   color: #1c5d8f !important;
 }
 
+/* 选中章按素材色染色（跟谱面条同色）：淡底 + 淡边 + 同色系文字。
+   --tint 由 statusBar 校验过才写；基类 .fy-chip 在文件后面，所以这里也要 !important。 */
+.fy-chip-tint {
+  background: color-mix(in srgb, var(--tint, var(--interactive-accent)) 16%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint, var(--interactive-accent)) 42%, transparent) !important;
+  color: color-mix(in srgb, var(--tint, var(--interactive-accent)) 62%, var(--text-normal)) !important;
+}
+body.theme-dark .fy-chip-tint {
+  color: color-mix(in srgb, var(--tint, var(--interactive-accent)) 78%, #fff) !important;
+}
+
 /* 当前幕 chip（分镜引擎）：主题色，一眼看到「导演切到第几幕」 */
 .fy-chip-act {
   color: var(--interactive-accent);
@@ -2800,6 +2811,27 @@
   padding: 5px 8px;
 }
 
+/* 演出接管期间：显示态控件置灰不可点。颜色 / 形状 / 大小是素材样式，不在接管范围，照常可改。 */
+.fy-layers.is-taken .fy-layer-plate,
+.fy-layers.is-taken .fy-eye,
+.fy-layers.is-taken .fy-solo,
+.fy-layers-top.is-taken .fy-layers-blend {
+  opacity: 0.38;
+  pointer-events: none;
+}
+.fy-layers.is-taken .fy-layer-row { cursor: default; }
+
+.fy-layers-taken {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--interactive-accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 24%, transparent);
+  border-radius: 3px;
+  padding: 4px 7px;
+  margin-bottom: 6px;
+}
+
 .fy-layers-nomatch {
   padding: 8px 4px;
 }
@@ -4307,8 +4339,15 @@ body.theme-dark .fy-dock-overlay {
   border: 0.5px solid var(--fy-line);
 }
 
-/* HUD：等宽小字 + 强调色左线 */
+/* HUD：等宽小字 + 强调色左线；内容 = 比例尺（左）+ 缩放（右）。
+   落在原比例尺的位置；比例尺预留固定宽度，换档时缩放字不跟着漂。 */
 .fangyu-view .fy-hud {
+  left: 6px;
+  bottom: 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 8px;
   font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
   font-size: 10.5px;
   letter-spacing: 0.03em;
@@ -4317,6 +4356,72 @@ body.theme-dark .fy-dock-overlay {
   border: 0.5px solid var(--fy-line);
   border-left: 2px solid var(--fy-accent);
   border-radius: 0;
+}
+.fangyu-view .fy-hud-scale {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 14px;
+}
+.fangyu-view .fy-hud-scale.is-empty .fy-scale-track,
+.fangyu-view .fy-hud-scale.is-empty .fy-scale-label {
+  visibility: hidden;
+}
+.fangyu-view .fy-hud-scale.is-off {
+  display: none;
+}
+.fangyu-view .fy-scale-track {
+  position: relative;
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  margin-right: 6px;
+  border-bottom: 1px solid rgba(90, 86, 76, 0.65);
+}
+.fangyu-view .fy-scale-track::before,
+.fangyu-view .fy-scale-track::after {
+  content: "";
+  position: absolute;
+  bottom: -3.5px;
+  width: 1px;
+  height: 7px;
+  background: rgba(90, 86, 76, 0.65);
+}
+.fangyu-view .fy-scale-track::before { left: 0; }
+.fangyu-view .fy-scale-track::after { right: 0; }
+.fangyu-view .fy-scale-label {
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--fy-dim);
+  white-space: nowrap;
+}
+/* 方格像素点：比例尺与缩放之间的分隔符 */
+.fangyu-view .fy-hud-dot {
+  flex: 0 0 4px;
+  width: 4px;
+  height: 4px;
+  background: var(--fy-accent);
+  opacity: 0.45;
+}
+.fangyu-view .fy-hud-zoom {
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--fy-dim);
+  white-space: nowrap;
+}
+/* 拖动坐标 / 导出进度：同位置替代 HUD，正常比例尺+缩放先让开 */
+.fangyu-view .fy-hud.has-msg {
+  display: none;
+}
+.fangyu-view .fy-hud.fy-hud-msg {
+  display: none;
+  left: 6px;
+  bottom: 22px;
+  padding: 3px 8px 4px;
+  white-space: nowrap;
+}
+.fangyu-view .fy-hud.fy-hud-msg.is-on {
+  display: flex;
 }
 
 /* 输入类：细线方角，聚焦只换边色 */
@@ -4787,6 +4892,9 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 .fangyu-view .fy-statusbar {
   align-items: center;
   gap: 10px;
+  /* 状态栏控件同尺：所有能点的东西都按这个高度对齐。
+     button 默认 height 30px + padding 4px 12px，不压平会比旁边的状态章高一头。 */
+  --fy-sb-ctl-h: 19px;
 }
 .fangyu-view .fy-sb-brand {
   display: flex;
@@ -4806,6 +4914,10 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   line-height: 1.2;
 }
 .fangyu-view .fy-sb-brand .l2 {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -4815,6 +4927,91 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 /* 芯片靠右，把中间让出来 */
 .fangyu-view .fy-status-chips {
   margin-left: auto;
+}
+
+/* 状态栏里「能点的」和「纯显示的」共用一套尺寸：
+   同一高度、同字号、同内边距。可点只靠 hover 填色和指针表示，不再另画虚线。 */
+.fangyu-view .fy-statusbar .fy-chip,
+.fangyu-view .fy-statusbar .fy-style-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: var(--fy-sb-ctl-h);
+  padding: 0 8px;
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+/* 状态栏里所有「能点的章」（视图 / 注记 / 边界 / 聚焦）外观与纯显示章完全一致，
+   button 只补字体继承、指针、去阴影；可点性靠 hover 填色。 */
+.fangyu-view .fy-statusbar button.fy-chip {
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: none;
+}
+/* 开关类章关掉时留在原位，只压淡（关掉就消失的话没有入口再打开） */
+.fangyu-view .fy-statusbar .fy-chip.off {
+  opacity: 0.6;
+}
+.fangyu-view .fy-statusbar .fy-chip.off:hover {
+  opacity: 1;
+}
+/* 样式条里的小按钮（属性 → / 整条 →）从「17 号」的圆角灰底改成状态章：方角 + 细线 */
+.fangyu-view .fy-statusbar .fy-style-chip {
+  border: 1px solid var(--fy-line);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--fy-accent);
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: none;
+}
+.fangyu-view .fy-statusbar .fy-style-chip:hover {
+  background: var(--fy-hover);
+  border-color: var(--fy-line-strong);
+  color: var(--fy-accent);
+}
+/* 图标钮（⋯ / 还原）：正方形小章，跟状态章同高；不再是 30px 高的宽按钮 */
+.fangyu-view .fy-statusbar .fy-icon-btn {
+  box-sizing: border-box;
+  width: var(--fy-sb-ctl-h);
+  height: var(--fy-sb-ctl-h);
+  min-width: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-color: var(--fy-line);
+  border-radius: 2px;
+  box-shadow: none;
+}
+.fangyu-view .fy-statusbar .fy-icon-btn:hover {
+  border-color: var(--fy-accent);
+}
+.fangyu-view .fy-statusbar .fy-icon-btn svg {
+  width: 13px;
+  height: 13px;
+}
+/* 情境样式条里那几块也收进同一条基线 */
+.fangyu-view .fy-statusbar .fy-sel-hdr {
+  box-sizing: border-box;
+  height: var(--fy-sb-ctl-h);
+  padding: 0 8px 0 6px;
+  border-radius: 2px;
+}
+.fangyu-view .fy-statusbar .fy-style-seg {
+  box-sizing: border-box;
+  height: var(--fy-sb-ctl-h);
+  border-radius: 2px;
+}
+.fangyu-view .fy-statusbar .fy-style-seg span {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+}
+.fangyu-view .fy-statusbar .fy-style-sw i {
+  border-radius: 2px;
 }
 
 /* ============================================================================
@@ -6058,7 +6255,7 @@ body.theme-dark .fangyu-view .fy-chip-dim { color: var(--fy-dim); }
   --accent: var(--fy-accent);
   --hot: var(--fy-vermillion);
   --route: var(--fy-sage);
-  --trkw: 140px;
+  --trkw: 158px;
   --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", STSong, SimSun, serif;
   position: absolute;
   left: 0;
@@ -6095,8 +6292,9 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 
 /* ---------- 头 ---------- */
 .fy-show-head {
-  flex: 0 0 54px; display: flex; align-items: center; gap: 12px;
-  padding: 0 12px; border-bottom: 1px solid var(--line-strong); position: relative;
+  /* 高度自适应：窄窗时图标组整组折到第二行，而不是滚进看不见的横向滚动区 */
+  flex: 0 0 auto; min-height: 54px; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 12px; row-gap: 5px; padding: 6px 12px; border-bottom: 1px solid var(--line-strong); position: relative;
 }
 .fy-show-head:after {
   content: ""; position: absolute; left: 12px; right: 12px; bottom: 3px; height: 1px; background: var(--line-weak);
@@ -6117,7 +6315,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
 }
-.fy-show-transport { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
+.fy-show-transport { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
 .fy-show-transport .tbtn {
   border: 1px solid var(--line); background: var(--paper); color: var(--muted);
   font: 9px var(--font-monospace, monospace); height: 22px; min-width: 22px; padding: 0 5px;
@@ -6133,6 +6331,8 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-transport .clock .c { font: 600 11px var(--font-monospace, monospace); }
 .fy-show-transport .clock .c small { font-weight: 400; color: var(--muted); font-size: 9px; }
 .fy-show-transport .clock .y { font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; }
+.fy-show-transport .clock .y .rate { cursor: pointer; border-bottom: 1px dotted var(--line-strong); }
+.fy-show-transport .clock .y .rate:hover { color: var(--accent); border-bottom-color: var(--accent); }
 .fy-show-transport .clock .y b { color: var(--hot); font-weight: 600; }
 .fy-show-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; }
 .fy-show-actions .abtn {
@@ -6153,6 +6353,14 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 }
 .fy-show-score { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--paper); overflow: hidden; }
 .fy-show-rail { flex: 0 0 266px; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-strong); }
+/* 演出册 ↔ 谱面 的分界线：左右拖调宽度，拉到最窄只剩层号 */
+.fy-show-split { flex: 0 0 6px; margin: 0 -3px; cursor: col-resize; position: relative; z-index: 4; }
+.fy-show-split:hover, .fy-show-split:active { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.fy-show-pl.is-mini { padding-top: 4px; }
+.fy-show-pl.is-mini .head, .fy-show-pl.is-mini .new, .fy-show-pl.is-mini .colophon,
+.fy-show-pl.is-mini .row .main, .fy-show-pl.is-mini .row .row-more, .fy-show-pl.is-mini .row .row-play { display: none; }
+.fy-show-pl.is-mini .row { padding: 7px 0 7px 8px; }
+.fy-show-pl.is-mini .row .no { position: static; }
 
 /* ---------- 左：演出册 ---------- */
 .fy-show-pl .head {
@@ -6199,19 +6407,6 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-pl .row:hover .row-play, .fy-show-pl .row.is-on .row-play,
 .fy-show-pl .row:hover .row-more, .fy-show-pl .row.is-on .row-more { opacity: 1; }
 .fy-show-pl .row-play:hover { border-color: var(--accent); color: var(--accent); }
-.fy-show-pl .allrow {
-  display: flex; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line-weak);
-  border-left: 2px solid transparent; cursor: pointer; color: var(--muted);
-}
-.fy-show-pl .allrow:hover { background: color-mix(in srgb, var(--accent) 3%, transparent); }
-.fy-show-pl .allrow.is-on { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.fy-show-pl .allrow .no { font: 8px var(--font-monospace, monospace); color: var(--faint); padding-top: 3px; }
-.fy-show-pl .allrow .main { min-width: 0; }
-.fy-show-pl .allrow .line { display: flex; align-items: baseline; gap: 4px; }
-.fy-show-pl .allrow .name { font: 500 11px var(--serif); color: var(--muted); white-space: nowrap; }
-.fy-show-pl .allrow .dots { flex: 1 1 6px; border-bottom: 1px dotted var(--line); transform: translateY(-3px); }
-.fy-show-pl .allrow .time { font: 8.5px var(--font-monospace, monospace); color: var(--faint); }
-.fy-show-pl .allrow .meta { font: 7px var(--font-monospace, monospace); color: var(--faint); display: block; margin-top: 1px; }
 .fy-show-pl .colophon {
   margin-top: auto; display: flex; justify-content: space-between; gap: 6px;
   padding: 8px 11px; border-top: 1px solid var(--line-weak);
@@ -6225,7 +6420,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 
 /* ---------- 中：年谱 ---------- */
 .fy-show-score .ruler {
-  flex: 0 0 26px; display: grid; grid-template-columns: var(--trkw) minmax(0, 1fr);
+  flex: 0 0 30px; display: block;
   border-bottom: 1px solid var(--line-strong); background: var(--panel); position: relative; z-index: 4;
 }
 .fy-show-score .corner {
@@ -6238,10 +6433,11 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .corner .fit.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .fy-show-score .corner .span { font: 8px var(--font-monospace, monospace); color: var(--ink); margin-left: 2px; white-space: nowrap; }
 .fy-show-score .corner .unit { font: 7px var(--font-monospace, monospace); color: var(--faint); margin-left: auto; }
-.fy-show-score .rl { position: relative; min-width: 0; overflow: hidden; cursor: ew-resize; }
+.fy-show-score .rl { position: relative; min-width: 0; height: 100%; overflow: hidden; cursor: ew-resize; }
 .fy-show-score .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-weak); }
 .fy-show-score .tick.major { background: var(--line-strong); }
-.fy-show-score .tick span { position: absolute; top: 4px; left: 4px; font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; }
+.fy-show-score .tick span { position: absolute; top: 3px; left: 4px; font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; display: flex; flex-direction: column; line-height: 1.12; }
+.fy-show-score .tick span em { font: 7px var(--font-monospace, monospace); font-style: normal; color: var(--faint); }
 .fy-show-score .chip {
   position: absolute; top: 3px; transform: translateX(-50%); font: 8px var(--font-monospace, monospace);
   background: var(--hot); color: var(--paper); padding: 0 4px; white-space: nowrap; cursor: ew-resize; z-index: 9;
@@ -6305,9 +6501,71 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .rows::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--paper); }
 .fy-show-score .inner { position: relative; min-height: 100%; }
 .fy-show-score .drop-hint {
-  margin: 6px 10px 8px var(--trkw); padding: 6px; border: 1px dashed var(--line-strong);
+  margin: 6px 10px 8px 10px; padding: 6px; border: 1px dashed var(--line-strong);
   text-align: center; font: 7.5px var(--font-monospace, monospace); color: var(--faint);
 }
+.fy-show-score .panbar {
+  flex: 0 0 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  position: relative;
+  z-index: 5;
+}
+.fy-show-score .zoombtn {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.fy-show-score .zoombtn:hover { border-color: var(--accent); color: var(--accent); }
+.fy-show-score .zoombtn svg { width: 10px; height: 10px; }
+.fy-show-score .zoom-track {
+  flex: 0 0 64px;
+  height: 4px;
+  background: var(--line-weak);
+  position: relative;
+  cursor: pointer;
+}
+.fy-show-score .zoom-thumb {
+  position: absolute;
+  top: -3px;
+  width: 8px;
+  height: 10px;
+  background: var(--accent);
+  opacity: 0.72;
+  transform: translateX(-50%);
+  cursor: grab;
+}
+.fy-show-score .zoom-thumb:hover { opacity: 1; }
+.fy-show-score .pan-track {
+  flex: 1 1 auto;
+  height: 4px;
+  background: var(--line-weak);
+  position: relative;
+  cursor: pointer;
+}
+.fy-show-score .pan-thumb {
+  position: absolute;
+  top: -3px;
+  height: 10px;
+  min-width: 24px;
+  background: var(--accent);
+  opacity: 0.62;
+  cursor: grab;
+}
+.fy-show-score .pan-thumb:hover { opacity: 1; }
+
 .fy-show-score .playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--hot); z-index: 7; pointer-events: none; opacity: 0.9; }
 .fy-show-score .playhead:before { content: ""; position: absolute; left: -2px; top: 0; width: 5px; height: 3px; background: var(--hot); }
 .fy-show-score .guide { position: absolute; top: 0; bottom: 0; width: 1px; border-left: 1px dashed var(--accent); z-index: 8; pointer-events: none; display: none; }
@@ -6335,17 +6593,16 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .trkgrp .gcount { margin-left: auto; color: var(--faint); flex: 0 0 auto; }
 
 /* 轨道 */
-.fy-show-score .trk { display: grid; grid-template-columns: var(--trkw) minmax(0, 1fr); height: 27px; border-bottom: 1px solid var(--line-weak); position: relative; z-index: 0; }
+.fy-show-score .trk { display: block; height: 54px; border-bottom: 1px solid var(--line-weak); position: relative; z-index: 0; }
 .fy-show-score .trk:hover { background: color-mix(in srgb, var(--accent) 1.8%, transparent); }
-.fy-show-score .trk.sel { background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.fy-show-score .trk.cam { height: 27px; }
+.fy-show-score .trk.cam { height: 54px; }
 .fy-show-score .trk .head {
   position: relative; display: flex; align-items: center; gap: 4px; padding: 0 5px 0 6px;
   border-right: 1px solid var(--line); background: var(--panel); min-width: 0; z-index: 2; cursor: pointer;
 }
 .fy-show-score .trk.sel .head { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
-.fy-show-score .trk .idx { font: 7px var(--font-monospace, monospace); color: var(--faint); width: 14px; flex: 0 0 auto; align-self: flex-start; padding-top: 3px; }
-.fy-show-score .trk .dot { width: 5px; height: 5px; background: var(--c); flex: 0 0 auto; box-shadow: 0 0 0 1px var(--paper); align-self: flex-start; margin-top: 4px; }
+.fy-show-score .trk .idx { font: 7px var(--font-monospace, monospace); color: var(--faint); width: 14px; flex: 0 0 auto; align-self: center; padding-top: 0; }
+.fy-show-score .trk .dot { width: 5px; height: 5px; background: var(--c); flex: 0 0 auto; box-shadow: 0 0 0 1px var(--paper); align-self: center; margin-top: 0; }
 .fy-show-score .trk .main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
 .fy-show-score .trk .nm { font-size: 9.5px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fy-show-score .trk.sel .nm { color: var(--accent); font-weight: 600; }
@@ -6357,13 +6614,19 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .trk .eye:hover { color: var(--accent); }
 .fy-show-score .trk.hid .main, .fy-show-score .trk.hid .lane, .fy-show-score .trk.hid .dot { opacity: 0.35; }
 .fy-show-score .trk .lane {
-  position: relative; min-width: 0; overflow: hidden;
+  position: relative; height: 100%; min-width: 0; overflow: hidden;
   background-image: linear-gradient(to right, var(--line-weak) 0 1px, transparent 1px);
   background-size: calc(100% / 8) 100%;
 }
+.fy-show-score .trk.cam .camlabel {
+  position: absolute; left: 5px; top: 3px; z-index: 2; pointer-events: none;
+  font: 7px var(--font-monospace, monospace); letter-spacing: 0.04em; color: var(--faint);
+  background: color-mix(in srgb, var(--paper) 82%, transparent); padding: 0 3px;
+}
 .fy-show-score .trk.sel .lane { background-color: color-mix(in srgb, var(--accent) 3%, transparent); }
+.fy-show-score .trk .lane > .rail-empty { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 8px; }
 .fy-show-score .bar {
-  position: absolute; top: 3px; height: 17px; min-width: 3px; cursor: grab;
+  position: absolute; top: 6px; height: 40px; min-width: 3px; cursor: grab;
   background: color-mix(in srgb, var(--c) 10%, var(--paper));
   border: 1px solid color-mix(in srgb, var(--c) 45%, var(--line));
   border-left: 3px solid var(--c);
@@ -6374,18 +6637,43 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .bar.live { background: color-mix(in srgb, var(--c) 19%, var(--paper)); }
 .fy-show-score .bar.live:after { content: ""; position: absolute; right: 3px; top: 3px; width: 3px; height: 3px; border-radius: 50%; background: var(--c); }
 .fy-show-score .bar.dim { opacity: 0.32; }
+/* 拖拽浮层：条拎出来跟着手自由走，不受轨道格子裁切 */
+.fy-show-score .drag-layer { position: absolute; inset: 0; pointer-events: none; z-index: 9; overflow: visible; }
+.fy-show-score .drag-layer .bar { position: absolute; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
+.fy-show-score .bar.dragging { cursor: grabbing; }
+/* 落位框：只说「松手会落到哪一层、哪段时间」 */
+.fy-show-score .bar.ghost {
+  border: 1.5px dashed var(--c); background: color-mix(in srgb, var(--c) 8%, transparent);
+  pointer-events: none; z-index: 7;
+}
+.fy-show-score .bar.ghost .lb { color: var(--muted); }
+.fy-show-score .trk.drop-on { background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent); }
+/* 拖到最上面那条轨之上 = 松手新开一条轨，用角标说明（不插占位轨，避免挤位） */
+.fy-show-score .trk.will-new-top:before {
+  content: "松手 = 新开一条轨"; position: absolute; right: 10px; top: 1px; z-index: 6;
+  font: 7px var(--font-monospace, monospace); color: var(--accent); letter-spacing: 0.04em;
+  background: color-mix(in srgb, var(--paper) 88%, transparent); padding: 0 4px;
+}
+/* 面板还有空高度时下面那几层是「假装」的落位：绝对定位浮层，不占布局所以不会挤走真轨 */
+.fy-show-score .trk.virtual {
+  border-top: 1px dashed color-mix(in srgb, var(--accent) 38%, transparent);
+  border-bottom: 1px dashed color-mix(in srgb, var(--accent) 38%, transparent);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  z-index: 6;
+}
 .fy-show-score .bar.route { border-top-style: dashed; border-right-style: dashed; border-bottom-style: dashed; }
+.fy-show-score .bar.text { border-top-style: dotted; border-bottom-style: dotted; background: color-mix(in srgb, var(--c) 7%, var(--paper)); }
 .fy-show-score .bar .lb {
-  position: absolute; left: 4px; top: 2px; right: 4px; font-size: 8px; line-height: 1.2;
+  position: absolute; left: 46px; top: 50%; transform: translateY(-50%); right: 6px; font-size: 9px; line-height: 1.2;
   color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
 }
-.fy-show-score .bar .lb em { font: 6.5px var(--font-monospace, monospace); font-style: normal; color: var(--muted); margin-left: 3px; }
+.fy-show-score .bar .lb em { font: 7px var(--font-monospace, monospace); font-style: normal; color: var(--muted); margin-left: 4px; }
 .fy-show-score .bar.sel .lb { color: var(--accent); }
-.fy-show-score .bar .hd { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; opacity: 0; background: color-mix(in srgb, var(--c) 22%, transparent); }
+.fy-show-score .bar .hd { position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize; opacity: 0; background: color-mix(in srgb, var(--c) 22%, transparent); }
 .fy-show-score .bar .hd.l { left: 0; } .fy-show-score .bar .hd.r { right: 0; }
 .fy-show-score .bar:hover .hd, .fy-show-score .bar.sel .hd { opacity: 1; }
 .fy-show-score .kf {
-  position: absolute; top: 20px; bottom: auto; width: 6px; height: 6px; padding: 0;
+  position: absolute; top: 46px; bottom: auto; width: 6px; height: 6px; padding: 0;
   background: var(--paper); border: 1px solid var(--hot); transform: translateX(-50%) rotate(45deg);
   z-index: 6; cursor: ew-resize;
 }
@@ -6393,7 +6681,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .kf:hover { background: var(--hot); }
 .fy-show-score .kf.on { background: var(--hot); }
 .fy-show-score .undated {
-  position: absolute; left: 5px; top: 4px; border: 1px dashed var(--line-strong);
+  position: absolute; left: 5px; top: 50%; transform: translateY(-50%); border: 1px dashed var(--line-strong);
   background: transparent; color: var(--faint); font: 7.5px var(--font-monospace, monospace); padding: 1px 5px;
 }
 .fy-show-score .undated:hover, .fy-show-score .undated.on { color: var(--accent); border-color: var(--accent); }
@@ -6534,14 +6822,14 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show { --fs-info: 9.5px; --fs-label: 10px; --fs-name: 10.5px; }
 
 .fy-show-score :is(.trk .sub, .trk .idx, .bar .lb em, .trkgrp .gcount, .rail-empty, .drop-hint, .undated, .cell span, .act .rng, .ev .no, .corner .unit, .tick span, .guide span),
-.fy-show-pl :is(.head span, .head .n, .row .no, .row .meta, .row-play, .row-more, .allrow .no, .allrow .meta, .colophon span, .new),
+.fy-show-pl :is(.head span, .head .n, .row .no, .row .meta, .row-play, .row-more, .colophon span, .new),
 .fy-show-rail :is(.tabs button, .tabs button span, .cats button, .search, .search input, .ins-head .code, .ins-head .kind, .ins-sec .k, .ins-sec .k .r, .tiny, .warn, .warn b, .mat .sub, .hint, .ease span, .tstrip, .tstrip .dur, .tstrip input, .vrow, .vrow .u, .vrow .selinfo, .camrow, .cempty, .kv, .kv b, .tips, .tips code, .src, .b, .b.pri, .prop, .slider span, .grip, .rail-empty),
 .fy-show-id :is(.kicker, .kicker em, .tag, .note),
 .fy-show-transport :is(.clock .y, .clock .c small, .tbtn.small),
 .fy-show-foot { font-size: var(--fs-info); }
 
 .fy-show-score :is(.trkgrp .gnm, .bar .lb, .cell b, .cell .live, .act .nm, .act .no, .ev, .ev .nm, .corner .span, .corner .fit, .chip),
-.fy-show-pl :is(.head b, .row .time, .allrow .time),
+.fy-show-pl :is(.head b, .row .time),
 .fy-show-rail :is(.mat .nm),
 .fy-show-transport :is(.tbtn),
 .fy-show-actions :is(.abtn) { font-size: var(--fs-label); }
@@ -6568,7 +6856,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 
 /* 窄视图：先保时间轴，收窄两侧 */
 @media (max-width: 1100px) {
-  .fy-show { --trkw: 122px; }
+  .fy-show { --trkw: 136px; }
   .fy-show-pl { flex-basis: 170px; }
   .fy-show-rail { flex-basis: 232px; }
   .fy-show-transport .clock { min-width: 96px; margin: 0 3px; }
@@ -6618,7 +6906,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   vertical-align: middle;
 }
 
-/* 16 号计划批 4b：幕检视器的表单行（名称 / 起 / 止 / 色调 / 入场 / 聚焦）。
+/* 16 号计划批 4b：检视器的表单行（内容 / 起 / 止 / 色调 / 入场 / 聚焦）。
    字号跟着演出台右栏那一套走（7.5–10px），别用正文尺寸撑破栏宽。 */
 .fy-show-rail .frow {
   display: flex;
@@ -6645,6 +6933,22 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-rail .frow > .fin[type="color"] {
   padding: 0 2px;
 }
+.fy-show-rail textarea.fin.tx-body {
+  width: 100%;
+  min-height: 40px;
+  max-height: 120px;
+  resize: vertical;
+  padding: 4px 6px;
+  font: 10px/1.45 var(--font-interface, sans-serif);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 3px;
+  color: var(--text-normal);
+}
+.fy-show-rail textarea.fin.tx-body:focus {
+  border-color: var(--accent);
+  outline: 0;
+}
 /* 占位文字要一眼看出是「提示」而不是「已有值」：幕检视里「聚焦」的 placeholder
    是「中国/湖北省」，跟真值长得一样会让人以为这一幕已经设了聚焦。 */
 .fy-show-rail .frow > .fin::placeholder {
@@ -6652,28 +6956,22 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   opacity: 0.65;
 }
 /* 顶栏的边界档位按钮（2026-10-28：五个独立开关改成单档位循环）。
-   一个按钮显示当前档，点一下换下一档 —— 宽度要能容下「边界：省」四个字。 */
+   一个按钮显示当前档，点一下换下一档。外观完全走状态章：同高、同线、同字；
+   可点性只靠 cursor 和 hover 填色，不再用虚线（虚线在细线里看着像没对齐）。 */
 .fy-statusbar .fy-sb-levels {
   display: flex;
   align-items: center;
-  margin-left: 6px;
   flex: 0 0 auto;
 }
-/* 档位按钮挂在 .fy-chip 上（外观、内边距、字号全部继承状态章），
-   这里只补三件 .fy-chip 没有的事：它是 button 不是 span、它可点、要防抖。 */
 .fy-statusbar button.fy-sb-depth {
-  min-width: 56px;
   font-family: inherit;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   box-shadow: none;      /* 别继承 obsidian 的 button 阴影 */
-  white-space: nowrap;
-  /* 虚线边框 = 这个章能点（纯显示的章是实线） */
-  border-style: dashed;
   text-align: center;
 }
 .fy-statusbar button.fy-sb-depth:hover {
-  border-style: solid;
+  border-color: var(--fy-line-strong);
 }
 /* 档位 = 关：整条边界都不画，按钮退成更淡的样子 */
 .fy-statusbar button.fy-sb-depth.off {
@@ -6725,3 +7023,287 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   border-color: var(--fy-accent, #b4442e);
   color: var(--fy-accent, #b4442e);
 }
+
+/* ============================================================================
+ * 演出台 · 走带 + 剪辑条（2026-10-28 右栏撤除）
+ * 右栏的素材架/检视去掉：素材从图层面板拖入，属性进工具坞的属性面板；
+ * 剪辑动作收在走带下面的剪辑条里，完整表单进「详细剪辑…」浮窗。
+ * ========================================================================== */
+.fy-show-id .tag {
+  background: transparent;
+  cursor: pointer;
+  height: 16px;
+  padding: 0 4px;
+}
+.fy-show-id .tag:hover { background: color-mix(in srgb, var(--hot) 10%, transparent); }
+.fy-show-id .tag:disabled { opacity: 0.35; cursor: default; }
+
+.fy-show-transport .tgrp {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+.fy-show-transport .tgrp.playgrp {
+  padding: 1px 2px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.fy-show-transport .tgrp.playgrp .tbtn {
+  border-color: transparent;
+  background: transparent;
+}
+.fy-show-transport .tgrp.playgrp .tbtn:hover {
+  border-color: var(--line);
+  background: var(--panel);
+}
+.fy-show-transport .tgrp.playgrp .tbtn.play {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.fy-show-transport .tbtn.step {
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+}
+.fy-show-transport .tgrp.optgrp {
+  margin-left: 5px;
+  padding-left: 7px;
+  border-left: 1px solid var(--line-strong);
+}
+
+.fy-show-editleft,
+.fy-show-editright {
+  /* 常驻：这两组是固定尺寸的工具集，不参与收缩。以前 flex:1 1 0 + 隐藏滚动条，
+     窗口一窄按钮就滚进看不见的区域里「消失」了。放不下时由头部换行兜住。 */
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font: 9px var(--font-monospace, monospace);
+  color: var(--muted);
+}
+.fy-show-editleft { padding-right: 4px; }
+.fy-show-editright { padding-left: 4px; }
+.fy-show-editleft .eb-k,
+.fy-show-editright .eb-k {
+  flex: 0 0 auto;
+  font-size: 7.5px;
+  letter-spacing: 0.14em;
+  color: var(--faint);
+  margin-right: 1px;
+}
+.fy-show-editleft .who,
+.fy-show-editright .who {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font: 500 9.5px var(--font-interface, sans-serif);
+}
+.fy-show-editleft .who.is-off,
+.fy-show-editright .who.is-off { color: var(--faint); font-weight: 400; }
+.fy-show-editleft .who i,
+.fy-show-editright .who i { width: 5px; height: 5px; display: inline-block; flex: 0 0 auto; }
+.fy-show-editleft .who i.rt { background: transparent; border-top: 1px dashed var(--route); }
+.fy-show-editleft .who i.tx,
+.fy-show-editright .who i.tx { background: #b08442; transform: rotate(45deg) scale(0.9); }
+.fy-show-editleft .tstrip,
+.fy-show-editright .tstrip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.fy-show-editleft .tstrip input {
+  width: 54px;
+  height: 19px;
+  padding: 0 4px;
+  font: 9.5px var(--font-monospace, monospace);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.fy-show-editleft .tstrip input:focus { border-color: var(--accent); outline: 0; }
+.fy-show-editleft .tstrip .arr { color: var(--faint); }
+.fy-show-editleft .eb-f,
+.fy-show-editright .eb-f { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; }
+.fy-show-editleft .eb-f > span,
+.fy-show-editright .eb-f > span { font-size: 7.5px; color: var(--faint); }
+.fy-show-editright .eb-f .fin {
+  width: 52px;
+  height: 19px;
+  padding: 0 4px;
+  font: 9.5px var(--font-monospace, monospace);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.fy-show-editright .eb-f .fin.fin-y { width: 36px; }
+.fy-show-editright .eb-f .fin:focus { border-color: var(--accent); outline: 0; }
+.fy-show-editleft .eb-btn,
+.fy-show-editright .eb-btn {
+  flex: 0 0 auto;
+  height: 19px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+  font: 8.5px var(--font-monospace, monospace);
+  cursor: pointer;
+}
+.fy-show-editleft .eb-btn:hover,
+.fy-show-editright .eb-btn:hover { border-color: var(--accent); color: var(--accent); }
+.fy-show-editleft .eb-btn.on,
+.fy-show-editright .eb-btn.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.fy-show-editleft .eb-btn:disabled,
+.fy-show-editright .eb-btn:disabled { opacity: 0.35; cursor: default; }
+.fy-show-editleft input:disabled,
+.fy-show-editright input:disabled { opacity: 0.35; cursor: default; }
+.fy-show-editleft .eb-div,
+.fy-show-editright .eb-div {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+.fy-show-editleft .eb-ico,
+.fy-show-editright .eb-ico {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.fy-show-editleft .eb-ico svg,
+.fy-show-editright .eb-ico svg { width: 13px; height: 13px; }
+.fy-show-editleft .eb-ico:hover,
+.fy-show-editright .eb-ico:hover { border-color: var(--line); color: var(--ink); background: var(--panel); }
+.fy-show-editleft .eb-ico.on,
+.fy-show-editright .eb-ico.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+/* 不可用 = 灰暗，但仍然在场（用户明确要常驻，不接受按钮消失） */
+.fy-show-editleft .eb-ico:disabled,
+.fy-show-editright .eb-ico:disabled { opacity: 0.4; cursor: default; }
+.fy-show-editleft .eb-sep,
+.fy-show-editright .eb-sep {
+  flex: 0 0 auto; width: 1px; height: 14px; margin: 0 3px;
+  background: var(--line-strong); opacity: 0.7;
+}
+.fy-show-editleft .eb-mini-ico,
+.fy-show-editright .eb-mini-ico {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 11px; height: 11px; color: var(--hot); flex: 0 0 auto;
+}
+.fy-show-editleft .eb-mini-ico svg,
+.fy-show-editright .eb-mini-ico svg { width: 10px; height: 10px; }
+
+/* 轨道头：眼睛 / 锁 / 静音（剪映式） */
+.fy-show-score .trk .tctl {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex: 0 0 auto;
+  align-self: center;
+  padding-top: 0;
+}
+.fy-show-score .trk .tctl-btn {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.fy-show-score .trk .tctl-btn svg { width: 10px; height: 10px; }
+.fy-show-score .trk .tctl-btn:hover { color: var(--accent); }
+.fy-show-score .trk .tctl-btn.on { color: var(--hot); }
+.fy-show-score .trk .tctl-btn[data-eye] { color: var(--muted); }
+.fy-show-score .trk.muted .main,
+.fy-show-score .trk.muted .lane,
+.fy-show-score .trk.muted .dot { opacity: 0.42; }
+.fy-show-score .trk.muted .bar.live { outline: 0; }
+.fy-show-score .trk.locked .bar,
+.fy-show-score .trk.locked .kf { cursor: default; }
+.fy-show-score .bar .clip-thumb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--c) 18%, var(--paper));
+  border-right: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+  color: color-mix(in srgb, var(--c) 78%, var(--ink));
+  pointer-events: none;
+}
+.fy-show-score .bar .clip-thumb svg { width: 16px; height: 16px; }
+
+/* 演出台的检视器住在工具坞「属性」面板里：借 .fy-show-rail 那套排版，
+   但外壳（定宽 / 左边框 / 自己的滚动条）要摘掉——滚动归面板整体，别套两层 */
+.fy-props-show {
+  display: block;
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 0;
+  border-left: 0;
+  background: transparent;
+}
+.fy-props-show .rbody { overflow: visible; min-height: 0; }
+.fy-props-show .insp { border: 1px solid var(--line); background: var(--paper); }
+/* 追加段：标点/路线在地图身份属性下面接演出段，抬头那行和面板抬头重复 */
+.fy-props-show.is-part { margin-top: 8px; }
+.fy-props-show.is-part .ins-head { display: none; }
+
+.fy-show-score.is-drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+}
+.fy-show-score.is-drop-target .rows {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+/* ---------- 画布上的文字编辑框（只管变换：打字 / 移动 / 四角缩放 / 折行宽） ---------- */
+.fy-tx-edit {
+  /* 素材永远不许盖过演出台（.fy-show z-index:7）：画布上的文字本来就画在它下面，
+     编辑框是 DOM 浮层，之前 z-index 24 会把谱面整个盖住。取 6：压住画布 / HUD，
+     但被演出台和右侧工具坞（8 / 20）盖住。 */
+  position: absolute; z-index: 6; box-sizing: border-box; cursor: move;
+  outline: 1px dotted color-mix(in srgb, var(--interactive-accent) 60%, transparent);
+}
+.fy-tx-edit.is-edit { outline: 1.5px solid var(--interactive-accent); cursor: default; }
+/* 不裁：行高按 1.36 算出来比 DOM 实际的字身位矮几个 px，裁了就等于削掉字的脚；
+   宽度也留了余量，正常不会溢出，溢出了也比「字凭空少一个」好。 */
+.fy-tx-edit .fy-tx-box { width: 100%; height: 100%; box-sizing: border-box; overflow: visible; outline: none; }
+.fy-tx-edit.is-edit .fy-tx-box { cursor: text; }
+.fy-tx-edit .th {
+  position: absolute; width: 9px; height: 9px; padding: 0; display: block;
+  border: 1px solid var(--interactive-accent); background: var(--background-primary); border-radius: 1px;
+}
+/* 把手常驻：单击出框就该能拖能缩；.is-edit 只决定中间那块能不能打字 */
+.fy-tx-edit.is-edit .th { display: block; }
+.fy-tx-edit .th.nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.fy-tx-edit .th.ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.fy-tx-edit .th.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.fy-tx-edit .th.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.fy-tx-edit .th.w { left: -5px; top: 50%; margin-top: -11px; width: 7px; height: 22px; cursor: ew-resize; }
+.fy-tx-edit .th.e { right: -5px; top: 50%; margin-top: -11px; width: 7px; height: 22px; cursor: ew-resize; }

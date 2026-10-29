@@ -334,16 +334,15 @@ export function drawProvinceLabels(
 }
 
 /** 比例尺，长度取 1/2/5 ×10ⁿ 公里 */
-export function drawScaleBar(
-  ctx: CanvasRenderingContext2D,
-  f: ViewFrame,
-  centerLat: number,
-  alignRight = false
-) {
+/** 比例尺的「整数公里 + 像素长」：画布导出与 DOM HUD 共用同一套算法 */
+export function scaleBarMetrics(
+  f: { w: number; h: number; zoom: number },
+  centerLat: number
+): { km: number; px: number } | null {
   const pxPerDeg = (256 * Math.pow(2, f.zoom)) / 360;
   const kmPerDeg = 111.32 * Math.cos((centerLat * Math.PI) / 180);
   const kmPerPx = kmPerDeg / pxPerDeg;
-  if (!isFinite(kmPerPx) || kmPerPx <= 0) return;
+  if (!isFinite(kmPerPx) || kmPerPx <= 0) return null;
 
   const target = 110 * kmPerPx;
   const pow = Math.pow(10, Math.floor(Math.log10(target)));
@@ -351,7 +350,19 @@ export function drawScaleBar(
   const nice = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
   const km = nice * pow;
   const px = km / kmPerPx;
-  if (px < 20 || px > f.w * 0.5) return;
+  if (px < 20 || px > f.w * 0.5) return null;
+  return { km, px };
+}
+
+export function drawScaleBar(
+  ctx: CanvasRenderingContext2D,
+  f: ViewFrame,
+  centerLat: number,
+  alignRight = false
+) {
+  const m = scaleBarMetrics(f, centerLat);
+  if (!m) return;
+  const { km, px } = m;
 
   const x0 = alignRight ? f.w - 24 - px : 24;
   const y0 = f.h - 28;
