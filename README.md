@@ -216,7 +216,7 @@
 
 ```
 src/                                36,732 行 / 98 个 ts（2026-10-29 实测）
-  main.ts               插件入口、32 个命令、批量坐标化流程、fangyu:diag-* 三个诊断命令
+  main.ts               插件入口、31 个命令、批量坐标化流程、fangyu:diag-* 三个诊断命令
   settings.ts           设置页（含笔刷库管理一节）、toolDock/layerOrder/rowLocked 持久化
   ai/                   ⚠ 目录名是历史包袱，里面没有任何 AI：
                         extract（frontmatter 行级改写工具）/ gazetteer（离线地名匹配）
