@@ -332,6 +332,8 @@ export class FangyuMapView extends ItemView {
   private admin3Loading = false;
   /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
   private resizePending = false;
+  /** 布局就绪前不量尺寸：Obsidian 刚开视图时 clientHeight 会先报 3573/6656/9739 这种假值 */
+  private layoutReady = false;
 
   private dragging = false;
   private moved = false;
@@ -578,8 +580,12 @@ export class FangyuMapView extends ItemView {
     // 收起侧栏时 RO 只报了一次（甚至一次不报），画布就一直卡在旧宽度，右侧留一条空白。
     this.sizeWatch = window.setInterval(() => this.ensureSize(), 400);
     this.basemap = this.plugin.settings.basemapMode || "outline";
-    this.resize();
-    this.refresh();
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.containerEl.isConnected) return;
+      this.layoutReady = true;
+      this.resize();
+      this.refresh();
+    });
     // 从 ribbon 打开时插件可能刚启动、索引还是空的：主动建一次，
     // 否则侧栏图层空、地图空白，非得手动切一下底图才会重画
     if (this.plugin.index.places.length === 0) {
@@ -1663,6 +1669,7 @@ export class FangyuMapView extends ItemView {
     if (this.actFxRaf) cancelAnimationFrame(this.actFxRaf);
     if (this.actBarTimer) window.clearTimeout(this.actBarTimer);
     this.stopGrid();
+    this.stopFlow();
     this.player?.dispose();
     this.tracks?.destroy();
     this.stopPlay();
@@ -3096,8 +3103,8 @@ export class FangyuMapView extends ItemView {
     if (this.flowRaf) return;
     if (!this.plugin.index.routes.some((r) => r.flow > 0)) return;
     const step = () => {
-      // 标签页在后台就停掉，别空转
-      if (document.hidden) {
+      // 视图已销毁 / 标签页在后台就停掉，别空转
+      if (!this.containerEl.isConnected || document.hidden) {
         this.flowRaf = 0;
         return;
       }
@@ -3310,11 +3317,21 @@ private gridBreath(): number {
     });
   }
 
+  /** 量容器尺寸：夹到窗口内，布局未稳时的假高度不参与分配 */
+  private measureSize(): { w: number; h: number } {
+    const maxW = Math.max(1, window.innerWidth);
+    const maxH = Math.max(1, window.innerHeight);
+    return {
+      w: Math.min(this.mapWrap?.clientWidth ?? 0, maxW),
+      h: Math.min(this.mapWrap?.clientHeight ?? 0, maxH),
+    };
+  }
+
   /** 容器尺寸变了就重排——不依赖任何事件 */
   private ensureSize() {
     fyDiag.ensureSize++;
-    const w = this.mapWrap?.clientWidth ?? 0;
-    const h = this.mapWrap?.clientHeight ?? 0;
+    if (!this.layoutReady) return;
+    const { w, h } = this.measureSize();
     if (w > 0 && h > 0 && (w !== this.w || h !== this.h)) this.resize();
   }
 
@@ -3328,8 +3345,8 @@ private gridBreath(): number {
 
   private resize() {
     fyDiag.resize++;
-    const w = this.mapWrap.clientWidth;
-    const h = this.mapWrap.clientHeight;
+    if (!this.layoutReady) return;
+    const { w, h } = this.measureSize();
     trace("resize", `wh=${w}x${h}`);
     if (w <= 0 || h <= 0) {
       fyDiag.resizeZero++;
@@ -5572,29 +5589,52 @@ export function rewriteCoord(
   const headIdx = lines.findIndex((l) => headRe.test(l));
   if (headIdx < 0) return null;
 
-  const label = place.label && place.label !== place.title ? place.label : null;
-  const oldCoord = `${place.lat.toFixed(4)}`;
-
+  // 按 source.index 定位第 n 个列表项——不再靠「名字包含」或「纬度前四位」猜行。
+  // 名字互相包含（襄阳 / 襄阳古城）或两条纬度相近时，猜法会静默改错行。
+  const itemStartRe = /^\s*-\s+/;
+  const topKeyRe = /^(?!\s*-)\S[^:：]*[:：]/;
+  const starts: number[] = [];
+  let listEnd = lines.length;
   for (let i = headIdx + 1; i < lines.length; i++) {
     const line = lines[i];
-    if (line.trim() === "") continue;
-    if (!/^\s*-/.test(line)) break; // 列表结束
-
-    const hitLabel = label ? line.includes(label) : false;
-    const hitCoord = line.includes(oldCoord);
-    if (!hitLabel && !hitCoord) continue;
-
-    if (line.includes("|")) {
-      // 按 | 切段，只替换坐标那一段（第三段可能是年代，不能误伤）
-      const segs = line.split("|");
-      if (segs.length >= 2) {
-        segs[1] = ` ${coordText} `;
-        lines[i] = segs.join("|");
-      }
-    } else {
-      lines[i] = line.replace(/-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?/, coordText);
+    if (line.trim() === "---" || topKeyRe.test(line)) {
+      listEnd = i;
+      break;
     }
+    if (itemStartRe.test(line)) starts.push(i);
+  }
+  const idx = place.source.index;
+  if (idx < 0 || idx >= starts.length) return null;
+
+  const start = starts[idx];
+  const end = idx + 1 < starts.length ? starts[idx + 1] : listEnd;
+  const block = lines.slice(start, end);
+
+  // 对象写法：优先改块内的 `坐标:` / `coord:` / `location:` 行
+  const coordKeyRe = /^(\s*(?:-\s*)?(?:坐标|coord|coordinates|location)\s*[:：]\s*)(.*?)(\r?)$/i;
+  for (let j = 0; j < block.length; j++) {
+    const m = block[j].match(coordKeyRe);
+    if (!m) continue;
+    block[j] = m[1] + coordText + m[3];
+    lines.splice(start, end - start, ...block);
     return lines.join("\n");
   }
-  return null;
+
+  // 字符串写法：`名称 | 坐标 | 年代` 只换坐标段；否则换第一对坐标
+  const first = block[0].match(/^(\s*-\s*)(.*?)(\r?)$/);
+  if (!first) return null;
+  let body = first[2];
+  if (body.includes("|")) {
+    const segs = body.split("|");
+    if (segs.length < 2) return null;
+    segs[1] = ` ${coordText} `;
+    body = segs.join("|");
+  } else if (/-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?/.test(body)) {
+    body = body.replace(/-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?/, coordText);
+  } else {
+    return null;
+  }
+  block[0] = first[1] + body + first[3];
+  lines.splice(start, end - start, ...block);
+  return lines.join("\n");
 }

@@ -258,7 +258,7 @@ export class LayerPanel {
               const f = this.host.app.vault.getAbstractFileByPath(r.path);
               if (f instanceof TFile) raws[r.path] = await this.host.app.vault.read(f);
             }
-            for (const r of attached) void this.host.writeRouteField(r.path, ["挂靠", "layer"], l.name);
+            await this.writeRouteFields(attached.map((r) => r.path), ["挂靠", "layer"], l.name, `重命名图层 → ${l.name}`);
             const after = this.host.settingsSnap();
             this.host.pushOp(
               `重命名图层 → ${l.name}`,
@@ -268,7 +268,7 @@ export class LayerPanel {
               },
               async () => {
                 this.host.restoreSettingsSnap(after);
-                for (const r of attached) void this.host.writeRouteField(r.path, ["挂靠", "layer"], l.name);
+                await this.writeRouteFields(attached.map((r) => r.path), ["挂靠", "layer"], l.name, `重命名图层 → ${l.name}`);
               }
             );
           }
@@ -396,14 +396,7 @@ export class LayerPanel {
           )
           .addSeparator()
           .addItem((mi) =>
-            mi.setTitle("删除分组").setIcon("trash-2").onClick(() => {
-              const idx = s.layers.indexOf(l);
-              if (idx >= 0) s.layers.splice(idx, 1);
-              if (this.host.selectedLayerId === l.id) this.host.selectedLayerId = null;
-              void this.host.plugin.saveSettings();
-              this.host.afterLayerMembershipChange();
-              new Notice(`已删除分组「${l.name}」（标点笔记不受影响）`);
-            })
+            mi.setTitle("删除分组").setIcon("trash-2").onClick(() => this.deleteLayer(l.id))
           )
           .showAtMouseEvent(ev);
       });
@@ -782,13 +775,18 @@ export class LayerPanel {
   }
 
   /** 路线「发送至图层」的落点：写笔记挂靠字段（入撤销栈） */
-  attachRouteMenuPick(route: FangyuRoute, name: string | null) {
+  async attachRouteMenuPick(route: FangyuRoute, name: string | null) {
+    const label = `移动 ${route.name} → ${name || "未挂靠"}`;
     const before = this.host.settingsSnap();
-    void this.host.writeRouteField(route.path, ["挂靠", "layer"], name, `移动 ${route.name} → ${name || "未挂靠"}`).then(() => {
-      const after = this.host.settingsSnap();
-      this.host.pushOp(`移动 ${route.name} → ${name || "未挂靠"}`, () => this.host.restoreSettingsSnap(before), () => this.host.restoreSettingsSnap(after));
-      this.renderLayers();
-    });
+    try {
+      await this.host.writeRouteField(route.path, ["挂靠", "layer"], name, label);
+    } catch (e) {
+      new Notice(`${label}失败：${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    const after = this.host.settingsSnap();
+    this.host.pushOp(label, () => this.host.restoreSettingsSnap(before), () => this.host.restoreSettingsSnap(after));
+    this.renderLayers();
   }
 
   /** 删除标点笔记（系统回收站，可恢复）。多地点条目回笔记里删 */
@@ -1016,7 +1014,9 @@ export class LayerPanel {
       glyph.appendChild(this.routeThumbSvg(route));
       if (this.editingRowId === id) {
         this.renderRowNameInput(pr, route.name, (nv) => {
-          void this.host.writeRouteField(route.path, ["名称", "name"], nv, `重命名连线`);
+          void this.host
+            .writeRouteField(route.path, ["名称", "name"], nv, `重命名连线`)
+            .catch((e) => new Notice(`重命名连线失败：${e instanceof Error ? e.message : String(e)}`));
         });
       } else {
         const nameEl = pr.createSpan({ cls: "fy-layer-item-name", text: route.name });
@@ -1302,7 +1302,7 @@ export class LayerPanel {
       const below = disp[ti + 1];
       z = below ? (disp[ti].z + below.z) / 2 : disp[disp.length - 1].z - 1;
     }
-    this.moveRowsToGroup(drag, targetLayerName);
+    void this.moveRowsToGroup(drag, targetLayerName);
     const snapBefore = this.host.settingsSnap();
     const so = (this.host.plugin.settings.stackOrder ??= {});
     for (const mid of drag.ids) so[mid] = z;
@@ -1317,7 +1317,7 @@ export class LayerPanel {
   dropRowIntoGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
     if (!layerName && drag.kind === 1) return;
     const snapBefore = this.host.settingsSnap();
-    this.moveRowsToGroup(drag, layerName);
+    void this.moveRowsToGroup(drag, layerName);
     const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === layerName);
     const items = this.stackItemsOf(layerName, layerPlaces, this.host.routesForDraw(this.host.routesInGroup(layerName)));
     const top = items.length ? Math.max(...items.map((it) => it.z)) : MARKER_BASE - 1;
@@ -1331,13 +1331,15 @@ export class LayerPanel {
   }
 
   /** 跨组拖的归属半边：路线写笔记「挂靠」，标点走成员表手术（选集内逐个） */
-  moveRowsToGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
+  async moveRowsToGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
+    const writes: string[] = [];
     for (const mid of drag.ids) {
       if (mid === drag.id && drag.ids.length > 1) continue; // 目标行自己最后统一处理
       const place = this.host.plugin.index.places.find((pp) => pp.id === mid);
       if (place) this.movePlaceToLayer(place, layerName);
-      else void this.host.writeRouteField(mid, ["挂靠", "layer"], layerName || null);
+      else writes.push(mid);
     }
+    await this.writeRouteFields(writes, ["挂靠", "layer"], layerName || null, `移动 ${drag.label} → ${layerName || "未挂靠"}`);
   }
 
   /** 标点跨层拖动：目标层 members 收进、源层 members 移除（PS 式收纳）。
@@ -1537,16 +1539,35 @@ export class LayerPanel {
     mk("trash-2", "删除图层（只删层，笔记不动）", () => this.deleteLayer(this.host.selectedLayerId!), true);
   }
 
-  /** 删层：只动 settings.layers，笔记与坐标一律不动 */
+  /** 批量写路线字段：等全部落盘，失败的条目汇总提示（M3） */
+  private async writeRouteFields(paths: string[], keys: string[], value: string | null, label: string): Promise<void> {
+    if (!paths.length) return;
+    const results = await Promise.allSettled(paths.map((path) => this.host.writeRouteField(path, keys, value, label)));
+    const failed = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    if (!failed.length) return;
+    const reason = failed[0].reason;
+    new Notice(
+      `${label}：${failed.length}/${paths.length} 条写回失败${reason instanceof Error ? `（${reason.message}）` : ""}`
+    );
+  }
+
+  /** 删层：只动 settings.layers，笔记与坐标一律不动；Ctrl+Z 可撤销 */
   deleteLayer(id: string) {
     const s = this.host.plugin.settings;
     const l = s.layers.find((x) => x.id === id);
     if (!l) return;
+    const before = this.host.settingsSnap();
     const idx = s.layers.indexOf(l);
     if (idx >= 0) s.layers.splice(idx, 1);
     if (this.host.selectedLayerId === id) this.host.selectedLayerId = null;
+    const after = this.host.settingsSnap();
     this.host.afterLayerMembershipChange();
-    new Notice(`已删除分组「${l.name}」（标点笔记不受影响）`);
+    this.host.pushOp(
+      `删除分组「${l.name}」`,
+      () => this.host.restoreSettingsSnap(before),
+      () => this.host.restoreSettingsSnap(after)
+    );
+    new Notice(`已删除分组「${l.name}」（Ctrl+Z 可撤销；标点笔记不受影响）`);
   }
 
   /** 打开某个工具面板（不存在就补一个槽位）——双击图层行 = 打开「属性」 */

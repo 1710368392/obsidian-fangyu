@@ -386,12 +386,27 @@ export class PropsPanel {
 
   private async deleteCustomBrush(brush: RouteBrush) {
     const st = this.host.plugin.settings;
-    st.customRouteBrushes = (st.customRouteBrushes ?? []).filter((b) => b.id !== brush.id);
+    const before = [...(st.customRouteBrushes ?? [])];
+    const beforeDefault = st.defaultRouteBrushId;
+    st.customRouteBrushes = before.filter((b) => b.id !== brush.id);
     if (st.defaultRouteBrushId === brush.id) delete st.defaultRouteBrushId;
+    const after = [...st.customRouteBrushes];
+    const afterDefault = st.defaultRouteBrushId;
     setCustomRouteBrushes(st.customRouteBrushes);
     await this.host.plugin.saveSettings();
+    const restore = async (list: typeof before, defaultId: string | undefined) => {
+      const s = this.host.plugin.settings;
+      s.customRouteBrushes = list;
+      if (defaultId) s.defaultRouteBrushId = defaultId;
+      else delete s.defaultRouteBrushId;
+      setCustomRouteBrushes(list);
+      await this.host.plugin.saveSettings();
+      this.host.refresh();
+      this.host.dock.refreshToolBody("routes");
+    };
+    this.host.pushOp(`删除笔刷「${brush.name}」`, () => restore(before, beforeDefault), () => restore(after, afterDefault));
     this.host.dock.refreshToolBody("routes");
-    new Notice(`已删除笔刷「${brush.name}」`);
+    new Notice(`已删除笔刷「${brush.name}」（Ctrl+Z 可撤销）`);
   }
 
   /** 读路线当前的 `交战:` 原文。编排器编辑的是文本 DSL 而不是解析结果——
@@ -2057,11 +2072,22 @@ export class PropsPanel {
       customIds: customIconList().map((c) => c.id),
       onDelete: async (id) => {
         const st = this.host.plugin.settings;
-        st.customIcons = (st.customIcons ?? []).filter((c) => c.id !== id);
+        const before = [...(st.customIcons ?? [])];
+        st.customIcons = before.filter((c) => c.id !== id);
+        const after = [...st.customIcons];
         setCustomIcons(st.customIcons);
         await this.host.plugin.saveSettings();
+        const restore = async (icons: typeof before) => {
+          const s = this.host.plugin.settings;
+          s.customIcons = icons;
+          setCustomIcons(icons);
+          await this.host.plugin.saveSettings();
+          this.host.dock.refreshToolBody("props");
+          this.host.invalidate();
+        };
+        this.host.pushOp(`删除图标「${iconLabel(id)}」`, () => restore(before), () => restore(after));
         this.host.invalidate();
-        new Notice(`已删除图标「${iconLabel(id)}」；用到它的标点会退回分组推导的图标`);
+        new Notice(`已删除图标「${iconLabel(id)}」；Ctrl+Z 可撤销，用到它的标点会退回分组推导的图标`);
       },
       onCreate: () =>
         new Promise<{ id: string; name: string } | null>((resolve) => {

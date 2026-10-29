@@ -60,16 +60,16 @@ const out4 = rewriteCoord("---\n图层: X\n---\n", p1, 30, 110);
 console.log("[4] 无坐标字段");
 check("返回 null", out4 === null, String(out4));
 
-// 5. 列表里名称对不上时，退回按旧坐标定位（应更新云冈那一行）
+// 5. 名称对不上也按 source.index 命中（不再拿名字/旧坐标猜行）
 const p5: any = { ...p2, label: "不存在的洞窟" };
 const out5 = rewriteCoord(src2, p5, 40, 113) || "";
-console.log("[5] 名称对不上时按坐标兜底");
+console.log("[5] 名称对不上仍按索引命中");
 check("仍能命中云冈", out5.includes("云冈石窟 | 40.00000, 113.00000"), out5);
 check("敦煌不受影响", out5.includes("敦煌莫高窟 | 40.0420, 94.8090"), out5);
 
-// 6. 坐标完全不存在 → 返回 null
-const out6 = rewriteCoord(src2, { ...p2, label: "xx", lat: 1.234, lng: 5.678 } as any, 1, 2);
-console.log("[6] 名称与坐标都对不上");
+// 6. 索引越界 → 返回 null（绝不退回子串匹配）
+const out6 = rewriteCoord(src2, { ...p2, source: { ...p2.source, index: 9 } } as any, 1, 2);
+console.log("[6] 索引越界");
 check("返回 null", out6 === null, String(out6));
 
 // 7. 三段式（名称 | 坐标 | 年代）：只改坐标段，年代不能丢
@@ -80,6 +80,26 @@ console.log("[7] 三段式条目");
 check("坐标段已改", out7.includes("云冈石窟 | 40.20000, 113.30000 | 460.."), out7);
 check("年代段保留", out7.includes("| 460.."), out7);
 check("相邻项不受影响", out7.includes("敦煌莫高窟 | 40.0420, 94.8090 | 366.."), out7);
+
+// 8. 名字互相包含：index 指哪项就改哪项，不能靠 includes
+const src8 =
+  "---\n地点:\n  - 襄阳 | 32.0000, 112.0000\n  - 襄阳古城 | 32.1000, 112.1000\n---\n";
+const p8a: any = { ...p2, label: "襄阳", lat: 32, lng: 112, source: { key: "地点", field: "list", index: 0 } };
+const p8b: any = { ...p2, label: "襄阳", lat: 32.1, lng: 112.1, source: { key: "地点", field: "list", index: 1 } };
+const out8a = rewriteCoord(src8, p8a, 31.5, 111.5) || "";
+const out8b = rewriteCoord(src8, p8b, 31.6, 111.6) || "";
+console.log("[8] 名字互相包含");
+check("index 0 只改襄阳", out8a.includes("襄阳 | 31.50000, 111.50000") && out8a.includes("襄阳古城 | 32.1000, 112.1000"), out8a);
+check("index 1 只改襄阳古城", out8b.includes("襄阳 | 32.0000, 112.0000") && out8b.includes("襄阳古城 | 31.60000, 111.60000"), out8b);
+
+// 9. 对象写法：只改目标项块内的「坐标:」行
+const src9 =
+  "---\n地点:\n  - 名称: 太和殿\n    坐标: 39.9163, 116.3972\n  - 名称: 乾清宫\n    坐标: 39.9185, 116.3970\n---\n";
+const p9: any = { ...p2, label: "乾清宫", lat: 39.9185, lng: 116.397, source: { key: "地点", field: "list", index: 1 } };
+const out9 = rewriteCoord(src9, p9, 39.9200, 116.4000) || "";
+console.log("[9] 对象写法列表");
+check("目标项坐标已改", out9.includes("名称: 乾清宫\n    坐标: 39.92000, 116.40000"), out9);
+check("前一项未动", out9.includes("名称: 太和殿\n    坐标: 39.9163, 116.3972"), out9);
 
 console.log(failed === 0 ? "\n全部通过" : `\n${failed} 项失败`);
 process.exit(failed === 0 ? 0 : 1);
