@@ -4844,6 +4844,11 @@ body.fy-map-active .fy-ribbon-toggle {
   width: 16px;
   height: 16px;
 }
+/* 自定义侧栏开关占住 tab 条最左侧，必须给原生侧栏页签让位：
+   否则第一个「文件列表」页签会被按钮盖住，看起来像入口消失了。 */
+body.fy-map-active .mod-left-split .workspace-tab-header-container {
+  padding-left: 34px !important;
+}
 /* 原生那个按钮在我们这个视图里没必要存在了 */
 body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   display: none !important;
