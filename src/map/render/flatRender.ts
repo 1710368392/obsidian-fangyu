@@ -3,9 +3,10 @@ import { lngBoxVisible, visibleWorldCopies } from "../../geo/wrap";
 import { OutlineLevels } from "../../settings";
 import { Outline } from "../outline";
 import { Admin2Data, Admin3Province } from "../remoteOutline";
-import { MIN_PROVINCE_PX } from "../lod";
+import { ADMIN1_LABEL_MIN_ZOOM, MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, SEA, admin1Border } from "../palette";
 import { visibleAdmin1Countries } from "../admin1";
+import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
 import { WorldAdmin2 } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
@@ -55,7 +56,7 @@ export interface FlatRenderCtx {
   foreignArea(country: string, areaName: string): { area: WorldAdmin1Area; path: Path2D } | null;
   drawGraticule(ctx: CanvasRenderingContext2D): void;
   drawScaleBar(ctx: CanvasRenderingContext2D, alignRight?: boolean): void;
-  drawCountryLabels(ctx: CanvasRenderingContext2D): void;
+  drawCountryLabels(ctx: CanvasRenderingContext2D, only?: string): void;
   drawProvinceLabels(ctx: CanvasRenderingContext2D): void;
   drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]): void;
   drawWorldForeignLabels(ctx: CanvasRenderingContext2D): void;
@@ -198,9 +199,12 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         }
         ctx.restore();
       }
-      // 外国一级区中文注记（F5）：屏幕空间，copies 循环外画一次；
+      // 外国一级区中文注记（F5）：大范围先标国名，放大到一级区尺度才换成区名。
       // 与一级区内界同受「省」开关管，再受「省名」开关管
-      if (fc1 && p.labelsOn) p.drawForeignLabels(ctx, fc1.areas);
+      if (p.labelsOn) {
+        if (p.zoom < ADMIN1_LABEL_MIN_ZOOM) p.drawCountryLabels(ctx, countryZh(fc));
+        else if (fc1) p.drawForeignLabels(ctx, fc1.areas);
+      }
     }
     if (p.scaleBarOn) p.drawScaleBar(ctx);
     p.reportTile(p.zoom, 1, 0);
@@ -454,9 +458,12 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
   }
 
   if (p.labelsOn) {
-    p.drawCountryLabels(ctx);
-    if (lv.admin1) p.drawProvinceLabels(ctx);
-    if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
+    if (p.zoom < ADMIN1_LABEL_MIN_ZOOM) {
+      p.drawCountryLabels(ctx);
+    } else {
+      p.drawProvinceLabels(ctx);
+      if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
+    }
   }
 
   if (showInset) ctx.restore();

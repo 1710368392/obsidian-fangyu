@@ -10,6 +10,8 @@ export interface TileRenderCtx {
   /** 非 0 = 正在飞行动画：期间不排新瓦片任务，避免快速飞行时队列爆掉 */
   readonly anim: number;
   readonly tiles: TileLayer;
+  /** 空屏持续够久才显示「加载失败」，避免快速缩放时闪一下错误提示 */
+  readonly showError: boolean;
   reportTile(z: number, drawn: number, missing: number): void;
 }
 
@@ -72,8 +74,8 @@ export function renderTiles(ctx: CanvasRenderingContext2D, p: TileRenderCtx): vo
   p.tiles.prune(wanted);
   p.reportTile(z, drawn, missing);
 
-  // 整屏一张都没加载出来：大概率是断网，给个明确提示，别让人以为插件坏了
-  if (drawn === 0 && missing > 0) {
+  // 整屏一张都没加载出来：持续一段时间才提示，别把正常的加载间隙误报成断网
+  if (p.showError && drawn === 0 && missing > 0) {
     const text = "底图加载失败 · 检查网络连接";
     ctx.font = "13px system-ui, sans-serif";
     ctx.textAlign = "center";

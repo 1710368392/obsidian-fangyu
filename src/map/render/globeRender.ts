@@ -3,7 +3,7 @@ import { OutlineLevels } from "../../settings";
 import { Admin2Data, Admin3Province } from "../remoteOutline";
 import { Outline } from "../outline";
 import { GlobeCam, globeBoxOnScreen, globeBoxVisible, globeGraticule, globeProject, globeRadius, traceGlobeRing } from "../globe";
-import { MIN_PROVINCE_PX } from "../lod";
+import { ADMIN1_LABEL_MIN_ZOOM, MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
@@ -212,10 +212,10 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
         }
       }
       ctx.restore();
-      // 注记：国名（只标聚焦的这国——邻居的陆地没画，名字会飘在空处）→ 一级区名
+      // 注记：大范围只标国名；放大到一级区尺度后只标区名，避免两者同屏
       if (p.labelsOn) {
-        p.drawCountryLabels(ctx, countryZh(fc));
-        if (fc1 && lv.admin1) p.drawForeignLabels(ctx, fc1.areas);
+        if (p.zoom < ADMIN1_LABEL_MIN_ZOOM) p.drawCountryLabels(ctx, countryZh(fc));
+        else if (fc1) p.drawForeignLabels(ctx, fc1.areas);
       }
     }
     p.reportTile(p.zoom, 1, 0);
@@ -460,11 +460,14 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     ctx.fillRect(0, 0, p.w, p.h);
   }
 
-  // 注记三层（占位优先级：国名 → 中国省名 → 外国一级区名）
+  // 注记三层：大范围国名；放大后中国省名 / 外国一级区名（占位优先级不变）
   if (p.labelsOn && !p.rotating) {
-    p.drawCountryLabels(ctx);
-    if (lv.admin1) p.drawProvinceLabels(ctx);
-    if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
+    if (p.zoom < ADMIN1_LABEL_MIN_ZOOM) {
+      p.drawCountryLabels(ctx);
+    } else {
+      p.drawProvinceLabels(ctx);
+      if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
+    }
   }
 
   p.reportTile(p.zoom, 1, 0);

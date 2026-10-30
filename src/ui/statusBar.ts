@@ -41,6 +41,8 @@ export interface StatusBarHost {
   worlds(): Array<{ id: string; name: string }>;
   currentWorld(): string;
   setWorld(id: string): void;
+  /** 打开插件设置页 */
+  openSettings(): void;
   /** 当前边界档位：-1 关 / 0 洲 / 1 国 / 2 省 / 3 市 / 4 县 */
   depth(): number;
   /** 循环下一档：关 → 洲 → 国 → 省 → 市 → 县 → 关 */
@@ -78,8 +80,22 @@ export class StatusBar {
     const kebab = bar.createEl("button", { cls: "fy-btn fy-icon-btn fy-status-more" });
     setIcon(kebab, "more-vertical");
     kebab.title = "更多";
+    // 菜单的「点外面关闭」和按钮自己的 click 会抢同一下：记一下关闭时间，
+    // 短时间内再点按钮只当成「刚才那下已经把菜单关了」，不要立刻又弹出来。
+    let openMenu: Menu | null = null;
+    let hiddenAt = 0;
     kebab.onclick = (ev) => {
+      ev.stopPropagation();
+      if (openMenu) {
+        openMenu.hide();
+        return;
+      }
+      if (performance.now() - hiddenAt < 180) return;
       const menu = new Menu();
+      menu.addItem((mi) =>
+        mi.setTitle("方舆设置").setIcon("settings").onClick(() => this.host.openSettings())
+      );
+      menu.addSeparator();
       menu.addItem((mi) =>
         mi.setTitle("重建索引").setIcon("refresh-cw").onClick(async () => {
           await this.host.rebuildIndex();
@@ -118,6 +134,11 @@ export class StatusBar {
             .onClick(() => this.host.setWorld(w.id))
         );
       }
+      openMenu = menu;
+      menu.onHide(() => {
+        if (openMenu === menu) openMenu = null;
+        hiddenAt = performance.now();
+      });
       menu.showAtMouseEvent(ev);
     };
     this.update(true);

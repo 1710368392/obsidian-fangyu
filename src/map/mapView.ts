@@ -410,6 +410,9 @@ export class FangyuMapView extends ItemView {
   private routeInOut = false;
 
   private didFit = false;
+  /** 本次会话第一次开图：加载页期间固定在世界视图，不按聚焦自动放大。
+   *  用户 2026-10-30：重开 Obsidian 第一次打开方舆，应该先看到完整地球/地图。 */
+  private introWorld = false;
   /** 聚焦取景是否已落到最终位置（数据齐了、镜头定了）——
    *  异步数据到位后要补一次取景，但只补一次，别把用户的镜头拽回去。 */
   private fitSettled = false;
@@ -419,6 +422,10 @@ export class FangyuMapView extends ItemView {
   private anim = 0;
   private animGuard = 0;
   private lastTileInfo = { z: 0, drawn: 0, missing: 0 };
+  /** 连续一张瓦片都没画出来的起始时刻；持续一小段才显示「加载失败」，
+   *  避免快速缩放/切底图时先闪一下错误提示，半秒后瓦片又正常出来。 */
+  private tileEmptySince = 0;
+  private tileErrorTimer = 0;
   private lastMarkerInfo = {
     mode: "idle",
     drawn: 0,
@@ -541,10 +548,16 @@ export class FangyuMapView extends ItemView {
     // **不能整个 display:none** —— 左上角那个展开/收起按钮在 ribbon 里，
     // 删了就没法把侧栏展开了，所以只隐藏图标组，按钮留成浮动。
     const syncChrome = (leaf: WorkspaceLeaf | null) => {
-      document.body.toggleClass("fy-map-active", !!leaf && leaf.view === this);
+      // 菜单/浮窗收起的瞬间 activeLeaf 可能是 null（比如按 Esc 关菜单），
+      // 这时地图页其实还在前台——不能把隐藏态摘掉，否则原生 ribbon 会闪回来。
+      if (!leaf) return;
+      document.body.toggleClass("fy-map-active", leaf.view === this);
     };
     syncChrome(this.app.workspace.activeLeaf ?? null);
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => syncChrome(leaf)));
+    this.registerEvent(
+      this.app.workspace.on("layout-change", () => syncChrome(this.app.workspace.activeLeaf ?? null))
+    );
     this.register(() => document.body.removeClass("fy-map-active"));
     // 键盘 scope 只在「view 持有焦点」时生效（官方：hotkeys for when the view is in focus）。
     // 实测打开地图后 document.activeElement 是 <body>、viewFocused=false —— 于是 Ctrl+Z /
@@ -595,6 +608,13 @@ export class FangyuMapView extends ItemView {
     // 开图介绍：纸面曝光 + 波前 + 数据窗，无液体。
     // 只在本次会话第一次「活动打开」时给完整版，后续新开地图给短版。
     const loadMode = takeLoadMode(this.app.workspace.activeLeaf === this.leaf);
+    if (loadMode === "full") {
+      // 完整版加载页给整个地球/世界做底，别一上来就被聚焦取景放大到局部；
+      // 加载完成后也不再自动 fit，用户先看到全图，再自己决定往哪儿看。
+      this.introWorld = true;
+      this.didFit = true;
+      this.fitWorldView();
+    }
     if (loadMode !== "skip") {
       this.hudEl.addClass("is-load-hidden");
       this.loadScreen = new LoadingScreen(this.mapWrap, {
@@ -613,7 +633,11 @@ export class FangyuMapView extends ItemView {
           if (this.basemap === "online") return this.lastTileInfo.drawn > 0;
           return !!this.outline || this.plugin.index.places.length > 0;
         },
-        onDone: () => this.hudEl?.removeClass("is-load-hidden"),
+        onDone: () => {
+          this.hudEl?.removeClass("is-load-hidden");
+          this.introWorld = false;
+          this.invalidate();
+        },
       });
       this.loadScreen.start();
     }
@@ -1686,6 +1710,11 @@ export class FangyuMapView extends ItemView {
       worlds: () => (this.plugin.settings.worlds ?? []).map((w) => ({ id: w.id, name: w.name })),
       currentWorld: () => this.currentWorld,
       setWorld: (id) => this.setWorld(id),
+      openSettings: () => {
+        const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+        setting?.open();
+        setting?.openTabById(this.plugin.manifest.id);
+      },
       rebuildIndex: async () => {
         await this.plugin.rebuildIndex();
         this.didFit = false;
@@ -2342,7 +2371,7 @@ export class FangyuMapView extends ItemView {
     // 图层过滤后没点」——关卡全隐、场景为空都会走到这里，弹「还没有带坐标的笔记」
     // 是误判；真正没数据时状态栏的计数已经说明问题
     const places = this.visiblePlaces();
-    if (!this.didFit && places.length > 0) {
+    if (!this.didFit && places.length > 0 && !this.introWorld) {
       this.didFit = true;
       this.fitDefaultView();
     }
@@ -3303,6 +3332,7 @@ private gridBreath(): number {
     this.layoutReady = true;
     this.resize();
     this.refresh();
+    if (this.introWorld) this.fitWorldView();
   }
 
   /** 量容器尺寸：夹到窗口内，布局未稳时的假高度不参与分配 */
@@ -3531,10 +3561,32 @@ private gridBreath(): number {
       center: this.center,
       anim: this.anim,
       tiles: this.tiles,
+      showError: !this.anim && this.tileErrorVisible(),
       reportTile: (z, drawn, missing) => {
         this.lastTileInfo = { z, drawn, missing };
+        if (drawn > 0 || missing === 0 || this.anim) {
+          this.tileEmptySince = 0;
+          if (this.tileErrorTimer) {
+            window.clearTimeout(this.tileErrorTimer);
+            this.tileErrorTimer = 0;
+          }
+          return;
+        }
+        if (!this.tileEmptySince) {
+          this.tileEmptySince = performance.now();
+          // 没瓦片时没有 onLoad 来触发重绘：自己补一帧，让错误提示延迟出现
+          this.tileErrorTimer = window.setTimeout(() => {
+            this.tileErrorTimer = 0;
+            this.invalidate();
+          }, 900);
+        }
       },
     });
+  }
+
+  /** 空瓦片持续超过 800ms 才算「真失败」；快速缩放时先给瓦片加载留缓冲 */
+  private tileErrorVisible(): boolean {
+    return this.tileEmptySince > 0 && performance.now() - this.tileEmptySince >= 800;
   }
 
   /** 图片世界：实现搬到 render/tiles.ts */
@@ -3591,7 +3643,7 @@ private gridBreath(): number {
       foreignArea: (country, areaName) => this.foreignArea(country, areaName),
       drawGraticule: (c) => this.drawGraticule(c),
       drawScaleBar: (c, alignRight) => this.drawScaleBar(c, alignRight),
-      drawCountryLabels: (c) => this.drawCountryLabels(c),
+      drawCountryLabels: (c, only) => this.drawCountryLabels(c, only),
       drawProvinceLabels: (c) => this.drawProvinceLabels(c),
       drawForeignLabels: (c, areas) => this.drawForeignLabels(c, areas),
       drawWorldForeignLabels: (c) => this.drawWorldForeignLabels(c),

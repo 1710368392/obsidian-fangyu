@@ -76,10 +76,13 @@ function countryLabelItems(p: LabelRenderCtx): CountryLabelItem[] {
   const wd = p.world;
   if (wd) {
     for (const c of wd.countries) {
+      const zh = countryZh(c.name);
+      // 中国已经有 outline.boundsMain 那一份，world 里再来一份会叠出两个「中国」
+      if (b && zh === "中国") continue;
       const midLat = (c.latMin + c.latMax) / 2;
       const wpx = c.halfSpanLng * 2 * pxPerDeg * cosAt(midLat);
       if (wpx < MIN_COUNTRY_LABEL_PX) continue;
-      out.push({ zh: countryZh(c.name), lng: c.centerLng, lat: midLat, wpx });
+      out.push({ zh, lng: c.centerLng, lat: midLat, wpx });
     }
   }
   return out;

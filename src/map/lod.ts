@@ -58,6 +58,11 @@ export const MIN_PROVINCE_PX = 90;
  *  一屏最多七八个，宁可少标也不挤） */
 export const MIN_COUNTRY_LABEL_PX = 150;
 
+/** 一级区注记（中国省名 / 外国一级区名）开始出现的缩放门槛。
+ *  低于它只标国名，达到后只标一级区名——避免国名和一堆省名/州名同屏打架；
+ *  这也是用户 2026-10-30 的明确预期：看大范围时认国家，放大后认一级区。 */
+export const ADMIN1_LABEL_MIN_ZOOM = 6.0;
+
 /** 中国省名注记：省在画面上小于这么多像素就不标（overlay.ts 沿用） */
 export const MIN_LABEL_PX = 18;
 
