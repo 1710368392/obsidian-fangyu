@@ -1674,6 +1674,7 @@ export class FangyuMapView extends ItemView {
     this.tracks?.destroy();
     this.stopPlay();
     this.tiles?.clear();
+    this.clearTileErrorState();
     // 调试全局随视图一起撤，避免关掉地图后还指着已销毁的视图
     if ((window as any).__fangyuLayerReport) delete (window as any).__fangyuLayerReport;
   }
@@ -3589,6 +3590,15 @@ private gridBreath(): number {
     return this.tileEmptySince > 0 && performance.now() - this.tileEmptySince >= 800;
   }
 
+  /** 切底图/关视图时清掉瓦片空屏计时，别让上一次的错误状态带到下一次 */
+  private clearTileErrorState(): void {
+    this.tileEmptySince = 0;
+    if (this.tileErrorTimer) {
+      window.clearTimeout(this.tileErrorTimer);
+      this.tileErrorTimer = 0;
+    }
+  }
+
   /** 图片世界：实现搬到 render/tiles.ts */
   private drawWorldImage(ctx: CanvasRenderingContext2D) {
     renderWorldImage(ctx, {
@@ -5397,6 +5407,7 @@ private gridBreath(): number {
     this.basemap = mode;
     this.plugin.settings.basemapMode = mode;
     void this.plugin.saveSettings();
+    this.clearTileErrorState();
     if (mode === "outline") void this.ensureOutline();
     this.invalidate();
   }
