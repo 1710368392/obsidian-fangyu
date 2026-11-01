@@ -17,6 +17,19 @@ import { PickPlacesModal } from "../ui/pickPlacesModal";
 import { NewIconModal } from "../ui/newIconModal";
 import { IconPickerModal } from "../ui/iconPickerModal";
 import { moveListBlockItem, setFieldBlock, setFieldLine } from "../ai/extract";
+import {
+  createNote,
+  ensureFolder,
+  joinNotePath,
+  patchNote,
+  patchNoteLines,
+  placeNoteLines,
+  safeNoteName,
+  showNoteLines,
+  uniqueNotePath,
+  writeNoteRaw,
+  yamlQuote,
+} from "../write/noteWrite";
 import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { fmtInterval } from "../ui/timeTracks";
 import { ShowEditor, ShowData, ShowLayerInfo } from "../ui/showEditor";
@@ -1781,16 +1794,15 @@ export class FangyuMapView extends ItemView {
   }
 
   private async writePlaceIntervalOp(p: Place, a: number, b: number): Promise<boolean> {
-    const f = this.app.vault.getAbstractFileByPath(p.path);
-    if (!(f instanceof TFile)) return false;
-    const before = await this.app.vault.read(f);
-    const after = setFieldLine(before, ["存在", "存续", "existed", "period", "年代"], fmtInterval(a, b));
-    if (after === before) return true;
-    await this.app.vault.modify(f, after);
+    const r = await patchNote(this.app, p.path, (raw) =>
+      setFieldLine(raw, ["存在", "存续", "existed", "period", "年代"], fmtInterval(a, b))
+    );
+    if (!r.ok) return false;
+    if (!r.changed) return true;
     this.pushOp(
       `改存在区间 · ${p.label || p.title}`,
-      () => this.writeRaw(p.path, before),
-      () => this.writeRaw(p.path, after)
+      () => this.writeRaw(p.path, r.before),
+      () => this.writeRaw(p.path, r.after)
     );
     // 不在这里 await rebuildIndex()：它带着 refreshViews 整条链，站在演出台的写回队列里等，
     // 表现就是松手后 pendingWrites 挂几秒、最后弹一句「没写进笔记」（其实已经写了）。
@@ -1805,17 +1817,16 @@ export class FangyuMapView extends ItemView {
   }
 
   private async writePlaceKeys(p: Place, keys: PlaceKeyframe[]): Promise<boolean> {
-    const f = this.app.vault.getAbstractFileByPath(p.path);
-    if (!(f instanceof TFile)) return false;
-    const before = await this.app.vault.read(f);
     const lines = keyframeBlockLines(keys);
-    const after = setFieldBlock(before, KEYFRAME_KEYS, lines.length ? lines : null);
-    if (after === before) return true;
-    await this.app.vault.modify(f, after);
+    const r = await patchNote(this.app, p.path, (raw) =>
+      setFieldBlock(raw, KEYFRAME_KEYS, lines.length ? lines : null)
+    );
+    if (!r.ok) return false;
+    if (!r.changed) return true;
     this.pushOp(
       `改关键帧 · ${p.label || p.title}`,
-      () => this.writeRaw(p.path, before),
-      () => this.writeRaw(p.path, after)
+      () => this.writeRaw(p.path, r.before),
+      () => this.writeRaw(p.path, r.after)
     );
     // 同上：关键帧改完对象已生效，重建交给 changed 事件的防抖，别站在写回队列里等
     this.trackCache.clear();
@@ -1892,27 +1903,15 @@ export class FangyuMapView extends ItemView {
   }
 
   private async createShowNote(opts: { name: string; folder: string; start: number; end: number }): Promise<{ path: string; name: string } | null> {
-    const name = opts.name.trim().replace(/[\\/:*?"<>|]/g, "-").trim();
+    const name = safeNoteName(opts.name, { sub: "-", trim: true, fallback: "" });
     if (!name) { new Notice("方舆：演出名不能为空"); return null; }
     const folder = opts.folder.trim().replace(/^\/+|\/+$/g, "");
-    const path = (folder ? folder + "/" : "") + name + ".md";
+    const path = joinNotePath(folder, name + ".md");
+    // 先查重再建目录：撞名时不该顺手留下一个空文件夹
     if (this.app.vault.getAbstractFileByPath(path)) { new Notice("方舆：同名笔记已存在"); return null; }
-    if (folder && !this.app.vault.getAbstractFileByPath(folder)) {
-      try { await this.app.vault.createFolder(folder); } catch (e) {}
-    }
-    const q = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-    const lines = [
-      "---",
-      "类型: 故事",
-      "名称: " + q(name),
-      ...(folder ? ["范围: " + q(folder)] : []),
-      "存在: " + fmtInterval(opts.start, opts.end),
-      "时基: 1秒=6年",
-      "---",
-      "",
-      "由演出台新建。文字 / 时基 / 调度 / 镜头写在 frontmatter；素材来自本文件夹的标点与路线。",
-    ];
-    await this.app.vault.create(path, lines.join("\n"));
+    await ensureFolder(this.app, folder);
+    const text = showNoteLines({ name, folder, existed: fmtInterval(opts.start, opts.end) }).join("\n");
+    if (!(await createNote(this.app, path, text))) { new Notice("方舆：同名笔记已存在"); return null; }
     return { path, name };
   }
 
@@ -1922,18 +1921,11 @@ export class FangyuMapView extends ItemView {
     const f = this.app.vault.getAbstractFileByPath(active);
     if (!(f instanceof TFile)) return null;
     const raw = await this.app.vault.read(f);
-    const base = f.basename;
-    const name = base + " 副本";
     const dir = active.includes("/") ? active.slice(0, active.lastIndexOf("/") + 1) : "";
-    let path = dir + name + ".md";
-    let i = 2;
-    while (this.app.vault.getAbstractFileByPath(path)) {
-      path = dir + name + " " + i + ".md";
-      i++;
-    }
-    const q = `"${name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-    const after = setFieldLine(raw, ["名称", "name"], q);
-    await this.app.vault.create(path, after);
+    const name = f.basename + " 副本";
+    const path = await uniqueNotePath((p) => !!this.app.vault.getAbstractFileByPath(p), dir, name);
+    const text = setFieldLine(raw, ["名称", "name"], yamlQuote(name));
+    if (!(await createNote(this.app, path, text))) return null;
     return { path, name };
   }
 
@@ -3566,11 +3558,9 @@ export class FangyuMapView extends ItemView {
     this.invalidate();
   }
 
-  /** 整文件原文写回（撤销/重做闭包用：原始字节就是快照） */
+  /** 整文件原文写回（撤销/重做闭包用：原始字节就是快照）+ 视图收尾 */
   private async writeRaw(path: string, raw: string) {
-    const f = this.app.vault.getAbstractFileByPath(path);
-    if (!(f instanceof TFile)) return;
-    await this.app.vault.modify(f, raw);
+    if (!(await writeNoteRaw(this.app, path, raw))) return;
     await this.plugin.rebuildIndex();
     this.panel!.renderLayers();
     this.updateStatus(true);
@@ -3579,19 +3569,10 @@ export class FangyuMapView extends ItemView {
 
   /** 标点笔记行级补丁：fn 返回 null = 无需改动。label 给了就入撤销栈 */
   private async patchPlaceNote(path: string, fn: (lines: string[]) => string[] | null, label?: string) {
-    const f = this.app.vault.getAbstractFileByPath(path);
-    if (!(f instanceof TFile)) return;
-    const raw = await this.app.vault.read(f);
-    const next = fn(raw.split(/\r?\n/));
-    if (!next) return;
-    const after = next.join("\n");
-    await this.app.vault.modify(f, after);
-    if (label) {
-      this.pushOp(
-        label,
-        () => this.writeRaw(path, raw),
-        () => this.writeRaw(path, after)
-      );
+    const r = await patchNoteLines(this.app, path, fn);
+    if (!r.ok || r.reason === "patch-null") return;
+    if (r.changed && label) {
+      this.pushOp(label, () => this.writeRaw(path, r.before), () => this.writeRaw(path, r.after));
     }
     await this.plugin.rebuildIndex();
     this.panel!.renderLayers();
@@ -6132,37 +6113,25 @@ private gridBreath(): number {
 
   private async createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string> {
     const folder = (this.plugin.settings.newNoteFolder || "地图场景").replace(/\/$/, "");
-    if (folder && !(await this.app.vault.adapter.exists(folder))) {
-      await this.app.vault.adapter.mkdir(folder);
-    }
-    const safe = d.name.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "未命名地点";
-    let path = folder ? `${folder}/${safe}.md` : `${safe}.md`;
-    let i = 2;
-    while (await this.app.vault.adapter.exists(path)) {
-      path = folder ? `${folder}/${safe} ${i++}.md` : `${safe} ${i++}.md`;
-    }
+    await ensureFolder(this.app, folder);
+    const safe = safeNoteName(d.name, { max: 60, fallback: "未命名地点" });
+    const path = await uniqueNotePath((p) => this.app.vault.adapter.exists(p), folder, safe);
 
-    const lines: string[] = ["---", "类型: 地点"];
-    if (this.currentWorld) {
-      const px = (lngToWorldX(lng, 0) / TILE) * 100;
-      const py = (latToWorldY(lat, 0) / TILE) * 100;
-      lines.push(`世界: ${this.currentWorld}`, `位置: ${px.toFixed(1)}%, ${py.toFixed(1)}%`);
-    } else {
-      lines.push(`坐标: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-    }
-    lines.push(`分组: ${d.layer}`);
-    if (d.hierarchy) lines.push(`层级: ${d.hierarchy}`);
-    if (d.exists) lines.push(`存在: ${d.exists}`);
-    if (d.icon) lines.push(`图标: ${d.icon}`);
-    if (d.preview) {
-      lines.push(`预览: ${d.preview === "always" ? "常显" : "悬停"}`);
-      lines.push(`预览层级: ${d.previewTier}`);
-    }
-    lines.push("---");
-    // 正文（弹窗里写的描述 + [[引用]]）：有则写进 frontmatter 之后
-    const body = (d.content ?? "").replace(/\s+$/, "");
-    if (body) lines.push("", body);
-    await this.app.vault.create(path, lines.join("\n"));
+    const coord = this.currentWorld
+      ? `${((lngToWorldX(lng, 0) / TILE) * 100).toFixed(1)}%, ${((latToWorldY(lat, 0) / TILE) * 100).toFixed(1)}%`
+      : `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    const lines = placeNoteLines({
+      layer: d.layer,
+      coord,
+      world: this.currentWorld || undefined,
+      hierarchy: d.hierarchy,
+      exists: d.exists,
+      icon: d.icon,
+      preview: d.preview,
+      previewTier: d.previewTier,
+      content: d.content,
+    });
+    await createNote(this.app, path, lines.join("\n"));
 
     await new Promise((r) => window.setTimeout(r, 260));
     await this.plugin.rebuildIndex();
@@ -6591,20 +6560,16 @@ private gridBreath(): number {
   }
 
   private async commitPlaceCoord(p: Place, gLat: number, gLng: number) {
-    const file = this.app.vault.getAbstractFileByPath(p.path);
-    if (!(file instanceof TFile)) return;
-
     // 图片世界：换算成底图上的百分比
     if (p.world) {
-      const before = await this.app.vault.read(file);
       const px = lngToWorldX(gLng, 0) / TILE;
       const py = latToWorldY(gLat, 0) / TILE;
-      const after = rewriteCoord(before, p, 0, 0, { x: px, y: py });
-      if (!after) {
+      const r = await patchNote(this.app, p.path, (raw) => rewriteCoord(raw, p, 0, 0, { x: px, y: py }));
+      if (!r.ok) return;
+      if (r.reason === "patch-null") {
         new Notice("方舆：没找到「位置」字段，未写入");
         return;
       }
-      await this.app.vault.modify(file, after);
       this.plugin.index.updateLocalWorld(p, px, py);
       this.select(p);
       new Notice(
@@ -6621,13 +6586,12 @@ private gridBreath(): number {
     const beforeLat = p.lat;
     const beforeLng = p.lng;
 
-    const before = await this.app.vault.read(file);
-    const after = rewriteCoord(before, p, lat, lng);
-    if (!after) {
+    const r = await patchNote(this.app, p.path, (raw) => rewriteCoord(raw, p, lat, lng));
+    if (!r.ok) return;
+    if (r.reason === "patch-null") {
       new Notice("方舆：没找到坐标字段，未写入");
       return;
     }
-    await this.app.vault.modify(file, after);
     this.plugin.index.updateLocal(p, lat, lng);
     this.plugin.recordEdit({
       path: p.path,
