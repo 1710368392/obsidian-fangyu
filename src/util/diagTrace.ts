@@ -76,7 +76,7 @@ export function getDiagLevel(): DiagLevel {
 }
 
 /** 诊断类落盘文件的库内相对路径：<插件目录>/diag/<name>（目录懒建）。
- *  diag.json 不在这里——freeze-probe 探针按老路径读它，保持原位。 */
+ *  diag.json 不在这里——main.ts 的两个诊断命令一直写在插件目录根，路径保持不动。 */
 export async function diagFile(name: string): Promise<string> {
   if (!app || !baseDir) return `diag-${name}`;
   const dir = `${baseDir}/diag`;
