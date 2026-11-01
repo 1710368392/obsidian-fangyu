@@ -3,7 +3,6 @@ import type { App } from "obsidian";
 import type { Place } from "../index/placeIndex";
 import type { Player } from "../anim/player";
 import type { TimeMap } from "../anim/timeMap";
-import { planFrames } from "../anim/frames";
 import type { Outline } from "../map/outline";
 import type { WorldAdmin1, WorldOutline } from "../map/worldOutline";
 import { dropWorldOutline, loadWorldOutline } from "../map/worldOutline";
@@ -15,7 +14,7 @@ import { applyPaletteTheme } from "../map/palette";
 import { globeRadius } from "../map/globe";
 import { formatSpan } from "../geo/year";
 import { countryZh } from "../map/countryNames";
-import { canvasPngBytes, dataUrlPngBytes, hashBytes } from "./png";
+import { canvasPngBytes, dataUrlPngBytes } from "./png";
 import {
   PLATE_SERIF,
   captionForYear,
@@ -83,7 +82,6 @@ export interface ExportHost {
   selected: Place | null;
   cameraFollow: boolean;
   renderingPlate: boolean;
-  exportingFrames: boolean;
   stillExport: boolean;
   flowPhase: number;
   lastFit: any;
@@ -795,201 +793,6 @@ export class Exporters {
   }
 
   /**
-   * 三期：固定步长导出 PNG 帧序列。
-   *
-   * 关键约束：
-   *   - 时间按 TimeMap 的「播放秒」等步长采样，再映射回世界年（尊重分段速度/停顿）
-   *   - 镜头、轨道、路线生长全部由世界年决定；流动相位固定为 0
-   *   - 不依赖实时 rAF / Date.now，同一份配置在同一台机器上应得到相同帧
-   *   - 在线底图会缺帧，只警告不阻塞；可复现导出请用简图或图片世界
-   */
-  async exportFrames(
-    opts: { fps?: number; width?: number; height?: number; maxFrames?: number } = {}
-  ): Promise<string> {
-    let map = this.host.timeMap;
-    if (!map) {
-      // 视图刚打开、或索引还没就绪时，时间域可能尚未建立（updateTimeBounds 会提前 return）。
-      // 导出是从命令面板直接进来的，没有「先动一下时间轴」这个前置动作，所以这里自愈一次。
-      await this.host.plugin.index.rebuild();
-      this.host.refresh();
-      map = this.host.timeMap;
-    }
-    if (!map) {
-      new Notice("方舆：还没有时间轴，先给笔记写 `存在:`");
-      throw new Error("方舆：没有可用的时间轴");
-    }
-
-    const scene = this.host.plugin.index.sceneRange;
-    const from = this.host.player?.inPoint ?? scene?.start ?? map.min;
-    const to = this.host.player?.outPoint ?? scene?.end ?? map.max;
-    if (!(to > from)) {
-      new Notice("方舆：故事入点/出点无效，无法导出");
-      throw new Error(`方舆：无效区间 ${from}..${to}`);
-    }
-
-    const p0 = map.playAt(from);
-    const p1 = map.playAt(to);
-    const plan = planFrames(Math.max(0, p1 - p0), opts.fps ?? 24, opts.maxFrames ?? 3600);
-    if (plan.capped) {
-      const actual = plan.offsets.length > 1 ? (plan.count - 1) / Math.max(1e-9, plan.offsets[plan.count - 1]) : 0;
-      new Notice(`方舆：帧数超过上限，已压缩到 ${plan.count} 帧（约 ${actual.toFixed(1)} fps）`);
-    }
-    if (this.host.basemap === "online" && !this.host.currentWorld) {
-      new Notice("方舆：在线底图逐帧导出可能缺块；要可复现请先切到简图或图片世界");
-    }
-
-    // 等底图资源就绪，避免第一帧是空白
-    await this.awaitBasemap();
-
-    const W = Math.max(320, Math.round(opts.width ?? 1280));
-    const H = Math.max(180, Math.round(opts.height ?? 720));
-
-    // 停掉实时循环：导出期间画面只由本方法推进
-    if (this.host.anim) {
-      cancelAnimationFrame(this.host.anim);
-      this.host.anim = 0;
-    }
-    this.host.stopFlow();
-    this.host.stopLegacyPlay();
-    this.host.player?.pause();
-
-    const off = document.createElement("canvas");
-    off.width = W;
-    off.height = H;
-    const octx = off.getContext("2d");
-    if (!octx) throw new Error("方舆：无法创建离屏画布");
-
-    // 保存现场
-    const save = {
-      ctx: this.host.ctx,
-      w: this.host.w,
-      h: this.host.h,
-      dpr: this.host.dpr,
-      center: { ...this.host.center },
-      zoom: this.host.zoom,
-      year: this.host.year,
-      selected: this.host.selected,
-      cameraFollow: this.host.cameraFollow,
-      renderingPlate: this.host.renderingPlate,
-      exportingFrames: this.host.exportingFrames,
-      flowPhase: this.host.flowPhase,
-      degraded: !!this.host.player?.degraded,
-      lastFit: this.host.lastFit,
-    };
-
-    const st = this.host.plugin.settings;
-    const base = (st.screenshotFolder || "工作区").replace(/\/$/, "");
-    if (base && !(await this.host.app.vault.adapter.exists(base))) await this.host.app.vault.adapter.mkdir(base);
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const folder = `${base ? base + "/" : ""}方舆帧-${stamp}`;
-    if (!(await this.host.app.vault.adapter.exists(folder))) await this.host.app.vault.adapter.mkdir(folder);
-
-    const years: number[] = [];
-    const hashes: string[] = [];
-    let written = 0;
-
-    this.host.ctx = octx;
-    this.host.w = W;
-    this.host.h = H;
-    this.host.dpr = 1;
-    this.host.selected = null;
-    this.host.cameraFollow = true;
-    this.host.exportingFrames = true;
-    this.host.renderingPlate = true;
-    this.host.flowPhase = 0;
-    // 降级是实时性能策略，不该影响成片；导出时一律按完整动效渲染
-    if (this.host.player) this.host.player.degraded = false;
-
-    try {
-      // 取景必须是「由数据决定」，不能继承导出时视图恰好停在哪：
-      // 镜头没覆盖整段区间时，先按可见地点做一次确定性的取景，
-      // 否则两次导出会因为视图的亚像素漂移而帧帧不同。
-      const cam = this.host.plugin.index.camera;
-      const covered =
-        cam.length > 0 && from >= cam[0].t - 0.5 && to <= cam[cam.length - 1].t + 0.5;
-      if (!covered && !this.host.currentWorld) {
-        const vis = this.host.visiblePlaces();
-        if (vis.length) this.host.fitToPlaces(vis, false);
-      }
-
-      for (let i = 0; i < plan.count; i++) {
-        const year = map.worldAt(p0 + plan.offsets[i]);
-        years.push(year);
-        this.host.year = year;
-        this.host.applyCamera(year);
-        this.host.draw();
-
-        const bytes = await canvasPngBytes(off);
-        hashes.push(hashBytes(bytes));
-        // canvasPngBytes 产出的 buffer 一定由 ArrayBuffer 支撑；TS 的 Uint8Array.buffer
-        // 声明成 ArrayBufferLike（含 SharedArrayBuffer），这里按 writeBinary 的签名收窄。
-        await this.host.app.vault.adapter.writeBinary(
-          `${folder}/frame-${String(i + 1).padStart(5, "0")}.png`,
-          bytes.buffer as ArrayBuffer
-        );
-        written++;
-
-        if (i % 8 === 0) {
-          this.host.setHudMessage(`导出帧 ${i + 1}/${plan.count} · ${Math.round((100 * (i + 1)) / plan.count)}%`);
-          await new Promise<void>((r) => window.setTimeout(r, 0));
-        }
-      }
-
-      const manifest = {
-        format: "fangyu-frames/1",
-        app: "fangyu",
-        version: this.host.plugin.manifest.version,
-        fps: plan.fps,
-        stepSeconds: plan.step,
-        capped: plan.capped,
-        frames: plan.count,
-        width: W,
-        height: H,
-        seconds: plan.offsets[plan.count - 1] ?? 0,
-        fromYear: from,
-        toYear: to,
-        scene: this.host.plugin.index.sceneSource || null,
-        tempoSource: this.host.plugin.index.tempoSource || null,
-        cameraSource: this.host.plugin.index.cameraSource || null,
-        tempo: map.spec,
-        camera: this.host.plugin.index.camera,
-        basemap: this.host.basemap,
-        globeMode: this.host.globeActive,
-        globeView: this.host.plugin.settings.globeView,
-        world: this.host.currentWorld,
-        reducedMotion: !!this.host.player?.reduced,
-        hiddenLayers: this.host.hiddenLayerNames(),
-        hiddenRoutes: Array.from(this.host.hiddenRoutes),
-        frameYears: years.map((y) => Number(y.toFixed(6))),
-        frameHashes: hashes,
-      };
-      await this.host.app.vault.adapter.write(`${folder}/manifest.json`, JSON.stringify(manifest, null, 2));
-    } finally {
-      // 恢复现场：屏幕上的地图不能停在导出状态
-      this.host.ctx = save.ctx;
-      this.host.w = save.w;
-      this.host.h = save.h;
-      this.host.dpr = save.dpr;
-      this.host.center = save.center;
-      this.host.zoom = save.zoom;
-      this.host.year = save.year;
-      this.host.selected = save.selected;
-      this.host.cameraFollow = save.cameraFollow;
-      this.host.renderingPlate = save.renderingPlate;
-      this.host.exportingFrames = save.exportingFrames;
-      this.host.flowPhase = save.flowPhase;
-      this.host.lastFit = save.lastFit;
-      if (this.host.player) this.host.player.degraded = save.degraded;
-      this.host.setHudMessage(null);
-      this.host.syncTimeBar();
-      this.host.invalidate();
-    }
-
-    new Notice(`方舆：已导出 ${written} 帧 → ${folder}`);
-    return folder;
-  }
-
-  /**
    * 导出前等底图数据就绪。等中国轮廓不够——世界陆地（world-outline.json，
    * 近 1MB）也是异步的，没就绪就导出会静悄悄丢掉境外全部陆地与国界。
    */
@@ -1101,11 +904,12 @@ export class Exporters {
   }
 
   getState() {
+    // 年份不持久化到视图状态：看板重开默认「全部年代」。
+    // 旧版会把上次播放/自动初始化到的 max 年带回来，整库标点全部淡成幽灵。
     return {
       center: this.host.center,
       zoom: this.host.zoom,
       hidden: this.host.hiddenLayerNames(),
-      year: this.host.year,
       world: this.host.currentWorld,
     };
   }
@@ -1133,11 +937,15 @@ export class Exporters {
     if (typeof state.world === "string" && state.world !== this.host.currentWorld) {
       this.host.setWorld(state.world);
     }
-    if (typeof state.year === "number") {
-      this.host.year = state.year;
-      if (this.host.timeRange) this.host.timeRange.value = String(state.year);
-      this.host.syncTimeBar();
+    // 无论旧状态里有没有 year，都从「全部年代」开场：年份只在本次会话里手选，
+    // 关掉/重开地图不该把上一次 410 年（区间上限）的幽灵态带回来。
+    this.host.year = null;
+    // 用户手选年份存在 settings 里；视图恢复时补回来（自动初始化的 max 年不在其中）。
+    if (!scopeActive) {
+      const pref = this.host.plugin.settings.lastUserYear;
+      if (typeof pref === "number") this.host.year = pref;
     }
+    this.host.syncTimeBar();
     this.host.invalidate();
     // 场景激活：年份统一回「全部」（场景可能变过，旧年份未必落在新区间内，
     // 与 switchScope 一致），再让 refresh 的 first-fit 按场景取景

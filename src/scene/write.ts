@@ -13,7 +13,7 @@ import { App, parseYaml, stringifyYaml, TFile } from "obsidian";
 import { parseYearToken } from "../geo/year";
 import { numOr } from "../util/str";
 import { parseTempo, textsFromActs } from "./parse";
-import type { CameraClip, RawCameraKey, StorySchedule, TextMaterial } from "./types";
+import type { CameraClip, RawCameraKey, StoryLook, StorySchedule, StorySound, TextMaterial } from "./types";
 
 /** frontmatter 的边界（与索引解析同一套切法） */
 const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
@@ -263,6 +263,44 @@ export async function setStoryTimebase(app: App, path: string, n: number | null)
   return editSceneFrontmatter(app, path, (data) => {
     if (n == null) delete data["时基"];
     else data["时基"] = `1秒=${round3(n)}年`;
+  });
+}
+
+const STORY_LOOK_LABEL: Record<Exclude<StoryLook, "auto">, string> = {
+  inkFire: "墨火",
+  goldStone: "金石",
+  river: "江河水师",
+  cavalry: "铁骑尘土",
+};
+const STORY_SOUND_LABEL: Record<Exclude<StorySound, "auto">, string> = {
+  ink: "墨",
+  fire: "火",
+  river: "河",
+  wind: "风",
+  stone: "石",
+};
+
+/** 写故事级画面风格；null/auto = 删掉字段，回到自动。 */
+export async function setStoryLook(
+  app: App,
+  path: string,
+  look: Exclude<StoryLook, "auto"> | null
+): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    if (!look) delete data["画面"];
+    else data["画面"] = STORY_LOOK_LABEL[look];
+  });
+}
+
+/** 写故事级声场；null/auto = 删掉字段，回到自动。 */
+export async function setStorySound(
+  app: App,
+  path: string,
+  sound: Exclude<StorySound, "auto"> | null
+): Promise<boolean> {
+  return editSceneFrontmatter(app, path, (data) => {
+    if (!sound) delete data["声场"];
+    else data["声场"] = STORY_SOUND_LABEL[sound];
   });
 }
 

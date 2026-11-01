@@ -7,7 +7,7 @@ import type { AnimProps } from "../anim/track";
 import { parseCoord } from "../geo/coord";
 import { parseYearToken } from "../geo/year";
 import { normKey, numOr, toStr } from "../util/str";
-import type { Act, CameraClip, PlaceFx, PlaceKeyframe, RawCameraKey, StorySchedule, TempoData, TextMaterial } from "./types";
+import type { Act, CameraClip, PlaceFx, PlaceKeyframe, RawCameraKey, StoryLook, StorySchedule, StorySound, TempoData, TextMaterial } from "./types";
 
 const FX_KEYS = ["动效", "动画", "fx", "anim", "animation"];
 const KEYFRAME_KEYS = ["关键帧", "keyframes", "frames"];
@@ -19,8 +19,24 @@ const SCENE_TYPE_KEYS = ["类型", "type", "kind"];
 const TEXT_KEYS = ["文字", "字幕", "texts", "text"];
 const SCHEDULE_KEYS = ["调度", "schedule"];
 const TIMEBASE_KEYS = ["时基", "timebase", "timeBase"];
+/** 故事级画面风格 / 声场：两个轻量 frontmatter 字段，默认自动。 */
+const STORY_LOOK_KEYS = ["画面", "画面风格", "look", "sceneLook", "fxStyle"];
+const STORY_SOUND_KEYS = ["声场", "声音场", "sound", "sceneSound", "ambience"];
 
-export { FX_KEYS, KEYFRAME_KEYS, TEMPO_KEYS, ACT_KEYS, CAMERA_KEYS, CAMERA_CLIP_KEYS, SCENE_TYPE_KEYS, TEXT_KEYS, SCHEDULE_KEYS, TIMEBASE_KEYS };
+export {
+  FX_KEYS,
+  KEYFRAME_KEYS,
+  TEMPO_KEYS,
+  ACT_KEYS,
+  CAMERA_KEYS,
+  CAMERA_CLIP_KEYS,
+  SCENE_TYPE_KEYS,
+  TEXT_KEYS,
+  SCHEDULE_KEYS,
+  TIMEBASE_KEYS,
+  STORY_LOOK_KEYS,
+  STORY_SOUND_KEYS,
+};
 
 const FX_FIELD: Record<string, string> = {
   原语: "prim",
@@ -583,6 +599,29 @@ export function parseCamera(v: any): RawCameraKey[] | undefined {
 
 /** `时基:`：固定换算，1 秒 = N 年。写成 `1秒=2.6年` 或直接写 2.6 都认。
  *  有它就忽略 `节奏.分段 / 停顿`——固定比例和变速是两套时间观，不能同时生效。 */
+/** 故事级画面风格；null/auto = 不覆盖。中英文值都认，写回统一用中文。 */
+export function parseStoryLook(v: any): StoryLook | null {
+  const s = toStr(v).trim().toLowerCase();
+  if (!s || /自动|跟随|auto|default/.test(s)) return null;
+  if (/墨火|inkfire|ink\s*&?\s*fire|fire/.test(s)) return "inkFire";
+  if (/金石|goldstone|gold/.test(s)) return "goldStone";
+  if (/江河|水师|river|water/.test(s)) return "river";
+  if (/铁骑|尘土|cavalry|dust/.test(s)) return "cavalry";
+  return null;
+}
+
+/** 故事级声场；null/auto = 跟随故事名自动推断。 */
+export function parseStorySound(v: any): StorySound | null {
+  const s = toStr(v).trim().toLowerCase();
+  if (!s || /自动|跟随|auto|default/.test(s)) return null;
+  if (/墨|ink/.test(s)) return "ink";
+  if (/火|fire/.test(s)) return "fire";
+  if (/河|水|river|water/.test(s)) return "river";
+  if (/风|wind/.test(s)) return "wind";
+  if (/石|金|stone/.test(s)) return "stone";
+  return null;
+}
+
 export function parseTimebase(v: any): number | null {
   if (v == null) return null;
   if (typeof v === "number") return isFinite(v) && v > 0 ? v : null;

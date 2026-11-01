@@ -3,7 +3,7 @@ import { wgs84ToGcj02 } from "../geo/gcj02";
 import { worldXToLng, worldYToLat } from "../geo/mercator";
 import { EaseName } from "../anim/ease";
 import type { AnimProps } from "../anim/track";
-import { parseYearRange, parseYearToken } from "../geo/year";
+import { parseYearRange, parseYearToken, YearSpan } from "../geo/year";
 import { parseCoord, parsePercentPair } from "../geo/coord";
 import { toStr } from "../util/str";
 import {
@@ -16,6 +16,8 @@ import {
   TEMPO_KEYS,
   TEXT_KEYS,
   TIMEBASE_KEYS,
+  STORY_LOOK_KEYS,
+  STORY_SOUND_KEYS,
   parseCamera,
   parseCameraClips,
   parseFx,
@@ -26,6 +28,8 @@ import {
   parseTempo,
   parseTexts,
   parseTimebase,
+  parseStoryLook,
+  parseStorySound,
   textsFromActs,
 } from "../scene/parse";
 import { electPreferred, pickScene } from "../scene/elect";
@@ -50,13 +54,18 @@ import type {
   TempoData,
   CameraKey,
   RawCameraKey,
+  StoryLook,
   StorySchedule,
+  StorySound,
   TextMaterial,
 } from "../scene/types";
 
 export interface Place {
-  /** 唯一 id：同一篇笔记可能有多个地点 */
+  /** 唯一 id：`笔记路径#文件内序号`。不能带全库计数——新增一条笔记会让所有
+   *  演出谱面的 `p:` 引用集体漂移（2026-10-30 修）。 */
   id: string;
+  /** 旧版 id（`笔记路径#全库计数`）：只用于兼容已经写进 `轨道:` 的引用 */
+  legacyIds?: string[];
   path: string;
   title: string;
   /** 多地点时，这条地点自己的名字 */
@@ -74,6 +83,10 @@ export interface Place {
   /** 存在区间（年，可为负=公元前；null 表示未填） */
   start: number | null;
   end: number | null;
+  /** `存在:` 这一端带「约 / 前后 / c.」——年代本身不确定，绘制与统计仍按数值走，只是别再当精确边界（2026-11-01 模糊年代） */
+  fuzzyStart?: boolean;
+  /** 同上，落在终点 */
+  fuzzyEnd?: boolean;
   tags: string[];
   mtime: number;
   /** 笔记创建时间：栈视图/绘制的稳定序依据——改笔记不跳序（用户 2026-10-25） */
@@ -139,7 +152,7 @@ function pickWithKey(fm: Record<string, any>, keys: string[]): { key: string; va
 export function parseInterval(
   v: any,
   openEndBare = false
-): { start: number | null; end: number | null } {
+): YearSpan {
   return parseYearRange(v, openEndBare);
 }
 
@@ -570,8 +583,14 @@ export class PlaceIndex {
     timebase?: number | null;
     /** 运镜片段（`运镜:`） */
     cameras?: CameraClip[];
+    /** 故事级画面风格（`画面:`）；null/缺省 = 自动 */
+    look?: StoryLook | null;
+    /** 故事级声场（`声场:`）；null/缺省 = 自动 */
+    sound?: StorySound | null;
     /** 文字素材（`文字:`）；旧 `节奏.幕` 在读取时已折成文字 */
     texts?: TextMaterial[];
+    /** 未激活的 .fangyu 包里的故事：只列出来供切换，不参与当前图志索引 */
+    inactive?: boolean;
   }> = [];
   /** 场景笔记里的 `图版:`：批量导出图版用的年份列表 */
   plateYears: number[] | null = null;
@@ -592,9 +611,13 @@ export class PlaceIndex {
   storyCameras: CameraClip[] = [];
   /** 当前激活故事的固定时基：1 秒 = N 年；null = 走旧节奏 */
   storyTimebase: number | null = null;
+  /** 当前激活故事的画面风格 / 声场覆盖；null = 自动 */
+  storyLook: StoryLook | null = null;
+  storySound: StorySound | null = null;
   storyPath = "";
   /** 最近一次 rebuild 的 activeScene；scheduleRebuild 续用它，避免笔记改动把图志范围打回全库 */
   private activeScenePath = "";
+  private browseScopePath = "";
   /** 场景主控笔记的 `镜头:`，已解析成世界坐标 */
   camera: CameraKey[] = [];
   cameraSource = "";
@@ -605,9 +628,11 @@ export class PlaceIndex {
 
   constructor(private app: App) {}
 
-  async rebuild(opts: { activeScene?: string } = {}): Promise<IndexStats> {
+  async rebuild(opts: { activeScene?: string; browseScope?: string } = {}): Promise<IndexStats> {
     const activeScene = opts.activeScene ?? "";
+    const browseScope = (opts.browseScope ?? "").replace(/\/$/, "");
     this.activeScenePath = activeScene;
+    this.browseScopePath = browseScope;
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out: Place[] = [];
@@ -673,9 +698,15 @@ export class PlaceIndex {
       schedule?: StorySchedule | null;
       timebase?: number | null;
       cameras?: CameraClip[];
+      look?: StoryLook | null;
+      sound?: StorySound | null;
       texts?: TextMaterial[];
+      inactive?: boolean;
     }> = [];
-    let activeScope: { folder: string; source: string } | null = null;
+    // 只浏览图志：范围先落在 browseScope；点亮故事时由故事自己的 `范围:` 覆盖
+    let activeScope: { folder: string; source: string } | null = browseScope
+      ? { folder: browseScope, source: "" }
+      : null;
     let activeWorld: { id: string; image: string | null; source: string } | null = null;
     const plateCandidates: Array<{
       raw: any;
@@ -699,14 +730,18 @@ export class PlaceIndex {
       const i = path.indexOf(".fangyu/");
       return i < 0 ? null : path.slice(0, i + ".fangyu".length);
     };
-    const activePack = packRootOf(activeScene);
+    // 浏览模式没有激活故事，也要让所在包参与索引，否则一熄灭演出整个包就“消失”
+    const activePack =
+      packRootOf(activeScene) ||
+      (browseScope ? packRootOf(browseScope.replace(/\/$/, "") + "/__scope.md") : null);
 
     for (const file of files) {
       const pack = packRootOf(file.path);
-      if (pack && pack !== activePack) continue;
       const cache = this.app.metadataCache.getFileCache(file);
       const fm = cache?.frontmatter;
       if (!fm) continue;
+      // 文件内序号：id 只跟这篇笔记自己的字段顺序走，跟库里别的笔记无关
+      let filePlaceSeq = 0;
 
       const tags: string[] = Array.isArray(fm.tags)
         ? fm.tags.map((t: any) => String(t))
@@ -743,6 +778,27 @@ export class PlaceIndex {
           if (w) activeWorld = { ...w, source: file.path };
         }
       }
+      // 未激活的包：故事只进「演出册 / 切换列表」，包内标点路线不混进当前图志。
+      // 这样解压进来的包不激活也能看见入口，点了再走 switchScope 正式接管。
+      if (pack && pack !== activePack) {
+        if (isScene) {
+          const entry = sceneNotes[sceneNotes.length - 1];
+          if (entry && entry.path === file.path) {
+            const tp0 = parseTempo(pick(fm, TEMPO_KEYS));
+            entry.range = baseIv.start != null ? { start: baseIv.start, end: baseIv.end ?? baseIv.start } : null;
+            entry.tempo = tp0 ?? null;
+            entry.acts = tp0?.acts?.length ?? 0;
+            entry.texts = parseTexts(pick(fm, TEXT_KEYS)) ?? textsFromActs(tp0?.acts);
+            entry.schedule = parseSchedule(pick(fm, SCHEDULE_KEYS)) ?? null;
+            entry.timebase = parseTimebase(pick(fm, TIMEBASE_KEYS));
+            entry.cameras = parseCameraClips(pick(fm, CAMERA_CLIP_KEYS)) ?? [];
+            entry.look = parseStoryLook(pick(fm, STORY_LOOK_KEYS));
+            entry.sound = parseStorySound(pick(fm, STORY_SOUND_KEYS));
+            entry.inactive = true;
+          }
+        }
+        continue;
+      }
       if (isScene && baseIv.start != null) {
         sceneCandidates.push({
           start: baseIv.start,
@@ -765,6 +821,8 @@ export class PlaceIndex {
           entry.schedule = parseSchedule(pick(fm, SCHEDULE_KEYS)) ?? null;
           entry.timebase = parseTimebase(pick(fm, TIMEBASE_KEYS));
           entry.cameras = parseCameraClips(pick(fm, CAMERA_CLIP_KEYS)) ?? [];
+          entry.look = parseStoryLook(pick(fm, STORY_LOOK_KEYS));
+          entry.sound = parseStorySound(pick(fm, STORY_SOUND_KEYS));
         }
       }
       const cam = parseCamera(pick(fm, CAMERA_KEYS));
@@ -920,14 +978,18 @@ export class PlaceIndex {
         coord: [number, number],
         label: string,
         layer?: string,
-        iv?: { start: number | null; end: number | null },
+        iv?: YearSpan,
         src?: { key: string; field: "coord" | "list"; index: number },
         hierarchy?: string
       ) => {
         const [lat, lng] = coord;
         const [gLng, gLat] = isGcj ? [lng, lat] : wgs84ToGcj02(lng, lat);
+        const stableId = `${file.path}#${filePlaceSeq++}`;
+        // 旧版 id 带全库计数：只做读取兼容，写回轨道时会换成 stableId
+        const legacyId = `${file.path}#${out.length}`;
         out.push({
-          id: `${file.path}#${out.length}`,
+          id: stableId,
+          legacyIds: legacyId !== stableId ? [legacyId] : undefined,
           path: file.path,
           title: file.basename,
           label: label || file.basename,
@@ -940,6 +1002,8 @@ export class PlaceIndex {
           crs: isGcj ? "gcj02" : "wgs84",
           start: iv ? iv.start : baseIv.start,
           end: iv ? iv.end : baseIv.end,
+          fuzzyStart: (iv ? iv.fuzzyStart : baseIv.fuzzyStart) || undefined,
+          fuzzyEnd: (iv ? iv.fuzzyEnd : baseIv.fuzzyEnd) || undefined,
           tags,
           mtime: file.stat.mtime,
           ctime: file.stat.ctime,
@@ -977,6 +1041,8 @@ export class PlaceIndex {
             crs: "wgs84",
             start: baseIv.start,
             end: baseIv.end,
+            fuzzyStart: baseIv.fuzzyStart || undefined,
+            fuzzyEnd: baseIv.fuzzyEnd || undefined,
             tags,
             mtime: file.stat.mtime,
             ctime: file.stat.ctime,
@@ -1037,6 +1103,8 @@ export class PlaceIndex {
     this.storySchedule = activeStory?.schedule ?? null;
     this.storyTimebase = activeStory?.timebase ?? null;
     this.storyCameras = activeStory?.cameras ?? [];
+    this.storyLook = activeStory?.look ?? null;
+    this.storySound = activeStory?.sound ?? null;
 
     // 创建序（ctime 升序）：栈视图/绘制的稳定秩——「排序从生成时就注定」，
     // 改笔记只动 mtime 不动 ctime，所以编辑不会让项跳来跳去（用户 2026-10-25）
@@ -1097,7 +1165,7 @@ export class PlaceIndex {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(async () => {
       this.timer = null;
-      await this.rebuild({ activeScene: this.activeScenePath });
+      await this.rebuild({ activeScene: this.activeScenePath, browseScope: this.browseScopePath });
       onDone?.();
     }, delay);
   }

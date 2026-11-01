@@ -41,6 +41,44 @@ export function flattenLanes(lanes: string[][]): string[] {
   return lanes.flat();
 }
 
+/** 谱面里 `p:` 引用的最小地点信息。 */
+export interface LanePlaceRef {
+  id: string;
+  path: string;
+  legacyIds?: string[];
+}
+
+/** 把旧版 / 手写的 `p:` 引用归一到当前稳定 id。
+ *
+ *  旧版 id 是 `路径#全库计数`，库里新增一篇笔记就会变；这里按
+ *  `当前 id → legacyIds → 笔记路径` 逐级回查，显示时先统一成 `p:<稳定 id>`，
+ *  用户一编辑谱面就会把稳定 id 写回笔记。 */
+export function normalizePlaceKey(key: string, places: LanePlaceRef[]): string {
+  if (!key.startsWith("p:")) return key;
+  const raw = key.slice(2);
+  let hit = places.find((p) => p.id === raw);
+  if (!hit) hit = places.find((p) => p.legacyIds?.includes(raw));
+  if (!hit) {
+    const cut = raw.lastIndexOf("#");
+    if (cut > 0) {
+      const path = raw.slice(0, cut);
+      const cands = places.filter((p) => p.path === path);
+      // 一篇一地点：路径就够了，后缀是旧的全局计数，不再有意义
+      if (cands.length === 1) hit = cands[0];
+      else {
+        const sub = raw.slice(cut + 1);
+        if (sub === "w") hit = cands.find((p) => p.id.endsWith("#w"));
+      }
+    }
+  }
+  return hit ? "p:" + hit.id : key;
+}
+
+/** 整张谱面归一；轨道顺序与空轨原样保留。 */
+export function normalizeLaneKeys(lanes: string[][], places: LanePlaceRef[]): string[][] {
+  return lanes.map((lane) => lane.map((key) => normalizePlaceKey(key, places)));
+}
+
 /** 谱面显示/保存前压缩空轨：只留非空轨 + 末尾一条空轨作为落点。 */
 /** 只裁掉末尾多余的空轨，保留中间的空行。
  *  中间空行是用户拖出来的「放置位置」：把最底下的素材往下拖一层时，

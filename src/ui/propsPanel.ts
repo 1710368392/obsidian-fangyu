@@ -1405,7 +1405,7 @@ export class PropsPanel {
 
     if (p.hierarchy) value(row("所属地"), p.hierarchy);
     if (p.world) value(row("世界"), p.world);
-    value(row("存在"), p.start != null ? formatSpan(p.start, p.end) : "一直存在");
+    value(row("存在"), p.start != null ? formatSpan(p) : "一直存在");
 
     const coordRow = row("坐标");
     value(coordRow, `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`, true);
@@ -1846,7 +1846,7 @@ export class PropsPanel {
     menu.addItem((i) => i.setTitle(p.label || p.title).setIcon("map-pin").setIsLabel(true));
     const meta = [
       cur ? cur.name : "未收纳",
-      formatSpan(p.start, p.end) || "无年代",
+      formatSpan(p) || "无年代",
       `${p.lat.toFixed(2)}, ${p.lng.toFixed(2)}`,
     ].join(" · ");
     menu.addItem((i) => i.setTitle(meta).setIsLabel(true));
@@ -2005,7 +2005,7 @@ export class PropsPanel {
   /** 摘进正文用的一行：名称 · 年代 · 所属地 · 坐标 · 链接 */
   copyPlaceLine(p: Place) {
     const parts = [`- ${p.label || p.title}`];
-    const span = formatSpan(p.start, p.end);
+    const span = formatSpan(p);
     if (span) parts.push(span);
     if (p.hierarchy) parts.push(p.hierarchy);
     parts.push(`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`);

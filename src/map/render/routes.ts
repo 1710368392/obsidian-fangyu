@@ -136,7 +136,6 @@ export interface RoutesRenderCtx {
   year: number | null;
   activeRoute: string | null;
   routePlay: { path: string; progress: number } | null;
-  exportingFrames: boolean;
   stillExport: boolean;
   flowPhase: number;
   hiddenRoutes: Set<string>;
@@ -448,7 +447,7 @@ export class RoutesRenderer {
     // z 序：先按分组 order 升序、再按组内 routeOrder 升序——后画的压住先画的
     const routes = this.host.routesForDraw(this.host.plugin.index.routes.filter((r) => !this.host.routeHidden(r)));
     if (!routes.length) return;
-    if (!this.host.exportingFrames) this.host.ensureFlow();
+    this.host.ensureFlow();
 
     for (const r of routes) this.drawOneRoute(ctx, r);
   }
@@ -633,7 +632,7 @@ export class RoutesRenderer {
       ctx.save();
       ctx.globalAlpha = a;
       this.applyDash(ctx, style);
-      if (style.flow > 0 && style.flowMode !== "none" && style.dash !== "solid" && !this.host.exportingFrames) {
+      if (style.flow > 0 && style.flowMode !== "none" && style.dash !== "solid") {
         ctx.lineDashOffset = -this.host.flowPhase * style.flow * 0.9;
       }
       this.strokePath(ctx, pts, width, style.color);
@@ -711,10 +710,26 @@ export class RoutesRenderer {
     const traceActive = this.host.year != null && !!(rl?.routeTrace ?? rl?.role === "trace");
     const isActive = this.host.activeRoute === r.path || traceActive;
     const isLegacy = !!this.host.routePlay && this.host.routePlay.path === r.path;
-    const playing = isActive ? this.host.routeProgress(r, this.host.year) : isLegacy ? this.host.routePlay!.progress : 0;
     const spanEnd = r.start != null ? (r.end != null && r.end > r.start ? r.end : r.start + 1) : null;
+    // 故事态：路线也听播放头。未出发不画，行进中只高亮走过的段，抵达后恢复整条。
+    // 以前只有路线工作室的「播放这条」才生长；演出里路线一开场就全长铺着，
+    // 未来的路提前剧透，和标点的出现节奏对不上。
+    const storyMode = !!(this.host.plugin.settings.activeScene || "");
+    const storyTimed = storyMode && r.start != null && this.host.year != null && spanEnd != null;
+    if (storyTimed && this.host.year! < r.start! - 1e-9) return;
+    const playing = isActive
+      ? this.host.routeProgress(r, this.host.year)
+      : isLegacy
+        ? this.host.routePlay!.progress
+        : storyTimed
+          ? this.host.routeProgress(r, this.host.year)
+          : 0;
     const inSpan =
-      isActive && this.host.year != null && spanEnd != null && this.host.year >= r.start! - 1e-9 && this.host.year <= spanEnd + 1e-9;
+      (isActive || storyTimed) &&
+      this.host.year != null &&
+      spanEnd != null &&
+      this.host.year >= r.start! - 1e-9 &&
+      this.host.year <= spanEnd + 1e-9;
     const showProgress = inSpan || isLegacy;
     const style = this.routeStyle(r, null);
     const baseAlpha = (showProgress ? 0.22 : r.flow ? 0.62 : 0.68) * (style.opacity ?? 1);
@@ -734,15 +749,20 @@ export class RoutesRenderer {
     };
 
     const perSeg = !showProgress && (r.segStyles?.some((x) => x && Object.keys(x).length > 0) ?? false);
+    // 故事态行进中：只画走过的段，不先铺整条「未来路线」。
+    // 抵达终点后恢复完整路线与箭头；进度只由世界年决定，导出帧也一样。
+    const growOnly = storyTimed && inSpan;
 
-    if (!perSeg) {
-      for (const sub of clipPaths(pts)) this.drawStyledPath(ctx, sub, style, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
-    } else {
-      for (let i = 0; i + 1 < r.stops.length; i++) {
-        if (this.host.globeActive && (allAnchors[i].visible === false || allAnchors[i + 1].visible === false)) continue;
-        const segStyle = this.routeStyle(r, i);
-        const segPts = this.routePolyline([r.stops[i], r.stops[i + 1]], r.curve, [allAnchors[i], allAnchors[i + 1]]);
-        for (const sub of clipPaths(segPts)) this.drawStyledPath(ctx, sub, segStyle, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
+    if (!growOnly) {
+      if (!perSeg) {
+        for (const sub of clipPaths(pts)) this.drawStyledPath(ctx, sub, style, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
+      } else {
+        for (let i = 0; i + 1 < r.stops.length; i++) {
+          if (this.host.globeActive && (allAnchors[i].visible === false || allAnchors[i + 1].visible === false)) continue;
+          const segStyle = this.routeStyle(r, i);
+          const segPts = this.routePolyline([r.stops[i], r.stops[i + 1]], r.curve, [allAnchors[i], allAnchors[i + 1]]);
+          for (const sub of clipPaths(segPts)) this.drawStyledPath(ctx, sub, segStyle, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
+        }
       }
     }
 
@@ -751,8 +771,8 @@ export class RoutesRenderer {
       const walked = slicePolyline(pts, 0, playing);
       if (walked.length > 1) {
         strokePaths(clipPaths(walked));
-        ctx.strokeStyle = this.host.hexA(rc, 0.62);
-        ctx.lineWidth = style.width + 0.4;
+        ctx.strokeStyle = this.host.hexA(rc, growOnly ? 0.9 : 0.62);
+        ctx.lineWidth = style.width + (growOnly ? 0.9 : 0.4);
         ctx.stroke();
       }
       const tail = slicePolyline(walked.length > 1 ? walked : pts, 0.82, 1);
@@ -789,8 +809,10 @@ export class RoutesRenderer {
     }
 
     ctx.setLineDash([]);
-    this.drawArrowheads(ctx, pts, style, baseAlpha, !(showProgress && playing < 0.999));
-    this.drawRouteLabel(ctx, pts, r, rc);
+    if (!growOnly) {
+      this.drawArrowheads(ctx, pts, style, baseAlpha, !(showProgress && playing < 0.999));
+      this.drawRouteLabel(ctx, pts, r, rc);
+    }
   }
 
   /** 组内显示顺序：routeOrder 大的在上（后画、压住下面的） */

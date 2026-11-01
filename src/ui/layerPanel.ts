@@ -153,6 +153,15 @@ export class LayerPanel {
     for (const l of layers) {
       const row = this.host.layersEl.createDiv({ cls: "fy-layer-row" });
       row.dataset.name = l.name.toLowerCase();
+      row.tabIndex = 0;
+      row.setAttribute("role", "button");
+      row.setAttribute("aria-label", `图层：${l.name}`);
+      row.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.focusLayerRow(l.id);
+      });
       row.toggleClass("is-off", l.hidden);
       // 拖拽排序（PS L1）：层序 = 绘制优先级（B1 上层优先），所以这是有语义的操作
       row.draggable = true;

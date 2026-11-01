@@ -16,5 +16,10 @@
     "js-yaml": "^5.5.0",
     "obsidian": "latest",
     "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "pixi-filters": "^6.1.5",
+    "pixi.js": "^8.22.0",
+    "tone": "^15.1.22"
   }
 }

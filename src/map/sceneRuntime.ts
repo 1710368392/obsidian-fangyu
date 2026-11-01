@@ -35,6 +35,8 @@ export interface SceneRuntimeHost {
   /** 可编辑的年份框（16 号批 3：时间条与演出台共用同一个组件） */
   yearField: YearField | null;
   timeAlive: HTMLElement | null;
+  /** 区间筛选中的年份文字；有值时年份框显示它，不按单年同步 */
+  timeRangeLabel?: string | null;
   playBtn: HTMLButtonElement | null;
   speedBtn: HTMLButtonElement | null;
   tracks: { syncPlayhead(): void } | null;
@@ -45,7 +47,6 @@ export interface SceneRuntimeHost {
   showLayers: Set<string> | null;
   actFxRaf: number;
   stillExport: boolean;
-  exportingFrames: boolean;
   panel: LayerPanel;
   visiblePlaces(): Place[];
   opacityAt(p: Place, y: number | null): number;
@@ -76,8 +77,18 @@ export class SceneRuntime {
     if (!timeAlive) return;
     const places = this.host.visiblePlaces();
     const y = this.host.year;
-    this.host.yearField?.sync();
-    if (this.host.timeRange && y != null) this.host.timeRange.value = String(y);
+    const rangeLabel = this.host.timeRangeLabel ?? null;
+    if (rangeLabel && this.host.yearField) {
+      this.host.yearField.el.value = rangeLabel;
+      this.host.yearField.el.disabled = true;
+    } else {
+      this.host.yearField?.sync();
+    }
+    if (this.host.timeRange) {
+      // 全部年代没有年份值：把滑杆停在右端，别让它停在上一年的位置。
+      if (y != null) this.host.timeRange.value = String(y);
+      else if (this.host.timeRange.value !== this.host.timeRange.max) this.host.timeRange.value = this.host.timeRange.max;
+    }
     // 播放键字形两边共用一份，别再各写各的
     this.host.playBtn?.setText(playGlyph(!!this.host.player?.playing));
     this.host.playBtn?.toggleClass("is-on", !!this.host.player?.playing);
@@ -264,6 +275,9 @@ export class SceneRuntime {
     for (const x of act.layers) {
       const hit = s.layers.find((l) => l.name === x || l.id === x);
       if (hit) ids.push(hit.id);
+      // 只匹配到一半时宁可不接管：否则没对上层的标点会被整片藏掉。
+      // 谱面自己的 keys 仍然会限制画面，不会因此把全库点放出来。
+      else return null;
     }
     return ids.length ? ids : null;
   }
@@ -287,8 +301,8 @@ export class SceneRuntime {
       const before = this.host.showLayers ?? new Set<string>();
       this.host.showLayers = new Set(ids);
       const entered = ids.filter((id) => !before.has(id));
-      // 演出只上屏幕：导出（图版/帧序列）与降级模式下层显隐瞬时切换，可复现优先
-      const liveFx = !this.host.stillExport && !this.host.exportingFrames && !this.host.player?.degraded;
+      // 演出只上屏幕：导出（图版）与降级模式下层显隐瞬时切换，可复现优先
+      const liveFx = !this.host.stillExport && !this.host.player?.degraded;
       if (entered.length && liveFx) {
         this.host.actEnter = { at: performance.now(), fx: act.enter ?? "fade", layers: new Set(entered) };
       }

@@ -590,5 +590,26 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(routeColorOf("不存在之风") === "#8c6d4f", "未知风格按行进族兜底");
 }
 
+// 模糊年代（2026-11-01）：「约 / 前后 / c.」以前被 parseYearToken 默默扔掉，现在收回来
+{
+  const a = parseYearRange("约184..280");
+  ok(a.start === 184 && a.end === 280 && a.fuzzyStart === true && !a.fuzzyEnd, "约只落在起点");
+  const b = parseYearRange("184..约280");
+  ok(b.fuzzyEnd === true && !b.fuzzyStart, "约只落在终点");
+  const c = parseYearRange("221 前后");
+  ok(c.start === 221 && c.fuzzyStart === true && c.fuzzyEnd === true, "单值「前后」两端都算约");
+  const d = parseYearRange("c. 208..210");
+  ok(d.fuzzyStart === true, "西文 c. 前缀也认");
+  const e = parseYearRange("约前221..前206");
+  ok(e.start === -221 && e.fuzzyStart === true, "公元前带「约」不串味");
+  const f = parseYearRange("184..280");
+  ok(!f.fuzzyStart && !f.fuzzyEnd, "不带标记不该被判成约");
+  const g = parseYearRange("1937-08");
+  ok(g.start != null && !g.fuzzyStart, "月份写法不被 fuzzy 逻辑误伤");
+  ok(formatSpan({ start: 184, end: 280, fuzzyStart: true }) === "约184–280", "显示只标在不确定那一端");
+  ok(formatSpan({ start: 208, end: 208, fuzzyStart: true, fuzzyEnd: true }) === "约208", "单值不写成「约208–约208」");
+  ok(formatSpan(184, 280) === "184–280", "旧的两参调用行为不变");
+}
+
 console.log(`  动画系统：${pass} 项通过，${fail} 项失败`);
 if (fail > 0) process.exit(1);

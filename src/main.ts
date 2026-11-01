@@ -13,6 +13,9 @@ import { migrateLegacyRoutes, LegacyRouteCandidate } from "./index/routeBookMigr
 import { migrateStoryTimebase } from "./scene/migrateTimebase";
 import { clearLegacyCamera } from "./scene/write";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
+import { presetAvailable } from "./pack/preset";
+import { openPresetBrowser, PresetIntroModal } from "./ui/presetBrowser";
+import { openQuickJump } from "./ui/quickJump";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
 import { setCustomIcons } from "./map/icons";
 import { setCustomRouteBrushes } from "./index/routeBrushes";
@@ -28,6 +31,8 @@ export default class FangyuPlugin extends Plugin {
   settings: FangyuSettings;
   index: PlaceIndex;
   history: EditHistory;
+  /** 设置写盘串行链：并发 saveData 的完成顺序不确定，旧调后完成会把新状态覆盖回去。 */
+  private saveQueue: Promise<void> = Promise.resolve();
 
   async onload() {
     await this.loadSettings();
@@ -278,6 +283,56 @@ export default class FangyuPlugin extends Plugin {
       id: "open-map",
       name: "打开地图",
       callback: () => void this.activateView(),
+    });
+    this.addCommand({
+      id: "open-presets",
+      name: "素材包：浏览预置素材包",
+      callback: () => this.openPresetBrowser(),
+    });
+    this.addCommand({
+      id: "quick-jump",
+      name: "快速跳转：标点 / 路线 / 演出…",
+      callback: () => openQuickJump(this),
+    });
+    this.addCommand({
+      id: "check-data",
+      name: "检查数据健康",
+      callback: async () => {
+        const v = await this.mapView();
+        v?.openHealthCheck();
+      },
+    });
+    this.addCommand({
+      id: "toggle-time-range",
+      name: "只看一段年份（区间筛选）",
+      callback: async () => {
+        const v = await this.mapView();
+        v?.toggleTimeRange();
+      },
+    });
+    this.addCommand({
+      id: "save-bookmark",
+      name: "保存当前视图书签…",
+      callback: async () => {
+        const v = await this.mapView();
+        v?.saveViewBookmark();
+      },
+    });
+    this.addCommand({
+      id: "toggle-sound",
+      name: "声音：开/关",
+      callback: async () => {
+        const view = await this.ensureView();
+        view?.toggleSound();
+      },
+    });
+    this.addCommand({
+      id: "toggle-fx",
+      name: "画面特效：开/关",
+      callback: async () => {
+        const view = await this.ensureView();
+        view?.toggleFx();
+      },
     });
     this.addCommand({
       id: "open-route-studio",
@@ -656,33 +711,6 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
-    this.addCommand({
-      id: "export-frames",
-      name: "导出帧序列（PNG 1280×720 / 24fps）",
-      callback: async () => {
-        const view = await this.ensureView();
-        if (!view) {
-          new Notice("方舆：地图视图创建失败");
-          return;
-        }
-        try {
-          const p = await view.exportFrames({ fps: 24, width: 1280, height: 720 });
-          new Notice("方舆：已导出帧序列 " + p);
-        } catch (e: any) {
-          console.error("[fangyu] 帧序列导出失败", e);
-          try {
-            await this.app.vault.adapter.write(
-              await diagFile("frames-error.txt"),
-              String(e?.stack || e)
-            );
-          } catch (e2) {
-            /* ignore */
-          }
-          new Notice("方舆：帧序列导出失败，详见控制台");
-        }
-      },
-    });
-
     this.addSettingTab(new FangyuSettingTab(this.app, this));
 
     // 监听要在 onload 里无条件注册：插件若在布局就绪之后才加载（在设置里启用、
@@ -715,7 +743,10 @@ export default class FangyuPlugin extends Plugin {
   }
 
   async rebuildIndex() {
-    const stats = await this.index.rebuild({ activeScene: this.settings.activeScene });
+    const stats = await this.index.rebuild({
+      activeScene: this.settings.activeScene,
+      browseScope: this.settings.browseScope,
+    });
     this.refreshViews();
     return stats;
   }
@@ -810,11 +841,15 @@ export default class FangyuPlugin extends Plugin {
   /** 切换图志范围：写设置 → 重建索引 → 打开的视图重新取景 */
   async switchScope(path: string, name: string) {
     this.settings.activeScene = path;
+    // 点亮故事 / 回全库都结束「只浏览」态；包范围由故事自己的目录接管
+    this.settings.browseScope = "";
+    this.settings.browseScopeName = "";
     await this.saveSettings();
-    const st = await this.index.rebuild({ activeScene: path });
+    const st = await this.index.rebuild({ activeScene: path, browseScope: "" });
     this.refreshViews();
 
     // 包里带 schema 版本：比插件新就明确提示，不做静默降级
+    let credit = "";
     const cut = path.indexOf(".fangyu/");
     if (cut > 0) {
       try {
@@ -822,6 +857,11 @@ export default class FangyuPlugin extends Plugin {
         const mf = JSON.parse(await this.app.vault.adapter.read(`${root}/manifest.json`));
         if (Number(mf?.schema) > PACK_SCHEMA) {
           new Notice(`方舆：这个包是 v${mf.schema} 格式，当前插件只支持到 v${PACK_SCHEMA}，可能有字段读不出来`);
+        } else {
+          credit = mf?.author || mf?.license
+            ? ` · ${mf?.author || "作者未声明"} · ${mf?.license || "许可未声明"}`
+            : " · 作者与许可未声明（让原作者在场景笔记补 `作者:` / `许可:` 两行）";
+          if (mf?.rights) new Notice(`方舆 · 授权说明：${mf.rights}`, 7000);
         }
       } catch (e) {
         /* 没有 manifest 就当普通目录 */
@@ -836,7 +876,28 @@ export default class FangyuPlugin extends Plugin {
       if (path && this.index.places.length) v.fitToPlaces(this.index.places, false);
       else v.fitAll(false);
     }
-    new Notice(path ? `方舆：范围 → ${name}（${st.total} 点）` : `方舆：范围 → 全库（${st.total} 点）`);
+    new Notice(path ? `方舆：范围 → ${name}（${st.total} 点）${credit}` : `方舆：范围 → 全库（${st.total} 点）`);
+  }
+
+  /** 只浏览一个图志 / 素材包：锁范围、上全部标点路线，但不点亮演出、不接管画面。
+   *  素材包导入后的默认落点；用户点演出册里任一场才进入演出态。 */
+  async browsePackScope(folder: string, name: string) {
+    const f = (folder || "").replace(/\/$/, "");
+    this.settings.activeScene = "";
+    this.settings.browseScope = f;
+    this.settings.browseScopeName = name;
+    // 只落盘，不先刷视图：旧索引刷一遍再重建只会闪一次
+    await this.saveData(this.settings);
+    const st = await this.index.rebuild({ activeScene: "", browseScope: f });
+    this.refreshViews();
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (!(v instanceof FangyuMapView)) continue;
+      v.setYear(null);
+      if (this.index.places.length) v.fitToPlaces(this.index.places, false);
+      else v.fitAll(false);
+    }
+    new Notice(`方舆：浏览「${name}」· ${st.total} 点（未点亮演出）`);
   }
 
   /**
@@ -1042,6 +1103,21 @@ export default class FangyuPlugin extends Plugin {
     workspace.revealLeaf(leaf);
   }
 
+  /** 预置素材包浏览器（命令 / 设置页 / 地图 ⋯ 菜单共用） */
+  openPresetBrowser() {
+    openPresetBrowser(this);
+  }
+
+  /** 首次开图只提示一次；已经有激活故事 / 浏览范围的老用户不打扰。 */
+  maybeShowPresetIntro() {
+    if (this.settings.presetIntroSeen) return;
+    if (!presetAvailable(this)) return;
+    this.settings.presetIntroSeen = true;
+    void this.saveData(this.settings);
+    if (this.settings.activeScene || this.settings.browseScope) return;
+    new PresetIntroModal(this.app, this).open();
+  }
+
   /** 整理旧路线到路线册；传入 candidates 可只整理指定目录（测试/脚本用）。 */
   async migrateRoutesToBooks(candidates?: LegacyRouteCandidate[]) {
     return migrateLegacyRoutes(this, candidates);
@@ -1077,6 +1153,14 @@ export default class FangyuPlugin extends Plugin {
       this.settings.globeView = "globe";
       await this.saveData(this.settings);
     }
+  }
+
+  /** 串行落盘：调用方可以 `void saveData`，但实际写入按调用顺序排队。
+   *  演出切换、拖浮窗、拖动时间轴都会高频写 data.json；并发时先发的旧写后完成，
+   *  会把刚改好的 activeScene / showOrder 冲回旧值（真机重载时踩到过）。 */
+  async saveData(data: any): Promise<void> {
+    this.saveQueue = this.saveQueue.catch(() => {}).then(() => super.saveData(data));
+    return this.saveQueue;
   }
 
   async saveSettings() {

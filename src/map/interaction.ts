@@ -151,7 +151,7 @@ export class Interaction {
         ev.preventDefault();
         ev.stopPropagation();
         this.host.beginRouteStopDrag(stop, mx, my);
-        c.setPointerCapture(ev.pointerId);
+        try { c.setPointerCapture(ev.pointerId); } catch (e) { /* 合成指针/窗口切换时没有活动 pointer */ }
         return;
       }
       const hit = this.hitTest(mx, my);
@@ -180,7 +180,7 @@ export class Interaction {
       this.pressScreen = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
       this.markerStartScreen = hit ? this.host.project({ gLng: hit.gLng, gLat: hit.gLat }) : null;
       this.dragAngle = null;
-      c.setPointerCapture(ev.pointerId);
+      try { c.setPointerCapture(ev.pointerId); } catch (e) { /* 合成指针/窗口切换时没有活动 pointer */ }
       c.addClass("is-dragging");
     });
 
@@ -509,14 +509,29 @@ export class Interaction {
     const mx = ev.clientX - rect.left;
     const my = ev.clientY - rect.top;
 
-    // 先判气泡：点省份就钻进去
+    // 先判气泡：完全重合的点不做 fitToPlaces（零面积包围盒会冲到 zoom 14），
+    // 直接弹选择菜单，让用户选得到下面那几个。
     const bubble = this.host.bubbles.find((b) => Math.hypot(b.x - mx, b.y - my) <= b.r + 4);
     if (bubble) {
-      this.host.fitToPlaces(bubble.places);
+      const first = bubble.places[0];
+      const tight =
+        bubble.places.length > 1 &&
+        bubble.places.every(
+          (p) => Math.abs(p.gLat - first.gLat) < 0.003 && Math.abs(p.gLng - first.gLng) < 0.003
+        );
+      if (tight) this.showStackPicker(bubble.places, ev);
+      else this.host.fitToPlaces(bubble.places);
       return;
     }
 
     const hit = this.hitTest(mx, my);
+    if (hit) {
+      const stack = this.stackAt(mx, my);
+      if (stack.length > 1) {
+        this.showStackPicker(stack, ev);
+        return;
+      }
+    }
     if (!hit) {
       const route = this.host.routeAt(mx, my);
       if (route) {
@@ -527,6 +542,35 @@ export class Interaction {
     if (!hit && this.pinned) return; // 钉住时点空白不丢预览
     if (!hit && this.host.selectedRoutePath) this.host.clearRouteSelection();
     this.select(hit);
+  }
+
+  /** 点到的位置附近有哪些可见标点（屏幕 10px 内）。用于同坐标/紧邻标记的选择。 */
+  private stackAt(mx: number, my: number): Place[] {
+    const out: Place[] = [];
+    for (const p of this.host.visiblePlaces()) {
+      if (this.host.layerOf(p)?.locked) continue;
+      const s = this.host.project(p);
+      if (s.visible === false) continue;
+      if (Math.hypot(s.x - mx, s.y - my) <= 10) out.push(p);
+    }
+    return out;
+  }
+
+  /** 同坐标点多于一个时弹一个小列表：地图点击只能取最近一个，不列出来另外几个永远点不到。 */
+  private showStackPicker(places: Place[], ev: MouseEvent) {
+    const menu = new Menu();
+    menu.addItem((i) => i.setTitle(`${places.length} 个地点重合`).setDisabled(true));
+    for (const p of places) {
+      menu.addItem((i) =>
+        i
+          .setTitle(`${p.label || p.title}${p.layer ? ` · ${p.layer}` : ""}`)
+          .setIcon("map-pin")
+          .onClick(() => {
+            this.select(p);
+          })
+      );
+    }
+    menu.showAtMouseEvent(ev);
   }
 
   // ---------- 标点预览卡（frontmatter `预览:` / `预览层级:`）----------
@@ -567,7 +611,7 @@ export class Interaction {
       el.createDiv({ cls: "fy-mcard-title", text: p.label || p.title });
       const meta = el.createDiv({ cls: "fy-mcard-meta" });
       if (p.hierarchy) meta.createSpan({ text: p.hierarchy });
-      const span = formatSpan(p.start, p.end);
+      const span = formatSpan(p);
       if (span) meta.createSpan({ cls: "fy-mcard-span", text: span });
       const body = el.createDiv({ cls: "fy-mcard-body", text: "…" });
       void this.loadExcerpt(p).then((ex) => {
@@ -755,7 +799,7 @@ export class Interaction {
     if (p.label && p.label !== p.title) chips.createSpan({ cls: "fy-chip", text: `来自《${p.title}》` });
     if (p.hierarchy) chips.createSpan({ cls: "fy-chip", text: p.hierarchy });
     if (p.start != null) {
-      chips.createSpan({ cls: "fy-chip", text: formatSpan(p.start, p.end) });
+      chips.createSpan({ cls: "fy-chip", text: formatSpan(p) });
     }
     chips.createSpan({ cls: "fy-chip fy-chip-mono", text: `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` });
     if (p.crs === "gcj02") chips.createSpan({ cls: "fy-chip", text: "GCJ-02" });

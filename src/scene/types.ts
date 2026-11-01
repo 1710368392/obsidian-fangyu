@@ -6,6 +6,11 @@
 import type { EaseName } from "../anim/ease";
 import type { AnimProps } from "../anim/track";
 
+/** 故事级画面风格覆盖；auto = 跟随全局设置/自动推断。 */
+export type StoryLook = "auto" | "inkFire" | "goldStone" | "river" | "cavalry";
+/** 故事级声场覆盖；auto = 跟随故事名自动推断。 */
+export type StorySound = "auto" | "ink" | "fire" | "river" | "wind" | "stone";
+
 /** L2：写在笔记 frontmatter 的 `动效:` 下，只改这一条 */
 export interface PlaceFx {
   /** 原语：appear / vanish / pulse / flash */

@@ -14,6 +14,7 @@
 
 import { App, DataAdapter, TFile } from "obsidian";
 import { safeFileName } from "../export/plate";
+import { frontmatterField, setField, stripScope } from "./frontmatter";
 
 export const PACK_FORMAT = "fangyu-pack/1";
 export const PACK_SCHEMA = 1;
@@ -31,6 +32,12 @@ export interface PackManifest {
   created: string;
   /** 来源库名，纯记录 */
   source: string;
+  /** 署名。取场景笔记的 `作者:`；没写就是 null——导入方会看到「未声明」提醒 */
+  author?: string | null;
+  /** 许可。取场景笔记 `许可:`（如「CC BY-NC 4.0」「仅自用」），null = 未声明 */
+  license?: string | null;
+  /** 授权补充说明。取场景笔记 `授权:`：能不能改、要不要回署、可否商用 */
+  rights?: string | null;
   files: string[];
   /** 场景自带的底图世界；图片已随包，路径相对包根 */
   world?: { id: string; image: string | null };
@@ -63,22 +70,6 @@ function joinPath(a: string, b: string): string {
   if (!a) return b;
   if (!b) return a;
   return a.replace(/\/$/, "") + "/" + b;
-}
-
-/** 改一行 frontmatter；没有这一行就插在 `---` 之后 */
-function setField(content: string, key: string, value: string): string {
-  const re = new RegExp(`^\\s*${key}\\s*[:：].*$`, "m");
-  if (re.test(content)) return content.replace(re, `${key}: ${value}`);
-  if (/^---\r?\n/.test(content)) return content.replace(/^---\r?\n/, `---\n${key}: ${value}\n`);
-  return content;
-}
-
-/** 场景笔记进包前去掉 `范围:`：包里的范围由「包根」决定，不该带着原库的路径 */
-function stripScope(content: string): string {
-  return content
-    .split(/\r?\n/)
-    .filter((line) => !/^\s*范围\s*[:：]/.test(line))
-    .join("\n");
 }
 
 /**
@@ -116,6 +107,12 @@ export async function exportPack(
   const linkedOutside: Array<{ from: string; target: string }> = [];
   const copied = new Set<string>();
   let skipped = 0;
+  /** 出处与许可从主控场景笔记读出来，只进 manifest，不另存一份数据 */
+  let credit: { author: string | null; license: string | null; rights: string | null } = {
+    author: null,
+    license: null,
+    rights: null,
+  };
 
   const inScope = (path: string) => path.startsWith(prefix);
 
@@ -136,6 +133,13 @@ export async function exportPack(
     if (fm && /^\s*类型\s*[:：]\s*(场景|故事)\s*$/m.test(fm[1])) text = stripScope(text);
     if (opts.scenePath && f.path === opts.scenePath && worldName) {
       text = setField(text, "底图", worldName);
+    }
+    if (opts.scenePath && f.path === opts.scenePath) {
+      credit = {
+        author: frontmatterField(text, "作者"),
+        license: frontmatterField(text, "许可"),
+        rights: frontmatterField(text, "授权"),
+      };
     }
 
     // 链接处理：
@@ -192,6 +196,9 @@ export async function exportPack(
     scene: opts.scenePath ? opts.scenePath.slice(prefix.length) : null,
     created: new Date().toISOString(),
     source: app.vault.getName(),
+    author: credit.author,
+    license: credit.license,
+    rights: credit.rights,
     files,
     world: world ? { id: world.id, image: worldName } : undefined,
     linkedOutside: linkedOutside.length ? linkedOutside : undefined,

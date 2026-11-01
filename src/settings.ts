@@ -3,6 +3,7 @@ import type FangyuPlugin from "./main";
 import type { GlobeViewMode } from "./map/globe";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
 import { renderBrushLibrary } from "./ui/brushLibrary";
+import { FX_STYLE_OPTIONS } from "./map/fx";
 
 /** 一个可切换的底图世界：真实地理，或一张自有图片 */
 export interface WorldDef {
@@ -127,6 +128,20 @@ export interface DockLayerGroup {
   alpha?: number;
 }
 
+/** 视图书签：中心/缩放/年份或区间/聚焦/图层显隐；只存 settings，不写笔记。 */
+export interface ViewBookmark {
+  id: string;
+  name: string;
+  center: { lng: number; lat: number };
+  zoom: number;
+  year: number | null;
+  range?: { start: number; end: number } | null;
+  focus: { country: string; admin1: string };
+  /** 被隐藏的图层 id（应用时其余图层恢复显示） */
+  hiddenLayers: string[];
+  at: number;
+}
+
 export interface FangyuSettings {
   /** 用户图标库（导入的 SVG）：新建地点/图层面板里可选，渲染走同一个注册表 */
   customIcons?: import("./map/icons").CustomIcon[];
@@ -160,6 +175,11 @@ export interface FangyuSettings {
   showHeight?: number;
   /** 演出册（左列）宽度（px）；拉到最窄就只剩层号 */
   showPlWidth?: number;
+  /** 演出册顺序：故事笔记路径 → 序号。演出的选中状态不参与排序。 */
+  showOrder?: Record<string, number>;
+  /** 用户最后一次手选年份：数字 = 该年；null = 全部年代；undefined = 从未手选过。
+   *  自动播放/演出切场不写这里，避免下次重开停在自动初始化的上限年。 */
+  lastUserYear?: number | null;
   /** 自定义世界（手绘图 / 扫描图） */
   worlds: WorldDef[];
   /** 简图：省名标注 */
@@ -237,6 +257,28 @@ export interface FangyuSettings {
   closeFlywinOnCanvasClick: boolean;
   /** 当前激活的场景笔记路径；空字符串 = 全库一图 */
   activeScene: string;
+  /** 只浏览一个图志 / 素材包（不点亮演出）：索引范围锁在这个目录，但不接管画面。
+   *  素材包导入后的「先逛逛」入口；点亮故事时清空。 */
+  browseScope?: string;
+  browseScopeName?: string;
+  /** 首次开图的三国素材包提示是否已经出现过（只提示一次） */
+  presetIntroSeen?: boolean;
+  /** 三步上手的教练层是否已经出现/跳过过 */
+  firstRunTourSeen?: boolean;
+  /** 术语小注的一次性轻提示是否已经出现过 */
+  termHintSeen?: boolean;
+  /** 视图书签（中心/缩放/年份/区间/聚焦/图层显隐） */
+  viewBookmarks?: ViewBookmark[];
+  /** 演出音效开关（只在播放故事时出声；浏览地图不自动响） */
+  soundEnabled?: boolean;
+  /** 演出总音量 0–1 */
+  soundVolume?: number;
+  /** 演出画面特效开关（路线辉光 / 标点光环 / 交锋破阵 / 纸面氛围） */
+  fxEnabled?: boolean;
+  /** 画面特效强度 0.2–1.6（1 = 默认） */
+  fxIntensity?: number;
+  /** 画面风格：auto = 按故事名与素材推断 */
+  fxStyle?: "auto" | "inkFire" | "goldStone" | "river" | "cavalry";
   /** 诊断追踪档位：off 不写日志 / lean（默认）只记生命周期 / full 连 draw 级高频事件与调用栈也记 */
   diagTrace?: DiagLevel;
 }
@@ -290,7 +332,19 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   showTracks: false,
   showHeight: 540,
   showPlWidth: 198,
+  showOrder: {},
   activeScene: "",
+  browseScope: "",
+  browseScopeName: "",
+  presetIntroSeen: false,
+  firstRunTourSeen: false,
+  termHintSeen: false,
+  viewBookmarks: [],
+  soundEnabled: true,
+  soundVolume: 0.55,
+  fxEnabled: true,
+  fxIntensity: 1,
+  fxStyle: "auto",
   diagTrace: "lean",
 };
 
@@ -545,6 +599,75 @@ export class FangyuSettingTab extends PluginSettingTab {
       renderBrushLibrary(brushBox, { app: this.app, plugin: this.plugin, rerender: paintBrush });
     };
     paintBrush();
+
+    containerEl.createEl("h3", { text: "素材包" });
+    new Setting(containerEl)
+      .setName("预置素材包 · 三国")
+      .setDesc("插件自带一份三国图志示例：标点、路线册、五场演出。可以在弹窗里先浏览，再复制进自己的库；导入后全是普通笔记，能直接改。")
+      .addButton((b) =>
+        b
+          .setButtonText("浏览 / 导入")
+          .setCta()
+          .onClick(() => this.plugin.openPresetBrowser())
+      );
+
+    containerEl.createEl("h3", { text: "声音" });
+    new Setting(containerEl)
+      .setName("演出音效")
+      .setDesc("只在播放故事时出声：标点出现、路线出发、交战与章节。浏览地图不会自动响；首次播放需要点一下播放键解锁音频。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.soundEnabled !== false).onChange(async (v) => {
+          this.plugin.settings.soundEnabled = v;
+          await this.plugin.saveSettings();
+        })
+      );
+    new Setting(containerEl)
+      .setName("音量")
+      .setDesc("总音量；声音由程序化合成，不依赖外部音频文件。")
+      .addSlider((sl) =>
+        sl
+          .setLimits(0, 100, 1)
+          .setValue(Math.round((this.plugin.settings.soundVolume ?? 0.55) * 100))
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            this.plugin.settings.soundVolume = v / 100;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    containerEl.createEl("h3", { text: "演出画面" });
+    new Setting(containerEl)
+      .setName("画面特效")
+      .setDesc("播放故事时叠在地图上的路线辉光、行军彗尾、标点光环、交锋破阵与纸面氛围。只做屏幕效果，图版 / 截图导出不包含这一层。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.fxEnabled !== false).onChange(async (v) => {
+          this.plugin.settings.fxEnabled = v;
+          await this.plugin.saveSettings();
+        })
+      );
+    new Setting(containerEl)
+      .setName("画面风格")
+      .setDesc("自动会按故事名和实际素材推断：战役 → 墨火，都邑/更替 → 金石，水战 → 江河水师，北伐/奔袭 → 铁骑尘土。")
+      .addDropdown((d) => {
+        for (const o of FX_STYLE_OPTIONS) d.addOption(o.value, o.label);
+        return d.setValue(this.plugin.settings.fxStyle ?? "auto").onChange(async (v) => {
+          this.plugin.settings.fxStyle = v as typeof this.plugin.settings.fxStyle;
+          await this.plugin.saveSettings();
+        });
+      });
+    new Setting(containerEl)
+      .setName("画面强度")
+      .setDesc("控制光晕、粒子与破阵的浓度；0.2 很克制，1.6 很浓烈。")
+      .addSlider((sl) =>
+        sl
+          .setLimits(20, 160, 5)
+          .setValue(Math.round((this.plugin.settings.fxIntensity ?? 1) * 100))
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            this.plugin.settings.fxIntensity = v / 100;
+            await this.plugin.saveSettings();
+          })
+      );
 
     containerEl.createEl("h3", { text: "诊断" });
 

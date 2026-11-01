@@ -1,0 +1,303 @@
+/** 数据健康检查：只读，不改任何笔记。
+ *
+ *  扫一遍索引、故事 frontmatter 的 `轨道:`、图层成员表，把“会让人以为插件坏了”的
+ *  坏引用和空内容列出来；每条只给定位，修复仍由用户自己改笔记。
+ */
+
+import type { CameraClip, TextMaterial } from "../scene/types";
+import type { FangyuRoute, Place } from "../index/placeIndex";
+
+export type HealthSeverity = "error" | "warn" | "info";
+
+export interface HealthItem {
+  key: string;
+  severity: HealthSeverity;
+  category: string;
+  title: string;
+  detail?: string;
+  /** 定位用：故事 / 路线 / 标点笔记路径 */
+  path?: string;
+  kind: "scene" | "route" | "place" | "layer" | "coord" | "pack";
+  /** 路线 path / 标点 id / 图层名 / 首点 id */
+  ref?: string;
+}
+
+export interface HealthScene {
+  path: string;
+  name: string;
+  range: { start: number; end: number } | null;
+  timebase: number | null;
+  texts: TextMaterial[];
+  cameras: CameraClip[];
+  /** 原始 `轨道:`（未做“删未知键”的归一化） */
+  lanes: string[][];
+  inactive?: boolean;
+}
+
+export interface HealthInput {
+  places: Place[];
+  routes: FangyuRoute[];
+  scenes: HealthScene[];
+  layers: Array<{ name: string; members?: string[] }>;
+  memberExists: (path: string) => boolean;
+}
+
+export interface HealthReport {
+  items: HealthItem[];
+  errors: number;
+  warns: number;
+  infos: number;
+}
+
+const EPS = 1e-6;
+const clip = (s: string, n = 22) => (s.length > n ? s.slice(0, n) + "…" : s);
+
+export function checkHealth(input: HealthInput): HealthReport {
+  const items: HealthItem[] = [];
+  const add = (item: Omit<HealthItem, "key">) => {
+    const key = `${item.kind}|${item.path ?? ""}|${item.ref ?? ""}|${item.category}|${item.title}`;
+    items.push({ ...item, key });
+  };
+
+  const placeOfPath = (key: string) => {
+    const raw = key.includes("#") ? key.slice(0, key.lastIndexOf("#")) : key;
+    return input.places.find((p) => p.id === key || p.path === key || p.path === raw) ?? null;
+  };
+  const routeOfKey = (key: string) =>
+    input.routes.find((r) => r.path === key || r.id === key || r.bookPath === key || r.legacyPath === key) ?? null;
+  for (const r of input.routes) {
+    if (r.missing > 0) {
+      add({
+        severity: "error",
+        category: "路线",
+        title: `路线「${r.name}」有 ${r.missing} 站找不到地点`,
+        detail: "检查 `途经:` 里的站名 / 坐标写法，或补建对应地点笔记。",
+        path: r.bookPath || r.legacyPath || r.path,
+        kind: "route",
+        ref: r.path,
+      });
+    }
+  }
+
+  for (const scene of input.scenes) {
+    if (scene.inactive) {
+      add({
+        severity: "info",
+        category: "素材包",
+        title: `未激活素材包里的故事：${scene.name}`,
+        detail: "它不在当前图志里；导入或切换图志后才会参与演出。",
+        path: scene.path,
+        kind: "pack",
+        ref: scene.path,
+      });
+      continue;
+    }
+    if (!scene.range) {
+      add({
+        severity: "warn",
+        category: "故事",
+        title: `故事「${scene.name}」没有 存在: 区间`,
+        detail: "演出会退回全库时间域；建议补一行 `存在: 起..止`。",
+        path: scene.path,
+        kind: "scene",
+        ref: scene.path,
+      });
+    }
+    if (scene.timebase == null) {
+      add({
+        severity: "warn",
+        category: "故事",
+        title: `故事「${scene.name}」没有 时基`,
+        detail: "播放会按默认 1秒=6年 折算；想控制片长请补 `时基: 1秒=N年`。",
+        path: scene.path,
+        kind: "scene",
+        ref: scene.path,
+      });
+    }
+
+    const textIds = new Set<string>();
+    for (const t of scene.texts) {
+      if (textIds.has(t.id)) {
+        add({
+          severity: "error",
+          category: "故事",
+          title: `故事「${scene.name}」有重复文字 id：${t.id}`,
+          detail: "两条文字用同一个 id，轨道会指到其中一条；改掉一个 id。",
+          path: scene.path,
+          kind: "scene",
+          ref: scene.path,
+        });
+      }
+      textIds.add(t.id);
+      if (!(t.to > t.from + EPS)) {
+        add({
+          severity: "error",
+          category: "文字",
+          title: `文字「${clip(t.text)}」起止为零或颠倒`,
+          detail: `起 ${t.from} → 止 ${t.to}；它不会在播放里出现。`,
+          path: scene.path,
+          kind: "scene",
+          ref: scene.path,
+        });
+      } else if (scene.range) {
+        const outsideEnd = t.from > scene.range.end + EPS;
+        const outsideStart = t.to < scene.range.start - EPS;
+        const partial =
+          !outsideEnd && !outsideStart && (t.from < scene.range.start - EPS || t.to > scene.range.end + EPS);
+        if (outsideStart || outsideEnd) {
+          add({
+            severity: "warn",
+            category: "文字",
+            title: `文字「${clip(t.text)}」在故事区间外`,
+            detail: `文字 ${t.from}–${t.to}，故事 ${scene.range.start}–${scene.range.end}；播放时看不到它。`,
+            path: scene.path,
+            kind: "scene",
+            ref: scene.path,
+          });
+        } else if (partial) {
+          add({
+            severity: "warn",
+            category: "文字",
+            title: `文字「${clip(t.text)}」有一部分在故事区间外`,
+            detail: `文字 ${t.from}–${t.to}，故事 ${scene.range.start}–${scene.range.end}。`,
+            path: scene.path,
+            kind: "scene",
+            ref: scene.path,
+          });
+        }
+      }
+    }
+
+    const camIds = new Set<string>();
+    for (const c of scene.cameras) {
+      if (camIds.has(c.id)) {
+        add({
+          severity: "error",
+          category: "故事",
+          title: `故事「${scene.name}」有重复运镜 id：${c.id}`,
+          path: scene.path,
+          kind: "scene",
+          ref: scene.path,
+        });
+      }
+      camIds.add(c.id);
+      if (!(c.to > c.from + EPS)) {
+        add({
+          severity: "error",
+          category: "运镜",
+          title: `运镜「${c.name || c.id}」起止为零或颠倒`,
+          detail: `起 ${c.from} → 止 ${c.to}。`,
+          path: scene.path,
+          kind: "scene",
+          ref: scene.path,
+        });
+      }
+    }
+
+    const badKeys = new Map<string, number>();
+    let blankKeys = 0;
+    let keyCount = 0;
+    for (const lane of scene.lanes) {
+      for (const raw of lane) {
+        const key = String(raw ?? "").trim();
+        keyCount++;
+        if (!key) { blankKeys++; continue; }
+        const cut = key.indexOf(":");
+        const prefix = cut >= 0 ? key.slice(0, cut) : "";
+        const rest = cut >= 0 ? key.slice(cut + 1) : key;
+        let ok = false;
+        if (!rest) ok = false;
+        else if (prefix === "t") ok = textIds.has(rest);
+        else if (prefix === "c") ok = camIds.has(rest);
+        else if (prefix === "p") ok = !!placeOfPath(rest);
+        else if (prefix === "r") ok = !!routeOfKey(rest);
+        if (!ok) badKeys.set(key, (badKeys.get(key) ?? 0) + 1);
+      }
+    }
+    if (blankKeys > 0) {
+      add({
+        severity: "warn",
+        category: "轨道",
+        title: `故事「${scene.name}」的 轨道: 里有 ${blankKeys} 个空引用`,
+        detail: "空字符串不指向任何素材，保存时会被清掉；可以忽略。",
+        path: scene.path,
+        kind: "scene",
+        ref: scene.path,
+      });
+    }
+    for (const [key, n] of badKeys) {
+      add({
+        severity: "error",
+        category: "轨道",
+        title: `轨道引用了不存在的素材：${clip(key, 34)}`,
+        detail: `在「${scene.name}」里出现 ${n} 次；素材可能已删除，或 id/路径写错。`,
+        path: scene.path,
+        kind: "scene",
+        ref: scene.path,
+      });
+    }
+    if (!scene.texts.length && !scene.cameras.length && keyCount === 0) {
+      add({
+        severity: "info",
+        category: "故事",
+        title: `空白演出：${scene.name}`,
+        detail: "没有文字、运镜或轨道；新建的空白模板会这样，补素材后即可播放。",
+        path: scene.path,
+        kind: "scene",
+        ref: scene.path,
+      });
+    }
+  }
+
+  for (const l of input.layers) {
+    const missing = (l.members ?? []).filter((m) => m && !input.memberExists(m));
+    if (missing.length) {
+      add({
+        severity: "warn",
+        category: "图层",
+        title: `图层「${l.name}」有 ${missing.length} 个成员路径不存在`,
+        detail: missing.slice(0, 3).join(" · ") + (missing.length > 3 ? ` · +${missing.length - 3}` : ""),
+        kind: "layer",
+        ref: l.name,
+      });
+    }
+  }
+
+  const byCoord = new Map<string, Place[]>();
+  for (const p of input.places) {
+    if (!Number.isFinite(p.gLat) || !Number.isFinite(p.gLng)) continue;
+    const key = `${p.gLat.toFixed(4)},${p.gLng.toFixed(4)}`;
+    const arr = byCoord.get(key) ?? [];
+    arr.push(p);
+    byCoord.set(key, arr);
+  }
+  const coordGroups = Array.from(byCoord.values()).filter((arr) => arr.length > 1);
+  coordGroups.slice(0, 24).forEach((arr) => {
+    const names = arr.slice(0, 4).map((p) => p.label || p.title).join("、");
+    add({
+      severity: "info",
+      category: "坐标",
+      title: `${arr.length} 个地点共用同一坐标`,
+      detail: `${names}${arr.length > 4 ? ` 等 ${arr.length} 个` : ""}；点聚合簇时可逐个选。`,
+      path: arr[0].path,
+      kind: "coord",
+      ref: arr[0].id,
+    });
+  });
+  if (coordGroups.length > 24) {
+    add({
+      severity: "info",
+      category: "坐标",
+      title: `还有 ${coordGroups.length - 24} 组重复坐标未列出`,
+      detail: "列表只展示前 24 组；同坐标不一定是错误。",
+      kind: "coord",
+    });
+  }
+
+  const rank: Record<HealthSeverity, number> = { error: 0, warn: 1, info: 2 };
+  items.sort((a, b) => rank[a.severity] - rank[b.severity] || a.category.localeCompare(b.category, "zh") || a.title.localeCompare(b.title, "zh"));
+  const errors = items.filter((x) => x.severity === "error").length;
+  const warns = items.filter((x) => x.severity === "warn").length;
+  const infos = items.filter((x) => x.severity === "info").length;
+  return { items, errors, warns, infos };
+}

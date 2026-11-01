@@ -1,5 +1,6 @@
 import { Menu, setIcon } from "obsidian";
 import { depthName } from "../settings";
+import { bindTermHints, decorateTerm } from "./termHint";
 
 export interface StatusBarModel {
   basemapMode: "outline" | "online";
@@ -12,6 +13,12 @@ export interface StatusBarModel {
   provinceTiers: boolean;
   levelText: string;
   focusText: string;
+  /** 浏览 / 演出 / 演示 + 当前年份，状态章第一枚 */
+  modeText: string;
+  modeKind: "browse" | "show" | "present";
+  canExitShow: boolean;
+  /** 聚焦不是空/全世界时才显示清除 × */
+  focusClearable: boolean;
   selectedText: string;
   /** 「选中」章的素材色：跟谱面条同一套颜色（标点=层色 / 路线色 / 文字 / 镜头）；空 = 不染色 */
   selectedColor: string;
@@ -24,10 +31,19 @@ export interface StatusBarModel {
 export interface StatusBarHost {
   model(): StatusBarModel;
   rebuildIndex(): Promise<void>;
+  /** 只读扫描坏引用 / 空白故事 / 成员路径 */
+  checkData(): void;
+  /** 存当前视图书签 / 跳已有书签 */
+  saveBookmark(): void;
+  bookmarks(): Array<{ id: string; name: string; sub: string }>;
+  applyBookmark(id: string): void;
+  manageBookmarks(): void;
   resetFocus(): Promise<void>;
+  exitShow(): void;
   tracksVisible(): boolean;
   toggleTracks(): void;
   splitRight(): void;
+  runCommand(id: string): void;
   renderStyles(): void;
   /** 底图切换：简图（离线轮廓）/ 在线（高德瓦片） */
   setBasemap(mode: "outline" | "online"): void;
@@ -43,6 +59,8 @@ export interface StatusBarHost {
   setWorld(id: string): void;
   /** 打开插件设置页 */
   openSettings(): void;
+  /** 打开预置素材包浏览器 */
+  openPresets(): void;
   /** 当前边界档位：-1 关 / 0 洲 / 1 国 / 2 省 / 3 市 / 4 县 */
   depth(): number;
   /** 循环下一档：关 → 洲 → 国 → 省 → 市 → 县 → 关 */
@@ -77,6 +95,7 @@ export class StatusBar {
     this.levelsEl = this.chips.createDiv({ cls: "fy-sb-levels" });
     this.stylesEl = bar.createDiv({ cls: "fy-status-styles" });
     this.bar = bar;
+    bindTermHints(bar);
     const kebab = bar.createEl("button", { cls: "fy-btn fy-icon-btn fy-status-more" });
     setIcon(kebab, "more-vertical");
     kebab.title = "更多";
@@ -95,11 +114,80 @@ export class StatusBar {
       menu.addItem((mi) =>
         mi.setTitle("方舆设置").setIcon("settings").onClick(() => this.host.openSettings())
       );
+      menu.addItem((mi) =>
+        mi.setTitle("预置素材包").setIcon("package").onClick(() => this.host.openPresets())
+      );
+      menu.addItem((mi) =>
+        mi.setTitle("快速跳转：标点 / 路线 / 演出…").setIcon("search").onClick(() => this.host.runCommand("quick-jump"))
+      );
+      menu.addItem((mi) =>
+        mi.setTitle("保存当前视图书签…").setIcon("bookmark-plus").onClick(() => this.host.saveBookmark())
+      );
+      menu.addItem((mi) =>
+        mi
+          .setTitle("演示模式：只留字幕和播放条")
+          .setIcon("play")
+          .onClick(() => this.host.runCommand("show-mode"))
+      );
+      const bms = this.host.bookmarks();
+      if (bms.length) {
+        menu.addSeparator();
+        menu.addItem((mi) => mi.setTitle("视图书签").setDisabled(true));
+        for (const b of bms.slice(0, 8)) {
+          menu.addItem((mi) =>
+            mi.setTitle(`${b.name} · ${b.sub}`).setIcon("bookmark").onClick(() => this.host.applyBookmark(b.id))
+          );
+        }
+        menu.addItem((mi) =>
+          mi.setTitle("管理视图书签…").setIcon("list").onClick(() => this.host.manageBookmarks())
+        );
+      }
+      const model = this.host.model();
+      if (model.canExitShow) {
+        menu.addItem((mi) =>
+          mi.setTitle("退出演出，回到浏览").setIcon("undo-2").onClick(() => this.host.exitShow())
+        );
+      }
+      menu.addSeparator();
+      menu.addItem((mi) => mi.setTitle("交付 / 导出（屏幕特效不参与）").setDisabled(true));
+      menu.addItem((mi) =>
+        mi
+          .setTitle("导出当前截图（不含屏幕特效）")
+          .setIcon("camera")
+          .onClick(() => this.host.runCommand("export-screenshot"))
+      );
+      menu.addItem((mi) =>
+        mi
+          .setTitle("导出图版 A4（不含屏幕特效）")
+          .setIcon("file-image")
+          .onClick(() => this.host.runCommand("export-plate"))
+      );
+      menu.addItem((mi) =>
+        mi
+          .setTitle("批量导出图版（按故事图版年份）")
+          .setIcon("images")
+          .onClick(() => this.host.runCommand("export-plates"))
+      );
+      menu.addItem((mi) =>
+        mi
+          .setTitle("拼版：一页多图")
+          .setIcon("layout-grid")
+          .onClick(() => this.host.runCommand("export-plate-sheet"))
+      );
+      menu.addItem((mi) =>
+        mi
+          .setTitle("导出当前年代叙事笔记")
+          .setIcon("file-text")
+          .onClick(() => this.host.runCommand("export-narrative"))
+      );
       menu.addSeparator();
       menu.addItem((mi) =>
         mi.setTitle("重建索引").setIcon("refresh-cw").onClick(async () => {
           await this.host.rebuildIndex();
         })
+      );
+      menu.addItem((mi) =>
+        mi.setTitle("检查数据健康").setIcon("shield-check").onClick(() => this.host.checkData())
       );
       menu.addItem((mi) =>
         mi.setTitle("聚焦：重置为全世界").setIcon("globe").onClick(async () => {
@@ -155,6 +243,10 @@ export class StatusBar {
       m.provinceTiers,
       m.levelText,
       m.focusText,
+      m.modeText,
+      m.modeKind,
+      m.canExitShow,
+      m.focusClearable,
       m.selectedText,
       m.selectedColor,
       m.selectedRoutePath,
@@ -171,6 +263,26 @@ export class StatusBar {
     chips.empty();
     const chip = (txt: string, cls?: string) =>
       chips.createSpan({ cls: "fy-chip" + (cls ? " " + cls : ""), text: txt });
+    // 模式章：浏览/演出/演示 + 年份；演出态点一下直接退出。
+    if (m.canExitShow) {
+      const modeBtn = chips.createEl("button", {
+        cls: `fy-chip fy-sb-mode ${m.modeKind}`,
+        text: m.modeText,
+      });
+      modeBtn.title = "当前是演出态 · 点击退出演出";
+      modeBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        modeBtn.blur();
+        this.host.exitShow();
+      };
+    } else {
+      chips.createSpan({ cls: `fy-chip fy-sb-mode ${m.modeKind}`, text: m.modeText });
+      if (m.modeKind === "browse" && m.modeText.includes("全部年代")) {
+        const modeHelp = chips.createEl("button");
+        modeHelp.type = "button";
+        decorateTerm(modeHelp, "全部年代");
+      }
+    }
     // 视图章兼底图开关（图面面板那组分段按钮搬到这里）：两个形态，点一下换一个
     const viewBtn = chips.createEl("button", {
       cls: "fy-chip fy-sb-view",
@@ -226,6 +338,21 @@ export class StatusBar {
       focusBtn.blur();
       this.host.openFocusPicker();
     };
+    const focusHelp = chips.createEl("button");
+    focusHelp.type = "button";
+    decorateTerm(focusHelp, "聚焦");
+    if (m.focusClearable) {
+      const clear = chips.createEl("button", {
+        cls: "fy-chip fy-sb-focus-clear",
+        text: "×",
+      });
+      clear.title = "清除聚焦，回到全世界";
+      clear.onclick = (ev) => {
+        ev.stopPropagation();
+        clear.blur();
+        void this.host.resetFocus();
+      };
+    }
     const selChip = chip(m.selectedText, m.selectedText === "未选中元素" ? "fy-chip-dim" : m.selectedColor ? "fy-chip-tint" : "fy-chip-sel");
     // 颜色来自图层设置（用户可编辑），只认十六进制，别把任意字符串塞进 CSS 自定义属性
     if (m.selectedColor && /^#[0-9a-f]{3,8}$/i.test(m.selectedColor)) selChip.style.setProperty("--tint", m.selectedColor);
@@ -254,6 +381,9 @@ export class StatusBar {
       }
     }
     this.host.renderStyles();
+    this.bar.querySelectorAll<HTMLElement>("[title]:not([aria-label])").forEach((el) => {
+      if (el.title) el.setAttribute("aria-label", el.title);
+    });
   }
 
   /** 边界档位按钮（2026-10-28 改成单按钮循环）。

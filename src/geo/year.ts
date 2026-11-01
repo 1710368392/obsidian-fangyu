@@ -84,6 +84,27 @@ export function parseYearToken(raw: string, asEnd = false): number | null {
   return null;
 }
 
+/** 年份的不确定标记：`parseYearToken` 早就在丢弃这些前缀（约 / c. / circa），
+ *  这里把它们**收回来**而不是当新语法——`约184..280` 在旧版就能解析，只是「约」被扔掉。
+ *  后缀另认「前后 / 左右 / 许 / 余」，这是中文史料里最常见的写法。 */
+const FUZZY_PRE = /^\s*(?:约|大约|约略|circa|c\.|ca\.|cir\.)\s*/i;
+const FUZZY_POST = /\s*(?:前后|左右|许|余上下|余|上下)\s*$/;
+
+/** 剥掉不确定标记，返回干净写法与该端是否模糊 */
+function takeFuzzy(raw: string): { text: string; fuzzy: boolean } {
+  let s = String(raw ?? "").trim();
+  let fuzzy = false;
+  if (FUZZY_PRE.test(s)) {
+    s = s.replace(FUZZY_PRE, "");
+    fuzzy = true;
+  }
+  if (FUZZY_POST.test(s)) {
+    s = s.replace(FUZZY_POST, "");
+    fuzzy = true;
+  }
+  return { text: s.trim(), fuzzy };
+}
+
 function findSeparator(s: string): { left: string; right: string } | null {
   for (const sep of ["..", "~", "～", "至", "—", "–", "－"]) {
     const i = s.indexOf(sep);
@@ -96,10 +117,19 @@ function findSeparator(s: string): { left: string; right: string } | null {
   return null;
 }
 
+/** 存在区间 + 两端的不确定标记。`fuzzy*` 只在为真时出现，老调用方照旧只读 start/end。 */
+export interface YearRange {
+  start: number | null;
+  end: number | null;
+  /** 起点写法带「约 / 前后 / c.」：年代本身不确定，别当精确边界对待 */
+  fuzzyStart?: boolean;
+  fuzzyEnd?: boolean;
+}
+
 export function parseYearRange(
   v: any,
   openEndBare = false
-): { start: number | null; end: number | null } {
+): YearRange {
   if (v == null) return { start: null, end: null };
   if (typeof v === "number" && isFinite(v)) {
     return { start: v, end: openEndBare ? null : v };
@@ -123,17 +153,32 @@ export function parseYearRange(
 
   const sep = findSeparator(s);
   if (sep) {
-    const a = parseYearToken(sep.left, false);
+    const L = takeFuzzy(sep.left);
+    const a = parseYearToken(L.text, false);
     if (a == null) return { start: null, end: null };
-    if (!sep.right.trim()) return { start: a, end: null };
-    const b = parseYearToken(sep.right, true);
+    if (!sep.right.trim()) {
+      const out: YearRange = { start: a, end: null };
+      if (L.fuzzy) out.fuzzyStart = true;
+      return out;
+    }
+    const R = takeFuzzy(sep.right);
+    const b = parseYearToken(R.text, true);
     if (b == null) return { start: null, end: null };
-    return { start: a, end: b };
+    const out: YearRange = { start: a, end: b };
+    if (L.fuzzy) out.fuzzyStart = true;
+    if (R.fuzzy) out.fuzzyEnd = true;
+    return out;
   }
 
-  const one = parseYearToken(s, false);
+  const { text, fuzzy } = takeFuzzy(s);
+  const one = parseYearToken(text, false);
   if (one == null) return { start: null, end: null };
-  return { start: one, end: openEndBare ? null : one };
+  const out: YearRange = { start: one, end: openEndBare ? null : one };
+  if (fuzzy) {
+    out.fuzzyStart = true;
+    if (!openEndBare) out.fuzzyEnd = true;
+  }
+  return out;
 }
 
 /** 显示一个年份：整数年 / 月份 / 小数年。 */
@@ -172,12 +217,19 @@ export function formatYearShort(v: number): string {
   return s.replace(/^前 (\d+) 年(?: (\d+) 月)?$/, (_all, y, mo) => `-${y}${mo ? "-" + String(mo).padStart(2, "0") : ""}`);
 }
 
-export function formatSpan(start: number | null, end: number | null): string {
-  if (start == null) return "";
-  if (end == null) return `${formatYear(start)} 起`;
-  let e = end;
-  if (e > start && isMonthBoundary(e) && !isWhole(e)) e -= MONTH;
-  const a = formatYear(start);
-  const b = formatYear(e);
+/** 存在区间（含可选的不确定标记）。既能传 (start, end) 两个数，也能直接传解析出来的区间对象，
+ *  这样带「约」的写法在悬浮卡 / 属性页 / 图版注记里都会照原样显示，不用每个调用点自己拼。 */
+export type YearSpan = YearRange;
+
+export function formatSpan(start: number | null | YearSpan, end?: number | null): string {
+  const s = typeof start === "object" && start !== null ? start : { start: start as number | null, end: end ?? null };
+  const fs = !!(s as YearSpan).fuzzyStart;
+  const fe = !!(s as YearSpan).fuzzyEnd;
+  if (s.start == null) return "";
+  if (s.end == null) return `${fs ? "约" : ""}${formatYear(s.start)} 起`;
+  let e = s.end;
+  if (e > s.start && isMonthBoundary(e) && !isWhole(e)) e -= MONTH;
+  const a = `${fs ? "约" : ""}${formatYear(s.start)}`;
+  const b = `${fe ? "约" : ""}${formatYear(e)}`;
   return a === b ? a : `${a}–${b}`;
 }
