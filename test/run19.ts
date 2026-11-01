@@ -6,7 +6,6 @@ import {
   removeRouteBookItem,
   routeBookItemToRaw,
   updateRouteBookItem,
-  writeRouteBook,
 } from "../src/index/routeBook";
 import {
   allRouteBrushes,

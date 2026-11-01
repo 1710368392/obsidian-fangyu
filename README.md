@@ -303,7 +303,7 @@ npm install
 npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）。tsconfig 是全量 `"strict": true`，`include` 覆盖 `src/` + `test/`
 npm run build       # 打包到 main.js
 npm run deploy      # 打包 + 部署到库（含 data/ 全量）
-npm test            # 逻辑单测（38 组：坐标回写 / 地名 / 动画时间域 / 路线 / 故事文字与轨道 / FX 计划 / 术语小注 / 故事板 / 演出模板 / 自动运镜 / 数据健康）
+npm test            # 逻辑单测（39 组：坐标回写 / 地名 / 动画时间域 / 路线 / 故事文字与轨道 / FX 计划 / 术语小注 / 故事板 / 演出模板 / 自动运镜 / 数据健康）
 node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷贝 + 让 Obsidian 重载插件
 ```
 

@@ -8,6 +8,7 @@ import { IconPickerModal } from "./iconPickerModal";
 import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord, updateInlineStopValue } from "../index/routeStops";
+import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
 import {
   appendRouteBookItem,
   emptyRouteBook,
@@ -979,13 +980,9 @@ export class PropsPanel {
 
   /** 改路线笔记（行级/块级），改完重建索引并刷新三处 */
   async patchRouteNote(path: string, fn: (raw: string) => string, label?: string) {
-    const f = this.host.app.vault.getAbstractFileByPath(path);
-    if (!(f instanceof TFile)) return;
-    const raw = await this.host.app.vault.read(f);
-    const next = fn(raw);
-    if (next === raw) return;
-    await this.host.app.vault.modify(f, next);
-    if (label) this.host.pushOp(label, () => this.host.writeRaw(path, raw), () => this.host.writeRaw(path, next));
+    const r = await patchNote(this.host.app, path, fn);
+    if (!r.ok || !r.changed) return;
+    if (label) this.host.pushOp(label, () => this.host.writeRaw(path, r.before), () => this.host.writeRaw(path, r.after));
     await this.host.plugin.rebuildIndex();
     this.refreshRouteViews();
   }
@@ -997,13 +994,9 @@ export class PropsPanel {
     fn: (raw: string) => string | null,
     label?: string
   ): Promise<boolean> {
-    const f = this.host.app.vault.getAbstractFileByPath(path);
-    if (!(f instanceof TFile)) return false;
-    const raw = await this.host.app.vault.read(f);
-    const next = fn(raw);
-    if (next == null || next === raw) return false;
-    await this.host.app.vault.modify(f, next);
-    if (label) this.host.pushOp(label, () => this.host.writeRaw(path, raw), () => this.host.writeRaw(path, next));
+    const r = await patchNote(this.host.app, path, fn);
+    if (!r.ok || !r.changed) return false;
+    if (label) this.host.pushOp(label, () => this.host.writeRaw(path, r.before), () => this.host.writeRaw(path, r.after));
     await this.host.plugin.rebuildIndex();
     this.refreshRouteViews();
     return true;
@@ -1054,17 +1047,15 @@ export class PropsPanel {
     const app = this.host.app;
     const scope = this.host.plugin.index.scope?.folder ?? this.host.plugin.settings.newNoteFolder ?? "地图场景";
     const folder = String(scope).replace(/\/$/, "");
-    if (folder && !(await app.vault.adapter.exists(folder))) await app.vault.adapter.mkdir(folder);
+    await ensureFolder(app, folder);
     const existing = app.vault.getMarkdownFiles().find((f) => {
       const dir = f.path.split("/").slice(0, -1).join("/");
       if (dir !== folder) return false;
       return isRouteBookFrontmatter(app.metadataCache.getFileCache(f)?.frontmatter);
     });
     if (existing) return existing.path;
-    let path = folder ? `${folder}/路线册.md` : "路线册.md";
-    let i = 2;
-    while (await app.vault.adapter.exists(path)) path = folder ? `${folder}/路线册 ${i++}.md` : `路线册 ${i++}.md`;
-    await app.vault.create(path, emptyRouteBook());
+    const path = await uniqueNotePath((p) => app.vault.adapter.exists(p), folder, "路线册");
+    await createNote(app, path, emptyRouteBook());
     return path;
   }
 
@@ -1074,17 +1065,15 @@ export class PropsPanel {
     label?: string
   ): Promise<boolean> {
     if (!route.bookPath) return false;
-    const f = this.host.app.vault.getAbstractFileByPath(route.bookPath);
-    if (!(f instanceof TFile)) return false;
-    const raw = await this.host.app.vault.read(f);
-    const next = updateRouteBookItem(raw, route.id, fn, route.name);
-    if (!next || next === raw) return false;
-    await this.host.app.vault.modify(f, next);
+    const r = await patchNote(this.host.app, route.bookPath, (raw) =>
+      updateRouteBookItem(raw, route.id, fn, route.name)
+    );
+    if (!r.ok || !r.changed) return false;
     if (label) {
       this.host.pushOp(
         label,
-        () => this.host.writeRaw(route.bookPath!, raw),
-        () => this.host.writeRaw(route.bookPath!, next)
+        () => this.host.writeRaw(route.bookPath!, r.before),
+        () => this.host.writeRaw(route.bookPath!, r.after)
       );
     }
     await this.host.plugin.rebuildIndex();
@@ -1104,22 +1093,22 @@ export class PropsPanel {
       new Notice("旧「一条一篇」的路线不支持批量操作：先在路线工作室点「整理旧路线」并入路线册");
       return null;
     }
-    const f = this.host.app.vault.getAbstractFileByPath(route.bookPath);
-    if (!(f instanceof TFile)) return null;
-    const raw = await this.host.app.vault.read(f);
-    const doc = readRouteBook(raw);
-    if (!doc) return null;
-    const idx = doc.routes.findIndex((it) => routeItemId(it) === route.id);
-    if (idx < 0) return null;
-    const selectId = fn(doc.routes, idx);
-    if (selectId === false) return null;
-    const next = writeRouteBook(doc);
-    if (!next || next === raw) return null;
-    await this.host.app.vault.modify(f, next);
+    let selectId: string | undefined;
+    const r = await patchNote(this.host.app, route.bookPath, (raw) => {
+      const doc = readRouteBook(raw);
+      if (!doc) return null;
+      const idx = doc.routes.findIndex((it) => routeItemId(it) === route.id);
+      if (idx < 0) return null;
+      const picked = fn(doc.routes, idx);
+      if (picked === false) return null;
+      selectId = picked as string | undefined;
+      return writeRouteBook(doc);
+    });
+    if (!r.ok || !r.changed) return null;
     this.host.pushOp(
       label,
-      () => this.host.writeRaw(route.bookPath!, raw),
-      () => this.host.writeRaw(route.bookPath!, next)
+      () => this.host.writeRaw(route.bookPath!, r.before),
+      () => this.host.writeRaw(route.bookPath!, r.after)
     );
     await this.host.plugin.rebuildIndex();
     this.refreshRouteViews();
@@ -1353,16 +1342,14 @@ export class PropsPanel {
 
   async deleteBookRoute(route: FangyuRoute): Promise<boolean> {
     if (!route.bookPath) return false;
-    const f = this.host.app.vault.getAbstractFileByPath(route.bookPath);
-    if (!(f instanceof TFile)) return false;
-    const raw = await this.host.app.vault.read(f);
-    const next = removeRouteBookItem(raw, route.id, route.name);
-    if (!next || next === raw) return false;
-    await this.host.app.vault.modify(f, next);
+    const r = await patchNote(this.host.app, route.bookPath, (raw) =>
+      removeRouteBookItem(raw, route.id, route.name)
+    );
+    if (!r.ok || !r.changed) return false;
     this.host.pushOp(
       `删除路线 ${route.name}`,
-      () => this.host.writeRaw(route.bookPath!, raw),
-      () => this.host.writeRaw(route.bookPath!, next)
+      () => this.host.writeRaw(route.bookPath!, r.before),
+      () => this.host.writeRaw(route.bookPath!, r.after)
     );
     this.host.focusRouteByPath(null);
     await this.host.plugin.rebuildIndex();
@@ -1742,12 +1729,6 @@ export class PropsPanel {
       new Notice("创建失败：找不到可写的路线册目录");
       return;
     }
-    const f = this.host.app.vault.getAbstractFileByPath(bookPath);
-    if (!(f instanceof TFile)) {
-      new Notice("创建失败：路线册不可读");
-      return;
-    }
-    const raw = await this.host.app.vault.read(f);
     const id = newRouteId();
     const stops = d.stops.map((st) => {
       if (st.ref) return `[[${st.ref}]]${st.date ? ` | ${st.date}` : ""}`;
@@ -1762,12 +1743,15 @@ export class PropsPanel {
     if (d.style) item["风格"] = d.style;
     if (d.layer) item["挂靠"] = d.layer;
     if (d.span) item["存在"] = d.span;
-    const next = appendRouteBookItem(raw, item);
-    if (!next) {
+    const r = await patchNote(this.host.app, bookPath, (raw) => appendRouteBookItem(raw, item));
+    if (!r.ok) {
+      new Notice("创建失败：路线册不可读");
+      return;
+    }
+    if (r.reason === "patch-null") {
       new Notice("创建失败：路线册格式不标准");
       return;
     }
-    await this.host.app.vault.modify(f, next);
     await new Promise((r) => window.setTimeout(r, 260));
     await this.host.plugin.rebuildIndex();
     const created = this.host.plugin.index.routes.find((r) => r.bookPath === bookPath && r.id === id);
@@ -1991,11 +1975,10 @@ export class PropsPanel {
   }
 
   async setPlaceIcon(p: Place, iconId: string) {
-    const f = this.host.app.vault.getAbstractFileByPath(p.path);
-    if (!(f instanceof TFile)) return;
-    const raw = await this.host.app.vault.read(f);
-    const next = setFieldLine(raw, ["图标", "icon"], iconId ? iconId : null);
-    if (next !== raw) await this.host.app.vault.modify(f, next);
+    const r = await patchNote(this.host.app, p.path, (raw) =>
+      setFieldLine(raw, ["图标", "icon"], iconId ? iconId : null)
+    );
+    if (!r.ok) return;
     await this.host.plugin.rebuildIndex();
     this.host.refresh();
     this.host.invalidate();

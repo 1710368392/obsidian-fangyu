@@ -133,7 +133,6 @@ const layerNames = new Set<string>((manifest?.preset?.layers ?? []).map((l: any)
 for (const rel of storyRels) {
   const { fm } = front(fs.readFileSync(path.join(ROOT, rel), "utf8"));
   const name = String(fm["名称"] ?? rel);
-  const base = path.basename(rel, ".md");
   const span = String(fm["存在"] ?? "").match(/^(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)$/);
   check(`故事有存在区间：${name}`, !!span, String(fm["存在"]));
   const t0 = span ? Number(span[1]) : 0;
