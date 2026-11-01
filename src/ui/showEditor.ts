@@ -2619,7 +2619,7 @@ export class ShowEditor {
       }
     }
     if (this.sel?.kind === "schedule") {
-      const schedule = this.data.schedule ?? {};
+      const schedule = this.data?.schedule ?? {};
       const layerBtn = t.closest("[data-schedule-layer]") as HTMLElement | null;
       if (layerBtn) {
         const name = layerBtn.dataset.scheduleLayer!;
@@ -3751,7 +3751,7 @@ export class ShowEditor {
       if (lb) lb.innerHTML = `${esc(row.name)} <em>${fmtYear(curS)}–${fmtYear(curE)}</em>`;
       this.showGuide(curS, `${row.name} · ${fmtYear(curS)}–${fmtYear(curE)}`);
       if (mode !== "move") return;
-      land = this.settleLaneAt(row.key, curS, curE, hint);
+      land = this.settleLaneAt(row.key, curS, curE, hint ?? undefined);
       this.paintLanding(land, curS, curE, row);
     };
 
@@ -3850,7 +3850,9 @@ export class ShowEditor {
       this.dragging = null;
       this.dragRestore = null;
       // 乐观落位要在任何重排之前：否则这一帧的条是「旧区间 × 新视窗」，闪一下再跳
-      const orig = { from: row.start, to: row.end ?? row.start + 0.5 };
+      // s0/e0 就是拖拽起点那一刻的区间（声明后没人改过），比再读一次 row 更准：
+      // row 是索引里的活对象，中途重排过就可能已经不是「原来那个位置」了
+      const orig = { from: s0, to: e0 };
       if (moved) this.stageInterval(row, curS, curE);
       if (this.renderDeferred) { this.renderDeferred = false; this.render(); }
       if (!moved) { this.selectTrack(row.key); return; }

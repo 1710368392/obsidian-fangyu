@@ -350,9 +350,9 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(idx.places.length === 3, "场景笔记与路线笔记不产生地点");
 
   // 模糊年代落到 Place（渲染端读的就是这两个标记）
-  const pc = idx.places.find((p: any) => p.path === "城C.md");
-  const pa = idx.places.find((p: any) => p.path === "城A.md");
-  near(pc.start, 200, 1e-9, "「约200..250」仍按数值解析起点");
+  const pc = idx.places.find((p: any) => p.path === "城C.md")!;
+  const pa = idx.places.find((p: any) => p.path === "城A.md")!;
+  near(pc.start!, 200, 1e-9, "「约200..250」仍按数值解析起点");
   ok(pc.fuzzyStart === true && !pc.fuzzyEnd, "「约」只标在起点那一端（Place 层）");
   ok(!pa.fuzzyStart && !pa.fuzzyEnd, "不带标记的地点不该被标成约数");
   ok(idx.camera.length === 2, "镜头解析出两条");

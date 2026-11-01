@@ -161,8 +161,12 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
   traceGlobeRing(ctx, ring, cam);
   ok(segs.length > 0, "超跨度环有落笔");
   // Canvas2D 的 fill 会隐式闭合子路径，比对奇偶性时必须补上这条闭合边
-  if (first && last && (first.x !== last.x || first.y !== last.y)) {
-    segs.push({ x1: last.x, y1: last.y, x2: first.x, y2: first.y });
+  // first/last 由上面那些回调赋值，控制流分析看不见闭包里的写入（会停在初始值 null），
+  // 所以先过一道局部量再判空——否则 TS 把 if 里的它们缩成 never。
+  const f = first as { x: number; y: number } | null;
+  const l = last as { x: number; y: number } | null;
+  if (f && l && (f.x !== l.x || f.y !== l.y)) {
+    segs.push({ x1: l.x, y1: l.y, x2: f.x, y2: f.y });
   }
   const filled = (px: number, py: number) => {
     let inside = false;

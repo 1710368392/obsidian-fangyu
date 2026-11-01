@@ -778,7 +778,7 @@ export class PropsPanel {
       "在此段插站",
       seg == null ? "先在上方选一段（段 N = 第 N 站 → 第 N+1 站）" : book ? "到地图上点一个标记或空白处" : needBook,
       seg != null && book,
-      () => this.host.beginRouteInsertAt(seg + 1)
+      () => { if (seg != null) this.host.beginRouteInsertAt(seg + 1); }
     );
     btn(
       "在此段拆分",
@@ -790,7 +790,7 @@ export class PropsPanel {
             ? "在这一段的终点劈开：前半保住原 id，后半叫「· 后半」"
             : needBook,
       seg != null && book && seg <= route.stops.length - 3,
-      () => void this.splitRoute(route, seg + 1)
+      () => { if (seg != null) void this.splitRoute(route, seg + 1); }
     );
   }
 

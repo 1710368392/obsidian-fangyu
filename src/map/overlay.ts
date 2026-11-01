@@ -105,10 +105,12 @@ export function drawForeignLabels(
     size?: number;
   } = {}
 ) {
-  if (!areas.length) return;
+  // 提前退出也要报数：调用方把返回值直接记进 labelInfo.foreign（画了几颗），
+  // 早退返回 undefined 会让那个字段在导出诊断里变成 undefined 而不是 0。
+  if (!areas.length) return 0;
   const pxPerDeg = (256 * Math.pow(2, f.zoom)) / 360;
   const dim = opts.dim ?? 1;
-  if (dim <= 0.004) return;
+  if (dim <= 0.004) return 0;
 
   ctx.save();
   ctx.textAlign = "center";

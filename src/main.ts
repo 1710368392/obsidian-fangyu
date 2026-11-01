@@ -28,9 +28,9 @@ import {
 } from "./settings";
 
 export default class FangyuPlugin extends Plugin {
-  settings: FangyuSettings;
-  index: PlaceIndex;
-  history: EditHistory;
+  settings!: FangyuSettings;
+  index!: PlaceIndex;
+  history!: EditHistory;
   /** 设置写盘串行链：并发 saveData 的完成顺序不确定，旧调后完成会把新状态覆盖回去。 */
   private saveQueue: Promise<void> = Promise.resolve();
 

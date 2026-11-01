@@ -186,7 +186,7 @@ export class NewShowWizard extends Modal {
         kind: "r" as const,
         name: r.name,
         range: fmtRange(r.start, r.end),
-        layer: r.layer,
+        layer: r.layer ?? "",
         path: r.path,
       }))
     );

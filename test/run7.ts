@@ -30,6 +30,7 @@ const mkPlace = (over: Partial<Place>): Place =>
     end: over.end ?? null,
     tags: [],
     mtime: 0,
+    ctime: 0,
     weight: over.weight ?? 1,
     source: { key: "坐标", field: "coord", index: 0 },
   }) as Place;

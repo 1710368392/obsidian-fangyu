@@ -2915,8 +2915,8 @@ export class FangyuMapView extends ItemView {
       appendShowProps: (c, id) => v.tracks?.appendPropsInto(c, id),
       canvas: v.canvas,
       mapWrap: v.mapWrap,
-      get dock() { return v.dock; },
-      get panel() { return v.panel; },
+      get dock() { return v.dock!; },
+      get panel() { return v.panel!; },
       get selectedLayerId() { return v.selectedLayerId; },
       set selectedLayerId(x: string | null) { v.selectedLayerId = x; },
       get selectedRoutePath() { return v.selectedRoutePath; },
@@ -3060,7 +3060,7 @@ export class FangyuMapView extends ItemView {
     return {
       plugin: v.plugin,
       app: v.app,
-      get dock() { return v.dock; },
+      get dock() { return v.dock!; },
       get selected() { return v.selected; },
       set selected(x: Place | null) { v.selected = x; },
       get soloItemId() { return v.soloItemId; },
@@ -3161,9 +3161,9 @@ export class FangyuMapView extends ItemView {
       get canvas() { return v.canvas; },
       get mapWrap() { return v.mapWrap; },
       setHudMessage: (m) => v.setHudMessage(m),
-      get panel() { return v.panel; },
-      get propsPanel() { return v.propsPanel; },
-      get dock() { return v.dock; },
+      get panel() { return v.panel!; },
+      get propsPanel() { return v.propsPanel!; },
+      get dock() { return v.dock!; },
       get w() { return v.w; },
       get zoom() { return v.zoom; },
       set zoom(x: number) { v.zoom = x; },
@@ -3270,15 +3270,15 @@ export class FangyuMapView extends ItemView {
       set center(x: { lng: number; lat: number }) { v.center = x; },
       get zoom() { return v.zoom; },
       set zoom(x: number) { v.zoom = x; },
-      get timeRange() { return v.timeRange; },
+      get timeRange() { return v.timeRange ?? null; },
       get yearField() { return v.yearField ?? null; },
-      get timeAlive() { return v.timeAlive; },
+      get timeAlive() { return v.timeAlive ?? null; },
       get timeRangeLabel() {
         const f = v.timeFilter;
         return f ? `${formatYearShort(f.start)}–${formatYearShort(f.end)}` : null;
       },
-      get playBtn() { return v.playBtn; },
-      get speedBtn() { return v.speedBtn; },
+      get playBtn() { return v.playBtn ?? null; },
+      get speedBtn() { return v.speedBtn ?? null; },
       get tracks() { return v.tracks; },
       get activeAct() { return v.activeAct; },
       set activeAct(x: Act | null) { v.activeAct = x; },
@@ -3291,7 +3291,7 @@ export class FangyuMapView extends ItemView {
       get actFxRaf() { return v.actFxRaf; },
       set actFxRaf(x: number) { v.actFxRaf = x; },
       get stillExport() { return v.stillExport; },
-      get panel() { return v.panel; },
+      get panel() { return v.panel!; },
       visiblePlaces: () => v.visiblePlaces(),
       opacityAt: (p, y) => v.opacityAt(p, y),
       stopPlay: () => v.stopPlay(),
@@ -3362,10 +3362,10 @@ export class FangyuMapView extends ItemView {
       get worldAdmin1() { return v.worldAdmin1; },
       get worldImage() { return v.worldImage; },
       get timeMap() { return v.timeMap; },
-      get timeRange() { return v.timeRange; },
+      get timeRange() { return v.timeRange ?? null; },
       get didFit() { return v.didFit; },
       set didFit(x: boolean) { v.didFit = x; },
-      get panel() { return v.panel; },
+      get panel() { return v.panel!; },
       resize: () => v.resize(),
       draw: () => v.draw(),
       invalidate: () => v.invalidate(),
@@ -4968,6 +4968,8 @@ private gridBreath(): number {
     if (this.stillExport) return;
     const y = this.year;
     if (y == null || !this.timeMap) return;
+    // 收进局部量：this.timeMap 的收窄跨不过下面那些闭包，用 this 会在 5023 处重新变成可空
+    const tm = this.timeMap;
     this.syncActBar();
 
     const hexRgb = (h: string): [number, number, number] | null => {
@@ -4995,8 +4997,8 @@ private gridBreath(): number {
           Math.round(from[2] + (c2[2] - from[2]) * t),
         ];
       } else {
-        const span = Math.max(1e-6, this.timeMap.max - this.timeMap.min);
-        const t = clamp((y - this.timeMap.min) / span, 0, 1);
+        const span = Math.max(1e-6, tm.max - tm.min);
+        const t = clamp((y - tm.min) / span, 0, 1);
         rgb = [
           Math.round(214 + (120 - 214) * t),
           Math.round(168 + (148 - 168) * t),
@@ -5004,8 +5006,8 @@ private gridBreath(): number {
         ];
       }
     } else {
-      const span = Math.max(1e-6, this.timeMap.max - this.timeMap.min);
-      const t = clamp((y - this.timeMap.min) / span, 0, 1);
+      const span = Math.max(1e-6, tm.max - tm.min);
+      const t = clamp((y - tm.min) / span, 0, 1);
       rgb = [
         Math.round(214 + (120 - 214) * t),
         Math.round(168 + (148 - 168) * t),
@@ -5020,7 +5022,9 @@ private gridBreath(): number {
     ctx.restore();
 
     // 停顿：压暗一档，给“停一拍”一个呼吸（只在真正播放时）
-    const holding = this.timeMap.spec.holds.some((h) => Math.abs(h.year - y) < 0.02);
+    // spec.holds 在 TimeMap 构造里恒为数组（TempoSpec 的字段是可选输入形状），
+    // 与 timeMap.ts 里 spec.holds! 同一口径
+    const holding = tm.spec.holds!.some((h) => Math.abs(h.year - y) < 0.02);
     if (holding && this.player?.playing) {
       ctx.save();
       ctx.fillStyle = "rgba(38,34,28,0.07)";

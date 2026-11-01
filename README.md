@@ -300,7 +300,7 @@ test/run*.ts          36 组逻辑单测（`npm test` 串跑；输出到系统�
 
 ```bash
 npm install
-npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）。tsconfig 已开 `noImplicitAny`，`include` 覆盖 `src/` + `test/`
+npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）。tsconfig 是全量 `"strict": true`，`include` 覆盖 `src/` + `test/`
 npm run build       # 打包到 main.js
 npm run deploy      # 打包 + 部署到库（含 data/ 全量）
 npm test            # 逻辑单测（38 组：坐标回写 / 地名 / 动画时间域 / 路线 / 故事文字与轨道 / FX 计划 / 术语小注 / 故事板 / 演出模板 / 自动运镜 / 数据健康）
