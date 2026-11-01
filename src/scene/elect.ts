@@ -43,7 +43,7 @@ export function electPreferred<T extends SceneLike>(arr: T[]): T | null {
 }
 
 /** 只按最近修改定序（用于场景本身的年代区间） */
-export function electLatest<T extends { source: string; mtime: number }>(arr: T[]): T | null {
+function electLatest<T extends { source: string; mtime: number }>(arr: T[]): T | null {
   if (!arr.length) return null;
   return arr.slice().sort((a, b) => b.mtime - a.mtime || a.source.localeCompare(b.source))[0] ?? null;
 }

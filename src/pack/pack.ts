@@ -16,7 +16,7 @@ import { App, DataAdapter, TFile } from "obsidian";
 import { safeFileName } from "../export/plate";
 import { frontmatterField, setField, stripScope } from "./frontmatter";
 
-export const PACK_FORMAT = "fangyu-pack/1";
+const PACK_FORMAT = "fangyu-pack/1";
 export const PACK_SCHEMA = 1;
 
 export interface PackManifest {

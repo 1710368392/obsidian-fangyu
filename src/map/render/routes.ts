@@ -71,7 +71,7 @@ function pointAtRatio(pts: Array<{ x: number; y: number }>, ratio: number): { x:
 
 /** 平滑折线：两点之间用二次贝塞尔鼓一道弧，曲度 0 = 原折线。
  *  抽成纯函数，渲染与命中测试共用同一份几何。 */
-export function curveRoutePoints(pts: RoutesScreenPoint[], curve: number): RoutesScreenPoint[] {
+function curveRoutePoints(pts: RoutesScreenPoint[], curve: number): RoutesScreenPoint[] {
   if (curve <= 0.01 || pts.length < 2) return pts;
   const out: RoutesScreenPoint[] = [pts[0]];
   for (let i = 1; i < pts.length; i++) {
@@ -150,7 +150,7 @@ export interface RoutesRenderCtx {
   ensureFlow(): void;
 }
 
-export class RoutesRenderer {
+class RoutesRenderer {
   constructor(private host: RoutesRenderCtx) {}
 
   routePolyline(

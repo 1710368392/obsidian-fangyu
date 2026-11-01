@@ -333,6 +333,8 @@ function near(a: number, b: number, eps: number, msg: string) {
   add("普通笔记.md", { 类型: "笔记", 节奏: { 基础速度: 9 } }, 900);
   add("城A.md", { 类型: "地点", 坐标: "34.75, 114.05", 层级: "中国/河南/郑州", 存在: "184..280" }, 300);
   add("城B.md", { 类型: "地点", 坐标: "30.0, 104.0", 层级: "中国/四川", 存在: "200..250" }, 300);
+  // 模糊年代：只有起点带「约」，且层级避开河南/四川，不扰动上面两条镜头的中心断言
+  add("城C.md", { 类型: "地点", 坐标: "25.6, 103.8", 层级: "中国/云南", 存在: "约200..250" }, 300);
   add(
     "路线.md",
     { 类型: "路线", 路线: "测试路", 途经: ["城A | 200-03 | 出发", "城B | 208-07"] },
@@ -345,7 +347,14 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(idx.tempoSource === "场景.md", "tempoSource 指向场景笔记");
   ok(idx.sceneRange?.start === 184 && idx.sceneRange?.end === 280, "场景区间来自 `类型: 场景` 的 `存在:`");
   ok(idx.sceneSource === "场景.md", "sceneSource 指向场景笔记");
-  ok(idx.places.length === 2, "场景笔记与路线笔记不产生地点");
+  ok(idx.places.length === 3, "场景笔记与路线笔记不产生地点");
+
+  // 模糊年代落到 Place（渲染端读的就是这两个标记）
+  const pc = idx.places.find((p: any) => p.path === "城C.md");
+  const pa = idx.places.find((p: any) => p.path === "城A.md");
+  near(pc.start, 200, 1e-9, "「约200..250」仍按数值解析起点");
+  ok(pc.fuzzyStart === true && !pc.fuzzyEnd, "「约」只标在起点那一端（Place 层）");
+  ok(!pa.fuzzyStart && !pa.fuzzyEnd, "不带标记的地点不该被标成约数");
   ok(idx.camera.length === 2, "镜头解析出两条");
   near(idx.camera[0].lat, 34.75, 1e-6, "层级镜头取该层级地点的纬度中心");
   near(idx.camera[0].lng, 114.05, 1e-6, "层级镜头取该层级地点的经度中心");

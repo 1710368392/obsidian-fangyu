@@ -1,7 +1,7 @@
 import { EaseName, ease } from "./ease";
 import { TimeMap } from "./timeMap";
 
-export const PROP_KEYS = [
+const PROP_KEYS = [
   "opacity",
   "scale",
   "aura",
@@ -204,7 +204,7 @@ const DEF = {
 };
 
 /** 出现：淡入 + 弹一下 + 光环扩散后消失 */
-export function appearKeys(t0: number, map: TimeMap, o: AppearOpts = {}): Keyframe[] {
+function appearKeys(t0: number, map: TimeMap, o: AppearOpts = {}): Keyframe[] {
   const delay = map.yearsForMs(o.delay ?? 0, t0);
   const t = t0 + delay;
   const dur = map.yearsForMs(o.dur ?? DEF.appear.dur, t);
@@ -222,7 +222,7 @@ export function appearKeys(t0: number, map: TimeMap, o: AppearOpts = {}): Keyfra
 }
 
 /** 消失：淡出 + 褪色 + 缩小（可选留一抹灰影） */
-export function vanishKeys(t0: number, map: TimeMap, o: VanishOpts = {}): Keyframe[] {
+function vanishKeys(t0: number, map: TimeMap, o: VanishOpts = {}): Keyframe[] {
   const delay = map.yearsForMs(o.delay ?? 0, t0);
   const t = t0 + delay;
   const dur = map.yearsForMs(o.dur ?? DEF.vanish.dur, t);
@@ -240,7 +240,7 @@ export function vanishKeys(t0: number, map: TimeMap, o: VanishOpts = {}): Keyfra
 }
 
 /** 脉冲：光环呼吸 N 下（事件爆点用） */
-export function pulseKeys(t0: number, map: TimeMap, o: PulseOpts = {}): Keyframe[] {
+function pulseKeys(t0: number, map: TimeMap, o: PulseOpts = {}): Keyframe[] {
   const times = Math.max(1, Math.round(o.times ?? DEF.pulse.times));
   const period = map.yearsForMs(o.period ?? DEF.pulse.period, t0);
   const peak = o.aura ?? DEF.pulse.aura;

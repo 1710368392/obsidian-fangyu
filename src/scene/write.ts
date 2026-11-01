@@ -10,10 +10,9 @@
  *    `层级: 中国/陕西` 而不是坐标，解析再写回会把它们全变成显式坐标——那是信息损失。
  */
 import { App, parseYaml, stringifyYaml, TFile } from "obsidian";
-import { parseYearToken } from "../geo/year";
 import { numOr } from "../util/str";
 import { parseTempo, textsFromActs } from "./parse";
-import type { CameraClip, RawCameraKey, StoryLook, StorySchedule, StorySound, TextMaterial } from "./types";
+import type { CameraClip, StoryLook, StorySchedule, StorySound, TextMaterial } from "./types";
 
 /** frontmatter 的边界（与索引解析同一套切法） */
 const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
@@ -35,67 +34,12 @@ async function editSceneFrontmatter(
   return true;
 }
 
-/** 从一条原始的镜头项里读年份（键名可能是 年 / year / t / at / 时间） */
-function yearOfCameraItem(item: any): number | null {
-  if (!item || typeof item !== "object") return null;
-  for (const k of ["年", "year", "t", "at", "时间"]) {
-    if (item[k] == null) continue;
-    const y = parseYearToken(String(item[k]));
-    if (y != null) return y;
-    const n = numOr(item[k]);
-    if (n != null) return n;
-  }
-  return null;
-}
-
-/** 拍一帧：把当前视图写进 `镜头:`。同年已有帧就覆盖（同年两个帧采样时先后顺序会打架）。 */
-export async function addCameraKey(
-  app: App,
-  path: string,
-  key: { t: number; lng: number; lat: number; zoom: number }
-): Promise<boolean> {
-  return editSceneFrontmatter(app, path, (data) => {
-    const arr: any[] = Array.isArray(data["镜头"]) ? data["镜头"].slice() : [];
-    const kept = arr.filter((item) => {
-      const y = yearOfCameraItem(item);
-      return y == null || Math.abs(y - key.t) > 1e-6;
-    });
-    kept.push({
-      年: key.t,
-      // 「纬度, 经度」——与 parseCoord 的读法一致，反着写会让镜头飞到另一个半球
-      中心: `${key.lat.toFixed(5)}, ${key.lng.toFixed(5)}`,
-      缩放: Number(key.zoom.toFixed(3)),
-    });
-    kept.sort((a, b) => (yearOfCameraItem(a) ?? 0) - (yearOfCameraItem(b) ?? 0));
-    data["镜头"] = kept;
-  });
-}
-
-/** 删掉某一年的镜头帧；删空了就把整个字段去掉 */
-export async function dropCameraKey(app: App, path: string, t: number): Promise<boolean> {
-  return editSceneFrontmatter(app, path, (data) => {
-    if (!Array.isArray(data["镜头"])) return;
-    const kept = data["镜头"].filter((item: any) => {
-      const y = yearOfCameraItem(item);
-      return y == null || Math.abs(y - t) > 1e-6;
-    });
-    // 留 `镜头: []` 会让检视显示「0 帧」却看不出是空壳，索性整段删掉
-    if (kept.length) data["镜头"] = kept;
-    else delete data["镜头"];
-  });
-}
-
-/** 给 UI 用：把解析后的帧转成写回用的形状（层级已经解析成坐标了，只能写坐标） */
-export function cameraKeyOf(t: number, v: { lng: number; lat: number; zoom: number }): RawCameraKey {
-  return { t, lng: v.lng, lat: v.lat, zoom: v.zoom };
-}
-
 /* ─────────────────────────── 文字 / 调度 ─────────────────────────── */
 
 const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 
 /** 运镜片段 → YAML 项 */
-export function cameraToYaml(c: CameraClip): Record<string, any> {
+function cameraToYaml(c: CameraClip): Record<string, any> {
   return {
     id: c.id,
     ...(c.name ? { 名称: c.name } : {}),
@@ -105,22 +49,6 @@ export function cameraToYaml(c: CameraClip): Record<string, any> {
     止景: `${round3(c.end.lat)}, ${round3(c.end.lng)}, ${round3(c.end.zoom)}`,
     ...(c.ease ? { 缓动: c.ease } : {}),
   };
-}
-
-/** 写出完整 `运镜:` 列表。 */
-export async function setSceneCameras(app: App, path: string, cameras: CameraClip[]): Promise<boolean> {
-  const f = app.vault.getAbstractFileByPath(path);
-  if (!(f instanceof TFile)) return false;
-  const fm = app.metadataCache.getFileCache(f)?.frontmatter;
-  if (!fm) return false;
-  const want = cameras.length ? cameras.map(cameraToYaml) : null;
-  // 内容没变就别写：processFrontMatter 等不到 changed 事件会一直挂着，把写回队列堵死
-  if (same(fm["运镜"], want)) return true;
-  await app.fileManager.processFrontMatter(f, (data) => {
-    if (want) data["运镜"] = want;
-    else delete data["运镜"];
-  });
-  return true;
 }
 
 /** 清掉旧 `镜头:` 关键帧（2026-10-28 起镜头改为可拖拽的 `运镜:` 片段）。 */
@@ -371,19 +299,4 @@ export async function setSceneStoryFields(
     }
   });
   return { ok: true, texts: saved };
-}
-
-/** 演出台谱面里的素材列表（旧一维写法，保留给迁移/兼容调用）。 */
-export async function setSceneTracks(app: App, path: string, keys: string[]): Promise<boolean> {
-  const f = app.vault.getAbstractFileByPath(path);
-  if (!(f instanceof TFile)) return false;
-  if (!app.metadataCache.getFileCache(f)?.frontmatter) return false;
-  // processFrontMatter 会等 metadataCache 一起更新；用 vault.modify 自己写的话，
-  // 文件一变触发的索引重建可能先读到旧缓存，刚拖进来的轨道会闪一下消失。
-  await app.fileManager.processFrontMatter(f, (data) => {
-    const next = keys.map((k) => String(k)).filter(Boolean);
-    if (next.length) data["轨道"] = next;
-    else delete data["轨道"];
-  });
-  return true;
 }

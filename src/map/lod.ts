@@ -63,12 +63,6 @@ export const MIN_COUNTRY_LABEL_PX = 150;
  *  这也是用户 2026-10-30 的明确预期：看大范围时认国家，放大后认一级区。 */
 export const ADMIN1_LABEL_MIN_ZOOM = 6.0;
 
-/** 中国省名注记：省在画面上小于这么多像素就不标（overlay.ts 沿用） */
-export const MIN_LABEL_PX = 18;
-
-/** 外国一级区注记：一级区窄于这么多像素不标（比省名松——外国区名本来就少，多标些无妨） */
-export const MIN_FOREIGN_LABEL_PX = 45;
-
 /** 环抽稀：按「离上一个保留点 ≥ eps 度（欧氏，经纬度近似）」保留顶点。
  *  用于把 10m 国界环压到约 1/3 点数（世界层逐帧 trace 的预算）。
  *  保首点与末点，闭合环不变形。 */

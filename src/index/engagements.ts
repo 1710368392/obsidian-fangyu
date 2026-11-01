@@ -10,7 +10,8 @@
  *  编辑器保存一次就把路线演坏了。round-trip 由 test/run23.ts 盯着。
  */
 
-import type { EngagementSide } from "../scene/types";
+import type { Engagement, EngagementSide } from "../scene/types";
+import { formatYearShort } from "../geo/year";
 
 /** 解析阶段的一方：path 还是站名字符串 */
 export type SideDraft = Omit<EngagementSide, "path"> & { path: string[] };
@@ -93,4 +94,36 @@ export function blankEngagement(stopNames: string[], year = 0): EngagementDraft 
 export function clashOf(list: EngagementDraft[]): number | null {
   const years = list.flatMap((e) => e.sides.map((s) => Math.max(s.start, s.end)));
   return years.length ? Math.max(...years) : null;
+}
+
+/** 时间轴上的「⚔ 交战刻度」：按命中年聚合，一方都没有的交战不画。
+ *
+ *  2026-11-02 从 `ui/timeTracks.ts` 搬来：那个图层镜像面板在演出台重构里撤下了
+ *  （`TimeTracks` 类再没被实例化），但本函数的规则仍有测试盯着（`test/run24.ts`），
+ *  所以留在数据层，等年谱要挂 ⚔ 标记时直接调用，不必照记忆重写一遍。
+ */
+export interface EngagementTick {
+  year: number;
+  title: string;
+}
+
+export function routeTicks(r: { engagements?: Engagement[] }): EngagementTick[] {
+  const byYear = new Map<number, string[]>();
+  for (const [i, eng] of (r.engagements ?? []).entries()) {
+    if (!eng.sides.length) continue;
+    const year = Math.max(...eng.sides.map((s) => Math.max(s.start, s.end)));
+    const txt = eng.sides
+      .map((s) => {
+        const r0 = s.outcome === "lose" ? "败" : s.outcome === "win" ? "胜" : s.outcome === "draw" ? "和" : "未分";
+        const k = s.kind === "cavalry" ? "骑" : s.kind === "navy" ? "水" : "步";
+        return `${s.name}（${k}·${r0}）`;
+      })
+      .join(" ⚔ ");
+    const list = byYear.get(year) ?? [];
+    list.push(`第 ${i + 1} 场 ${formatYearShort(year)}：${txt}`);
+    byYear.set(year, list);
+  }
+  return [...byYear.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([year, titles]) => ({ year, title: titles.join("\n") }));
 }

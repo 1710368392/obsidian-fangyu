@@ -127,7 +127,7 @@ export function shouldUseGlobe(
  * 球面折线笔：跨地平线的边切在 limb 上，背面段跳过。
  * 用法：push 每个顶点，收尾时调用方自己 closePath（环）或直接 stroke（线）。
  */
-export function limbPen(ctx: CanvasRenderingContext2D) {
+function limbPen(ctx: CanvasRenderingContext2D) {
   let open = false;
   let prev: GlobePoint | null = null;
   return {
@@ -457,7 +457,7 @@ function scratchFor(n1: number): Float64Array {
 }
 
 /** 按固定步长采样一条经纬度线并描上线（过 limb 自然断开；经纬网用） */
-export function strokeGlobeLine(
+function strokeGlobeLine(
   ctx: CanvasRenderingContext2D,
   cam: GlobeCam,
   at: (t: number) => [number, number],

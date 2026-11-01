@@ -4,16 +4,16 @@
 import type { TextMaterial } from "../scene/types";
 
 /** 只认十六进制 / rgb / hsl：frontmatter 里写错颜色不该把整段绘制带崩。 */
-export function safeColorString(v: unknown): string | null {
+function safeColorString(v: unknown): string | null {
   const s = String(v ?? "").trim();
   return /^#[0-9a-f]{3,8}$/i.test(s) || /^(rgb|hsl)a?\([0-9.,%\s]+\)$/i.test(s) ? s : null;
 }
 
 /** 字号 1× 对应的像素（乘 unit 后才是屏幕像素） */
-export const TEXT_BASE_PX = 18;
-export const TEXT_LINE_GAP = 1.36;
+const TEXT_BASE_PX = 18;
+const TEXT_LINE_GAP = 1.36;
 
-export const FONT_STACKS: Record<NonNullable<TextMaterial["font"]>, string> = {
+const FONT_STACKS: Record<NonNullable<TextMaterial["font"]>, string> = {
   serif: '"Songti SC", "Noto Serif CJK SC", "Noto Serif SC", serif',
   sans: '"PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif',
   mono: '"JetBrains Mono", "SFMono-Regular", Consolas, "Courier New", monospace',

@@ -56,7 +56,7 @@ export interface RouteBrush {
 }
 
 export const ROUTE_BRUSH_GROUPS = ["行军", "交通", "人文", "关系", "自定义"] as const;
-export const DEFAULT_ROUTE_BRUSH_ID = "march";
+const DEFAULT_ROUTE_BRUSH_ID = "march";
 
 export const ROUTE_BRUSH_DEFAULTS: RouteBrushSpec = {
   color: "auto",
@@ -253,7 +253,7 @@ export function makeRouteBrush(name: string, spec: RouteBrushSpec): RouteBrush {
 }
 
 /** 把 CSS/canvas 允许的颜色值夹一下，避免笔刷库把任意字符串写进路线笔记 */
-export function safeBrushColor(v: unknown): string | "auto" | null {
+function safeBrushColor(v: unknown): string | "auto" | null {
   const s = String(v ?? "").trim();
   if (!s || s === "auto" || /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(s)) return s || "auto";
   return null;

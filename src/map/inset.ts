@@ -11,7 +11,7 @@ import { COAST_CN, LAND } from "./palette";
 import type { Outline } from "./outline";
 
 /** 小图覆盖的经纬范围（含九段线全部） */
-export const SOUTH_SEA = { minLng: 106.5, maxLng: 121.5, minLat: 2.5, maxLat: 22 };
+const SOUTH_SEA = { minLng: 106.5, maxLng: 121.5, minLat: 2.5, maxLat: 22 };
 
 export interface InsetStyle {
   sea: string;
@@ -20,7 +20,7 @@ export interface InsetStyle {
   label: string;
 }
 
-export const INSET_LIGHT: InsetStyle = {
+const INSET_LIGHT: InsetStyle = {
   sea: "#eef2f6",
   land: LAND,
   line: COAST_CN,
@@ -28,7 +28,7 @@ export const INSET_LIGHT: InsetStyle = {
 };
 
 /** 小框的位置与大小（默认左下角：居中取景时右下角常被台湾占着） */
-export function insetRect(w: number, h: number, align: "left" | "right" = "left") {
+function insetRect(w: number, h: number, align: "left" | "right" = "left") {
   const boxW = Math.round(Math.min(200, Math.max(96, w * 0.17)));
   const boxH = Math.round(boxW * 1.12);
   const pad = Math.round(Math.min(w, h) * 0.035);

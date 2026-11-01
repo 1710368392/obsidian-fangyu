@@ -1,7 +1,7 @@
 import type { TFile } from "obsidian";
 
 /** 在 frontmatter 结束线之前插一行（没有 frontmatter 就造一个），其余字节原样 */
-export function insertFrontmatterLine(content: string, line: string): string {
+function insertFrontmatterLine(content: string, line: string): string {
   const crlf = /\r\n/.test(content);
   const nl = crlf ? "\r\n" : "\n";
   const m = /^---\r?\n[\s\S]*?\r?\n---/.exec(content);
@@ -86,7 +86,7 @@ export function setFieldBlock(content: string, keys: string[], valueLines: strin
 }
 
 /** 去掉 frontmatter，返回正文 */
-export function stripFrontmatter(content: string): string {
+function stripFrontmatter(content: string): string {
   return content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
 }
 

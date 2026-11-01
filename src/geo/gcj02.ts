@@ -25,7 +25,7 @@ function transformLng(x: number, y: number): number {
   return ret;
 }
 
-export function outOfChina(lng: number, lat: number): boolean {
+function outOfChina(lng: number, lat: number): boolean {
   return !(lng > 73.66 && lng < 135.05 && lat > 3.86 && lat < 53.55);
 }
 

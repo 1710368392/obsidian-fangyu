@@ -22,7 +22,7 @@ const TABS: Array<[Tab, string]> = [
   ["place", "标点"],
 ];
 
-export class PresetBrowserModal extends Modal {
+class PresetBrowserModal extends Modal {
   private catalog: PresetCatalog | null = null;
   private tab: Tab = "story";
   private selected: Record<Tab, string | null> = { story: null, route: null, place: null };

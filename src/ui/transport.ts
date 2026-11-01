@@ -26,11 +26,6 @@ export function playGlyph(playing: boolean): string {
   return playing ? "❚❚" : "▶";
 }
 
-/** 步长：按住 Shift = 整年，否则 0.1 年（细到月） */
-export function stepSpan(ev: { shiftKey: boolean }): number {
-  return ev.shiftKey ? 1 : 0.1;
-}
-
 /** 提示文字：两边共用一套说法 */
 export const TRANSPORT_TITLE = {
   play: "播放 / 暂停（空格）",

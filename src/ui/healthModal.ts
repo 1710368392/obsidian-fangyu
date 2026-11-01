@@ -12,8 +12,6 @@ export interface HealthModalOpts {
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: unknown): string => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
-const SEV_LABEL: Record<HealthSeverity, string> = { error: "错误", warn: "警告", info: "提示" };
-
 type Filter = "all" | HealthSeverity;
 
 export class HealthModal extends Modal {

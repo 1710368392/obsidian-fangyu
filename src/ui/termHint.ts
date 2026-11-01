@@ -69,7 +69,7 @@ export function closeTermCard(): void {
 }
 
 /** 在按钮旁打开解释卡；同一时间只留一张。 */
-export function openTermCard(term: TermKey, anchor: HTMLElement): void {
+function openTermCard(term: TermKey, anchor: HTMLElement): void {
   closeTermCard();
   const doc = anchor.ownerDocument;
   const win = doc.defaultView ?? window;

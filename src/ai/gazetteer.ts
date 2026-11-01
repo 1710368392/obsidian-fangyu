@@ -58,12 +58,3 @@ export async function loadGazetteer(app: App): Promise<Map<string, Coord>> {
 export function getGazetteerSync(): Map<string, Coord> | null {
   return cache;
 }
-
-export function clearGazetteerCache() {
-  cache = null;
-  cacheApp = null;
-}
-
-export function gazetteerSize(): number {
-  return cache ? cache.size : 0;
-}

@@ -172,7 +172,7 @@ export function lightenHex(hex: string, amount: number): string {
   return `#${((1 << 24) + (mix(r) << 16) + (mix(g) << 8) + mix(b)).toString(16).slice(1)}`;
 }
 
-export function placeKindOf(p: Place): FxPlaceKind {
+function placeKindOf(p: Place): FxPlaceKind {
   const blob = `${p.layer ?? ""} ${p.icon ?? ""}`;
   if (/关|隘|pass|mountain|gate/i.test(blob)) return "pass";
   if (/战|役|battle|event|war|火/i.test(blob)) return "battle";

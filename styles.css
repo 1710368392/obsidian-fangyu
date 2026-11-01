@@ -2386,70 +2386,13 @@ body.theme-dark .fy-chip-tint {
 .fy-tracks-title { font-weight: 600; }
 .fy-tracks-range { color: var(--text-muted); }
 .fy-tracks-body { flex: 1; display: flex; min-height: 0; }
-.fy-trk-heads {
-  width: 200px; flex: 0 0 auto; overflow-y: auto;
-  border-right: 1px solid var(--background-modifier-border);
-  font-size: 12px;
-  scrollbar-width: thin;
-}
-.fy-trk-right { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
-.fy-trk-years {
-  height: 18px; position: relative; flex: 0 0 auto;
-  border-bottom: 1px solid var(--background-modifier-border);
-  font-size: 10px; color: var(--text-muted);
-}
-.fy-trk-years span { position: absolute; transform: translateX(2px); top: 2px; }
-.fy-trk-lanes { flex: 1; overflow-y: auto; position: relative; scrollbar-width: thin; }
-.fy-trk-head {
-  display: flex; align-items: center; gap: 6px;
-  height: 26px; padding: 0 8px; border-bottom: 1px solid var(--background-modifier-border);
-}
-.fy-trk-head.is-group { font-weight: 500; cursor: pointer; }
-.fy-trk-head.is-group:hover { background: var(--background-modifier-hover); }
-.fy-trk-head.is-item { padding-left: 26px; color: var(--text-muted); }
-.fy-trk-head.is-off .fy-trk-name, .fy-trk-head.is-off .fy-dot { opacity: .4; }
-.fy-trk-caret { width: 12px; color: var(--text-muted); cursor: pointer; }
-.fy-trk-eye { cursor: pointer; font-size: 11px; }
-.fy-trk-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fy-trk-n { font-size: 10px; color: var(--text-faint); }
-.fy-trk-lane { position: relative; border-bottom: 1px solid var(--background-modifier-border); }
-.fy-trk-bar {
-  position: absolute; top: 4px; height: 18px; border-radius: 5px;
-  font-size: 10px; color: #fff; display: flex; align-items: center;
-  padding: 0 8px; white-space: nowrap; overflow: hidden;
-  cursor: grab; opacity: .92;
-}
-.fy-trk-bar.is-route { background: var(--fy-route-blue, #5b7d8c); }
-.fy-trk-bar.is-dragging { opacity: 1; cursor: grabbing; }
-.fy-trk-handle {
-  position: absolute; top: 0; bottom: 0; width: 7px;
-  background: rgba(255,255,255,.55); cursor: ew-resize;
-}
-.fy-trk-handle-start { left: 0; border-radius: 5px 0 0 5px; }
-.fy-trk-handle-end { right: 0; border-radius: 0 5px 5px 0; }
-.fy-trk-playhead {
-  position: absolute; top: 0; bottom: 0; width: 2px;
-  background: var(--fy-vermillion, #b04a35); pointer-events: none; z-index: 3;
-}
-.fy-trk-undated { font-size: 10px; color: var(--text-faint); position: absolute; left: 8px; top: 6px; cursor: pointer; }
+
+/* 模糊年代（2026-11-01）：`存在:` 写了「约 / 前后 / c.」的那一端加斜纹端帽。
+   用 background-image 而不是 mask 渐隐——区间条自己带标签文字，mask 会把字一起淡掉。
+   底色走内联 backgroundColor（见 timeTracks.addLane），这里只叠图像层。 */
+/* 两端都是约数：一份图像层做不出两个位置，所以拆成两层 */
 /* 事件刻度（交战命中年）：压在年代条上，点一下把播放头挪过去看演出。
    用 U+FE0E 强制文字呈现，否则 Windows 把 ⚔ 画成彩色 emoji，跟纸面 UI 打架 */
-.fy-trk-tick {
-  position: absolute;
-  top: 1px;
-  transform: translateX(-50%);
-  z-index: 3;
-  padding: 1px 3px;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--color-orange);
-  cursor: pointer;
-  border-radius: 3px;
-}
-.fy-trk-tick:hover {
-  background: color-mix(in srgb, var(--color-orange) 18%, transparent);
-  color: var(--text-normal);
-}
 .fy-tracks-empty { padding: 16px; text-align: center; color: var(--text-muted); font-size: 12px; }
 
 /* ===== 图层：智能层徽标 / 内容展开 ===== */
@@ -3856,20 +3799,6 @@ body.theme-dark .fy-chip-tint {
 }
 
 /* 轨道面板：共享选中的高亮（组头 / 区间条） */
-.fy-trk-head.is-sel {
-  background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
-  border-radius: 5px;
-}
-.fy-trk-head.is-sel .fy-trk-name {
-  color: var(--interactive-accent);
-}
-.fy-trk-bar.is-sel {
-  outline: 1.5px solid var(--interactive-accent);
-  outline-offset: 1px;
-}
-.fy-trk-undated.is-sel {
-  color: var(--interactive-accent);
-}
 
 /* 属性面板 · 路线模式：交战摘要（只读） */
 .fy-eng-line {
@@ -6668,6 +6597,19 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .bar .hd { position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize; opacity: 0; background: color-mix(in srgb, var(--c) 22%, transparent); }
 .fy-show-score .bar .hd.l { left: 0; } .fy-show-score .bar .hd.r { right: 0; }
 .fy-show-score .bar:hover .hd, .fy-show-score .bar.sel .hd { opacity: 1; }
+
+/* 模糊年代（2026-11-02）：`存在:` 带「约 / 前后 / c.」的那一端，把手常驻斜纹。
+   纹做在 .hd 上而不是条身：.bar 的底色是 background shorthand（hover/sel/live 各自重设），
+   叠 background-image 一悬停就被冲掉。把手本来就是端点的形状语言，约数长在端点上。 */
+.fy-show-score .bar.fz-s .hd.l,
+.fy-show-score .bar.fz-e .hd.r {
+  opacity: 1;
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--c) 62%, transparent) 0 2px,
+    transparent 2px 5px
+  );
+}
 .fy-show-score .kf {
   position: absolute; top: 46px; bottom: auto; width: 6px; height: 6px; padding: 0;
   background: var(--paper); border: 1px solid var(--hot); transform: translateX(-50%) rotate(45deg);

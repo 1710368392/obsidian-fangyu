@@ -36,7 +36,7 @@ export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
 
 /** 边界档位的名字，下标 = depth + 1（depth -1 = 关）。顺序就是点击循环的顺序。
  *  第一档叫「陆」不叫「洲」：它画的是**世界陆地轮廓/海岸线**，不是大洲界线。 */
-export const DEPTH_NAMES = ["关", "陆", "国", "省", "市", "县"] as const;
+const DEPTH_NAMES = ["关", "陆", "国", "省", "市", "县"] as const;
 export const DEPTH_MIN = -1;
 export const DEPTH_MAX = 4;
 

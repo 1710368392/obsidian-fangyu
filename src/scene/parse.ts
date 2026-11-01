@@ -188,7 +188,7 @@ export function parseTempo(v: any): TempoData | undefined {
     }
 
     // 幕：名称 / 起 / 止 / 色调 / 层 / 聚焦 / 取景 / 入场（2026-10-25 分镜语法）
-    if (nk === "幕" || nk === "幕次" || nk === "acts" || nk === "chapters") {
+    if (ACT_KEYS.includes(nk)) {
       if (!Array.isArray(val)) continue;
       const ENTERS = ["fade", "grow", "flyin", "slide"];
       for (const raw of val) {

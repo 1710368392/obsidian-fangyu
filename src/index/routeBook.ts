@@ -6,7 +6,7 @@
 
 import { parseYaml, stringifyYaml } from "obsidian";
 
-export const ROUTE_BOOK_TYPE = "路线册";
+const ROUTE_BOOK_TYPE = "路线册";
 
 export interface RouteBookDoc {
   data: Record<string, any>;
@@ -62,7 +62,7 @@ export function newRouteId(): string {
   return "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
-export function routeItemName(item: Record<string, any>): string {
+function routeItemName(item: Record<string, any>): string {
   return String(item?.["名称"] ?? item?.["路线"] ?? item?.name ?? "").trim();
 }
 

@@ -27,7 +27,7 @@ export function routeSegKey(item: Record<string, any>): string | null {
   return SEG_KEYS.find((k) => Array.isArray(item?.[k])) ?? null;
 }
 
-export function routeNameKey(item: Record<string, any>): string {
+function routeNameKey(item: Record<string, any>): string {
   return NAME_KEYS.find((k) => item?.[k] != null && String(item[k]).trim()) ?? "名称";
 }
 

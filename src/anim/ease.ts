@@ -46,5 +46,3 @@ export function ease(name: EaseName | undefined, u: number): number {
   const f = name ? TABLE[name] ?? TABLE.inOut : TABLE.inOut;
   return f(u < 0 ? 0 : u > 1 ? 1 : u);
 }
-
-export const DEFAULT_EASE: EaseName = "inOut";

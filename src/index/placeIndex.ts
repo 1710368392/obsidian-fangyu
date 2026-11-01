@@ -206,13 +206,13 @@ const SEG_DASH: Record<string, RouteDash> = {
   custom: "custom", 自定义: "custom", 断线: "custom",
 };
 
-export function numOrUndef(v: any): number | undefined {
+function numOrUndef(v: any): number | undefined {
   if (v === undefined || v === null || v === "") return undefined;
   const n = Number(v);
   return isFinite(n) ? n : undefined;
 }
 
-export function boolOrUndef(v: any): boolean | undefined {
+function boolOrUndef(v: any): boolean | undefined {
   if (v === true || v === false) return v;
   if (v === undefined || v === null || v === "") return undefined;
   const s = String(v).trim().toLowerCase();
@@ -424,7 +424,7 @@ export function parsePlaceStyle(raw: unknown): PlaceStyle | undefined {
 }
 
 /** 解析「地点」列表：支持 "名称 | 30.1, 111.2"、对象 {名称, 坐标, 图层} */
-export function parsePlaceList(v: any): PlaceEntry[] {
+function parsePlaceList(v: any): PlaceEntry[] {
   if (!Array.isArray(v)) return [];
   const out: PlaceEntry[] = [];
 

@@ -5,7 +5,7 @@
  *  R4 的中国弱化都只改这个文件。
  *
  *  命名约定：PAPER=画布纸底，SEA=海，LAND=陆地填充，COAST_*=海岸线，
- *  BORDER_*=界线，LABEL_TEXT=注记，RIM=球缘。
+ *  BORDER_*=界线，labelText()=注记，RIM=球缘。
  *
  *  **主题（2026-10-26）**：两套值 —— classic（米色纸质，屏幕默认）与 blueprint
  *  （技术图纸，图版用）。切主题走 applyPaletteTheme()。用 `let` 而不是 `const`：
@@ -30,8 +30,6 @@ export let COAST_CN = "#8d8474";
 
 /** 注记文字色相（classic: 122,114,98 / blueprint: 27,63,160） */
 let LABEL_HUE = "122,114,98";
-/** 注记文字（省名等，常规浓度） */
-export let LABEL_TEXT = `rgba(${LABEL_HUE},0.8)`;
 /** 注记文字·动态浓度（分层淡入时按 alpha 走） */
 export let labelText = (a: number | string): string => `rgba(${LABEL_HUE},${a})`;
 /** 球缘那一圈灰线 */
@@ -148,7 +146,6 @@ export function applyPaletteTheme(theme: PaletteTheme): void {
   GRID_COARSE = t.GRID_COARSE;
   BORDER_HUE = t.BORDER_HUE;
   // 派生量要重算：const 时代它们是加载时算好的快照，不重算就会停在旧色
-  LABEL_TEXT = `rgba(${LABEL_HUE},0.8)`;
   labelText = (a: number | string) => `rgba(${LABEL_HUE},${a})`;
   admin1Border = (a: number) => `rgba(${BORDER_HUE},${a})`;
   BORDER_ADMIN1 = admin1Border(t.BORDER_ADMIN1);

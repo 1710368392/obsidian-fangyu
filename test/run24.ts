@@ -1,5 +1,5 @@
-// 第 24 组单测：时间轴上的事件刻度（routeTicks）
-import { routeTicks } from "../src/ui/timeTracks";
+// 第 24 组单测：时间轴上的事件刻度（routeTicks，2026-11-02 随死组件清理搬到 index/engagements）
+import { routeTicks } from "../src/index/engagements";
 
 let pass = 0;
 let fail = 0;

@@ -221,6 +221,9 @@ interface TrackRow {
   hidden: boolean;
   start: number | null;
   end: number | null;
+  /** 存在区间某一端是约数（笔记写「约 / 前后 / c.」）：条目的端把手常驻斜纹 */
+  fuzzyS?: boolean;
+  fuzzyE?: boolean;
   keys: PlaceKeyframe[];
   order: number;
 }
@@ -261,10 +264,11 @@ const ENTER_LABEL: Record<string, string> = {
 function fmtYear(v: number | null): string {
   return v == null ? "—" : formatYearShort(v);
 }
-function fmtRange(a: number | null, b: number | null): string {
+function fmtRange(a: number | null, b: number | null, fuzzyA = false, fuzzyB = false): string {
   if (a == null) return "未设年代";
-  if (b == null || Math.abs(a - b) < 1e-6) return fmtYear(a);
-  return `${fmtYear(a)}–${fmtYear(b)}`;
+  const sa = (fuzzyA ? "约" : "") + fmtYear(a);
+  if (b == null || Math.abs(a - b) < 1e-6) return sa;
+  return `${sa}–${fuzzyB ? "约" : ""}${fmtYear(b)}`;
 }
 function fmtSpan(a: number, b: number): string {
   return `${fmtYear(a)}–${fmtYear(b)}`;
@@ -782,6 +786,8 @@ export class ShowEditor {
         hidden: !!d.rowHidden[p.id] || !!l?.hidden,
         start: p.start,
         end: p.end,
+        fuzzyS: !!p.fuzzyStart,
+        fuzzyE: !!p.fuzzyEnd,
         keys: p.keys ?? [],
         order: l ? l.order : -999,
       });
@@ -1472,11 +1478,13 @@ export class ShowEditor {
       const l = Math.max(0, ((r.start - w.start) / span) * 100);
       const right = Math.min(100, (((r.end ?? r.start + 0.5) - w.start) / span) * 100);
       const widthPct = Math.max(0.3, right - l);
-      const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${fmtYear(r.start)}${r.end != null ? "–" + fmtYear(r.end) : ""}</em>` : "";
+      const spanTxt = fmtRange(r.start, r.end, r.fuzzyS, r.fuzzyE);
+      const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${spanTxt}</em>` : "";
       const kindCls = r.kind === "route" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
       const icon = r.kind === "route" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
       const kindName = r.kind === "route" ? "路线" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点";
-      return `<div class="bar ${kindCls} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}" title="${esc(r.name)} · ${kindName} · ${fmtRange(r.start, r.end)}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${fmtRange(r.start, r.end)}">
+      const fzCls = (r.fuzzyS ? " fz-s" : "") + (r.fuzzyE ? " fz-e" : "");
+      return `<div class="bar ${kindCls}${fzCls} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
         <button class="clip-eye" data-eye="${esc(r.key)}" data-ico="${r.hidden ? "eye-off" : "eye"}" title="${r.hidden ? "显示这条素材" : "隐藏这条素材"}"></button>
         <span class="clip-thumb" data-ico="${icon}"></span><span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
       </div>${kfHTML}`;
