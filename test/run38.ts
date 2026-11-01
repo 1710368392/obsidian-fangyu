@@ -86,7 +86,7 @@ function makeApp() {
       adapter: {
         exists: async (p: string) =>
           p in written || p in binWritten || all.includes(p) || p.startsWith("图志"),
-        mkdir: async () => undefined,
+        mkdir: async (): Promise<void> => undefined,
         write: async (p: string, s: string) => {
           written[p] = s;
         },

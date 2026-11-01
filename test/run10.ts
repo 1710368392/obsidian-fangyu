@@ -12,7 +12,7 @@ const ok = (name: string, cond: boolean) => {
 };
 
 // 地名 → 坐标（够本用例用即可）
-const P = (label: string, lat: number, lng: number, id = label) => ({
+const P = (label: string, lat: number, lng: number, id = label): any => ({
   id, path: "p/" + id + ".md", title: id, label, lat, lng, gLat: lat, gLng: lng,
   layer: "x", hierarchy: "", crs: "wgs84" as const,
   start: null, end: null, tags: [], mtime: 0, weight: 1,
@@ -27,7 +27,7 @@ const places = [
   P("成都", 30.66, 104.06),
 ];
 
-const raws = [
+const raws: any[] = [
   {
     path: "a.md",
     title: "官渡",

@@ -324,7 +324,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
     hdr.createSpan({ text: `连线 · ${r.name}` });
     el.createSpan({ cls: "fy-style-sep" });
 
-    const field = (keys: string[], value: string | null) => void host.writeRouteField(r.path, keys, value);
+    const field = (keys: string[], value: string | null): void => void host.writeRouteField(r.path, keys, value);
 
     // 线型（高频三档；dashdot/longdash 走属性面板）
     const dw = el.createSpan({ cls: "fy-style-ctl" });

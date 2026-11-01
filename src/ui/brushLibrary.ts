@@ -4,7 +4,7 @@
  *  这一节是「管笔刷」的地方：改名、换分组、复制、删除、内置另存为、
  *  整套导入导出。改完立刻落盘并灌回注册表，地图与工作室同步刷新。
  */
-import { Notice } from "obsidian";
+import { Notice, TFile } from "obsidian";
 import type { App } from "obsidian";
 import {
   BUILTIN_ROUTE_BRUSHES,
@@ -69,7 +69,7 @@ export function renderBrushLibrary(container: HTMLElement, host: BrushLibraryHos
       await navigator.clipboard.writeText(json);
       new Notice(`已复制 ${custom.length} 个自定义笔刷到剪贴板`);
     } catch {
-      const f = await app.vault.create("方舆笔刷库导出.json", json).catch(() => null);
+      const f = await app.vault.create("方舆笔刷库导出.json", json).catch((): TFile | null => null);
       if (!f) return new Notice("剪贴板不可用，且无法创建导出文件");
       await app.vault.modify(f, json);
       new Notice(`剪贴板不可用，已写到 ${f.path}`);

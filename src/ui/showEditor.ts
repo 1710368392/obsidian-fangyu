@@ -1956,7 +1956,7 @@ export class ShowEditor {
       }
     };
     const next = this.writeChain.then(run, run);
-    this.writeChain = next.then(() => undefined, () => undefined);
+    this.writeChain = next.then((): void => undefined, (): void => undefined);
     return next;
   }
 
@@ -4490,7 +4490,7 @@ export class ShowEditor {
    *  不插占位轨——那会把下面所有轨挤走，命中区和画面从此对不上，就是「拖过去又弹回来」。 */
   private edgeLane(which: "top" | "bottom"): HTMLElement | null {
     const score = this.root.querySelector(".fy-show-score") as HTMLElement | null;
-    const trks = score?.querySelectorAll(".trk[data-lane-idx]") ?? [];
+    const trks: Element[] | NodeListOf<Element> = score?.querySelectorAll(".trk[data-lane-idx]") ?? [];
     if (!trks.length) return null;
     const trk = which === "top" ? trks[0] : trks[trks.length - 1];
     return (trk.querySelector(".lane") as HTMLElement | null) ?? null;

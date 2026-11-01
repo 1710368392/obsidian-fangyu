@@ -221,10 +221,10 @@ export class Plugin {
       getName() {
         return "stub-vault";
       },
-      getMarkdownFiles() {
+      getMarkdownFiles(): any[] {
         return [];
       },
-      getAbstractFileByPath() {
+      getAbstractFileByPath(): any {
         return null;
       },
       async read() {
@@ -248,7 +248,7 @@ export class Plugin {
       getLeaf() {
         return new WorkspaceLeaf();
       },
-      getLeavesOfType() {
+      getLeavesOfType(): any[] {
         return [];
       },
       onLayoutReady(cb?: () => void) {
@@ -257,10 +257,10 @@ export class Plugin {
       async openLinkText() {},
     },
     metadataCache: {
-      getFileCache() {
+      getFileCache(): any {
         return null;
       },
-      getFirstLinkpathDest() {
+      getFirstLinkpathDest(): any {
         return null;
       },
       on() {

@@ -307,7 +307,7 @@ function near(a: number, b: number, eps: number, msg: string) {
     vault: { getMarkdownFiles: () => files },
     metadataCache: {
       getFileCache: (f: any) => caches.get(f.path) ?? null,
-      getFirstLinkpathDest: () => null,
+      getFirstLinkpathDest: (): any => null,
     },
   };
   const add = (path: string, fm: any, mtime: number) => {
@@ -389,7 +389,7 @@ function near(a: number, b: number, eps: number, msg: string) {
     vault: { getMarkdownFiles: () => files },
     metadataCache: {
       getFileCache: (f: any) => caches.get(f.path) ?? null,
-      getFirstLinkpathDest: () => null,
+      getFirstLinkpathDest: (): any => null,
     },
   };
   const add = (path: string, fm: any, mtime: number) => {
@@ -448,7 +448,7 @@ function near(a: number, b: number, eps: number, msg: string) {
       readBinary: async (f: any) => new TextEncoder().encode("bytes:" + f.path),
       adapter: {
         exists: async (p: string) => p in written,
-        mkdir: async () => undefined,
+        mkdir: async (): Promise<void> => undefined,
         writeBinary: async (p: string, b: any) => {
           written[p] = b;
         },
@@ -547,7 +547,7 @@ function near(a: number, b: number, eps: number, msg: string) {
     vault: { getMarkdownFiles: () => files },
     metadataCache: {
       getFileCache: (f: any) => caches.get(f.path) ?? null,
-      getFirstLinkpathDest: () => null,
+      getFirstLinkpathDest: (): any => null,
     },
   };
   const addRoute = (path: string, name: string, style: string | undefined, extra: any = {}) => {
