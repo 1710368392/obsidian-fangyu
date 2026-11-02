@@ -3629,6 +3629,12 @@ body.theme-dark .fy-chip-tint {
   margin-bottom: 8px;
 }
 
+/* 弹窗里的搜索框左对齐到网格，去掉面板款的下划线（那里靠间距分栏，不靠描边） */
+.fy-iconpick .fy-srch {
+  padding: 0 0 8px;
+  border-bottom: 0;
+}
+
 /* ---------- 路线面板：按分组分节 ---------- */
 .fy-route-sec {
   margin-bottom: 4px;

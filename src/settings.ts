@@ -253,6 +253,12 @@ export interface FangyuSettings {
   plateScale: number;
   /** 按图层画图标（关闭则一律圆点） */
   markerIcons: boolean;
+  /** 标点交互反馈档位（悬停/按下）。图版导出态永远关，与本字段无关。
+   *  数值表在 `map/markerSpec.FEEDBACK`，这里只存档位名。 */
+  markerFeedback: "off" | "subtle" | "medium" | "strong";
+  /** 标点名字上图（视图类开关，不是长相）：关掉 = 只有点没有字。
+   *  开与关都不改数据，权重档位在 `markerSpec.LABEL`。 */
+  placeLabels: boolean;
   /** 点画布空白处时关闭浮窗（Q2 拍板：默认不关——浮窗是工作台，开着方便对照画布） */
   closeFlywinOnCanvasClick: boolean;
   /** 当前激活的场景笔记路径；空字符串 = 全库一图 */
@@ -327,6 +333,8 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   plateTheme: "blueprint",
   plateScale: 2,
   markerIcons: true,
+  placeLabels: true,
+  markerFeedback: "subtle",
   closeFlywinOnCanvasClick: false,
   /** 时间轴轨道面板：默认收起，需要时从时间条上的「轨道」按钮开 */
   showTracks: false,
@@ -505,6 +513,36 @@ export class FangyuSettingTab extends PluginSettingTab {
           this.plugin.settings.markerIcons = v;
           await this.plugin.saveSettings();
           void this.plugin.applyBasemap();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("交互反馈")
+      .setDesc("鼠标悬停 / 按下标点时的响应强度。图版导出与成片里永远不带反馈。")
+      .addDropdown((d) =>
+        d
+          .addOption("off", "关")
+          .addOption("subtle", "微（默认）")
+          .addOption("medium", "中")
+          .addOption("strong", "强")
+          .setValue(this.plugin.settings.markerFeedback)
+          .onChange(async (val) => {
+            this.plugin.settings.markerFeedback = val as "off" | "subtle" | "medium" | "strong";
+            await this.plugin.saveSettings();
+            this.plugin.refreshViews();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("标点名字上图")
+      .setDesc(
+        "按权重自动分配，不占笔记也不占层样式：权重 3 必出（聚合时也单独画点带名）、权重 2 挤不下就让位、权重 1 只在选中时出。名字与省名共用同一套避让，数据注记优先。"
+      )
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.placeLabels).onChange(async (v) => {
+          this.plugin.settings.placeLabels = v;
+          await this.plugin.saveSettings();
+          this.plugin.refreshViews();
         })
       );
 

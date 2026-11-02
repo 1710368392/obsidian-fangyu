@@ -11,6 +11,8 @@ export interface StatusBarModel {
   solo: boolean;
   graticule: boolean;
   provinceTiers: boolean;
+  /** 标点名字上图（顶栏「名字」章） */
+  placeLabels: boolean;
   levelText: string;
   focusText: string;
   /** 浏览 / 演出 / 演示 + 当前年份，状态章第一枚 */
@@ -51,6 +53,8 @@ export interface StatusBarHost {
   toggleGraticule(): void;
   /** 省名分层显示开关 */
   toggleProvinceTiers(): void;
+  /** 标点名字上图开关 */
+  togglePlaceLabels(): void;
   /** 打开聚焦选择器（国家 / 一级行政区） */
   openFocusPicker(): void;
   /** 自定义底图世界（⋯ 菜单里的手动切换） */
@@ -322,6 +326,12 @@ export class StatusBar {
       m.provinceTiers,
       "点一下开关省名分层显示",
       () => this.host.toggleProvinceTiers()
+    );
+    toggleChip(
+      `名字 ${m.placeLabels ? "开" : "关"}`,
+      m.placeLabels,
+      "点一下开关标点名字上图（按权重自动分配：3 必出、2 挤不下就让位、1 只在选中时出）",
+      () => this.host.togglePlaceLabels()
     );
     // 边界层级换成可以点的按钮组（原来只是「边界：洲国省」的只读文字）。
     // chips 是 flex 容器，appendChild 就是把它插到「省名」之后、「聚焦」之前。

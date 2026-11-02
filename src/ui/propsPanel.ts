@@ -48,7 +48,7 @@ import { EngagementModal, engagementClashYear } from "./engagementModal";
 import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
-import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, setCustomIcons } from "../map/icons";
+import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, resolveIconKey, setCustomIcons } from "../map/icons";
 import { formatSpan, formatYear } from "../geo/year";
 import { fmtInterval } from "./timeTracks";
 import { routeLayerOf } from "../map/layers";
@@ -1944,7 +1944,7 @@ export class PropsPanel {
   /** 给单个标点选图标 → 行级改写 `图标:`（「无」= 删掉这行，回落到分组推导） */
   pickIconFor(p: Place) {
     new IconPickerModal(this.host.app, {
-      current: p.icon ?? "",
+      current: resolveIconKey(p.icon ?? ""),
       choices: iconNamesAll().map((k) => ({ id: k, name: iconLabel(k) })),
       customIds: customIconList().map((c) => c.id),
       onDelete: async (id) => {

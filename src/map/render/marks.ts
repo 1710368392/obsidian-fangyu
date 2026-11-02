@@ -5,7 +5,11 @@ import { AnimProps } from "../../anim/track";
 import { desaturate, withAlpha } from "../../util/color";
 import { BUBBLE_TEXT, HALO_BUBBLE, HALO_TEXT } from "../palette";
 import { drawMarker } from "../marker";
+import { ALPHA_BUCKETS, BUBBLE, FEEDBACK, MARKER, RIPPLE, breaksOut } from "../markerSpec";
+import type { FeedbackLevel } from "../markerSpec";
+import type { FeedbackTrack } from "../feedback";
 import { iconDef, iconForLayer, iconPath } from "../icons";
+import { drawSpiderLegs, spiderSlots } from "./spider";
 
 export interface MarksScreenPoint {
   x: number;
@@ -44,7 +48,15 @@ export interface MarksRenderCtx {
   readonly selectedId: string | null;
   readonly draggingPlaceId: string | null;
   readonly dragCoord: { lat: number; lng: number } | null;
+  /** 交互反馈档位 + 这一枚点当前的悬停/按下进度（0..1，已渐变好） */
+  readonly feedbackLevel: FeedbackLevel;
+  feedbackFor(p: Place): FeedbackTrack;
   readonly bubbles: MarkerBubble[];
+  /** 聚合态散开：本帧要摊开的那一组的段名（null = 没有）。
+   *  与 `spiderOut` 成对——画的时候顺手把成员的屏幕位置写出来，
+   *  命中测试与注记都读这一份，不再自己算第二遍。 */
+  readonly spiderKey: string | null;
+  readonly spiderOut: Array<{ place: Place; x: number; y: number }>;
   readonly markerInfo: MarkerInfo;
   visiblePlaces(): Place[];
   effectiveTier(places: Place[]): number;
@@ -71,6 +83,7 @@ export function renderMarkers(ctx: CanvasRenderingContext2D, p: MarksRenderCtx):
   p.markerInfo.ungrouped = 0;
   p.markerInfo.alphaHist = [0, 0, 0, 0, 0, 0];
   p.bubbles.length = 0;
+  p.spiderOut.length = 0;
   if (places.length === 0) return;
 
   const tier = p.effectiveTier(places);
@@ -122,35 +135,40 @@ export function renderPoint(
   // R2.0 灰雾量化：alpha 分桶（进截图 JSON 的 markers.alphaHist），
   // 早退之前先计数——「淡到看不见」的那批也要知道有多少
   const hist = p.markerInfo.alphaHist;
-  hist[alpha < 0.02 ? 0 : alpha < 0.1 ? 1 : alpha < 0.28 ? 2 : alpha < 0.6 ? 3 : alpha < 0.9 ? 4 : 5]++;
+  hist[
+    alpha < ALPHA_BUCKETS[0] ? 0 : alpha < ALPHA_BUCKETS[1] ? 1 : alpha < ALPHA_BUCKETS[2] ? 2
+      : alpha < ALPHA_BUCKETS[3] ? 3 : alpha < ALPHA_BUCKETS[4] ? 4 : 5
+  ]++;
   // 已经完全淡出就别画了，省下每帧几十次路径操作（R2.1：阈值 0.004 → 0.02，
   // 淡成 1% 的点本来就看不见，留着只是灰雾）
-  if (alpha <= 0.02) return;
+  if (alpha <= MARKER.skipAlpha) return;
 
   // 涟漪：刚「发生」的点往外扩三圈，6 个世界年内衰减干净。
   // 图版导出是静态渲染，不要这东西（同一个年份出图必须一样）。
   if (!p.stillExport && p.year != null && place.start != null) {
     const age = p.year - place.start;
-    if (age >= 0 && age <= 6) {
-      const fresh = 1 - age / 6;
-      const base = st?.size ?? layer?.style.size ?? 6;
+    if (age >= 0 && age <= RIPPLE.ageYears) {
+      const fresh = 1 - age / RIPPLE.ageYears;
+      // ⚠ 这里的基准半径不吃权重（见 markerSpec.RIPPLE.baseFallback 的注释）
+      const base = st?.size ?? layer?.style.size ?? RIPPLE.baseFallback;
       const col = baseColor;
       ctx.save();
-      for (let k = 0; k < 3; k++) {
-        const t = Math.min(1, (age + k * 0.55) / 3.2);
+      for (let k = 0; k < RIPPLE.rings; k++) {
+        const t = Math.min(1, (age + k * RIPPLE.spacingYears) / RIPPLE.spanYears);
         if (t >= 1) continue;
-        const rr = base + 3 + t * (16 + base * 1.6);
+        const rr = base + RIPPLE.gapPx + t * (RIPPLE.growPx + base * RIPPLE.growPerBase);
         ctx.beginPath();
         ctx.arc(pos.x, pos.y, rr, 0, Math.PI * 2);
-        ctx.strokeStyle = withAlpha(col, 0.4 * (1 - t) * (0.35 + fresh * 0.65));
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = withAlpha(col, RIPPLE.alpha * (1 - t) * (RIPPLE.floorFresh + fresh * RIPPLE.freshGain));
+        ctx.lineWidth = RIPPLE.width;
         ctx.stroke();
       }
       ctx.restore();
     }
   }
 
-  // 图标：frontmatter 显式指定的永远生效；按图层推导的受设置开关控制
+  // 图标：显式指定的不受设置里的「图标总开关」管，但**仍受尺寸闸 MARKER.iconMinR 拦**——
+  // 权重 1 的点（r=6.6）连显式写了图标也不画。要豁免得改 marker.ts 那道闸，不是改这里。
   const layerIcon = layer?.icon;
   const iconName = place.icon && iconPath(place.icon)
     ? place.icon
@@ -160,6 +178,10 @@ export function renderPoint(
         ? iconForLayer(place.layer)
         : "";
 
+  // 反馈：档位给"加多少"，进度轨给"现在加到几成"。图版导出态调用方直接给 off。
+  const fb = p.feedbackLevel === "off" ? { hover: 0, press: 0 } : p.feedbackFor(place);
+  const fbLv = FEEDBACK[p.feedbackLevel];
+
   const drew = drawMarker(ctx, {
     x: pos.x,
     y: pos.y,
@@ -167,7 +189,7 @@ export function renderPoint(
     color: desaturate(baseColor, a.saturate),
     alpha,
     // R6.5：球面上标记缩一档——球缘处一个点不该看着像一座城
-    scale: a.scale * (p.globeActive ? 0.8 : 1),
+    scale: a.scale * (p.globeActive ? MARKER.globeScale : 1),
     lift: a.lift,
     aura: a.aura,
     auraAlpha: a.auraAlpha,
@@ -179,6 +201,8 @@ export function renderPoint(
     iconVb: iconName ? iconDef(iconName)?.vb : undefined,
     selected: !!(p.selectedId && p.selectedId === place.id),
     dragging: !!isDragging,
+    hoverGrow: fb.hover * fbLv.grow + fb.press * fbLv.press,
+    hoverRing: Math.max(fb.hover * fbLv.ring, fb.press),
     auraEnabled: !p.degraded,
   });
   if (drew) p.markerInfo.drawn++;
@@ -198,6 +222,13 @@ function drawGroups(
   for (const place of places) {
     const k = p.seg(place, tier);
     if (!k) {
+      rest.push(place);
+      continue;
+    }
+    // B 档破格（2026-11-02 拍：只给权重 3）：洛阳、赤壁这种知识原点被吞进气泡里的
+    // 数字，全国尺度那张图就没法读了。判据在 markerSpec.breaksOut()，
+    // 注记计划的候选集调同一个函数——别在这里再写一遍 >= 3。
+    if (breaksOut(place.weight ?? 1)) {
       rest.push(place);
       continue;
     }
@@ -233,12 +264,12 @@ function drawGroups(
     for (const q of arr) {
       const o = p.opacityAt(q, y);
       if (o > op) op = o;
-      if (o > 0.5) {
+      if (o > BUBBLE.aliveMin) {
         n++;
         aliveArr.push(q);
       }
     }
-    if (op <= 0.004) continue;
+    if (op <= BUBBLE.skipAlpha) continue;
 
     // 主色：取存活数量最多的图层；样式从该层的一个代表点取（方案 B P0）
     const counts = new Map<string, number>();
@@ -256,34 +287,54 @@ function drawGroups(
     // 气泡透明度也吃 dominant 层的 alpha（与散点同一套「从层取」规则）
     const layerAlpha = p.alphaOfPlace(rep);
 
-    const r = Math.min(26, 11 + Math.sqrt(Math.max(1, n)) * 3.2);
+    // 散开态（点过这枚气泡）：不画泡，成员按环带摊开，各自走正常画法。
+    // 注记与命中都读 spiderOut 这一份位置，绝不在别处再算一遍布局。
+    if (p.spiderKey === key) {
+      // 槽位必须**按 id 定序**，不能按绘制顺序：visiblePlaces() 会因为选中、
+      // 层序、时间过滤而换序，那样同一颗点每次重绘都挪格子，
+      // 用户按上去选中的就是别人（真机验出来过一次）。
+      const members = [...arr].sort((a2, b2) => (a2.id < b2.id ? -1 : a2.id > b2.id ? 1 : 0));
+      const slots = spiderSlots(members.length);
+      drawSpiderLegs(ctx, cx, cy, slots, p.unit, color, op * layerAlpha);
+      for (let i = 0; i < members.length; i++) {
+        const at = { x: cx + slots[i].dx, y: cy + slots[i].dy };
+        p.spiderOut.push({ place: members[i], x: at.x, y: at.y });
+        p.drawPoint(ctx, members[i], at);
+      }
+      p.markerInfo.drawn += members.length;
+      // 中心仍登记成一颗泡：再点一下那儿就是把这一组收回去
+      p.bubbles.push({ x: cx, y: cy, r: BUBBLE.radiusMin, key, places: members });
+      continue;
+    }
+
+    const r = Math.min(BUBBLE.radiusMax, BUBBLE.radiusMin + Math.sqrt(Math.max(1, n)) * BUBBLE.radiusSqrt);
     ctx.save();
     ctx.globalAlpha = op * layerAlpha;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = n > 0 ? HALO_BUBBLE : "rgba(150,148,142,0.25)";
+    ctx.fillStyle = n > 0 ? HALO_BUBBLE : BUBBLE.deadFill;
     ctx.fill();
-    ctx.lineWidth = (n > 0 ? 1.2 : 1) * p.unit;
-    ctx.strokeStyle = n > 0 ? withAlpha(color, 0.9) : "rgba(150,148,142,0.5)";
+    ctx.lineWidth = (n > 0 ? BUBBLE.strokeWidthAlive : BUBBLE.strokeWidthDead) * p.unit;
+    ctx.strokeStyle = n > 0 ? withAlpha(color, BUBBLE.strokeAlpha) : BUBBLE.deadStroke;
     ctx.stroke();
 
-    ctx.fillStyle = n > 0 ? color : "rgba(90,90,88,0.75)";
-    ctx.font = `600 ${Math.min(12, r * 0.92)}px system-ui, sans-serif`;
+    ctx.fillStyle = n > 0 ? color : BUBBLE.deadCount;
+    ctx.font = `600 ${Math.min(BUBBLE.countFontMax, r * BUBBLE.countFontRatio)}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     // 有活的报活数；全灭才报总数（之前写成 max，等于永远显示总数）
     ctx.fillText(String(n > 0 ? n : arr.length), cx, cy + 0.5);
 
     // 组名放在气泡下方，带白色描边保证在任何底图上都读得清；字号吃层的 labelSize
-    const labelSize = p.layerOf(rep)?.style.labelSize ?? 12;
+    const labelSize = p.layerOf(rep)?.style.labelSize ?? BUBBLE.labelFontDefault;
     ctx.font = `500 ${labelSize}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.lineWidth = 3;
+    ctx.lineWidth = BUBBLE.haloWidth;
     ctx.strokeStyle = HALO_TEXT;
-    ctx.strokeText(key, cx, cy + r + 3);
-    ctx.fillStyle = n > 0 ? BUBBLE_TEXT : "rgba(90,90,88,0.8)";
-    ctx.fillText(key, cx, cy + r + 3);
+    ctx.strokeText(key, cx, cy + r + BUBBLE.labelGap);
+    ctx.fillStyle = n > 0 ? BUBBLE_TEXT : BUBBLE.deadLabel;
+    ctx.fillText(key, cx, cy + r + BUBBLE.labelGap);
     ctx.restore();
 
     p.bubbles.push({ x: cx, y: cy, r, key, places: arr });

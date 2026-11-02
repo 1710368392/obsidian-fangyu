@@ -33,6 +33,18 @@ export interface InteractionBubble {
 /** 画布交互（拖拽 / 缩放 / 右键 / 悬停卡 / 选中）与预览面板的只读+共享状态入口。
  *  指针状态仍留在视图（渲染与快捷键要读），这里用 getter/setter 转发。 */
 export interface InteractionHost {
+  /** 悬停轨：浏览态也要有（名字上图与反馈环都吃它），画不画由档位决定 */
+  markerHover(p: Place | null): void;
+  /** 按下轨：pointerdown 命中标点时给一枚，松手给 null */
+  markerPress(p: Place | null): void;
+  /** 点气泡 → 散开 / 收回；返回是否消费了这次点击 */
+  toggleSpiderAt(mx: number, my: number): boolean;
+  /** 散开态里按屏幕位命中成员 */
+  spiderPlaceAt(mx: number, my: number): Place | null;
+  /** 点空白处：收回散开的那一组 */
+  collapseSpider(): void;
+  /** 当前摊开的是哪一组（null = 没有） */
+  readonly spiderKey: string | null;
   plugin: FangyuPlugin;
   app: App;
   /** MarkdownRenderer 需要的宿主 Component（视图自身） */
@@ -175,6 +187,7 @@ export class Interaction {
       this.host.lastPointer = { x: ev.clientX, y: ev.clientY };
       this.host.dragMode = hit ? "place" : "pan";
       this.host.draggingPlace = hit;
+      this.host.markerPress(hit);
       this.host.dragCoord = hit ? { lat: hit.gLat, lng: hit.gLng } : null;
       // 拖拽基准：按下点用来算位移方向，标点原位用来定约束线
       this.pressScreen = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
@@ -211,9 +224,10 @@ export class Interaction {
         c.toggleClass("is-over-marker", !!over);
         // T3：光标随当前语义变——连线/选点模式是准星，普通浏览是抓手（CSS 里）
         c.toggleClass("is-crosshair", !!(this.host.connectMode || this.host.stopsPick || this.host.mapPick));
-        // 连线/点选模式：把候选标记交给画布环与顶部提示；预览卡让位，别压住标记
+        // 悬停一律记录：连线/点选模式要画候选环，浏览态要喂名字与反馈环。
+        // 预览卡只在非连线模式弹（否则压住标记）。
         const picking = this.host.connectMode || this.host.stopsPick;
-        this.setHover(picking ? over : null);
+        this.setHover(over);
         this.updateCard(picking ? null : over);
         return;
       }
@@ -368,6 +382,7 @@ export class Interaction {
       }
       if (!this.host.dragging) return;
       this.host.dragging = false;
+      this.host.markerPress(null);
       this.host.rotating = false; // R5.2：松手那一帧就把一级区/省界/省名补回来
       this.host.setHudMessage(null);
       c.removeClass("is-dragging");
@@ -404,6 +419,30 @@ export class Interaction {
       const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
       if (hit) {
         this.host.propsPanel.showPlaceMenu(hit, ev);
+        return;
+      }
+      // 右键落在气泡上：这一组的两个入口都在这儿（摊开/收回、缩放到这一组）。
+      // 「缩放到这一组」以前是左键点气泡的默认行为，2026-11-02 让位给 spiderfy。
+      const bx = ev.clientX - rect.left;
+      const by = ev.clientY - rect.top;
+      const bubble = this.host.bubbles.find((b) => Math.hypot(b.x - bx, b.y - by) <= b.r + 4);
+      if (bubble) {
+        const open = this.host.spiderKey === bubble.key;
+        const menu = new Menu();
+        menu.addItem((i) => i.setTitle(`${bubble.key} · ${bubble.places.length} 个地点`).setDisabled(true));
+        menu.addItem((i) =>
+          i
+            .setTitle(open ? "收起这一组" : "摊开这一组")
+            .setIcon(open ? "collapse" : "expand")
+            .onClick(() => this.host.toggleSpiderAt(bx, by))
+        );
+        menu.addItem((i) =>
+          i
+            .setTitle("缩放到这一组")
+            .setIcon("zoom-to-selection")
+            .onClick(() => this.host.fitToPlaces(bubble.places))
+        );
+        menu.showAtMouseEvent(ev);
         return;
       }
       const p = this.host.unproject(ev.clientX - rect.left, ev.clientY - rect.top);
@@ -486,6 +525,9 @@ export class Interaction {
   private hitTest(mx: number, my: number): Place | null {
     // 文字素材画在标点之上：落在文字上就不算点到标点，否则一次点击同时选中两个东西
     if (this.host.textHitAt(mx, my)) return null;
+    // 散开态（点过气泡）：成员是真画出来的点，优先按摊开位命中
+    const sp = this.host.spiderPlaceAt(mx, my);
+    if (sp) return sp;
     if (this.host.bubbles.length > 0 || this.host.effectiveTier(this.host.visiblePlaces()) > 0) return null;
     const places = this.host.visiblePlaces();
     let best: Place | null = null;
@@ -513,14 +555,17 @@ export class Interaction {
     // 直接弹选择菜单，让用户选得到下面那几个。
     const bubble = this.host.bubbles.find((b) => Math.hypot(b.x - mx, b.y - my) <= b.r + 4);
     if (bubble) {
-      const first = bubble.places[0];
-      const tight =
-        bubble.places.length > 1 &&
-        bubble.places.every(
-          (p) => Math.abs(p.gLat - first.gLat) < 0.003 && Math.abs(p.gLng - first.gLng) < 0.003
-        );
-      if (tight) this.showStackPicker(bubble.places, ev);
-      else this.host.fitToPlaces(bubble.places);
+      // 左键点气泡＝**摊开这一组**（spiderfy）。原来这两条路——重合点弹列表、
+      // 否则缩放到这一组——都还留着：摊开之后成员本身就是可点的点，重合的也
+      // 被环带分开了；「缩放到这一组」搬到气泡的右键菜单里。
+      this.host.toggleSpiderAt(mx, my);
+      return;
+    }
+
+    // 摊开的成员已经被环带分开了，再走「重合点菜单」等于把 spiderfy 白做
+    const spread = this.host.spiderPlaceAt(mx, my);
+    if (spread) {
+      this.select(spread);
       return;
     }
 
@@ -539,6 +584,7 @@ export class Interaction {
         return;
       }
     }
+    if (!hit) this.host.collapseSpider(); // 点空白：把摊开的那一组收回去
     if (!hit && this.pinned) return; // 钉住时点空白不丢预览
     if (!hit && this.host.selectedRoutePath) this.host.clearRouteSelection();
     this.select(hit);
@@ -587,6 +633,7 @@ export class Interaction {
     const cur = this.host.hoverPlace;
     if ((cur?.id ?? null) === (p?.id ?? null)) return;
     this.host.hoverPlace = p;
+    this.host.markerHover(p);
     this.host.invalidate();
   }
 

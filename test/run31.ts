@@ -12,6 +12,7 @@ import { normalizePlaceKey, parseLanes } from "../src/scene/lanes";
 import { readRouteBook } from "../src/index/routeBook";
 import { parseEngagements } from "../src/index/engagements";
 import { frontmatterField, setField, stripScope } from "../src/pack/frontmatter";
+import { iconDef } from "../src/map/icons";
 
 let pass = 0;
 let fail = 0;
@@ -58,7 +59,8 @@ const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "u
 
 // 2) 地点：坐标 / 分组 / 层级 / 图标
 const places = new Map<string, { rel: string; fm: Record<string, any>; body: string }>();
-const icons = new Set(["school", "landmark", "building-2", "utensils", "footprints", "swords", "mountain-snow", "flag"]);
+// 图标键**只在注册表里查**，不再抄一份名单：抄来的名单会停在旧时代，
+// 把「包里的图标键其实渲染不出来」这种坏状态当成期望钉死（2026-11-02 就踩到了）。
 for (const rel of mdFiles) {
   const { fm, body } = front(fs.readFileSync(path.join(ROOT, rel), "utf8"));
   const type = String(fm["类型"] ?? "");
@@ -72,7 +74,7 @@ for (const rel of mdFiles) {
     check(`分组在都邑/战役/关隘：${name}`, ["都邑", "战役", "关隘"].includes(String(fm["分组"] ?? "")), String(fm["分组"]));
     check(`层级非空：${name}`, String(fm["层级"] ?? "").trim().length > 0, String(fm["层级"]));
     check(`存在非空：${name}`, String(fm["存在"] ?? "").trim().length > 0, String(fm["存在"]));
-    check(`图标是内置键：${name}`, icons.has(String(fm["图标"] ?? "")), String(fm["图标"]));
+    check(`图标能解析：${name}`, !!iconDef(String(fm["图标"] ?? "")), String(fm["图标"]));
   }
 }
 check("地点总数 48", places.size === 48, String(places.size));
@@ -194,7 +196,7 @@ for (const rel of storyRels) {
   for (const l of defs) {
     const dir = String(l.dir ?? "");
     check(`层目录有笔记：${l.name}`, mdFiles.some((f) => f.startsWith(dir + "/")), dir);
-    check(`层图标是内置键：${l.name}`, icons.has(String(l.icon ?? "")), String(l.icon));
+    check(`层图标能解析：${l.name}`, !!iconDef(String(l.icon ?? "")), String(l.icon));
   }
 }
 

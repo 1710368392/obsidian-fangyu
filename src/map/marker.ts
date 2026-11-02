@@ -4,9 +4,9 @@
  *  各自算出 style，共用同一份画法，标记才不会两边长得不一样。
  */
 
-import { clamp } from "../geo/mercator";
 import { ICON_VIEWBOX } from "./icons";
 import { withAlpha } from "../util/color";
+import { MARKER, markerRadius, HOVER_RING_RATIO } from "./markerSpec";
 
 export interface MarkerDraw {
   x: number;
@@ -33,6 +33,11 @@ export interface MarkerDraw {
   stroke?: boolean;
   selected?: boolean;
   dragging?: boolean;
+  /** 交互反馈：悬停/按下带来的**额外半径 px**（已由调用方按档位算好）。
+   *  与 selected/dragging 一样不参与低透明度降级——状态必须看得见。 */
+  hoverGrow?: number;
+  /** 悬停环浓度 0..1（0 = 不画）。画在比选中环更贴近点的位置，两种状态才分得开。 */
+  hoverRing?: number;
   /** 低帧率降级时关掉光环 */
   auraEnabled?: boolean;
 }
@@ -72,20 +77,21 @@ function traceShape(
 
 /** @returns 是否真的画了（调用方用它统计 drawn） */
 export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolean {
-  const base = m.size ?? clamp(4.4 + 2.2 * m.weight, 4.4, 12);
-  const r = (m.selected || m.dragging ? base + 3 : base) * m.scale;
+  const base = markerRadius(m.weight, m.size);
+  const state = m.selected || m.dragging ? MARKER.stateGrow : 0;
+  const r = (base + state + (m.hoverGrow ?? 0)) * m.scale;
   const cy = m.y + m.lift;
   const shape = m.shape ?? "circle";
   const stroked = m.stroke !== false;
+  const ring = m.hoverRing ?? 0;
 
-  // R2.1 低 alpha 降级（B3）：< 0.28 只画一个小实心圆——白盘、阴影、图标、光环
-  // 在这个透明度下本来就看不见，只是把地弄脏（东部一团灰的来源）。
-  // 选中/拖拽不降级：那是状态，必须看得见。
-  if (m.alpha < 0.28 && !m.selected && !m.dragging) {
+  // R2.1 低 alpha 降级（B3）：白盘、阴影、图标、光环在这个透明度下本来就看不见，
+  // 只是把地弄脏（东部一团灰的来源）。选中/拖拽/悬停不降级：那是状态，必须看得见。
+  if (m.alpha < MARKER.degradeAlpha && !m.selected && !m.dragging && !(m.hoverGrow ?? 0)) {
     ctx.save();
     ctx.globalAlpha = m.alpha;
     ctx.beginPath();
-    ctx.arc(m.x, cy, Math.max(1, r * 0.55), 0, Math.PI * 2);
+    ctx.arc(m.x, cy, Math.max(1, r * MARKER.degradeRatio), 0, Math.PI * 2);
     ctx.fillStyle = m.color;
     ctx.fill();
     ctx.restore();
@@ -93,13 +99,13 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
   }
 
   // 光环：出现、事件、焦点共用同一套视觉签名，只是参数不同
-  if (m.aura > 0.01 && m.auraAlpha > 0.004 && m.auraEnabled !== false) {
+  if (m.aura > MARKER.auraMin && m.auraAlpha > MARKER.auraAlphaMin && m.auraEnabled !== false) {
     ctx.save();
     ctx.globalAlpha = m.alpha * m.auraAlpha;
     ctx.beginPath();
     ctx.arc(m.x, cy, Math.max(1, r * m.aura), 0, Math.PI * 2);
     ctx.strokeStyle = m.color;
-    ctx.lineWidth = Math.max(0.9, r * 0.2);
+    ctx.lineWidth = Math.max(MARKER.auraLineMin, r * MARKER.auraLineRatio);
     ctx.stroke();
     ctx.restore();
   }
@@ -107,18 +113,18 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
   ctx.save();
   ctx.globalAlpha = m.alpha;
 
-  const icon = r >= 7 && m.icon ? m.icon : null;
+  const icon = r >= MARKER.iconMinR && m.icon ? m.icon : null;
 
   if (icon) {
     // 白底盘 + 细彩环 + 实心剪影：图标坐在白底上才清晰，也不会被地图吃掉
-    const discR = r * 1.42;
+    const discR = r * MARKER.discRatio;
     ctx.save();
-    ctx.shadowColor = "rgba(60,52,40,0.16)";
-    ctx.shadowBlur = 3;
-    ctx.shadowOffsetY = 0.8;
+    ctx.shadowColor = MARKER.discShadow;
+    ctx.shadowBlur = MARKER.discShadowBlur;
+    ctx.shadowOffsetY = MARKER.discShadowY;
     ctx.beginPath();
     ctx.arc(m.x, cy, discR, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(255,255,255,0.97)";
+    ctx.fillStyle = withAlpha("#ffffff", MARKER.discAlpha);
     ctx.fill();
     ctx.restore();
 
@@ -126,12 +132,12 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
     if (stroked) {
       ctx.beginPath();
       ctx.arc(m.x, cy, discR, 0, Math.PI * 2);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = m.dragging ? "#185FA5" : withAlpha(m.color, 0.45);
+      ctx.lineWidth = MARKER.discRingWidth;
+      ctx.strokeStyle = m.dragging ? MARKER.dragColor : withAlpha(m.color, MARKER.discRingAlpha);
       ctx.stroke();
     }
 
-    const size = discR * 1.2;
+    const size = discR * MARKER.glyphRatio;
     // 自定义图标的 viewBox 可能不是 256：按它自己的坐标系缩放，否则会画到天上去
     const vb = m.iconVb && m.iconVb > 0 ? m.iconVb : ICON_VIEWBOX;
     const k = size / vb;
@@ -140,7 +146,7 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
     ctx.translate(m.x, cy);
     ctx.scale(k, k);
     ctx.translate(-half, -half);
-    ctx.fillStyle = m.dragging ? "#185FA5" : m.color;
+    ctx.fillStyle = m.dragging ? MARKER.dragColor : m.color;
     ctx.fill(icon);
     ctx.restore();
   } else {
@@ -150,17 +156,27 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
     ctx.fill();
     // 层样式 stroke=false：实心形状不描白边（选中/拖拽时的蓝边保留，是状态不是装饰）
     if (stroked || m.dragging) {
-      ctx.lineWidth = m.dragging ? 2.5 : 2;
-      ctx.strokeStyle = m.dragging ? "#185FA5" : "#ffffff";
+      ctx.lineWidth = m.dragging ? MARKER.dragStrokeWidth : MARKER.plateStrokeWidth;
+      ctx.strokeStyle = m.dragging ? MARKER.dragColor : MARKER.plateStroke;
       ctx.stroke();
     }
   }
 
   if (m.selected || m.dragging) {
     ctx.beginPath();
-    ctx.arc(m.x, cy, r + 7, 0, Math.PI * 2);
-    ctx.strokeStyle = withAlpha(m.color, 0.5);
-    ctx.lineWidth = 1.5;
+    ctx.arc(m.x, cy, r + MARKER.stateRingGap, 0, Math.PI * 2);
+    ctx.strokeStyle = withAlpha(m.color, MARKER.stateRingAlpha);
+    ctx.lineWidth = MARKER.stateRingWidth;
+    ctx.stroke();
+  }
+
+  // 悬停 / 按下的反馈环：贴着点（比选中环更近一圈），浓度就是调用方算好的 0..1。
+  // 与选中环分两档画，是为了让「鼠标在这儿」和「它被选中了」同时看得见。
+  if (ring > 0) {
+    ctx.beginPath();
+    ctx.arc(m.x, cy, r + MARKER.stateRingGap * HOVER_RING_RATIO, 0, Math.PI * 2);
+    ctx.strokeStyle = withAlpha(m.color, 0.85 * Math.min(1, ring));
+    ctx.lineWidth = MARKER.stateRingWidth * (0.7 + 0.5 * Math.min(1, ring));
     ctx.stroke();
   }
   ctx.restore();

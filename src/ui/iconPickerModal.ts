@@ -1,5 +1,6 @@
 import { App, Modal } from "obsidian";
 import { iconDef } from "../map/icons";
+import { makeSearchField, stepHits } from "./searchField";
 
 /** 给单个标点选图标：内置 + 自定义，第一格是「无」（= 按分组推导） */
 export class IconPickerModal extends Modal {
@@ -33,10 +34,42 @@ export class IconPickerModal extends Modal {
     this.titleEl.setText("设置图标");
     contentEl.createDiv({ cls: "fy-form-desc", text: "「无」= 不覆盖，按分组名自动推导" });
 
+    let query = "";
+    let pos = 0;
+    /** 当前查询词命中的格（顺序 = 视觉顺序），↑↓ 就在这串里跳 */
+    let hitEls: HTMLElement[] = [];
+
+    // 60 多个图标靠翻是翻不动的，搜索框与图层面板 / 工作室 / 选点弹窗同款组件
+    const sf = makeSearchField(contentEl, {
+      placeholder: "搜索图标（名称 / 键名）…",
+      ticks: 12,
+      cls: "fy-iconpick-search",
+      onChange: (q) => {
+        query = q;
+        pos = 0;
+        draw();
+      },
+      onStep: (dir) => {
+        const i = stepHits(hitEls, dir, pos, (el) => {
+          grid.querySelectorAll(".is-hitpos").forEach((n) => n.removeClass("is-hitpos"));
+          el.addClass("is-hitpos");
+          el.scrollIntoView({ block: "nearest" });
+        });
+        if (i >= 0) {
+          pos = i;
+          sf.setPos(i, hitEls.length);
+        }
+      },
+      // Esc 在 Modal 里第一段就关窗（Obsidian 捕获阶段吃掉），这里只是把清空动作交回组件
+      onEscape: () => this.close(),
+    });
+
     const grid = contentEl.createDiv({ cls: "fy-icon-grid" });
 
     const draw = () => {
       grid.empty();
+      hitEls = [];
+      const q = query.trim().toLowerCase();
       const tile = (key: string, label: string) => {
         const b = grid.createEl("button", { cls: "fy-icon-tile" + (key === (this.opts.current ?? "") ? " is-on" : "") });
         const def = key ? iconDef(key) : null;
@@ -72,10 +105,15 @@ export class IconPickerModal extends Modal {
           this.opts.onPick(key);
           this.close();
         };
+        return b;
       };
 
+      // 「无」常驻、不算命中：它是取消覆盖的回退口，跟着过滤走会让人找不到
       tile("", "无");
-      for (const c of this.choices) tile(c.id, c.name);
+      for (const c of this.choices) {
+        if (q && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q)) continue;
+        hitEls.push(tile(c.id, c.name));
+      }
 
       if (this.opts.onCreate) {
         const add = grid.createEl("button", { cls: "fy-icon-tile is-add" });
@@ -88,12 +126,18 @@ export class IconPickerModal extends Modal {
           this.choices.push(made);
           this.customIds.add(made.id); // 新建出来的也是自定义，当场就能右键删
           this.opts.current = made.id;
+          // 新建出来就得看得见：先清空查询词，否则它可能被当前过滤藏着
+          query = "";
+          sf.setValue("");
           draw();
         };
       }
+
+      sf.report(hitEls.length, this.choices.length);
     };
 
     draw();
+    setTimeout(() => sf.focus(), 50);
   }
 
   onClose() {

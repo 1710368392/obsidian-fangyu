@@ -80,21 +80,21 @@
         "name": "都邑",
         "dir": "都邑",
         "color": "#b08442",
-        "icon": "building-2",
+        "icon": "buildings",
         "order": 4
       },
       {
         "name": "战役",
         "dir": "战役",
         "color": "#b0563f",
-        "icon": "swords",
+        "icon": "sword",
         "order": 3
       },
       {
         "name": "关隘",
         "dir": "关隘",
         "color": "#6d8c6b",
-        "icon": "mountain-snow",
+        "icon": "castle",
         "order": 2
       },
       {

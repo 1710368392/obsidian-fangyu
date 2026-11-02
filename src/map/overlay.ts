@@ -6,6 +6,7 @@
 
 import { clamp } from "../geo/mercator";
 import { HALO_TEXT, labelText } from "./palette";
+import { markerRadius } from "./markerSpec";
 import { lineUnit } from "./units";
 import type { OutlineProvince } from "./outline";
 
@@ -46,7 +47,7 @@ export function drawCountryLabels(
   for (const m of opts.markers ?? []) {
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
-    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) + 2;
+    const rr = markerRadius(m.weight ?? 1) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
 
@@ -67,7 +68,7 @@ export function drawCountryLabels(
     for (const [dx, dy] of LABEL_NUDGE) {
       const cand: [number, number, number, number] = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
       if (cand[0] < 6 || cand[0] + bw > f.w - 6 || cand[1] < 4 || cand[1] + bh > f.h - 4) continue;
-      if (placed.some((r) => overlap(cand, r))) continue;
+      if (placed.some((r) => boxesOverlap(cand, r))) continue;
       placed.push(cand);
       tx = s.x + dx;
       ty = s.y + dy;
@@ -122,7 +123,7 @@ export function drawForeignLabels(
     const sp = f.project(m.gLng, m.gLat);
     if (sp.visible === false) continue;
     // R2.2：占位缩到「点的实际半径 + 2px」（原来 ×1.9 ≈ 25px 见方，太贪）
-    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) + 2;
+    const rr = markerRadius(m.weight ?? 1) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
 
@@ -148,7 +149,7 @@ export function drawForeignLabels(
     for (const [dx, dy] of LABEL_NUDGE) {
       const cand: [number, number, number, number] = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
       if (cand[0] < 4 || cand[0] + bw > f.w - 4 || cand[1] < 2 || cand[1] + bh > f.h - 2) continue;
-      if (placed.some((r) => overlap(cand, r))) continue;
+      if (placed.some((r) => boxesOverlap(cand, r))) continue;
       placed.push(cand);
       tx = s.x + dx;
       ty = s.y + dy;
@@ -208,8 +209,8 @@ const LABEL_NUDGE: Array<[number, number]> = [
   [-16, 0],
 ];
 
-/** 两个矩形是否相交（注记避让用） */
-function overlap(a: [number, number, number, number], b: [number, number, number, number]): boolean {
+/** 两个矩形是否相交（注记避让用）。标点名字与底图注记共用这一份判据，别另写。 */
+export function boxesOverlap(a: [number, number, number, number], b: [number, number, number, number]): boolean {
   return !(a[0] > b[0] + b[2] || a[0] + a[2] < b[0] || a[1] > b[1] + b[3] || a[1] + a[3] < b[1]);
 }
 
@@ -279,7 +280,7 @@ export function drawProvinceLabels(
     if (sp.visible === false) continue; // 球模式背面标记不占位
     // R2.2：占位缩到「点的实际半径 + 2px」（原来 ×1.9 ≈ 25px 见方，46 个点
     // 铺在华东就能把常显省名从 7 个压到 3 个）
-    const rr = clamp(4.4 + 2.2 * (m.weight ?? 1), 4.4, 12) + 2;
+    const rr = markerRadius(m.weight ?? 1) + 2;
     placed.push([sp.x - rr, sp.y - rr, rr * 2, rr * 2]);
   }
 
@@ -314,7 +315,7 @@ export function drawProvinceLabels(
     for (const [dx, dy] of LABEL_NUDGE) {
       const cand: [number, number, number, number] = [s.x + dx - bw / 2, s.y + dy - bh / 2, bw, bh];
       if (cand[0] < 4 || cand[0] + bw > f.w - 4 || cand[1] < 2 || cand[1] + bh > f.h - 2) continue;
-      if (placed.some((r) => overlap(cand, r))) continue;
+      if (placed.some((r) => boxesOverlap(cand, r))) continue;
       placed.push(cand);
       tx = s.x + dx;
       ty = s.y + dy;

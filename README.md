@@ -90,7 +90,7 @@
   形状: 菱           # 圆 / 方 / 菱 / 三角；不写 = 默认落点
   大小: 13           # 半径 px，3–24
   描边: 关           # 开 / 关（默认画外圈白描边）
-  图标: 都城         # 覆盖顶层「图标:」与图层推导
+  图标: 都邑         # 覆盖顶层「图标:」与图层推导；键名或中文名都认（见 src/map/icons.ts）
 ```
 
 **路线与战事**：路线首选写进**路线册**（一个场景一篇，多条收在一个数组里）。
@@ -363,4 +363,5 @@ node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷�
 - 在线底图：高德栅格瓦片（`webrd0x.is.autonavi.com`），不含 key
 - 地名库：Wikidata（CC0），经 QLever 端点抓取后过滤
 - 示例图片：Wikimedia Commons，CC BY-SA 4.0 / CC BY 3.0，来源记录在对应笔记的 `来源` 字段
+- 标记图标：Phosphor Icons 的 fill 变体（MIT，`@phosphor-icons/core` 2.1.1），路径原样取自 `assets/fill/*.svg` 不改写；其中 5 个键名沿用换代之前的写法（school/landmark/food/castle/lotus = Phosphor 现名 graduation-cap/bank/fork-knife/castle-turret/flower-lotus），**键名不能改**，旧笔记里已经写了它们
 - 全部数据留在本地，不上传任何坐标

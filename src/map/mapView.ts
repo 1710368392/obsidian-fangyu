@@ -107,6 +107,14 @@ import {
 } from "./render/labels";
 import { scaleBarMetrics } from "./overlay";
 import { MarksRenderCtx, renderMarkers, renderPoint } from "./render/marks";
+import {
+  PlaceLabel,
+  PlaceLabelCtx,
+  paintPlaceLabels,
+  planPlaceLabels,
+} from "./render/placeLabels";
+import { MarkerFeedback } from "./feedback";
+import { SPIDER, markerRadius, type FeedbackLevel } from "./markerSpec";
 import { StatusBar, StatusBarModel } from "../ui/statusBar";
 import { FocusModal } from "../ui/focusModal";
 import { ToolDock } from "../ui/toolDock";
@@ -269,6 +277,13 @@ export class FangyuMapView extends ItemView {
   private connectMode = false;
   /** 连线/点选模式下悬停的标记：画布候选环 + 顶部提示条都读它 */
   private hoverPlace: Place | null = null;
+  /** 标点交互反馈（悬停/按下两条渐变轨）。onFrame 只要 invalidate 就够——
+   *  进度自己会在一帧帧里走完，走完就停 rAF。 */
+  private feedback = new MarkerFeedback(() => this.invalidate());
+  /** 聚合态散开：当前摊开的那一组的段名（null = 没有）。
+   *  位置不存这里——每帧由渲染侧算好写进 spiderItems，命中与注记都读它。 */
+  private spiderKey: string | null = null;
+  private spiderItems: Array<{ place: Place; x: number; y: number }> = [];
   /** 连线模式提示条（顶部；不参与点击） */
   private connectBarEl?: HTMLElement;
   private connectBarKey = "";
@@ -492,6 +507,8 @@ export class FangyuMapView extends ItemView {
   private lastLodInfo: Array<{ n: string; pts: number }> = [];
   /** 注记共享占位表：国名 → 中国省名 → 外国一级区名，后来的避开先来的 */
   private labelPlaced: Array<[number, number, number, number]> = [];
+  /** 本帧的标点名字计划（底图注记之前规划、标点画完之后落笔，两遍共用一份） */
+  private placeLabelPlan: PlaceLabel[] = [];
   /** 外国二级区（admin-2）：聚焦某国时按需读盘，只缓存最近用到的国家 */
   private worldAdmin2: WorldAdmin2 | null = null;
   private worldAdmin2For = "";
@@ -1432,6 +1449,16 @@ export class FangyuMapView extends ItemView {
     void this.plugin.saveSettings();
     this.ensureGrid();
     if (this.labelMix <= 0.004) this.invalidate();
+  }
+
+  /** 标点名字上图开关：顶栏「名字」章用（视图类，不动数据） */
+  togglePlaceLabels(): void {
+    const s = this.plugin.settings;
+    s.placeLabels = !s.placeLabels;
+    void this.plugin.saveSettings();
+    // 章上的「开/关」是状态模型的一部分，不重算就会停在旧字（真机验出来过一次）
+    this.updateStatus(true);
+    this.invalidate();
   }
 
   /** 聚焦选择器：顶栏「聚焦」章打开（原「图面」面板里的聚焦组，2026-10-28 搬出） */
@@ -2714,6 +2741,7 @@ export class FangyuMapView extends ItemView {
     this.tracks?.destroy();
     this.stopPlay();
     this.tiles?.clear();
+    this.feedback.dispose();
     this.clearTileErrorState();
     // 调试全局随视图一起撤，避免关掉地图后还指着已销毁的视图
     if ((window as any).__fangyuLayerReport) delete (window as any).__fangyuLayerReport;
@@ -2747,6 +2775,7 @@ export class FangyuMapView extends ItemView {
       setBasemap: (mode) => this.setBasemap(mode),
       toggleGraticule: () => this.toggleGraticule(),
       toggleProvinceTiers: () => this.toggleProvinceTiers(),
+      togglePlaceLabels: () => this.togglePlaceLabels(),
       openFocusPicker: () => this.openFocusPicker(),
       worlds: () => (this.plugin.settings.worlds ?? []).map((w) => ({ id: w.id, name: w.name })),
       currentWorld: () => this.currentWorld,
@@ -2847,6 +2876,7 @@ export class FangyuMapView extends ItemView {
       solo: !!this.soloItemId,
       graticule: s.globeGraticule,
       provinceTiers: s.provinceLabelTiers,
+      placeLabels: s.placeLabels,
       levelText: lvOn,
       focusText: focusTxt,
       modeText,
@@ -3198,6 +3228,13 @@ export class FangyuMapView extends ItemView {
       set connectMode(x: boolean) { v.connectMode = x; if (!x) v.hoverPlace = null; },
       get hoverPlace() { return v.hoverPlace; },
       set hoverPlace(x: Place | null) { v.hoverPlace = x; },
+      // 交互反馈两条轨（悬停/按下）。档位是 off 时 MarkerFeedback 自己会吞掉。
+      markerHover: (x) => v.feedback.setHover(x?.id ?? null),
+      markerPress: (x) => v.feedback.setPress(x?.id ?? null),
+      toggleSpiderAt: (mx, my) => v.toggleSpiderAt(mx, my),
+      spiderPlaceAt: (mx, my) => v.spiderPlaceAt(mx, my),
+      collapseSpider: () => v.collapseSpider(),
+      get spiderKey() { return v.spiderKey; },
       get routeSketch() { return v.routeSketch; },
       set routeSketch(x: { from: Place; mouse: { x: number; y: number } | null } | null) { v.routeSketch = x; },
       get stopsPick() { return v.stopsPick; },
@@ -4571,6 +4608,8 @@ private gridBreath(): number {
     // 注记计数与占位表每帧清零（在 globe/flat 里画注记时再填）
     this.lastLabelInfo = { provinces: 0, foreign: 0 };
     this.labelPlaced = [];
+    // 标点名字**先占位**：用户数据要赢过装饰注记，所以顺序是 名字 → 国名 → 省名
+    this.planPlaceLabels();
 
     // 世界底图精度随缩放换档（z≥4.8 用 10m，低缩放回 110m）。同步态零开销，
     // 异步切换落地后自己 invalidate 补帧
@@ -4607,6 +4646,8 @@ private gridBreath(): number {
       ctx.clip();
       this.drawGlobe(ctx);
       this.drawStack(ctx);
+      // 名字跟着标点一起裁进球盘：贴着球缘的点，名字不该伸到纸面上去
+      this.drawPlaceLabels(ctx);
       ctx.restore();
       this.drawEngagements(ctx);
       this.drawMood(ctx);
@@ -4622,6 +4663,7 @@ private gridBreath(): number {
     else this.drawOutline(ctx);
 
     this.drawStack(ctx);
+    this.drawPlaceLabels(ctx);
     this.drawEngagements(ctx);
     this.drawMood(ctx);
     this.drawRouteEditOverlay(ctx);
@@ -4843,6 +4885,115 @@ private gridBreath(): number {
     };
   }
 
+  /** 标点名字的当帧上下文。占位表就是注记那张，所以名字会挤掉省位、
+   *  省名不会压住名字（顺序见 drawCore：先规划名字，再画底图注记）。 */
+  private placeLabelCtx(placed: Array<[number, number, number, number]>): PlaceLabelCtx {
+    const places = this.visiblePlaces();
+    return {
+      w: this.w,
+      h: this.h,
+      globeActive: this.globeActive,
+      playing: !!this.player?.playing,
+      degraded: !!this.player?.degraded,
+      tier: this.effectiveTier(places),
+      selectedId: this.selected?.id ?? null,
+      hoverId: this.feedback.hoverId,
+      visiblePlaces: () => places,
+      opacityOf: (p) => this.opacityAt(p, this.year) * this.alphaOfPlace(p),
+      labelOf: (p) => p.label || p.title,
+      // 散开的成员画在摊开位而不是地理位，注记必须跟着画在摊开位
+      project: (pt) => {
+        const sp = (pt as Place).id ? this.spiderItems.find((it) => it.place.id === (pt as Place).id) : null;
+        return sp ? { x: sp.x, y: sp.y, visible: true } : this.project(pt);
+      },
+      placed,
+      spiderIds: this.spiderIds(),
+    };
+  }
+
+  /** 本帧真被散开的成员 id 集合（渲染侧写的 spiderItems 才是真相） */
+  private spiderIds(): Set<string> | null {
+    if (!this.spiderKey || !this.spiderItems.length) return null;
+    const out = new Set<string>();
+    for (const it of this.spiderItems) out.add(it.place.id);
+    return out;
+  }
+
+  /** 点气泡 = 摊开这一组；再点中心或点别处 = 收回去。 */
+  toggleSpiderAt(mx: number, my: number): boolean {
+    const b = this.bubbleAt(mx, my);
+    if (!b) return false;
+    this.spiderKey = this.spiderKey === b.key ? null : b.key;
+    // 注记计划在**每帧开头**跑，读的是上一帧写回的摊开位置：所以摊开这一下
+    // 要补一帧，否则名字要等到下一次重绘才出现（真机验出来过一次）。
+    this.invalidate();
+    requestAnimationFrame(() => this.invalidate());
+    return true;
+  }
+
+  /** 点空白处收回。只在真摊开过时重绘一帧，别每次点空白都脏一次画布。 */
+  collapseSpider(): void {
+    if (!this.spiderKey) return;
+    this.spiderKey = null;
+    this.spiderItems.length = 0; // 收回之后别拿旧位置去命中
+    this.invalidate();
+  }
+
+  /** 命中气泡（圆心与半径都来自上一帧的渲染结果，不自己算第二遍） */
+  bubbleAt(mx: number, my: number): { key: string; places: Place[] } | null {
+    let best: { key: string; places: Place[] } | null = null;
+    let bestD = Infinity;
+    for (const b of this.bubbles) {
+      const d = Math.hypot(b.x - mx, b.y - my);
+      if (d <= b.r + 4 && d < bestD) {
+        bestD = d;
+        best = { key: b.key, places: b.places };
+      }
+    }
+    return best;
+  }
+
+  /** 散开态里点成员：命中半径比散点态小（它们本来就摊得很开） */
+  spiderPlaceAt(mx: number, my: number): Place | null {
+    let best: Place | null = null;
+    let bestD = Infinity;
+    for (const it of this.spiderItems) {
+      const d = Math.hypot(it.x - mx, it.y - my);
+      const lim = markerRadius(it.place.weight ?? 1) + SPIDER.hitPad;
+      if (d <= lim && d < bestD) {
+        bestD = d;
+        best = it.place;
+      }
+    }
+    return best;
+  }
+
+  /** 量字宽用主画布同一个 ctx——字体族必须和落笔时一致，否则占位框与真字对不上。
+   *  ctx 不在（还没建画布）时按字数粗估，宁可留宽也别压字。 */
+  private readonly fontMeasure = {
+    width: (text: string, size: number): number => {
+      const ctx = this.ctx;
+      if (!ctx) return text.length * size * 0.72;
+      ctx.save();
+      ctx.font = `500 ${size}px system-ui, sans-serif`;
+      const px = ctx.measureText(text).width;
+      ctx.restore();
+      return px;
+    },
+  };
+
+  private planPlaceLabels(): void {
+    if (!this.plugin.settings.placeLabels) {
+      this.placeLabelPlan = [];
+      return;
+    }
+    this.placeLabelPlan = planPlaceLabels(this.placeLabelCtx(this.labelPlaced), this.fontMeasure);
+  }
+
+  private drawPlaceLabels(ctx: CanvasRenderingContext2D): void {
+    paintPlaceLabels(ctx, this.placeLabelPlan);
+  }
+
   private drawGraticule(ctx: CanvasRenderingContext2D) {
     renderGraticule(ctx, this.labelCtx());
   }
@@ -4864,6 +5015,14 @@ private gridBreath(): number {
   }
 
   /** 标点 / 聚合气泡：实现搬到 render/marks.ts，这里只把状态与轨道采样喂过去。 */
+  /** 反馈档现读设置（设置页改完立刻生效），图版导出态永远关；
+   *  换档时顺手把进度轨抹平，别留半截环在画面上。 */
+  private currentFeedbackLevel(): FeedbackLevel {
+    const lvl: FeedbackLevel = this.stillExport ? "off" : this.plugin.settings.markerFeedback;
+    if (lvl !== this.feedback.level) this.feedback.setLevel(lvl);
+    return lvl;
+  }
+
   private marksCtx(): MarksRenderCtx {
     return {
       w: this.w,
@@ -4878,7 +5037,13 @@ private gridBreath(): number {
       selectedId: this.selected?.id ?? null,
       draggingPlaceId: this.draggingPlace?.id ?? null,
       dragCoord: this.dragCoord,
+      // 档位每帧现读（设置页改完立刻生效）；图版导出态永远关。
+      // setLevel 只在真的换档时做事，写在 ctx 构造里是为了省掉一个订阅
+      feedbackLevel: this.currentFeedbackLevel(),
+      feedbackFor: (place) => this.feedback.of(place.id),
       bubbles: this.bubbles,
+      spiderKey: this.spiderKey,
+      spiderOut: this.spiderItems,
       markerInfo: this.lastMarkerInfo,
       visiblePlaces: () => this.visiblePlaces(),
       effectiveTier: (places) => this.effectiveTier(places),

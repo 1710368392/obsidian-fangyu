@@ -14,7 +14,7 @@ const ROOT = path.resolve("data/presets/三国.fangyu");
 const PACK = "__PACK__";
 
 const dirOf = new Map();
-const placeIcon = { 都邑: "building-2", 战役: "swords", 关隘: "mountain-snow" };
+const placeIcon = { 都邑: "buildings", 战役: "sword", 关隘: "castle" };
 const written = [];
 
 function clean() {
@@ -101,7 +101,7 @@ const battles = legacy.BATTLES.map((r) => {
 
 battles.push(placeMeta({
   title: "乌巢", lat: 35.05, lng: 114.35, dir: "战役",
-  hierarchy: "中国/河南/新乡", exists: "200..200", icon: "swords", weight: 2,
+  hierarchy: "中国/河南/新乡", exists: "200..200", icon: "sword", weight: 2,
   preview: false, faction: "袁绍",
   summary: "袁军屯粮处，被曹操奇袭焚毁，官渡胜负由此而定",
   source: "三国志·魏书·武帝纪、袁绍传",
@@ -171,7 +171,7 @@ const passes = [
     body: "濡须水自巢湖入江，是江淮之间的重要水道。孙权在此夹水立坞，以拒曹操。建安十八年（213）曹操攻濡须，相持月余，见吴军舟船器仗军伍整肃，叹「生子当如孙仲谋」，遂引军还。此后魏吴多次在此交锋，濡须口始终是江东的门户。",
   },
 ].map((p) => placeMeta({
-  ...p, dir: "关隘", exists: "184..280", icon: "mountain-snow", weight: 2,
+  ...p, dir: "关隘", exists: "184..280", icon: "castle", weight: 2,
   preview: true, faction: "", body: p.body,
 }));
 
@@ -553,9 +553,9 @@ const manifest = {
     order: 1,
     accent: "#8c6d4f",
     layers: [
-      { name: "都邑", dir: "都邑", color: "#b08442", icon: "building-2", order: 4 },
-      { name: "战役", dir: "战役", color: "#b0563f", icon: "swords", order: 3 },
-      { name: "关隘", dir: "关隘", color: "#6d8c6b", icon: "mountain-snow", order: 2 },
+      { name: "都邑", dir: "都邑", color: "#b08442", icon: "buildings", order: 4 },
+      { name: "战役", dir: "战役", color: "#b0563f", icon: "sword", order: 3 },
+      { name: "关隘", dir: "关隘", color: "#6d8c6b", icon: "castle", order: 2 },
       { name: "路线", dir: "路线", color: "#5b7d8c", icon: "flag", order: 1 },
     ],
   },
