@@ -4917,16 +4917,16 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 }
 /* 模式章：浏览=低调，演出=丹朱描边，演示=实心 */
 .fangyu-view .fy-statusbar .fy-sb-mode.show {
-  border-color: var(--fy-vermillion, #b04a35);
-  color: var(--fy-vermillion, #b04a35);
+  border-color: var(--fy-vermillion);
+  color: var(--fy-vermillion);
 }
 .fangyu-view .fy-statusbar .fy-sb-mode.present {
-  border-color: var(--fy-vermillion, #b04a35);
-  background: color-mix(in srgb, var(--fy-vermillion, #b04a35) 12%, transparent);
-  color: var(--fy-vermillion, #b04a35);
+  border-color: var(--fy-vermillion);
+  background: color-mix(in srgb, var(--fy-vermillion) 12%, transparent);
+  color: var(--fy-vermillion);
 }
 .fangyu-view .fy-statusbar button.fy-sb-mode.show:hover {
-  background: color-mix(in srgb, var(--fy-vermillion, #b04a35) 8%, transparent);
+  background: color-mix(in srgb, var(--fy-vermillion) 8%, transparent);
 }
 /* 聚焦清除：只占一个 × 宽 */
 .fangyu-view .fy-statusbar .fy-sb-focus-clear {
@@ -4935,7 +4935,7 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   font-size: 12px;
 }
 .fangyu-view .fy-statusbar .fy-sb-focus-clear:hover {
-  color: var(--fy-vermillion, #b04a35);
+  color: var(--fy-vermillion);
 }
 /* 样式条里的小按钮（属性 → / 整条 →）从「17 号」的圆角灰底改成状态章：方角 + 细线 */
 .fangyu-view .fy-statusbar .fy-style-chip {
