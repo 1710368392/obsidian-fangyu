@@ -1290,14 +1290,20 @@ export class ShowEditor {
     return s.range ?? (texts.length ? { start: Math.min(...texts.map((t) => t.from)), end: Math.max(...texts.map((t) => t.to)) } : null);
   }
 
-  private storyDur(s: ShowData["scenes"][number]): string {
+  /** 一场的秒数：推不出年范围就返回 0。合计与行显示必须走同一个数（原先
+   *  合计只看 `s.range`，行却会用文字层兜底推导 —— 同一场故事两处不同长）。 */
+  private storyDurSec(s: ShowData["scenes"][number]): number {
     const range = this.storySpan(s);
-    if (!range) return "—";
+    if (!range) return 0;
     try {
-      return fmtSecs(new TimeMap(range.start, range.end, { rate: s.timebase ?? DEFAULT_RATE }).duration);
+      return new TimeMap(range.start, range.end, { rate: s.timebase ?? DEFAULT_RATE }).duration;
     } catch (e) {
-      return "—";
+      return 0;
     }
+  }
+
+  private storyDur(s: ShowData["scenes"][number]): string {
+    return this.storySpan(s) ? fmtSecs(this.storyDurSec(s)) : "—";
   }
 
   private playlistHTML(d: ShowData, idx: number, n: number): string {
@@ -1323,11 +1329,7 @@ export class ShowEditor {
     }).join("");
     const total = (() => {
       let t = 0;
-      for (const s of d.scenes) {
-        const range = s.range;
-        if (!range) continue;
-        try { t += new TimeMap(range.start, range.end, { rate: s.timebase ?? DEFAULT_RATE }).duration; } catch (e) {}
-      }
+      for (const s of d.scenes) t += this.storyDurSec(s);
       return t;
     })();
     const mini = this.plWidth <= PL_MINI_W + 6;

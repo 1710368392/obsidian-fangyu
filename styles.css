@@ -4048,18 +4048,11 @@ body.theme-dark .fy-chip-tint {
  * ========================================================================== */
 
 /* ---------- 令牌：浅色（蓝图） ---------- */
+/* 2026-11-05 色值审计 A：本块原有 84 条声明，其中 50 条已被后文（同选择器的卷宗块）逐条接管，已删除；剩下的 --fy-accent / --fy-ink / --fy-dim / --fy-faint / --fy-vermillion / --fy-brass / --fy-sage 等是本套色板的**唯一来源**，不要在这里改档——改档请连同卷宗块一起核，否则两处会漂。 */
 .fangyu-view,
 .fy-dock-overlay {
   --fy-accent: #1b3fa0;
   --fy-accent-2: #2e56b8;
-  --fy-line: rgba(27, 63, 160, 0.2);
-  --fy-line-strong: rgba(27, 63, 160, 0.34);
-  --fy-line-weak: rgba(27, 63, 160, 0.1);
-  --fy-hover: rgba(27, 63, 160, 0.055);
-  --fy-sel: rgba(27, 63, 160, 0.075);
-  --fy-paper: #f7f8fb;
-  --fy-panel: #f1f3f9;
-  --fy-panel-2: #e9edf6;
   --fy-ink: #10151f;
   --fy-dim: #5a6478;
   --fy-faint: #8a93a6;
@@ -4069,33 +4062,7 @@ body.theme-dark .fy-chip-tint {
   /* 内容区「槽」：比页签条（--fy-panel-2 #e9edf6）再往靛蓝里混 8%。
      今天内容区与页签条同色，所以看着是平的——凹陷感全靠这一档 + 口沿内阴影。
      预览器实测：ΔL −4.9，正文对比度 13.7:1（AAA）。 */
-  --fy-slot: #d9dfef;
-  --fy-slot-inset: rgba(0, 0, 0, 0.13);
 
-  --background-primary: var(--fy-paper);
-  --background-primary-alt: #f4f6fb;
-  --background-secondary: var(--fy-panel);
-  --background-secondary-alt: var(--fy-panel-2);
-  --background-modifier-form-field: #ffffff;
-  --background-modifier-border: var(--fy-line);
-  --background-modifier-border-hover: var(--fy-line-strong);
-  --background-modifier-border-focus: var(--fy-line-strong);
-  --background-modifier-hover: var(--fy-hover);
-  --background-modifier-active-hover: rgba(27, 63, 160, 0.1);
-  --text-normal: var(--fy-ink);
-  --text-muted: var(--fy-dim);
-  --text-faint: var(--fy-faint);
-  --text-on-accent: #ffffff;
-  --text-selection: rgba(27, 63, 160, 0.16);
-  --text-accent: var(--fy-accent);
-  --text-accent-hover: var(--fy-accent-2);
-  --interactive-accent: var(--fy-accent);
-  --interactive-accent-hover: var(--fy-accent-2);
-  --interactive-accent-rgb: 27, 63, 160;
-  --interactive-normal: var(--fy-panel);
-  --interactive-hover: var(--fy-panel-2);
-  --divider-color: rgba(27, 63, 160, 0.14);
-  --tab-outline-color: var(--fy-line);
 }
 
 /* ---------- 令牌：深色（纸墨·夜） ----------
@@ -4105,14 +4072,6 @@ body.theme-dark .fangyu-view,
 body.theme-dark .fy-dock-overlay {
   --fy-accent: #8db1c8;
   --fy-accent-2: #b8d2e2;
-  --fy-line: #3a4148;
-  --fy-line-strong: rgba(141, 177, 200, 0.42);
-  --fy-line-weak: #2f353b;
-  --fy-hover: rgba(141, 177, 200, 0.09);
-  --fy-sel: rgba(141, 177, 200, 0.15);
-  --fy-paper: #181b1f;
-  --fy-panel: #1b1f23;
-  --fy-panel-2: #1e2226;
   --fy-ink: #e9e5da;
   --fy-dim: #a7adb4;
   --fy-faint: #858c94;
@@ -4121,14 +4080,7 @@ body.theme-dark .fy-dock-overlay {
   --fy-sage: #86a9a2;
   /* 暗色区的 L* 全挤在 13 附近：混黑 8% 只有 −1.2 ΔL，浅图那档等于没做。
      32% 才拿到 −5.4 ΔL ≈ 浅图 8% 的观感。 */
-  --fy-slot: #14171a;
-  --fy-slot-inset: rgba(0, 0, 0, 0.5);
 
-  --background-primary: var(--fy-paper);
-  --background-primary-alt: #1e2226;
-  --background-secondary: var(--fy-panel);
-  --background-secondary-alt: var(--fy-panel-2);
-  --background-modifier-form-field: #20242a;
   --background-modifier-border: var(--fy-line);
   --background-modifier-border-hover: var(--fy-line-strong);
   --background-modifier-border-focus: var(--fy-line-strong);
@@ -4137,7 +4089,6 @@ body.theme-dark .fy-dock-overlay {
   --text-normal: var(--fy-ink);
   --text-muted: var(--fy-dim);
   --text-faint: var(--fy-faint);
-  --text-on-accent: #12181c;
   --text-selection: rgba(141, 177, 200, 0.22);
   --text-accent: var(--fy-accent-2);
   --text-accent-hover: var(--fy-accent-2);
@@ -8603,25 +8554,25 @@ body.theme-dark .fangyu-view .fy-show {
 /* ---- 浅色 ---- */
 .fangyu-view .fy-flywin,
 .fy-dock-overlay .fy-flywin {
-  background: #fbfbf6;
-  border-color: rgba(30, 26, 18, 0.34);
+  background: var(--fy-paper-2);
+  border-color: var(--fy-line-strong);
   border-radius: 2px;
   box-shadow: -10px 28px 60px rgba(30, 26, 18, 0.07), -5px 4px 9px rgba(30, 26, 18, 0.12);
 }
 .fangyu-view .fy-flywin .fy-flybody,
 .fy-dock-overlay .fy-flywin .fy-flybody {
-  background: #eceee7;
+  background: var(--fy-well);
   box-shadow: inset 0 3px 6px rgba(30, 26, 18, 0.10);
 }
 .fangyu-view .fy-layer-row,
 .fy-dock-overlay .fy-layer-row {
   background: rgba(243, 244, 238, 0.72);
-  border-color: rgba(30, 26, 18, 0.34);
+  border-color: var(--fy-line-strong);
 }
 .fangyu-view .fy-layer-row.is-sel,
 .fy-dock-overlay .fy-layer-row.is-sel {
   background: color-mix(in srgb, #1b3fa0 8%, #f3f4ee);
-  border-color: rgba(30, 26, 18, 0.34);
+  border-color: var(--fy-line-strong);
 }
 .fangyu-view .fy-flywin .fy-flytab.on,
 .fy-dock-overlay .fy-flywin .fy-flytab.on,
@@ -8635,7 +8586,7 @@ body.theme-dark .fangyu-view .fy-show {
   content: none;
 }
 .fangyu-view .fy-statusbar {
-  background: #f7f7f2;
+  background: var(--fy-paper-1);
   border-bottom: 1px solid rgba(30, 26, 18, 0.34);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
@@ -8644,7 +8595,7 @@ body.theme-dark .fangyu-view .fy-show {
   padding: 3px 7px;
   border: 1px solid rgba(30, 26, 18, 0.18);
   border-radius: 2px;
-  background: #fbfbf6;
+  background: var(--fy-paper-2);
   color: #5b6472;
 }
 /* 顶栏三段：竖排分区脊，先有线再有留白 */
@@ -8668,7 +8619,7 @@ body.theme-dark .fangyu-view .fy-show {
   user-select: none;
 }
 .fangyu-view .fy-toolrail {
-  background: #f7f7f2;
+  background: var(--fy-paper-1);
   box-shadow: inset 1px 0 0 rgba(30, 26, 18, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 .fangyu-view .fy-toolrail .fy-rt {
@@ -8680,20 +8631,20 @@ body.theme-dark .fangyu-view .fy-show {
   box-shadow: inset 2px 0 0 #1b3fa0;
 }
 .fangyu-view .fy-dockpanel {
-  background: #f7f7f2;
+  background: var(--fy-paper-1);
   border-left: 1px solid rgba(30, 26, 18, 0.34);
   border-radius: 2px 0 0 2px;
   box-shadow: -7px 18px 40px rgba(30, 26, 18, 0.06), -3px 3px 7px rgba(30, 26, 18, 0.12);
 }
 .fangyu-view .fy-dockhead {
-  background: #f7f7f2;
+  background: var(--fy-paper-1);
 }
 .fangyu-view .fy-dockbody {
-  background: #eceee7;
+  background: var(--fy-well);
   box-shadow: inset 0 3px 6px rgba(30, 26, 18, 0.10);
 }
 .fangyu-view .fy-show {
-  background: #eceee7;
+  background: var(--fy-well);
   border-top: 1px solid rgba(30, 26, 18, 0.34);
   box-shadow: inset 0 4px 9px rgba(30, 26, 18, 0.10), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
 }
@@ -8758,8 +8709,8 @@ body.theme-dark .fangyu-view .fy-dockpanel {
 
 /* 展开坞的图签条 / 页签 / 面板卡：同一套卷宗语言 */
 .fangyu-view .fy-exhead {
-  background: #f7f7f2;
-  border-bottom-color: rgba(30, 26, 18, 0.34);
+  background: var(--fy-paper-1);
+  border-bottom-color: var(--fy-line-strong);
 }
 .fangyu-view .fy-exhead-title {
   color: #5b6472;
@@ -8778,11 +8729,11 @@ body.theme-dark .fangyu-view .fy-dockpanel {
 .fangyu-view .fy-expanel {
   border-radius: 2px;
   border-color: rgba(30, 26, 18, 0.18);
-  background: #fbfbf6;
+  background: var(--fy-paper-2);
 }
 /* 面板正文原来吃主题的冷蓝底，换成面板自己的纸色 */
 .fangyu-view .fy-expanel .fy-toolbody {
-  background: #fbfbf6;
+  background: var(--fy-paper-2);
 }
 body.theme-dark .fangyu-view .fy-exhead {
   background: #1a1e24;
@@ -8851,40 +8802,37 @@ body.theme-dark .fangyu-view .fy-show {
   box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
 }
 
-/* ---- 演出台内部：换成暖纸，不再和外壳冷暖分裂 ---- */
+/* ---- 演出台内部 ----
+   2026-11-05 色值审计 B：这一段原先把 9 个短名全部硬写（浅 9 条 + 夜 9 条），
+   而 L6207 的 `.fy-show` 别名块本来就是从 --fy-* 派生的 —— 字面量只是把派生盖住。
+   实测：夜版 9 条与全局令牌一字不差、浅色 8 条也是同值，所以整块删除 = 零观感变化，
+   并且 --muted 顺带并到 --fy-dim（#5b6472 → #5a6478，ΔL* +0.14，肉眼不可辨）。
+   唯一留下的是浅色的 --panel：它当时取的是凹槽档 #eceee7(=--fy-well)，
+   而夜版那条取的是外壳档 #1a1e24(=--fy-panel) —— 同一属性两主题差一档。
+   ⚠ 这条差档必须**分主题写**：只给浅色留 var(--fy-well) 而不补夜版，
+   夜版的演出册/时间尺/panbar/册底会一起掉到 #0f1217（真机普查抓到过这个回归）。
+   要「内部比外壳深一档」就把夜版也改成 var(--fy-well)（观感会变深，需重拍对比）；
+   要「与外壳同档」就删掉浅色那行（#eceee7 → #f7f7f2，ΔL* 3.33 看得出）。待用户定。 */
 .fangyu-view .fy-show {
-  --paper: #f3f4ee;
-  --panel: #eceee7;
-  --well: #eceee7;
-  --ink: #10151f;
-  --muted: #5b6472;
-  --line: rgba(30, 26, 18, 0.18);
-  --line-strong: rgba(30, 26, 18, 0.34);
-  --line-weak: rgba(30, 26, 18, 0.08);
+  --panel: var(--fy-well);
 }
 body.theme-dark .fangyu-view .fy-show {
-  --paper: #15181d;
-  --panel: #1a1e24;
-  --well: #0f1217;
-  --ink: #e9e5da;
-  --muted: #a7adb4;
-  --line: #343b44;
-  --line-strong: rgba(141, 177, 200, 0.42);
-  --line-weak: #262c33;
+  /* 夜版维持外壳档，与删除字面量块之前的观感一致 */
+  --panel: var(--fy-panel);
 }
 
 /* ---- 起步卡：从硬偏移换成软纸层 ---- */
 .fangyu-view .fy-empty-cta {
-  background: #fbfbf6;
-  border-color: rgba(30, 26, 18, 0.34);
+  background: var(--fy-paper-2);
+  border-color: var(--fy-line-strong);
   box-shadow: -10px 24px 50px rgba(30, 26, 18, 0.10), -4px 4px 8px rgba(30, 26, 18, 0.12);
 }
 .fangyu-view .fy-empty-cta .k { color: #1b3fa0; }
-.fangyu-view .fy-empty-cta .t { color: #10151f; }
+.fangyu-view .fy-empty-cta .t { color: var(--fy-ink); }
 .fangyu-view .fy-empty-cta .b { color: #5b6472; }
 .fangyu-view .fy-empty-cta .a .eb {
   color: #5b6472;
-  border-color: rgba(30, 26, 18, 0.34);
+  border-color: var(--fy-line-strong);
 }
 body.theme-dark .fangyu-view .fy-empty-cta {
   background: #20252b;
@@ -8903,8 +8851,8 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
 /* 图签条也换成暖纸；主题的 secondary-alt 是冷蓝，衬得蓝页签像贴在玻璃上 */
 .fangyu-view .fy-flywin .fy-flytabs,
 .fy-dock-overlay .fy-flywin .fy-flytabs {
-  background: #f7f7f2;
-  border-bottom-color: rgba(30, 26, 18, 0.34);
+  background: var(--fy-paper-1);
+  border-bottom-color: var(--fy-line-strong);
 }
 /* 未激活页签不能吃主题的按钮冷底：透明，只留字 */
 .fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab,
@@ -8942,7 +8890,7 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
 }
 .fangyu-view .fy-layer-row.is-sel:hover,
 .fy-dock-overlay .fy-layer-row.is-sel:hover {
-  background: #fbfbf6;
+  background: var(--fy-paper-2);
 }
 /* 行角裁切标记撤掉：每屏最多三处，不能每行一枚 */
 .fangyu-view .fy-layer-row::after,
@@ -8952,7 +8900,7 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
 /* 选中：铺一张更亮的纸 + 上下一道实线，不用蓝底 */
 .fangyu-view .fy-layer-row.is-sel,
 .fy-dock-overlay .fy-layer-row.is-sel {
-  background: #fbfbf6;
+  background: var(--fy-paper-2);
   border-top: 1px solid rgba(30, 26, 18, 0.18);
   border-bottom: 1px solid rgba(30, 26, 18, 0.18);
 }
