@@ -2640,7 +2640,7 @@ body.theme-dark .fy-chip-tint {
 .fangyu-view .fy-srch input[type="text"]:focus,
 .fy-dock-overlay .fy-srch input[type="text"]:focus,
 .fy-srch input[type="text"]:focus {
-  border-bottom-color: var(--fy-vermillion, #b04a35);
+  border-bottom-color: var(--fy-vermillion, var(--fy-vermillion));
   box-shadow: none;
 }
 
@@ -4912,16 +4912,16 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 }
 /* 模式章：浏览=低调，演出=丹朱描边，演示=实心 */
 .fangyu-view .fy-statusbar .fy-sb-mode.show {
-  border-color: var(--fy-vermillion, #b04a35);
-  color: var(--fy-vermillion, #b04a35);
+  border-color: var(--fy-vermillion, var(--fy-vermillion));
+  color: var(--fy-vermillion, var(--fy-vermillion));
 }
 .fangyu-view .fy-statusbar .fy-sb-mode.present {
-  border-color: var(--fy-vermillion, #b04a35);
-  background: color-mix(in srgb, var(--fy-vermillion, #b04a35) 12%, transparent);
-  color: var(--fy-vermillion, #b04a35);
+  border-color: var(--fy-vermillion, var(--fy-vermillion));
+  background: color-mix(in srgb, var(--fy-vermillion, var(--fy-vermillion)) 12%, transparent);
+  color: var(--fy-vermillion, var(--fy-vermillion));
 }
 .fangyu-view .fy-statusbar button.fy-sb-mode.show:hover {
-  background: color-mix(in srgb, var(--fy-vermillion, #b04a35) 8%, transparent);
+  background: color-mix(in srgb, var(--fy-vermillion, var(--fy-vermillion)) 8%, transparent);
 }
 /* 聚焦清除：只占一个 × 宽 */
 .fangyu-view .fy-statusbar .fy-sb-focus-clear {
@@ -8433,7 +8433,7 @@ body.theme-dark .fy-dock-overlay {
 .fangyu-view .fy-statusbar {
   background: var(--fy-paper-1);
   border-bottom: 1px solid var(--fy-line-strong);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 1px 0 var(--fy-load-sheen);
 }
 body.theme-dark .fangyu-view .fy-statusbar {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
@@ -8539,7 +8539,7 @@ body.theme-dark .fangyu-view .fy-toolrail {
 .fangyu-view .fy-show {
   background: var(--fy-well);
   border-top: 1px solid var(--fy-line-strong);
-  box-shadow: inset 0 4px 9px rgba(30, 26, 18, 0.10), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: inset 0 4px 9px var(--fy-slot-inset), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
 }
 body.theme-dark .fangyu-view .fy-show {
   box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
@@ -8557,12 +8557,12 @@ body.theme-dark .fangyu-view .fy-show {
   background: var(--fy-paper-2);
   border-color: var(--fy-line-strong);
   border-radius: 2px;
-  box-shadow: -10px 28px 60px rgba(30, 26, 18, 0.07), -5px 4px 9px rgba(30, 26, 18, 0.12);
+  box-shadow: -10px 28px 60px var(--fy-sel), -5px 4px 9px rgba(30, 26, 18, 0.12);
 }
 .fangyu-view .fy-flywin .fy-flybody,
 .fy-dock-overlay .fy-flywin .fy-flybody {
   background: var(--fy-well);
-  box-shadow: inset 0 3px 6px rgba(30, 26, 18, 0.10);
+  box-shadow: inset 0 3px 6px var(--fy-slot-inset);
 }
 .fangyu-view .fy-layer-row,
 .fy-dock-overlay .fy-layer-row {
@@ -8571,15 +8571,15 @@ body.theme-dark .fangyu-view .fy-show {
 }
 .fangyu-view .fy-layer-row.is-sel,
 .fy-dock-overlay .fy-layer-row.is-sel {
-  background: color-mix(in srgb, #1b3fa0 8%, #f3f4ee);
+  background: color-mix(in srgb, var(--fy-accent) 8%, var(--fy-paper-0));
   border-color: var(--fy-line-strong);
 }
 .fangyu-view .fy-flywin .fy-flytab.on,
 .fy-dock-overlay .fy-flywin .fy-flytab.on,
 .fangyu-view .fy-flywin .fy-flytabs.is-single .fy-flytab.on,
 .fy-dock-overlay .fy-flywin .fy-flytabs.is-single .fy-flytab.on {
-  background: #1b3fa0;
-  color: #fffef9;
+  background: var(--fy-accent);
+  color: var(--fy-paper-3);
 }
 .fangyu-view .fy-flywin .fy-flytab.on::after,
 .fy-dock-overlay .fy-flywin .fy-flytab.on::after {
@@ -8587,13 +8587,13 @@ body.theme-dark .fangyu-view .fy-show {
 }
 .fangyu-view .fy-statusbar {
   background: var(--fy-paper-1);
-  border-bottom: 1px solid rgba(30, 26, 18, 0.34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  border-bottom: 1px solid var(--fy-line-strong);
+  box-shadow: inset 0 1px 0 var(--fy-load-sheen);
 }
 .fangyu-view .fy-statusbar .fy-chip {
   font-size: 11px;
   padding: 3px 7px;
-  border: 1px solid rgba(30, 26, 18, 0.18);
+  border: 1px solid var(--fy-line);
   border-radius: 2px;
   background: var(--fy-paper-2);
   color: #5b6472;
@@ -8608,8 +8608,8 @@ body.theme-dark .fangyu-view .fy-show {
   display: flex;
   align-items: center;
   padding: 0 4px;
-  border-left: 1px dashed rgba(30, 26, 18, 0.18);
-  color: #1b3fa0;
+  border-left: 1px dashed var(--fy-line);
+  color: var(--fy-accent);
   font-family: var(--font-monospace), ui-monospace, Menlo, Consolas, monospace;
   font-size: 7px;
   letter-spacing: 0.1em;
@@ -8620,19 +8620,19 @@ body.theme-dark .fangyu-view .fy-show {
 }
 .fangyu-view .fy-toolrail {
   background: var(--fy-paper-1);
-  box-shadow: inset 1px 0 0 rgba(30, 26, 18, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  box-shadow: inset 1px 0 0 var(--fy-line), inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 .fangyu-view .fy-toolrail .fy-rt {
   border-radius: 2px;
 }
 .fangyu-view .fy-toolrail .fy-rt.is-cur {
   background: rgba(27, 63, 160, 0.08);
-  color: #1b3fa0;
-  box-shadow: inset 2px 0 0 #1b3fa0;
+  color: var(--fy-accent);
+  box-shadow: inset 2px 0 0 var(--fy-accent);
 }
 .fangyu-view .fy-dockpanel {
   background: var(--fy-paper-1);
-  border-left: 1px solid rgba(30, 26, 18, 0.34);
+  border-left: 1px solid var(--fy-line-strong);
   border-radius: 2px 0 0 2px;
   box-shadow: -7px 18px 40px rgba(30, 26, 18, 0.06), -3px 3px 7px rgba(30, 26, 18, 0.12);
 }
@@ -8641,12 +8641,12 @@ body.theme-dark .fangyu-view .fy-show {
 }
 .fangyu-view .fy-dockbody {
   background: var(--fy-well);
-  box-shadow: inset 0 3px 6px rgba(30, 26, 18, 0.10);
+  box-shadow: inset 0 3px 6px var(--fy-slot-inset);
 }
 .fangyu-view .fy-show {
   background: var(--fy-well);
-  border-top: 1px solid rgba(30, 26, 18, 0.34);
-  box-shadow: inset 0 4px 9px rgba(30, 26, 18, 0.10), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
+  border-top: 1px solid var(--fy-line-strong);
+  box-shadow: inset 0 4px 9px var(--fy-slot-inset), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
 }
 
 /* ---- 夜版 ---- */
@@ -8721,14 +8721,14 @@ body.theme-dark .fangyu-view .fy-dockpanel {
   padding: 6px 11px;
 }
 .fangyu-view .fy-extab.on {
-  background: #1b3fa0;
-  color: #fffef9;
+  background: var(--fy-accent);
+  color: var(--fy-paper-3);
   border-color: transparent;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
 }
 .fangyu-view .fy-expanel {
   border-radius: 2px;
-  border-color: rgba(30, 26, 18, 0.18);
+  border-color: var(--fy-line);
   background: var(--fy-paper-2);
 }
 /* 面板正文原来吃主题的冷蓝底，换成面板自己的纸色 */
@@ -8771,7 +8771,7 @@ body.theme-dark .fangyu-view .fy-expanel .fy-toolbody {
   top: 0;
   bottom: 0;
   width: 13px;
-  background-color: #eceee7;
+  background-color: var(--fy-well);
   background-image:
     radial-gradient(circle, var(--fy-spine-dot) 0 2.2px, transparent 2.4px),
     radial-gradient(circle, var(--fy-spine-dot) 0 2.2px, transparent 2.4px),
@@ -8779,7 +8779,7 @@ body.theme-dark .fangyu-view .fy-expanel .fy-toolbody {
   background-repeat: no-repeat;
   background-position: 3.5px 22%, 3.5px 50%, 3.5px 78%;
   background-size: 6px 6px;
-  border-right: 1px solid rgba(30, 26, 18, 0.18);
+  border-right: 1px solid var(--fy-line);
   pointer-events: none;
 }
 body.theme-dark .fangyu-view .fy-dockpanel {
@@ -8825,9 +8825,9 @@ body.theme-dark .fangyu-view .fy-show {
 .fangyu-view .fy-empty-cta {
   background: var(--fy-paper-2);
   border-color: var(--fy-line-strong);
-  box-shadow: -10px 24px 50px rgba(30, 26, 18, 0.10), -4px 4px 8px rgba(30, 26, 18, 0.12);
+  box-shadow: -10px 24px 50px var(--fy-slot-inset), -4px 4px 8px rgba(30, 26, 18, 0.12);
 }
-.fangyu-view .fy-empty-cta .k { color: #1b3fa0; }
+.fangyu-view .fy-empty-cta .k { color: var(--fy-accent); }
 .fangyu-view .fy-empty-cta .t { color: var(--fy-ink); }
 .fangyu-view .fy-empty-cta .b { color: #5b6472; }
 .fangyu-view .fy-empty-cta .a .eb {
@@ -8863,8 +8863,8 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
 /* 激活页签只切右下角 8px；单工具浮窗的标题条不切 */
 .fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on,
 .fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on {
-  background: #1b3fa0;
-  color: #fffef9;
+  background: var(--fy-accent);
+  color: var(--fy-paper-3);
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
 }
 
@@ -8873,7 +8873,7 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
 .fy-dock-overlay .fy-layer-row {
   margin: 0 2px;
   border: 0;
-  border-bottom: 1px dashed rgba(30, 26, 18, 0.18);
+  border-bottom: 1px dashed var(--fy-line);
   border-radius: 0;
   background: transparent;
   box-shadow: none;
@@ -8901,8 +8901,8 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
 .fangyu-view .fy-layer-row.is-sel,
 .fy-dock-overlay .fy-layer-row.is-sel {
   background: var(--fy-paper-2);
-  border-top: 1px solid rgba(30, 26, 18, 0.18);
-  border-bottom: 1px solid rgba(30, 26, 18, 0.18);
+  border-top: 1px solid var(--fy-line);
+  border-bottom: 1px solid var(--fy-line);
 }
 /* 朱砂楔：4px，上下收口 */
 .fangyu-view .fy-layer-row.is-sel::before,
@@ -8912,7 +8912,7 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
   bottom: 0;
   width: 4px;
   border-radius: 0;
-  background: #b04a35;
+  background: var(--fy-vermillion);
   clip-path: polygon(0 0, 100% 18%, 100% 82%, 0 100%);
 }
 /* 规模条收成一条点线：账页行里不该再压一条厚色带 */
@@ -8934,8 +8934,8 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
 }
 .fangyu-view .fy-layer-row.is-sel .fy-layer-count,
 .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
-  background: #b04a35;
-  border-color: #b04a35;
+  background: var(--fy-vermillion);
+  border-color: var(--fy-vermillion);
 }
 
 /* ---- 卷宗结构 · 夜版 ---- */
