@@ -7534,13 +7534,11 @@ body.theme-dark .fy-preset-btn.is-primary { color: #1f1a14; }
 .fy-tour-card .dots i { width: 4px; height: 4px; background: var(--fy-line-strong); }
 .fy-tour-card .dots i.on { background: var(--fy-accent); }
 
-/* 全局快速跳转 */
-.fy-quick-jump .prompt {
-  width: min(620px, 92vw);
-}
+/* 全局快速跳转。外壳（纸/框/阴影/宽）与选中态都归到文末 .fangyu-modal 一处，
+   这里只留条目内部；旧的两条：`.fy-quick-jump .prompt{width}` 永不命中（死码），
+   `border-radius:3px` 被图幅卡直角规则顶掉，已删。 */
 .fy-quick-jump .fy-qj-item {
   padding: 5px 10px !important;
-  border-radius: 3px;
 }
 .fy-quick-jump .fy-qj-row {
   display: flex;
@@ -9055,7 +9053,7 @@ body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
   font-kerning: normal;
 }
 
-/* 弹窗外壳走纸色 + 墨色。
+/* 弹窗外壳：纸 3 + 墨 + 图幅卡框（2026-11-05 用户在预览器拍 A2 B2 C1 D1）
    ⚠ Obsidian 把 --modal-background 直接定在 .modal 上（实测 #ffffff），
    不是从 --background-primary 派生 —— 只铺那一串对弹窗外壳无效，必须显式覆盖这一个。
    ⚠ 外壳文字同理：.modal 自己没有 color 规则（实测 matched styles 里只有 background-color），
@@ -9063,11 +9061,111 @@ body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
    夜版继承到的是第三方主题的值，跟我们的 --fy-ink 不同档。显式写死成令牌才只有一套。
    ⚠ --prompt-background 是 Blue Topaz 里的字面量 #ffffff，两个主题都取到它（实测夜版
    快速跳转 = 白底 + 我们的浅墨 = 1.26:1，等于看不见）—— 搜索类弹窗的壳也必须在覆盖。
-   三者都靠上面映射块里的 --fy-* 自动分主题取值，这里不再写第二遍。 */
-.fangyu-modal {
-  --modal-background: var(--fy-paper);
-  --prompt-background: var(--fy-paper);
+   ⚠ A2 的连带项：弹窗里的「框内表面」必须让位到凹槽。实测 .health-list / .health-filter /
+   .health-btn 都吃 --background-primary，输入框吃 --background-modifier-form-field，
+   两档原本都等于 paper3 —— 外壳升到 paper3 后不挪就是同色看不见。
+   ⚠ D1：图标灰原本吃主题的 --icon-color #7f7f7f，浅夜同值、不跟主题走（实测视图内
+   取到 #7f7f7f 的元素 0 处，所以只铺弹窗这一档）。并到 faint 后实测浅版关闭键 3.06:1
+   （预览器按 paper0 底估的是 2.79:1，外壳升到 paper3 后抬上来的），刚过 UI 组件 3:1 下限。
+   ⚠ 选择器必须双类（.modal.fangyu-modal / .prompt.fangyu-modal）：单类 0,1,0 会被
+   核心 `.modal{box-shadow:var(--shadow-l)}` 和 Blue Topaz `.prompt{border:none;
+   box-shadow:0 0 10px 1px …}` 按源序顶掉（实测第一轮就是这样丢的）。弹窗根只有这两种，
+   19 个弹窗全部覆盖。 */
+.modal.fangyu-modal,
+.prompt.fangyu-modal {
+  position: relative;
+  --modal-background: var(--fy-paper-3);
+  --prompt-background: var(--fy-paper-3);
+  --background-primary: var(--fy-well);
+  --background-modifier-form-field: var(--fy-well);
+  --icon-color: var(--fy-faint);
+  /* 同族的另两个：搜索框的放大镜与清除键不吃 --icon-color，各自有字面量 #7f7f7f
+     （实测弹窗里唯一残留的第三档灰就是 .search-input-clear-button）。一并并到淡墨。 */
+  --search-icon-color: var(--fy-faint);
+  --search-clear-button-color: var(--fy-faint);
+  /* 搜索类弹窗宽度：旧规则 `.fy-quick-jump .prompt{width:…}` 是死码 —— modalEl 自己就带
+     fy-quick-jump，.prompt 不是它的后代，选择器永不命中（实测宽度一直是主题的 700px）。
+     改成喂 --prompt-width，一个来源。实测生效后 620px。 */
+  --prompt-width: min(620px, 92vw);
   color: var(--fy-ink);
+  /* C1：外壳的框 / 圆角 / 阴影原本三条全来自主题（浅 rgb(218,218,218)、夜 rgb(67,67,67)、
+     radius 15px、三层黑柔光）—— 收进图幅卡：1px 强调蓝直角框 + 暖灰浮起阴影。 */
+  border: 1px solid var(--fy-accent);
+  border-radius: 0;
+}
+
+/* 阴影单独一条：核心规则 `.modal-container.mod-dim .modal{box-shadow:var(--shadow-l)}`
+   权重 0,3,0，块里的 0,2,0 压不住（实测第一轮外壳阴影还是主题的三层黑）。
+   框和圆角没有这个对手，所以只把 box-shadow 提到这里，值仍只有一处出处。 */
+.modal-container .modal.fangyu-modal,
+.modal-container.mod-dim .modal.fangyu-modal,
+.modal-container .prompt.fangyu-modal {
+  box-shadow: var(--fy-sh-fly);
+}
+
+/* 夜版配对：上面两条 --background-primary / --form-field 单类权重 0,1,0，
+   赢不过卷宗夜块（body.theme-dark … 的 0,2,1，实测夜版列表框还停在 paper0）。
+   同选择器补一档夜版，写在夜块之后才压得住 —— 值仍是同一个 --fy-well，不新开出处。 */
+body.theme-dark .modal.fangyu-modal,
+body.theme-dark .prompt.fangyu-modal {
+  --background-primary: var(--fy-well);
+  --background-modifier-form-field: var(--fy-well);
+}
+
+/* 弹窗里的裸输入框：Blue Topaz 给 input[type=text] 铺的是字面量 rgba(255,255,255,.824)，
+   完全不吃 --background-modifier-form-field（实测素材包浏览的搜索框就是它，白块浮在纸上）。
+   不接过来的话 A2 的「输入框落凹槽」在这类框上是空话。描边与字色本来就走我们的令牌，不动。 */
+.modal.fangyu-modal input[type="text"],
+.modal.fangyu-modal input[type="search"],
+.modal.fangyu-modal input:not([type]),
+.modal.fangyu-modal textarea,
+.prompt.fangyu-modal input[type="text"],
+.prompt.fangyu-modal input[type="search"],
+.prompt.fangyu-modal input:not([type]),
+.prompt.fangyu-modal textarea {
+  background: var(--fy-well);
+}
+
+/* 裁切标记：图幅卡的两角定位线。浮窗那套探出框外 -4px，弹窗不行 ——
+   实测 .modal 是 overflow:auto、.prompt 是 hidden，探出去直接被裁，
+   所以收进框内 3px（外壳 padding 16px，压在留白里不碰内容）。 */
+.modal.fangyu-modal::before,
+.modal.fangyu-modal::after,
+.prompt.fangyu-modal::before,
+.prompt.fangyu-modal::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  z-index: 1;
+  --fy-mark: var(--fy-line-strong);
+}
+.modal.fangyu-modal::before,
+.prompt.fangyu-modal::before {
+  left: 3px;
+  top: 3px;
+  border-left: 1px solid var(--fy-mark);
+  border-top: 1px solid var(--fy-mark);
+}
+.modal.fangyu-modal::after,
+.prompt.fangyu-modal::after {
+  right: 3px;
+  bottom: 3px;
+  border-right: 1px solid var(--fy-mark);
+  border-bottom: 1px solid var(--fy-mark);
+}
+
+/* B2：搜索类弹窗的条目语言。选中态原本是 Blue Topaz 的
+   `.suggestion-item.is-selected{background-color:var(--theme-color-translucent-015)}`
+   （= 强调蓝 15%，浅夜同值），比核心规则的 --background-modifier-hover 更靠后所以它赢；
+   这里用三档选择器接管，并把图幅卡的丹朱压边给到当前行。 */
+.fangyu-modal .suggestion-item {
+  border-radius: 0;
+}
+.fangyu-modal .suggestion-item.is-selected {
+  background: var(--fy-sel);
+  box-shadow: inset 2px 0 0 var(--fy-vermillion);
 }
 
 /* 顶栏：图名 / 分区脊 / 状态章，三级就够 */
