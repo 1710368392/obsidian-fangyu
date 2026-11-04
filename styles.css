@@ -2640,7 +2640,7 @@ body.theme-dark .fy-chip-tint {
 .fangyu-view .fy-srch input[type="text"]:focus,
 .fy-dock-overlay .fy-srch input[type="text"]:focus,
 .fy-srch input[type="text"]:focus {
-  border-bottom-color: var(--fy-vermillion, var(--fy-vermillion));
+  border-bottom-color: var(--fy-vermillion, #b04a35);
   box-shadow: none;
 }
 
@@ -4917,16 +4917,16 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 }
 /* 模式章：浏览=低调，演出=丹朱描边，演示=实心 */
 .fangyu-view .fy-statusbar .fy-sb-mode.show {
-  border-color: var(--fy-vermillion, var(--fy-vermillion));
-  color: var(--fy-vermillion, var(--fy-vermillion));
+  border-color: var(--fy-vermillion, #b04a35);
+  color: var(--fy-vermillion, #b04a35);
 }
 .fangyu-view .fy-statusbar .fy-sb-mode.present {
-  border-color: var(--fy-vermillion, var(--fy-vermillion));
-  background: color-mix(in srgb, var(--fy-vermillion, var(--fy-vermillion)) 12%, transparent);
-  color: var(--fy-vermillion, var(--fy-vermillion));
+  border-color: var(--fy-vermillion, #b04a35);
+  background: color-mix(in srgb, var(--fy-vermillion, #b04a35) 12%, transparent);
+  color: var(--fy-vermillion, #b04a35);
 }
 .fangyu-view .fy-statusbar button.fy-sb-mode.show:hover {
-  background: color-mix(in srgb, var(--fy-vermillion, var(--fy-vermillion)) 8%, transparent);
+  background: color-mix(in srgb, var(--fy-vermillion, #b04a35) 8%, transparent);
 }
 /* 聚焦清除：只占一个 × 宽 */
 .fangyu-view .fy-statusbar .fy-sb-focus-clear {
