@@ -1,5 +1,6 @@
 import { App, Modal, Notice, Setting } from "obsidian";
 import { parseSvgIcon } from "../map/icons";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface NewIconData {
   name: string;
@@ -24,6 +25,7 @@ export class NewIconModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-newicon");

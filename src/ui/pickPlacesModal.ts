@@ -8,6 +8,7 @@ import { App, Modal } from "obsidian";
 import type { Place } from "../index/placeIndex";
 import { makeSearchField, stepHits } from "./searchField";
 import { ensureRailsIn } from "./scrollRail";
+import { styleFangyuModal } from "./modalStyle";
 
 export class PickPlacesModal extends Modal {
   private sel = new Set<string>();
@@ -28,6 +29,7 @@ export class PickPlacesModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-pick");

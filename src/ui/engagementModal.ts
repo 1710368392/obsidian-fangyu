@@ -18,6 +18,7 @@ import {
   type SideDraft,
 } from "../index/engagements";
 import { formatYear } from "../geo/year";
+import { styleFangyuModal } from "./modalStyle";
 
 export class EngagementModal extends Modal {
   private drafts: EngagementDraft[];
@@ -39,6 +40,7 @@ export class EngagementModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-eng-edit");

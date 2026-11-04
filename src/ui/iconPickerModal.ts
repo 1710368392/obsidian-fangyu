@@ -1,6 +1,7 @@
 import { App, Modal } from "obsidian";
 import { iconDef } from "../map/icons";
 import { makeSearchField, stepHits } from "./searchField";
+import { styleFangyuModal } from "./modalStyle";
 
 /** 给单个标点选图标：内置 + 自定义，第一格是「无」（= 按分组推导） */
 export class IconPickerModal extends Modal {
@@ -28,6 +29,7 @@ export class IconPickerModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-iconpick");

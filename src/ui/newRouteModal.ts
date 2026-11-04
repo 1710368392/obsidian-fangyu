@@ -9,6 +9,7 @@
  */
 import { App, Modal, Notice } from "obsidian";
 import { FangyuRoute, ROUTE_PRESETS } from "../index/placeIndex";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface SketchStop {
   /** 引用目标（笔记名/路径），坐标站为空 */
@@ -45,6 +46,7 @@ export class NewRouteModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-nroute");

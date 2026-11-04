@@ -13,6 +13,7 @@ import {
   type PresetCatalog,
   type PresetItem,
 } from "../pack/preset";
+import { styleFangyuModal } from "./modalStyle";
 
 type Tab = "story" | "route" | "place";
 
@@ -35,6 +36,7 @@ class PresetBrowserModal extends Modal {
   }
 
   async onOpen() {
+    styleFangyuModal(this);
     this.modalEl.addClass("fy-preset-modal");
     this.titleEl.empty();
     // 用户已经主动打开过浏览器，就别在下次开图再弹首次提示

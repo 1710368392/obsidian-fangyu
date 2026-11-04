@@ -1,6 +1,7 @@
 import { App, FuzzySuggestModal, Modal, TFile } from "obsidian";
 import { iconDef } from "../map/icons";
 import { buildEmbedLink } from "./embedLink";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface NewPlaceData {
   name: string;
@@ -65,6 +66,7 @@ export class NewPlaceModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-newplace");

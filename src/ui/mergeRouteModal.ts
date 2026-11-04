@@ -1,6 +1,7 @@
 /** 合并路线的目标选择弹窗：只列同一本路线册里的其它路线。 */
 import { Modal } from "obsidian";
 import type { App } from "obsidian";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface MergeCandidate {
   id: string;
@@ -19,6 +20,7 @@ export class MergeRouteModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-pick");

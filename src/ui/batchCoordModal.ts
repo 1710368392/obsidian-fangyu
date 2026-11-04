@@ -1,5 +1,6 @@
 import { App, Modal, TFile } from "obsidian";
 import { Extracted } from "../ai/extract";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface BatchRow {
   file: TFile;
@@ -18,6 +19,7 @@ export class BatchCoordModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-batch");

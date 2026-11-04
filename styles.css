@@ -863,7 +863,7 @@ body.theme-dark .fy-chip-tint {
 
 .fy-vhead:hover,
 .fy-vhead.is-drag {
-  background: var(--fy-vermillion, #b04a35);
+  background: var(--fy-vermillion);
 }
 
 /* 轨带预留（V1 落地实测修正）：轨压在右缘 10px 带上，所以挂轨的滚动容器
@@ -1319,12 +1319,16 @@ body.theme-dark .fy-chip-tint {
    改这一个数就能整体调（行高 / 字号 / 图标 / 缩略图 / 程度条都跟着走）。
    注意：只作用于「层行 + 层内容行」，不含面板顶部的搜索框与不透明条。 */
 .fangyu-view,
-.fy-dock-overlay {
+.fy-dock-overlay,
+.fangyu-modal {
   --fy-rs: 1.7;
-  /* 图层图标（文件夹）尺寸：B 方案卡头里 36×36，svg 给到 24px
-     （占 2/3，比原来 30/48 更满，小图标也能一眼认出是什么形状） */
   --fy-icon-w: 36px;
   --fy-icon-h: 36px;
+}
+.fangyu-view,
+.fy-dock-overlay {
+  /* 图层图标（文件夹）尺寸：B 方案卡头里 36×36，svg 给到 24px
+     （占 2/3，比原来 30/48 更满，小图标也能一眼认出是什么形状） */
 }
 
 /* ===== B 方案「卡片分组」：每个分组是一张小图幅 =====
@@ -2640,7 +2644,7 @@ body.theme-dark .fy-chip-tint {
 .fangyu-view .fy-srch input[type="text"]:focus,
 .fy-dock-overlay .fy-srch input[type="text"]:focus,
 .fy-srch input[type="text"]:focus {
-  border-bottom-color: var(--fy-vermillion, #b04a35);
+  border-bottom-color: var(--fy-vermillion);
   box-shadow: none;
 }
 
@@ -2661,7 +2665,7 @@ body.theme-dark .fy-chip-tint {
 
 /* 0 命中：计数转丹朱，一眼知道「白打了」 */
 .fy-srch.is-zero .fy-srch-hit {
-  color: var(--fy-vermillion, #b04a35);
+  color: var(--fy-vermillion);
 }
 
 .fy-srch-step {
@@ -2711,13 +2715,13 @@ body.theme-dark .fy-chip-tint {
 }
 
 .fy-srch-ruler i.lit {
-  background: var(--fy-vermillion, #b04a35);
+  background: var(--fy-vermillion);
   height: 8px;
 }
 
 /* ↑↓ 跳转停在哪儿：给那一格/那一行描一圈丹朱 */
 .is-hitpos {
-  outline: 1.5px solid var(--fy-vermillion, #b04a35);
+  outline: 1.5px solid var(--fy-vermillion);
   outline-offset: -1.5px;
 }
 
@@ -4050,11 +4054,9 @@ body.theme-dark .fy-chip-tint {
 /* ---------- 令牌：浅色（蓝图） ---------- */
 /* 2026-11-05 色值审计 A：本块原有 84 条声明，其中 50 条已被后文（同选择器的卷宗块）逐条接管，已删除；剩下的 --fy-accent / --fy-ink / --fy-dim / --fy-faint / --fy-vermillion / --fy-brass / --fy-sage 等是本套色板的**唯一来源**，不要在这里改档——改档请连同卷宗块一起核，否则两处会漂。 */
 .fangyu-view,
-.fy-dock-overlay {
+.fy-dock-overlay,
+.fangyu-modal {
   --fy-accent: #1b3fa0;
-  /* 实心强调蓝（激活页签、当前工具、选中行这类「成块的」强调）：
-     浅版与 --fy-accent 同档；夜版偏紫一档才在炭黑上立得住（2026-11-05 拍板具名）。
-     洗底与描边继续走 --fy-accent 的 alpha 形式，两档各有出处。 */
   --fy-accent-solid: var(--fy-accent);
   --fy-accent-2: #2e56b8;
   --fy-ink: #10151f;
@@ -4063,6 +4065,12 @@ body.theme-dark .fy-chip-tint {
   --fy-vermillion: #b04a35;
   --fy-brass: #94744a;
   --fy-sage: #5b7d78;
+}
+.fangyu-view,
+.fy-dock-overlay {
+  /* 实心强调蓝（激活页签、当前工具、选中行这类「成块的」强调）：
+     浅版与 --fy-accent 同档；夜版偏紫一档才在炭黑上立得住（2026-11-05 拍板具名）。
+     洗底与描边继续走 --fy-accent 的 alpha 形式，两档各有出处。 */
   /* 内容区「槽」：比页签条（--fy-panel-2 #e9edf6）再往靛蓝里混 8%。
      今天内容区与页签条同色，所以看着是平的——凹陷感全靠这一档 + 口沿内阴影。
      预览器实测：ΔL −4.9，正文对比度 13.7:1（AAA）。 */
@@ -4073,7 +4081,8 @@ body.theme-dark .fy-chip-tint {
  * 2026-10-26 对标路线工作室原型 [data-theme="night"]：
  * 中性炭黑底 + 蓝灰强调，红只留给路线与会战，不再整屏红黑反相。 */
 body.theme-dark .fangyu-view,
-body.theme-dark .fy-dock-overlay {
+body.theme-dark .fy-dock-overlay,
+body.theme-dark .fangyu-modal {
   --fy-accent: #8db1c8;
   --fy-accent-solid: #8fa9cc;
   --fy-accent-2: #b8d2e2;
@@ -4083,6 +4092,9 @@ body.theme-dark .fy-dock-overlay {
   --fy-vermillion: #d07a64;
   --fy-brass: #c2a26d;
   --fy-sage: #86a9a2;
+}
+body.theme-dark .fangyu-view,
+body.theme-dark .fy-dock-overlay {
   /* 暗色区的 L* 全挤在 13 附近：混黑 8% 只有 −1.2 ΔL，浅图那档等于没做。
      32% 才拿到 −5.4 ΔL ≈ 浅图 8% 的观感。 */
 
@@ -4117,7 +4129,8 @@ body.theme-dark .fy-dock-overlay {
  *   #096 悬浮动画 · 起伏周期 2.4s 正弦（幅度 8px，面板内同样要收）
  */
 .fangyu-view,
-.fy-dock-overlay {
+.fy-dock-overlay,
+.fangyu-modal {
   --fy-t-fast: 120ms;  /* 压印：沿用库内既有字面量（第 332 / 4266 行那批），不对应任何 motion-prompt 元素 */
   --fy-t-base: 300ms;  /* #081 / #086 的原值，两者进出都按这一档 */
   --fy-ease-out: cubic-bezier(0.215, 0.61, 0.355, 1);
@@ -7455,10 +7468,10 @@ body.theme-dark .fy-preset-btn.is-primary { color: #1f1a14; }
 }
 .fy-tour-ring {
   position: absolute;
-  border: 1.5px solid var(--fy-vermillion, #b04a35);
+  border: 1.5px solid var(--fy-vermillion);
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--fy-paper) 70%, transparent),
-    0 0 18px color-mix(in srgb, var(--fy-vermillion, #b04a35) 26%, transparent);
+    0 0 18px color-mix(in srgb, var(--fy-vermillion) 26%, transparent);
   border-radius: 3px;
   pointer-events: none;
   transition: left .18s ease, top .18s ease, width .18s ease, height .18s ease;
@@ -8345,30 +8358,36 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
  * ========================================================================== */
 
 .fangyu-view,
-.fy-dock-overlay {
+.fy-dock-overlay,
+.fangyu-modal {
   --fy-paper-0: #f3f4ee;
   --fy-paper-1: #f7f7f2;
   --fy-paper-2: #fbfbf6;
   --fy-paper-3: #fffef9;
   --fy-well: #eceee7;
-
   --fy-line: rgba(30, 26, 18, 0.18);
   --fy-line-strong: rgba(30, 26, 18, 0.34);
   --fy-line-weak: rgba(30, 26, 18, 0.08);
   --fy-hover: rgba(30, 26, 18, 0.045);
   --fy-sel: rgba(30, 26, 18, 0.07);
-
   --fy-paper: var(--fy-paper-0);
   --fy-panel: var(--fy-paper-1);
   --fy-panel-2: var(--fy-paper-2);
   --fy-slot: var(--fy-well);
   --fy-slot-inset: rgba(30, 26, 18, 0.10);
-
-  /* 轻：接触 1–2px、环境 40–60px；方向右上 → 阴影落左下 */
   --fy-sh-dock: -7px 18px 40px rgba(30, 26, 18, 0.06), -3px 3px 7px rgba(30, 26, 18, 0.12);
   --fy-sh-fly: -10px 28px 60px rgba(30, 26, 18, 0.07), -5px 4px 9px rgba(30, 26, 18, 0.12);
   --fy-edge-hi: inset 0 1px 0 rgba(255, 255, 255, 0.88), inset -1px 0 0 rgba(255, 255, 255, 0.34);
   --fy-edge-lo: inset 0 -1px 0 rgba(30, 26, 18, 0.06), inset 1px 0 0 rgba(30, 26, 18, 0.04);
+  --fy-fold: rgba(30, 26, 18, 0.045);
+  --fy-watermark: rgba(30, 26, 18, 0.028);
+}
+.fangyu-view,
+.fy-dock-overlay {
+
+
+
+  /* 轻：接触 1–2px、环境 40–60px；方向右上 → 阴影落左下 */
 
   --background-primary: var(--fy-paper-0);
   --background-primary-alt: var(--fy-paper-2);
@@ -8395,34 +8414,38 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
   --divider-color: var(--fy-line-weak);
   --tab-outline-color: var(--fy-line);
 
-  --fy-fold: rgba(30, 26, 18, 0.045);
-  --fy-watermark: rgba(30, 26, 18, 0.028);
 }
 
 body.theme-dark .fangyu-view,
-body.theme-dark .fy-dock-overlay {
+body.theme-dark .fy-dock-overlay,
+body.theme-dark .fangyu-modal {
   --fy-paper-0: #15181d;
   --fy-paper-1: #1a1e24;
   --fy-paper-2: #20252b;
   --fy-paper-3: #252b32;
   --fy-well: #0f1217;
-
   --fy-line: #343b44;
   --fy-line-strong: rgba(141, 177, 200, 0.42);
   --fy-line-weak: #262c33;
   --fy-hover: rgba(141, 177, 200, 0.09);
   --fy-sel: rgba(141, 177, 200, 0.15);
-
   --fy-paper: var(--fy-paper-0);
   --fy-panel: var(--fy-paper-1);
   --fy-panel-2: var(--fy-paper-2);
   --fy-slot: var(--fy-well);
   --fy-slot-inset: rgba(0, 0, 0, 0.5);
-
   --fy-sh-dock: -7px 18px 40px rgba(0, 0, 0, 0.36), -3px 3px 7px rgba(0, 0, 0, 0.44);
   --fy-sh-fly: -10px 28px 60px rgba(0, 0, 0, 0.42), -5px 4px 9px rgba(0, 0, 0, 0.5);
   --fy-edge-hi: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset -1px 0 0 rgba(255, 255, 255, 0.045);
   --fy-edge-lo: inset 0 -1px 0 rgba(0, 0, 0, 0.34), inset 1px 0 0 rgba(0, 0, 0, 0.24);
+  --fy-fold: rgba(141, 177, 200, 0.045);
+  --fy-watermark: rgba(141, 177, 200, 0.05);
+}
+body.theme-dark .fangyu-view,
+body.theme-dark .fy-dock-overlay {
+
+
+
 
   --background-primary: var(--fy-paper-0);
   --background-primary-alt: var(--fy-paper-2);
@@ -8430,8 +8453,6 @@ body.theme-dark .fy-dock-overlay {
   --background-secondary-alt: var(--fy-paper-2);
   --background-modifier-form-field: #20242a;
   --text-on-accent: #12181c;
-  --fy-fold: rgba(141, 177, 200, 0.045);
-  --fy-watermark: rgba(141, 177, 200, 0.05);
 }
 
 /* ---- 表面 1：顶栏（纸 1，平放，不投影） ---- */
@@ -9003,7 +9024,9 @@ body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
    6 级字阶：plate 8 / meta 10 / ui 11.5 / body 12.5 / title 15 / display 19。
    只改字与字距，不改纸色、切角与层级结构。
    ===================================================================== */
-.fangyu-view {
+/* 令牌本体：视图与弹窗都要能解析（搬移而非复制，值仍只有一处出处） */
+.fangyu-view,
+.fangyu-modal {
   --fy-font-serif: "Noto Serif SC", "Songti SC", "Source Han Serif SC", "SimSun", serif;
   --fy-font-sans: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, "Segoe UI", sans-serif;
   --fy-font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
@@ -9021,12 +9044,15 @@ body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
   --fy-track-ui: 0.01em;
   --fy-track-num: 0.04em;
   --fy-track-caps: 0.12em;
+}
+/* 字形本身只归视图：铺给弹窗会连带改掉弹窗的字族与数字等宽，那是观感决定 */
+.fangyu-view {
   font-family: var(--fy-font-sans);
   font-variant-numeric: tabular-nums;
   font-kerning: normal;
 }
 
-/* 顶栏：图名 / 分区脊 / 状态章，三级就够 *//* 顶栏：图名 / 分区脊 / 状态章，三级就够 */
+/* 顶栏：图名 / 分区脊 / 状态章，三级就够 */
 .fangyu-view .fy-statusbar {
   min-height: 36px;
   --fy-sb-ctl-h: 21px;

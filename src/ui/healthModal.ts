@@ -3,6 +3,7 @@
 
 import { App, Modal } from "obsidian";
 import type { HealthItem, HealthReport, HealthSeverity } from "../show/health";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface HealthModalOpts {
   report: HealthReport;
@@ -25,6 +26,7 @@ export class HealthModal extends Modal {
   }
 
   onOpen(): void {
+    styleFangyuModal(this);
     this.modalEl.addClass("fy-health-modal");
     this.titleEl.setText("数据健康检查");
     this.contentEl.addClass("fy-health-content");

@@ -1,4 +1,5 @@
 import { App, Modal, Setting } from "obsidian";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface FocusOption {
   value: string;
@@ -27,6 +28,7 @@ export class FocusModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const f = this.host.focus();
     this.country = f.country;
     this.admin1 = f.admin1;

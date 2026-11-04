@@ -3,6 +3,7 @@ import { Modal, Notice } from "obsidian";
 import type { App } from "obsidian";
 import type FangyuPlugin from "../main";
 import { getLegacyRouteCandidates, migrateLegacyRoutes } from "../index/routeBookMigrate";
+import { styleFangyuModal } from "./modalStyle";
 
 export class RouteBookMigrateModal extends Modal {
   private busy = false;
@@ -12,6 +13,7 @@ export class RouteBookMigrateModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("fy-pick");

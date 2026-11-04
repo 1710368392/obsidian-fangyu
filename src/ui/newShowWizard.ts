@@ -9,6 +9,7 @@ import type { FangyuRoute, Place } from "../index/placeIndex";
 import { formatYearShort } from "../geo/year";
 import { parseYearText } from "./transport";
 import { SHOW_TEMPLATES, pickTemplateMaterials, suggestTimebase, templateInfo, type ShowTemplateId } from "../show/templates";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface NewShowWizardResult {
   name: string;
@@ -66,6 +67,7 @@ export class NewShowWizard extends Modal {
   }
 
   onOpen(): void {
+    styleFangyuModal(this);
     this.modalEl.addClass("fy-wz-modal");
     this.titleEl.setText("新建故事");
     this.contentEl.addClass("fy-wz-content");

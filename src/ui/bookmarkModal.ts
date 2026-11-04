@@ -1,6 +1,7 @@
 /** 保存视图书签的小弹窗：只收一个名字。 */
 
 import { App, Modal } from "obsidian";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface BookmarkNameOpts {
   defaultName: string;
@@ -17,6 +18,7 @@ export class BookmarkNameModal extends Modal {
   }
 
   onOpen(): void {
+    styleFangyuModal(this);
     this.titleEl.setText("保存视图书签");
     this.contentEl.addClass("fy-bookmark-modal");
     const wrap = this.contentEl.createDiv({ cls: "fy-bm-form" });
@@ -73,6 +75,7 @@ export class BookmarkManagerModal extends Modal {
   }
 
   onOpen(): void {
+    styleFangyuModal(this);
     this.titleEl.setText("视图书签");
     this.contentEl.addClass("fy-bookmark-manager");
     this.render();
