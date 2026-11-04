@@ -4094,7 +4094,8 @@ body.theme-dark .fangyu-modal {
   --fy-sage: #86a9a2;
 }
 body.theme-dark .fangyu-view,
-body.theme-dark .fy-dock-overlay {
+body.theme-dark .fy-dock-overlay,
+body.theme-dark .fangyu-modal {
   /* 暗色区的 L* 全挤在 13 附近：混黑 8% 只有 −1.2 ΔL，浅图那档等于没做。
      32% 才拿到 −5.4 ΔL ≈ 浅图 8% 的观感。 */
 
@@ -8383,7 +8384,8 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
   --fy-watermark: rgba(30, 26, 18, 0.028);
 }
 .fangyu-view,
-.fy-dock-overlay {
+.fy-dock-overlay,
+.fangyu-modal {
 
 
 
@@ -8442,7 +8444,8 @@ body.theme-dark .fangyu-modal {
   --fy-watermark: rgba(141, 177, 200, 0.05);
 }
 body.theme-dark .fangyu-view,
-body.theme-dark .fy-dock-overlay {
+body.theme-dark .fy-dock-overlay,
+body.theme-dark .fangyu-modal {
 
 
 
@@ -9050,6 +9053,21 @@ body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
   font-family: var(--fy-font-sans);
   font-variant-numeric: tabular-nums;
   font-kerning: normal;
+}
+
+/* 弹窗外壳走纸色 + 墨色。
+   ⚠ Obsidian 把 --modal-background 直接定在 .modal 上（实测 #ffffff），
+   不是从 --background-primary 派生 —— 只铺那一串对弹窗外壳无效，必须显式覆盖这一个。
+   ⚠ 外壳文字同理：.modal 自己没有 color 规则（实测 matched styles 里只有 background-color），
+   于是从 body 继承应用的 --text-normal（浅 #0e0e0e），和卷宗块的 #10151f 是两个入口；
+   夜版继承到的是第三方主题的值，跟我们的 --fy-ink 不同档。显式写死成令牌才只有一套。
+   ⚠ --prompt-background 是 Blue Topaz 里的字面量 #ffffff，两个主题都取到它（实测夜版
+   快速跳转 = 白底 + 我们的浅墨 = 1.26:1，等于看不见）—— 搜索类弹窗的壳也必须在覆盖。
+   三者都靠上面映射块里的 --fy-* 自动分主题取值，这里不再写第二遍。 */
+.fangyu-modal {
+  --modal-background: var(--fy-paper);
+  --prompt-background: var(--fy-paper);
+  color: var(--fy-ink);
 }
 
 /* 顶栏：图名 / 分区脊 / 状态章，三级就够 */

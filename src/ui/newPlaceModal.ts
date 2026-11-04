@@ -359,6 +359,10 @@ class NotePickModal extends FuzzySuggestModal<TFile> {
     super(app);
     this.setPlaceholder("选择要引用的笔记…");
   }
+  onOpen(): void {
+    styleFangyuModal(this);
+    super.onOpen();
+  }
   getItems(): TFile[] {
     return this.app.vault.getMarkdownFiles();
   }

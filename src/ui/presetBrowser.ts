@@ -213,6 +213,7 @@ export class PresetIntroModal extends Modal {
   }
 
   onOpen() {
+    styleFangyuModal(this);
     this.modalEl.addClass("fy-preset-intro");
     this.titleEl.empty();
     const c = this.contentEl;

@@ -1,4 +1,5 @@
 import { App, SuggestModal } from "obsidian";
+import { styleFangyuModal } from "./modalStyle";
 
 export interface SceneChoice {
   /** 空字符串 = 全库一图 */
@@ -16,6 +17,11 @@ export class SceneSwitchModal extends SuggestModal<SceneChoice> {
   ) {
     super(app);
     this.setPlaceholder("选择故事 / 图志范围（输入可筛选；第一项恢复全库）");
+  }
+
+  onOpen(): void {
+    styleFangyuModal(this);
+    super.onOpen();
   }
 
   getSuggestions(query: string): SceneChoice[] {

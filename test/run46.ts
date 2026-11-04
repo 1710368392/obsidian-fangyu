@@ -23,7 +23,10 @@ let totalCls = 0;
 let totalHook = 0;
 for (const f of files) {
   const txt = readFileSync(`${UI}/${f}`, "utf8");
-  const ncls = (txt.match(/^export (?:abstract )?class\s+\w+\s+extends\s+Modal\b/gm) || []).length;
+  // 基类名以 Modal 结尾的都算：Modal / SuggestModal / FuzzySuggestModal —— 后两个同样挂 body、
+  // 同样吃 var(--fy-*)，2026-11-05 就是被这两个漏掉的（quickJump、sceneSwitch）。
+  const ncls =
+    (txt.match(/^(?:export )?(?:abstract )?class\s+\w+\s+extends\s+\w*Modal\b/gm) || []).length;
   if (!ncls) continue;
   const nhook = (txt.match(/styleFangyuModal\(this\)/g) || []).length;
   totalCls += ncls;
@@ -41,7 +44,9 @@ for (const f of files) {
     ok(seenOpen, `${f}:L${i + 1} 钩子应在 onOpen() 内`, lines[i].trim().slice(0, 40));
   }
 }
-ok(totalCls >= 14, `扫到的 Modal 子类数量合理（当前 ${totalCls}）`, String(totalCls));
+ok(totalCls >= 19, `扫到的 Modal 子类数量合理（当前 ${totalCls}）`, String(totalCls));
+// 下限 19 = 16 个 Modal + 3 个 Suggest/FuzzySuggest（2026-11-05 补齐的漏网之鱼）。
+// 只升不降：新弹窗让这道断言变大，不该让它变小。
 
 // CSS 侧：钩子类必须在色板与字阶的宿主选择器里
 const css = readFileSync("styles.css", "utf8");

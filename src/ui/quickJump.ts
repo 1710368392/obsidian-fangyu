@@ -4,6 +4,7 @@ import { FuzzySuggestModal } from "obsidian";
 import type FangyuPlugin from "../main";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import { formatYearShort } from "../geo/year";
+import { styleFangyuModal } from "./modalStyle";
 
 type JumpKind = "place" | "route" | "show" | "bookmark";
 
@@ -35,6 +36,7 @@ class QuickJumpModal extends FuzzySuggestModal<JumpItem> {
   }
 
   onOpen(): void {
+    styleFangyuModal(this);
     super.onOpen();
     this.modalEl.addClass("fy-quick-jump");
     this.setInstructions([
