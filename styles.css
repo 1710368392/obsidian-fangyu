@@ -1917,13 +1917,13 @@ body.theme-dark .fy-chip-tint {
 
 .fy-time-play {
   min-width: 34px;
-  color: #185fa5;
-  border-color: rgba(24, 95, 165, 0.35);
+  color: var(--fy-accent);
+  border-color: color-mix(in srgb, var(--fy-accent) 35%, transparent);
 }
 
 .fy-time-play.is-on {
-  background: #185fa5;
-  border-color: #185fa5;
+  background: var(--fy-accent);
+  border-color: var(--fy-accent);
   color: #fff;
 }
 
@@ -1940,7 +1940,7 @@ body.theme-dark .fy-chip-tint {
 .fy-range {
   flex: 1 1 auto;
   min-width: 80px;
-  accent-color: #185fa5;
+  accent-color: var(--fy-accent);
   cursor: pointer;
 }
 
@@ -4052,6 +4052,10 @@ body.theme-dark .fy-chip-tint {
 .fangyu-view,
 .fy-dock-overlay {
   --fy-accent: #1b3fa0;
+  /* 实心强调蓝（激活页签、当前工具、选中行这类「成块的」强调）：
+     浅版与 --fy-accent 同档；夜版偏紫一档才在炭黑上立得住（2026-11-05 拍板具名）。
+     洗底与描边继续走 --fy-accent 的 alpha 形式，两档各有出处。 */
+  --fy-accent-solid: var(--fy-accent);
   --fy-accent-2: #2e56b8;
   --fy-ink: #10151f;
   --fy-dim: #5a6478;
@@ -4071,6 +4075,7 @@ body.theme-dark .fy-chip-tint {
 body.theme-dark .fangyu-view,
 body.theme-dark .fy-dock-overlay {
   --fy-accent: #8db1c8;
+  --fy-accent-solid: #8fa9cc;
   --fy-accent-2: #b8d2e2;
   --fy-ink: #e9e5da;
   --fy-dim: #a7adb4;
@@ -8668,14 +8673,14 @@ body.theme-dark .fy-dock-overlay .fy-layer-row {
 }
 body.theme-dark .fangyu-view .fy-layer-row.is-sel,
 body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel {
-  background: color-mix(in srgb, #8fa9cc 10%, #15181d);
+  background: color-mix(in srgb, var(--fy-accent-solid) 10%, #15181d);
   border-color: rgba(141, 177, 200, 0.42);
 }
 body.theme-dark .fangyu-view .fy-flywin .fy-flytab.on,
 body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytab.on,
 body.theme-dark .fangyu-view .fy-flywin .fy-flytabs.is-single .fy-flytab.on,
 body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs.is-single .fy-flytab.on {
-  background: #8fa9cc;
+  background: var(--fy-accent-solid);
   color: #12181c;
 }
 body.theme-dark .fangyu-view .fy-statusbar {
@@ -8690,7 +8695,7 @@ body.theme-dark .fangyu-view .fy-statusbar .fy-chip {
 }
 body.theme-dark .fangyu-view .fy-statusbar .fy-sb-zone {
   border-left-color: rgba(141, 177, 200, 0.28);
-  color: #8fa9cc;
+  color: var(--fy-accent-solid);
 }
 body.theme-dark .fangyu-view .fy-toolrail {
   background: #1a1e24;
@@ -8698,8 +8703,8 @@ body.theme-dark .fangyu-view .fy-toolrail {
 }
 body.theme-dark .fangyu-view .fy-toolrail .fy-rt.is-cur {
   background: rgba(141, 177, 200, 0.12);
-  color: #8fa9cc;
-  box-shadow: inset 2px 0 0 #8fa9cc;
+  color: var(--fy-accent-solid);
+  box-shadow: inset 2px 0 0 var(--fy-accent-solid);
 }
 body.theme-dark .fangyu-view .fy-dockpanel {
   background: #1a1e24;
@@ -8746,7 +8751,7 @@ body.theme-dark .fangyu-view .fy-extab {
   color: #a7adb4;
 }
 body.theme-dark .fangyu-view .fy-extab.on {
-  background: #8fa9cc;
+  background: var(--fy-accent-solid);
   color: #12181c;
 }
 body.theme-dark .fangyu-view .fy-expanel {
@@ -8839,7 +8844,7 @@ body.theme-dark .fangyu-view .fy-empty-cta {
   border-color: rgba(141, 177, 200, 0.42);
   box-shadow: -10px 24px 50px rgba(0, 0, 0, 0.42), -4px 4px 8px rgba(0, 0, 0, 0.5);
 }
-body.theme-dark .fangyu-view .fy-empty-cta .k { color: #8fa9cc; }
+body.theme-dark .fangyu-view .fy-empty-cta .k { color: var(--fy-accent-solid); }
 body.theme-dark .fangyu-view .fy-empty-cta .t { color: #e9e5da; }
 body.theme-dark .fangyu-view .fy-empty-cta .b { color: #a7adb4; }
 body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
@@ -8951,7 +8956,7 @@ body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flyt
 }
 body.theme-dark .fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on,
 body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on {
-  background: #8fa9cc;
+  background: var(--fy-accent-solid);
   color: #12181c;
 }
 body.theme-dark .fangyu-view .fy-layer-row,
@@ -8973,7 +8978,7 @@ body.theme-dark .fy-dock-overlay .fy-layer-row .fy-layer-scale {
 }
 body.theme-dark .fangyu-view .fy-layer-row .fy-layer-scale > i,
 body.theme-dark .fy-dock-overlay .fy-layer-row .fy-layer-scale > i {
-  background: repeating-linear-gradient(90deg, rgba(143, 169, 204, 0.65) 0 1px, transparent 1px 6px);
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--fy-accent-solid) 65%, transparent) 0 1px, transparent 1px 6px);
 }
 body.theme-dark .fangyu-view .fy-layer-row.is-sel,
 body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel {
