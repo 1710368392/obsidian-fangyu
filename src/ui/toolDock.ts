@@ -471,7 +471,10 @@ export class ToolDock {
       // ⚠ 不能用 this.host.w —— 首次渲染时视图还没 resize，它是 0，
       // 于是 Math.max(160, -34) = 160，用户存好的 1099 宽面板一重载就被压成 160（2026-10-27 定位）。
       const availW = this.host.w > 40 ? this.host.w : this.host.mapWrap.clientWidth || this.dockOverlayEl.getBoundingClientRect().width || 1200;
-      const flyW = slot.floating ? wantW : Math.min(wantW, Math.max(160, availW - 34));
+      // 最小宽 199（2026-11-05 再审 P1-03 选 B）。算法在 styles.css 末尾那段：
+      // 固定件+间隙+内衬实测 199.3 才轮到名称，行宽 180 走响应式后名称实得 66.7；
+      // 面板外宽→行宽损耗 18.8，所以 180 + 18.8 ≈ 199。旧的 160 会让名称归零、尾件被裁。
+      const flyW = slot.floating ? wantW : Math.min(wantW, Math.max(199, availW - 34));
       /** 这块面板内容的最小高度（图层 150 / 属性 140 / 其他 96） */
       const minH = ToolDock.TOOLS[active].minH ?? 96;
       win.dataset.wantW = String(wantW);

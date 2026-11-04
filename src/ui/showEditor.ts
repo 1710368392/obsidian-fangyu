@@ -1284,18 +1284,28 @@ export class ShowEditor {
     </div>`;
   }
 
+  /** 一场故事的年范围：演出册的行、合计时长、空态开演卡共用这一份推导，别各算各的。 */
+  private storySpan(s: ShowData["scenes"][number]): { start: number; end: number } | null {
+    const texts = s.texts ?? [];
+    return s.range ?? (texts.length ? { start: Math.min(...texts.map((t) => t.from)), end: Math.max(...texts.map((t) => t.to)) } : null);
+  }
+
+  private storyDur(s: ShowData["scenes"][number]): string {
+    const range = this.storySpan(s);
+    if (!range) return "—";
+    try {
+      return fmtSecs(new TimeMap(range.start, range.end, { rate: s.timebase ?? DEFAULT_RATE }).duration);
+    } catch (e) {
+      return "—";
+    }
+  }
+
   private playlistHTML(d: ShowData, idx: number, n: number): string {
     const rows = d.scenes.map((s, i) => {
       const active = s.path === d.activePath;
       const storyTexts = s.texts ?? [];
-      const range = s.range ?? (storyTexts.length ? { start: Math.min(...storyTexts.map((t) => t.from)), end: Math.max(...storyTexts.map((t) => t.to)) } : null);
-      const dur = (() => {
-        if (!range) return "—";
-        try {
-          const tm = new TimeMap(range.start, range.end, { rate: s.timebase ?? DEFAULT_RATE });
-          return fmtSecs(tm.duration);
-        } catch (e) { return "—"; }
-      })();
+      const range = this.storySpan(s);
+      const dur = this.storyDur(s);
       const bands = storyTexts.length
         ? storyTexts.map((t) => `<i style="flex:${Math.max(0.2, t.to - t.from)} 1 0;background:${safeColor(t.tone, "#b08442")}"></i>`).join("")
         : `<i style="flex:1 1 0;background:var(--fy-show-line)"></i>`;
@@ -1345,7 +1355,7 @@ export class ShowEditor {
     const zoomPct = this.zoomPct(this.viewSpan);
     return `<main class="fy-show-score">
       <div class="ruler"><div class="rl" data-ruler>${cell}<span class="chip" data-chip style="left:${pct}%">${by == null ? "—" : fmtYear(by)}</span></div></div>
-      <div class="rows" data-rows><div class="inner">${rows}<div class="drop-hint">把素材拖到谱面 · 落点即入点</div></div></div>
+      <div class="rows" data-rows><div class="inner">${rows}${d.activePath ? `<div class="drop-hint">把素材拖到谱面 · 落点即入点</div>` : ""}</div></div>
       <div class="panbar">
         <span class="tlabel">轨道${termHintHTML("轨道")}</span>
         <button class="zoombtn" data-zoomdir="-1" data-ico="minus" title="缩小比例：看更多年"></button>
@@ -1496,12 +1506,33 @@ export class ShowEditor {
     // 没选故事和「选了故事但谱面还空」是两件事：前者没有可写 `轨道:` 的地方，
     // 提示要指向「建故事」，别让人往一个写不进去的谱面上拖素材。
     const hasClips = lanes.some((lane) => lane.length > 0);
-    const empty = hasClips
-      ? ""
-      : `<div class="empty">${d.activePath
-        ? "谱面是空的：从右侧「图层」把标点 / 路线拖进来，或点上方「T / 镜头」加素材。"
-        : "还没选演出：演出台播的是故事。点演出册底部「+ 新故事」建一场，再把标点 / 路线拖进谱面。"}</div>`;
-    return list + empty;
+    if (hasClips) return list;
+    if (d.activePath) {
+      return list + `<div class="empty">谱面是空的：从右侧「图层」把标点 / 路线拖进来，或点上方「T / 镜头」加素材。</div>`;
+    }
+    // 未选故事：开演卡。三张卡取**演出册册序的头三场**（册序是用户自己拖排出来的，
+    // 这里没有「最近播放」这类持久化数据，不拿顺序冒充最近）。
+    // 按钮一律复用委托里已有的 [data-show] / [data-new-show]，不新增一条选择路径。
+    const picks = d.scenes
+      .slice(0, 3)
+      .map(
+        (s, i) =>
+          `<button class="pick" data-show="${esc(s.path)}" data-show-name="${esc(s.name)}" title="${esc(s.folder || "根目录")}">
+            <span>${pad(i + 1)} ${esc(s.name)}</span><em>${this.storyDur(s)}</em>
+          </button>`
+      )
+      .join("");
+    return (
+      list +
+      `<div class="empty is-card"><div class="card">
+        <span class="k">NEXT / 开演</span>
+        <h4>选一场，开演。</h4>
+        <p>从左边演出册选一场，或新建一场；谱面会跟着故事出现。</p>
+        ${picks ? `<div class="picks">${picks}</div>` : ""}
+        <button class="pri" data-new-show>＋ 新建故事</button>
+      </div>
+      <div class="ghost" aria-hidden="true"><i></i><i></i><i></i></div></div>`
+    );
   }
 
   private footHTML(d: ShowData): string {

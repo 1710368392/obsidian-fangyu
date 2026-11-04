@@ -9416,3 +9416,126 @@ body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
   font-size: var(--fy-size-ui);
   line-height: 1.7;
 }
+
+/* =====================================================================
+   P1-03 · 图层面板窄宽响应（2026-11-05 选 B：最小 199 + 响应式）
+   阈值与尺寸全部按真机实测的行宽算，不用面板外宽：
+     固定件 序号24 + 缩略图36 + 计数25.3 + 尾部66 = 151.3
+     + 4 段间隙 32 + 行内衬 16 = 199.3 → 行宽低于它名称就归零（现状 160 就是这么坏的）
+     面板外宽 → 行宽的损耗实测 18.8（414 → 395.2）：容器（flybody 内容盒）= 面板 − 1，
+     行宽 = 容器 − 17.8（.fy-layers 的 4/10 内衬，那 10px 是滚动轨预留）
+     行宽 180 时走响应式：缩略图让位（省 44）+ 尾部收进 ⋯（省 42）→ 名称实得 66.7
+   所以：面板最小 = 180 + 18.8 ≈ 199
+   开关阈值取 265（容器宽）而不是 199.3 那条归零线：宽模式下名称 = 行宽 − 199.3，
+   行宽 220 时名称只剩 20.7（真机 240 面板实测 21.9px，名字被裁）；
+   要名称 ≥48px（约四个汉字）才允许回到宽模式 → 行宽 ≥247.2 → 容器 ≥265。
+   ⚠ 阈值必须按**容器宽**算，不是面板宽也不是行宽：写成 247 的试过，
+   260 面板（容器 259）会漏在宽模式里，名称 41.9px 被裁。
+   开关只写在这一条容器查询里，JS 不参与判断，避免第二处真相。
+   ===================================================================== */
+.fangyu-view .fy-flybody[data-tool="layers"] {
+  container-type: inline-size;
+  container-name: fyfly;
+}
+.fy-layer-menu {
+  display: none;
+  flex: 0 0 24px;
+  width: 24px;
+  min-width: 24px;
+  height: 20px;
+  font: 500 12px/1 var(--fy-font-sans);
+  letter-spacing: 0.04em;
+  padding: 0;
+}
+@container fyfly (max-width: 265px) {
+  .fy-layer-thumb,
+  .fy-layer-tail {
+    display: none;
+  }
+  .fy-layer-menu {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+/* =====================================================================
+   P1-02 · 未选演出的开演卡（2026-11-05 选 B1：不自动选中）
+   三张卡 = 演出册册序头三场，按钮走委托里已有的 [data-show] / [data-new-show]。
+   ghost 三条虚线是「这里将来会有内容」的占位，不可点。
+   ===================================================================== */
+.fangyu-view .fy-show-score .empty.is-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: none;
+  padding: 26px 18px 8px;
+  color: inherit;
+}
+.fangyu-view .fy-show-score .empty.is-card .card {
+  width: min(420px, 100%);
+  border: 1px solid var(--fy-line-strong);
+  background: var(--fy-paper-2);
+  padding: 16px 18px;
+}
+.fangyu-view .fy-show-score .empty.is-card .k {
+  font: 500 var(--fy-size-plate)/1.6 var(--fy-font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fy-accent);
+}
+.fangyu-view .fy-show-score .empty.is-card h4 {
+  font: 600 var(--fy-size-display)/1.2 var(--fy-font-serif);
+  letter-spacing: 0;
+  margin: 6px 0 8px;
+  color: var(--fy-ink);
+}
+.fangyu-view .fy-show-score .empty.is-card p {
+  font: 400 var(--fy-size-ui)/1.7 var(--fy-font-sans);
+  margin: 0 0 12px;
+  color: var(--fy-dim);
+}
+.fangyu-view .fy-show-score .empty.is-card .picks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+.fangyu-view .fy-show-score .empty.is-card .pick {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  font: 500 var(--fy-size-ui)/1.4 var(--fy-font-sans);
+  border: 1px solid var(--fy-line);
+  background: var(--fy-paper);
+  color: var(--fy-ink);
+  padding: 7px 9px;
+  cursor: pointer;
+}
+.fangyu-view .fy-show-score .empty.is-card .pick em {
+  font-style: normal;
+  font: 400 var(--fy-size-meta)/1.4 var(--fy-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--fy-dim);
+}
+.fangyu-view .fy-show-score .empty.is-card .pri {
+  font: 500 var(--fy-size-ui)/1.4 var(--fy-font-sans);
+  background: var(--fy-accent);
+  color: var(--text-on-accent);
+  border: 1px solid var(--fy-accent);
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.fangyu-view .fy-show-score .empty.is-card .ghost {
+  width: min(420px, 100%);
+  margin-top: 14px;
+  opacity: 0.6;
+}
+.fangyu-view .fy-show-score .empty.is-card .ghost i {
+  display: block;
+  height: 9px;
+  margin-top: 5px;
+  border: 1px dashed var(--fy-line);
+  background: var(--fy-paper);
+}

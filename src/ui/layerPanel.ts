@@ -327,13 +327,7 @@ export class LayerPanel {
       lockBtn.title = l.locked ? "已锁定：不可选中、不可拖动（点击解锁）" : "锁定此分组（锁定后不参与拾取/拖动）";
       lockBtn.onclick = (ev) => {
         ev.stopPropagation();
-        l.locked = !l.locked;
-        void this.host.plugin.saveSettings();
-        this.renderLayers();
-        this.host.invalidate();
-        this.host.updateStatus(true);
-        this.host.dock!.refreshToolBody("props");
-        this.host.dock!.refreshToolBody("routes");
+        this.toggleLayerLock(l);
       };
 
       const solo = tail.createEl("button", { cls: "fy-solo fy-icon-btn" });
@@ -342,16 +336,7 @@ export class LayerPanel {
       solo.title = this.soloLayer === l.id ? "退出只看此层" : "只看此层";
       solo.onclick = (ev) => {
         ev.stopPropagation();
-        if (this.soloLayer === l.id) {
-          this.soloLayer = null;
-          for (const x of s.layers) x.hidden = false;
-        } else {
-          this.soloLayer = l.id;
-          for (const x of s.layers) x.hidden = x.id !== l.id;
-        }
-        void this.host.plugin.saveSettings();
-        this.renderLayers();
-        this.host.invalidate();
+        this.toggleSoloLayer(l);
       };
 
       // 层内容开关：展开显示层内标点与挂靠路线（点击飞行选中）。
@@ -362,12 +347,44 @@ export class LayerPanel {
       {
         const isOpen = this.openLayerIds.has(l.id);
         const caret = this.makeCaret(tail, isOpen, isOpen ? "收起层内容（标点 / 路线）" : "展开层内容（标点 / 路线）",
-          () => {
-            if (this.openLayerIds.has(l.id)) this.openLayerIds.delete(l.id);
-            else this.openLayerIds.add(l.id);
-          });
+          () => this.toggleLayerOpenState(l));
         if (!hasContent) caret.classList.add("is-void");
       }
+      // 窄宽（面板 <220）时缩略图与尾部三按钮让位，动作全收进这一枚 ⋯。
+      // 宽版靠 CSS 隐藏、不是不渲染：这样行结构只有一套，动作实现也只有一套
+      //（三个 toggle* 方法被按钮与菜单共用）。右键菜单仍走原那份，不并进来。
+      const more = main.createEl("button", { cls: "fy-icon-btn fy-layer-menu", text: "⋯" });
+      more.title = "锁定 / 只看此层 / 层内容";
+      more.setAttribute("aria-label", `更多操作：${l.name}`);
+      more.onclick = (ev) => {
+        ev.stopPropagation();
+        this.host.selectedLayerId = l.id;
+        this.renderLayers();
+        const open = this.openLayerIds.has(l.id);
+        new Menu()
+          .addItem((mi) =>
+            mi
+              .setTitle(l.locked ? "解锁本层（可拾取 / 可拖动）" : "锁定本层（不参与拾取 / 拖动）")
+              .setIcon(l.locked ? "lock-open" : "lock")
+              .onClick(() => this.toggleLayerLock(l))
+          )
+          .addItem((mi) =>
+            mi
+              .setTitle(this.soloLayer === l.id ? "退出只看此层" : "只看此层")
+              .setIcon("crosshair")
+              .onClick(() => this.toggleSoloLayer(l))
+          )
+          .addItem((mi) =>
+            mi
+              .setTitle(open ? "收起层内容（标点 / 路线）" : "展开层内容（标点 / 路线）")
+              .setIcon("chevron-down")
+              .onClick(() => {
+                this.toggleLayerOpenState(l);
+                this.renderLayers();
+              })
+          )
+          .showAtMouseEvent(ev);
+      };
 
       // 选中（单击）＝ PS 的高亮层，顶部属性条与「属性」面板跟着换对象；
       // 双击行 = 打开「属性」面板（PS 双击图层开图层样式）
@@ -585,6 +602,38 @@ export class LayerPanel {
 
   /** 图层行的图纸化装饰：`01` 式序号 + 一条细程度条（该层点数 / 最大层）。
    *  放在 renderLayers 末尾统一做，不改各处的行构建逻辑 —— 风险最小。 */
+  /** 行控件的动作实现：宽版的按钮与窄宽的 ⋯ 菜单共用这一份，
+   *  菜单里不要再抄一遍同样的状态改动。 */
+  private toggleLayerLock(l: DockLayer): void {
+    l.locked = !l.locked;
+    void this.host.plugin.saveSettings();
+    this.renderLayers();
+    this.host.invalidate();
+    this.host.updateStatus(true);
+    this.host.dock!.refreshToolBody("props");
+    this.host.dock!.refreshToolBody("routes");
+  }
+
+  private toggleSoloLayer(l: DockLayer): void {
+    const s = this.host.plugin.settings;
+    if (this.soloLayer === l.id) {
+      this.soloLayer = null;
+      for (const x of s.layers) x.hidden = false;
+    } else {
+      this.soloLayer = l.id;
+      for (const x of s.layers) x.hidden = x.id !== l.id;
+    }
+    void this.host.plugin.saveSettings();
+    this.renderLayers();
+    this.host.invalidate();
+  }
+
+  /** 只翻状态：重渲染归调用方（makeCaret 点完自己 render；⋯ 菜单的回调里补一次） */
+  private toggleLayerOpenState(l: DockLayer): void {
+    if (this.openLayerIds.has(l.id)) this.openLayerIds.delete(l.id);
+    else this.openLayerIds.add(l.id);
+  }
+
   /** 展开/收起图标按钮。层行、未挂靠行、路线行三处共用——
    *  原先各写一个 10px 文本 ▸/▾，小到看不清（2026-10-26 用户反馈） */
   private makeCaret(parent: HTMLElement, isOpen: boolean, title: string, onToggle: () => void): HTMLElement {
