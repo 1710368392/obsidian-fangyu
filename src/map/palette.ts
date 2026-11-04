@@ -83,11 +83,13 @@ const CLASSIC = {
   BUBBLE_TEXT: "#2c2c2a",
 };
 
-/** 蓝图：一个蓝的深浅即主次 —— 海极淡蓝、陆近白、界线全蓝、注记蓝 */
+/** 蓝图：一个蓝的深浅即主次 —— 海淡青、陆暖白、界线全蓝、注记蓝。
+ *  2026-11-04 纸底换成暖纸（对齐「纸墨 × 档案」）：纸/陆/海/衬底全部去冷，
+ *  蓝墨（海岸线、界线、注记、网格）原样保留，仍是同一套图纸。 */
 const BLUEPRINT = {
-  PAPER: "#F7F8FB",
-  SEA: "#E9EEF8",
-  LAND: "#FBFCFE",
+  PAPER: "#F3F4EE",
+  SEA: "#E8EBE1",
+  LAND: "#FAFAF3",
   COAST_WORLD: "rgba(27,63,160,0.38)",
   COAST_CN: "#1B3FA0",
   LABEL_HUE: "27,63,160",
@@ -97,11 +99,11 @@ const BLUEPRINT = {
   BORDER_HUE: "27,63,160",
   BORDER_ADMIN1: 0.34,
   BORDER_ADMIN2: 0.16,
-  HALO: "rgba(255,255,255,0.9)",
-  HALO_TEXT: "rgba(255,255,255,0.95)",
-  HALO_SOLID: "#ffffff",
-  ROUTE_CASING: "rgba(255,255,255,0.75)",
-  HALO_BUBBLE: "rgba(255,255,255,0.95)",
+  HALO: "rgba(250,250,243,0.90)",
+  HALO_TEXT: "rgba(250,250,243,0.95)",
+  HALO_SOLID: "#FAFAF3",
+  ROUTE_CASING: "rgba(250,250,243,0.78)",
+  HALO_BUBBLE: "rgba(250,250,243,0.95)",
   BUBBLE_TEXT: "#2c2c2a",
 };
 

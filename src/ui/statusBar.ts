@@ -267,6 +267,12 @@ export class StatusBar {
     chips.empty();
     const chip = (txt: string, cls?: string) =>
       chips.createSpan({ cls: "fy-chip" + (cls ? " " + cls : ""), text: txt });
+    /** 卷宗顶栏的分区脊：竖排小字 + 一条虚线，先有线再有留白 */
+    const zone = (label: string) => {
+      const z = chips.createSpan({ cls: "fy-sb-zone", text: label });
+      z.setAttribute("aria-hidden", "true");
+    };
+    zone("MODE");
     // 模式章：浏览/演出/演示 + 年份；演出态点一下直接退出。
     if (m.canExitShow) {
       const modeBtn = chips.createEl("button", {
@@ -287,6 +293,7 @@ export class StatusBar {
         decorateTerm(modeHelp, "全部年代");
       }
     }
+    zone("VIEW");
     // 视图章兼底图开关（图面面板那组分段按钮搬到这里）：两个形态，点一下换一个
     const viewBtn = chips.createEl("button", {
       cls: "fy-chip fy-sb-view",
@@ -363,6 +370,7 @@ export class StatusBar {
         void this.host.resetFocus();
       };
     }
+    zone("DATA");
     const selChip = chip(m.selectedText, m.selectedText === "未选中元素" ? "fy-chip-dim" : m.selectedColor ? "fy-chip-tint" : "fy-chip-sel");
     // 颜色来自图层设置（用户可编辑），只认十六进制，别把任意字符串塞进 CSS 自定义属性
     if (m.selectedColor && /^#[0-9a-f]{3,8}$/i.test(m.selectedColor)) selChip.style.setProperty("--tint", m.selectedColor);

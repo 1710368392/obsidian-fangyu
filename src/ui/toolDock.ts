@@ -400,6 +400,14 @@ export class ToolDock {
           t.dataset.slot = String(i);
           t.dataset.tool = tid;
           setIcon(t, ToolDock.TOOLS[tid].icon);
+          // 键盘可达（2026-11-04 再审 P1-01）：这些图标是 div，Tab 到不了、
+          // Enter 不激活。用 role=button 而不是换成 <button>——栏里的图标整套
+          // 样式与拖拽状态机都挂在 .fy-rt 这个 div 上，而 Obsidian 给 button 的
+          // 默认 padding 会把 24px 图标的内容区压成 0。
+          t.setAttribute("role", "button");
+          t.tabIndex = 0;
+          t.setAttribute("aria-label", ToolDock.TOOLS[tid].name);
+          t.setAttribute("aria-pressed", String(slot.open && tid === active));
           // 宽栏（≥92px）时图标右侧显示工具名——对标 PS 的可调宽面板栏
           t.createSpan({ cls: "fy-rt-name", text: ToolDock.TOOLS[tid].name });
           t.title =
@@ -441,6 +449,10 @@ export class ToolDock {
         fi.dataset.slot = String(i);
         setIcon(fi, ToolDock.TOOLS[active].icon);
         fi.title = "点它开/关浮窗；拖动移动；拖回工具栏插回";
+        fi.setAttribute("role", "button");
+        fi.tabIndex = 0;
+        fi.setAttribute("aria-label", ToolDock.TOOLS[active].name);
+        fi.setAttribute("aria-pressed", String(slot.open));
         // 位置就是 fx/fy 本身（拖拽时也是这个值）——曾经写 +266，重渲染会让图标
         // 往右跳 266px 和浮窗脱开（浮窗在 fx-264，本应贴图标左缘）
         fi.style.left = ix + cOff.x + "px";
@@ -1174,6 +1186,39 @@ export class ToolDock {
     });
     window.addEventListener("pointermove", (ev) => this.onToolDragMove(ev));
     window.addEventListener("pointerup", (ev) => this.onToolDragUp(ev));
+    // 键盘激活（2026-11-04 再审 P1-01）：Enter / Space 合成一次「未按移动的鼠标点」，
+    // 走与真机点击完全相同的 onToolDragUp 分支——包括 wasOpen 还原、关旧浮窗、
+    // lastRailClick 的 350ms 双击判定、saveToolDock + renderDock。
+    // 不在这里直接翻 slot.open：那会绕开上面整套语义，留下第二套激活路径。
+    const keyActivate = (ev: KeyboardEvent) => {
+      if (ev.key !== "Enter" && ev.key !== " " && ev.key !== "Spacebar") return;
+      const rt = (ev.target as HTMLElement)?.closest?.(".fy-rt:not(.fy-railmode)") as HTMLElement | null;
+      if (!rt || rt.dataset.slot == null) return;
+      ev.preventDefault(); // Space 默认会滚视图
+      const r = rt.getBoundingClientRect();
+      const opts: PointerEventInit = {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        clientX: r.left + r.width / 2,
+        clientY: r.top + r.height / 2,
+        pointerId: 9100 + Math.floor(Math.random() * 900),
+        pointerType: "mouse",
+        isPrimary: true,
+      };
+      rt.dispatchEvent(new PointerEvent("pointerdown", opts));
+      window.dispatchEvent(new PointerEvent("pointerup", { ...opts, buttons: 0 }));
+      // 激活分支末尾会 renderDock() 重建整条栏，焦点掉回 body —— 键盘用户按一次就
+      // 「离开」了工具栏，第二次 Enter 落空。重新抓住同槽同工具的新图标
+      //（浮动图标没有 data-tool，它只有一个，按槽找回）。
+      const again = (rt.dataset.tool != null
+        ? this.railEl!.querySelector(`[data-slot="${rt.dataset.slot}"][data-tool="${rt.dataset.tool}"]`)
+        : this.dockOverlayEl.querySelector(`.fy-floaticon[data-slot="${rt.dataset.slot}"]`)) as HTMLElement | null;
+      again?.focus();
+    };
+    this.railEl!.addEventListener("keydown", keyActivate);
+    this.dockOverlayEl.addEventListener("keydown", keyActivate);
     // 手势被系统抢走（触控板捏合 / 窗口失焦）时不会再来 pointerup，拖影会留在屏上
     window.addEventListener("pointercancel", () => this.hideDragGhost());
   }

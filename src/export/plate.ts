@@ -34,7 +34,7 @@ export interface PlatePalette {
 export function platePalette(theme: PlateTheme): PlatePalette {
   if (theme === "blueprint") {
     return {
-      paper: "#F7F8FB",
+      paper: "#F3F4EE",
       ink: "#10151F",
       dim: "#8A93A6",
       accent: "#1B3FA0",

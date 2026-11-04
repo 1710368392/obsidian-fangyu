@@ -39,8 +39,9 @@
 }
 
 .fy-chip-sel {
-  background: rgba(55, 138, 221, 0.16) !important;
-  color: #1c5d8f !important;
+  background: color-mix(in srgb, var(--fy-accent, #1b3fa0) 12%, transparent) !important;
+  color: var(--fy-accent, #1b3fa0) !important;
+  box-shadow: inset 2px 0 0 var(--fy-accent, #1b3fa0) !important;
 }
 
 /* 选中章按素材色染色（跟谱面条同色）：淡底 + 淡边 + 同色系文字。
@@ -6762,7 +6763,6 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 /* ---------- 可读性下限：dpr 1 下 6.5–8px 会糊 ----------
    信息文字 ≥9.5px，标签 10px，轨道名 10.5px；行高 27 仍容得下「名 + 副行」。
    只抬字号，不改结构。 */
-.fy-show { --fs-info: 9.5px; --fs-label: 10px; --fs-name: 10.5px; }
 
 .fy-show-score :is(.trk .sub, .trk .idx, .bar .lb em, .trkgrp .gcount, .rail-empty, .drop-hint, .undated, .cell span, .corner .unit, .tick span, .guide span),
 .fy-show-pl :is(.head span, .head .n, .row .no, .row .meta, .row-play, .row-more, .colophon span, .new),
@@ -8317,6 +8317,37 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
 .fangyu-view.is-showmode .fy-timebar .fy-time-tracks { display: none; }
 .fangyu-view.is-showmode .fy-actbar { display: none !important; }
 
+/* ---------- 可访问性：命中区 ----------
+   视觉仍是 24×24，只把命中框撑大（透明伪元素，像素级零差异）。
+   实测：栏宽 30 / 图标 24（左右各 3px 余量）/ 同组 pitch 26（间隙 2px）/ 组间 9px。
+   左缘不外扩：面板右缘严格贴住栏左缘，往左 1px 就压进浮窗的滚动轨带（padding-right 10px），
+   会把那 10px 的滑块点击吃掉。
+   静态 27×26：上下各 +1 正好填满 2px 间隙，与相邻图标不交叠（WCAG 2.5.8 间距判据过）。
+   悬停 / 键盘聚焦 27×32：只作用于当前那一个，与同组相邻纵向重叠 6px，指针离开即回收。
+   用「居中盒 + 右移」而不是 inset：1px 边框在 125% 缩放下被 Chromium 取整成 0.8 CSS px，
+   inset 的拉伸结果会跟着缩放档位漂（100% 是 1、150% 是 0.667）；中心点不受边框取整影响。
+   要做到静态 32×32，必须把同组间隙 2px 提到 8px（7 处 ×6px，栏内容 +42px），
+   那会削掉「同组紧挨、组间有线」的分组信号——留给用户拍板，不擅自动。 */
+.fangyu-view .fy-rt:not(.fy-railmode)::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 27px;
+  height: 26px;
+  transform: translate(calc(-50% + 1.5px), -50%); /* 3px 全给右侧，左缘不动 */
+}
+.fangyu-view .fy-rt:not(.fy-railmode):hover::before,
+.fangyu-view .fy-rt:not(.fy-railmode):focus-visible::before {
+  height: 32px;
+}
+/* 浮动图标孤挂在画布上，左侧同样不碰它自己的浮窗，右侧直接给满 4px */
+.fangyu-view .fy-rt.fy-floaticon::before {
+  width: 28px;
+  height: 32px;
+  transform: translate(calc(-50% + 2px), -50%);
+}
+
 /* ---------- 可访问性：焦点环 ---------- */
 .fangyu-view :is(button, [role="button"], [role="slider"], input, select, textarea):focus-visible,
 .fy-wz-modal :is(button, input, select, textarea):focus-visible,
@@ -8345,4 +8376,1043 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
   }
+}
+
+/* ============================================================================
+ * 2026-11-04 · 纸墨 × 档案 · 光影写实（施工段）
+ *
+ * 选定：光源右上 45°、阴影强度「轻」、属性浮窗压过演出台上沿 24px。
+ * 纸层：paper0 底纸 / paper1 坞 / paper2 浮窗 / paper3 弹窗；well 为凹槽。
+ * 约束：外阴影只给 app / rail / dockpanel / flywin / show，不给行与按钮；
+ *      阴影统一暖灰 rgba(30,26,18,…)，不用蓝黑、不用彩色阴影。
+ * 旧「无阴影」段（图纸语言）仍保留，但本段在其后覆盖这五类表面。
+ * ========================================================================== */
+
+.fangyu-view,
+.fy-dock-overlay {
+  --fy-paper-0: #f3f4ee;
+  --fy-paper-1: #f7f7f2;
+  --fy-paper-2: #fbfbf6;
+  --fy-paper-3: #fffef9;
+  --fy-well: #eceee7;
+
+  --fy-line: rgba(30, 26, 18, 0.18);
+  --fy-line-strong: rgba(30, 26, 18, 0.34);
+  --fy-line-weak: rgba(30, 26, 18, 0.08);
+  --fy-hover: rgba(30, 26, 18, 0.045);
+  --fy-sel: rgba(30, 26, 18, 0.07);
+
+  --fy-paper: var(--fy-paper-0);
+  --fy-panel: var(--fy-paper-1);
+  --fy-panel-2: var(--fy-paper-2);
+  --fy-slot: var(--fy-well);
+  --fy-slot-inset: rgba(30, 26, 18, 0.10);
+
+  /* 轻：接触 1–2px、环境 40–60px；方向右上 → 阴影落左下 */
+  --fy-sh-dock: -7px 18px 40px rgba(30, 26, 18, 0.06), -3px 3px 7px rgba(30, 26, 18, 0.12);
+  --fy-sh-fly: -10px 28px 60px rgba(30, 26, 18, 0.07), -5px 4px 9px rgba(30, 26, 18, 0.12);
+  --fy-edge-hi: inset 0 1px 0 rgba(255, 255, 255, 0.88), inset -1px 0 0 rgba(255, 255, 255, 0.34);
+  --fy-edge-lo: inset 0 -1px 0 rgba(30, 26, 18, 0.06), inset 1px 0 0 rgba(30, 26, 18, 0.04);
+
+  --background-primary: var(--fy-paper-0);
+  --background-primary-alt: var(--fy-paper-2);
+  --background-secondary: var(--fy-paper-1);
+  --background-secondary-alt: var(--fy-paper-2);
+  --background-modifier-form-field: var(--fy-paper-3);
+  --background-modifier-border: var(--fy-line);
+  --background-modifier-border-hover: var(--fy-line-strong);
+  --background-modifier-border-focus: var(--fy-line-strong);
+  --background-modifier-hover: var(--fy-hover);
+  --background-modifier-active-hover: var(--fy-sel);
+  --text-normal: var(--fy-ink);
+  --text-muted: var(--fy-dim);
+  --text-faint: var(--fy-faint);
+  --text-on-accent: #fffef9;
+  --text-selection: rgba(27, 63, 160, 0.16);
+  --text-accent: var(--fy-accent);
+  --text-accent-hover: var(--fy-accent-2);
+  --interactive-accent: var(--fy-accent);
+  --interactive-accent-hover: var(--fy-accent-2);
+  --interactive-accent-rgb: 27, 63, 160;
+  --interactive-normal: var(--fy-paper-1);
+  --interactive-hover: var(--fy-paper-2);
+  --divider-color: var(--fy-line-weak);
+  --tab-outline-color: var(--fy-line);
+
+  --fy-fold: rgba(30, 26, 18, 0.045);
+  --fy-watermark: rgba(30, 26, 18, 0.028);
+}
+
+body.theme-dark .fangyu-view,
+body.theme-dark .fy-dock-overlay {
+  --fy-paper-0: #15181d;
+  --fy-paper-1: #1a1e24;
+  --fy-paper-2: #20252b;
+  --fy-paper-3: #252b32;
+  --fy-well: #0f1217;
+
+  --fy-line: #343b44;
+  --fy-line-strong: rgba(141, 177, 200, 0.42);
+  --fy-line-weak: #262c33;
+  --fy-hover: rgba(141, 177, 200, 0.09);
+  --fy-sel: rgba(141, 177, 200, 0.15);
+
+  --fy-paper: var(--fy-paper-0);
+  --fy-panel: var(--fy-paper-1);
+  --fy-panel-2: var(--fy-paper-2);
+  --fy-slot: var(--fy-well);
+  --fy-slot-inset: rgba(0, 0, 0, 0.5);
+
+  --fy-sh-dock: -7px 18px 40px rgba(0, 0, 0, 0.36), -3px 3px 7px rgba(0, 0, 0, 0.44);
+  --fy-sh-fly: -10px 28px 60px rgba(0, 0, 0, 0.42), -5px 4px 9px rgba(0, 0, 0, 0.5);
+  --fy-edge-hi: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset -1px 0 0 rgba(255, 255, 255, 0.045);
+  --fy-edge-lo: inset 0 -1px 0 rgba(0, 0, 0, 0.34), inset 1px 0 0 rgba(0, 0, 0, 0.24);
+
+  --background-primary: var(--fy-paper-0);
+  --background-primary-alt: var(--fy-paper-2);
+  --background-secondary: var(--fy-paper-1);
+  --background-secondary-alt: var(--fy-paper-2);
+  --background-modifier-form-field: #20242a;
+  --text-on-accent: #12181c;
+  --fy-fold: rgba(141, 177, 200, 0.045);
+  --fy-watermark: rgba(141, 177, 200, 0.05);
+}
+
+/* ---- 表面 1：顶栏（纸 1，平放，不投影） ---- */
+.fangyu-view .fy-statusbar {
+  background: var(--fy-paper-1);
+  border-bottom: 1px solid var(--fy-line-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+body.theme-dark .fangyu-view .fy-statusbar {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.fangyu-view .fy-statusbar .fy-chip {
+  font-size: 11px;
+  padding: 3px 7px;
+  border: 1px solid var(--fy-line);
+  border-radius: 2px;
+  background: var(--fy-paper-2);
+  color: var(--fy-dim);
+}
+.fangyu-view .fy-chip-more:hover {
+  background: var(--fy-accent);
+  color: var(--text-on-accent);
+}
+
+/* ---- 表面 2：图标栏（纸 1，左侧一条墨线，不投影） ---- */
+.fangyu-view .fy-toolrail {
+  background: var(--fy-paper-1);
+  box-shadow: inset 1px 0 0 var(--fy-line), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+body.theme-dark .fangyu-view .fy-toolrail {
+  box-shadow: inset 1px 0 0 var(--fy-line), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.fangyu-view .fy-toolrail .fy-rt {
+  border-radius: 2px;
+}
+.fangyu-view .fy-toolrail .fy-rt.is-cur {
+  background: color-mix(in srgb, var(--fy-accent) 9%, transparent);
+  color: var(--fy-accent);
+  box-shadow: inset 2px 0 0 var(--fy-accent);
+}
+
+/* ---- 表面 3：展开态坞（纸 1，浮在地图上，轻阴影） ---- */
+.fangyu-view .fy-dockpanel {
+  background: var(--fy-paper-1);
+  border-left: 1px solid var(--fy-line-strong);
+  border-radius: 2px 0 0 2px;
+  box-shadow: var(--fy-sh-dock), var(--fy-edge-hi), var(--fy-edge-lo);
+}
+.fangyu-view .fy-dockhead {
+  background: var(--fy-paper-1);
+}
+.fangyu-view .fy-dockbody {
+  background: var(--fy-well);
+  box-shadow: inset 0 3px 6px var(--fy-slot-inset);
+}
+
+/* ---- 表面 4：浮窗（纸 2，压在坞与地图上，轻阴影）
+   停靠态挂在 .fy-slotbox（在 .fangyu-view 里），浮动单元挂在 .fy-dock-overlay：
+   两套容器都要覆盖，不能只写给 overlay。 ---- */
+.fangyu-view .fy-flywin,
+.fy-dock-overlay .fy-flywin {
+  background: var(--fy-paper-2);
+  border: 1px solid var(--fy-line-strong);
+  border-radius: 2px;
+  box-shadow: var(--fy-sh-fly), var(--fy-edge-hi), var(--fy-edge-lo);
+}
+.fangyu-view .fy-slotbox > .fy-flywin:not(.floating),
+.fy-dock-overlay .fy-slotbox > .fy-flywin:not(.floating) {
+  border-right: none;
+  border-radius: 2px 0 0 2px;
+  box-shadow: var(--fy-sh-fly), var(--fy-edge-hi), var(--fy-edge-lo);
+}
+.fangyu-view .fy-flywin.is-pinned,
+.fy-dock-overlay .fy-flywin.is-pinned {
+  border-color: var(--fy-vermillion);
+}
+.fangyu-view .fy-flywin .fy-flytabs,
+.fy-dock-overlay .fy-flywin .fy-flytabs {
+  background: var(--fy-paper-1);
+  border-bottom: 1px solid var(--fy-line-strong);
+}
+.fangyu-view .fy-flywin .fy-flytab.on,
+.fy-dock-overlay .fy-flywin .fy-flytab.on {
+  background: var(--fy-accent);
+  color: var(--text-on-accent);
+  margin-bottom: 0;
+  padding-bottom: 7px;
+}
+.fangyu-view .fy-flywin .fy-flytabs.is-single .fy-flytab.on,
+.fy-dock-overlay .fy-flywin .fy-flytabs.is-single .fy-flytab.on {
+  background: var(--fy-accent);
+  color: var(--text-on-accent);
+}
+.fangyu-view .fy-flywin .fy-flytab.on::after,
+.fy-dock-overlay .fy-flywin .fy-flytab.on::after {
+  content: none;
+}
+.fangyu-view .fy-flywin .fy-flytab:not(.on):hover,
+.fy-dock-overlay .fy-flywin .fy-flytab:not(.on):hover {
+  background: var(--fy-hover);
+  color: var(--fy-ink);
+}
+.fangyu-view .fy-flywin .fy-flybody,
+.fy-dock-overlay .fy-flywin .fy-flybody {
+  background: var(--fy-well);
+  box-shadow: inset 0 3px 6px var(--fy-slot-inset);
+}
+
+/* ---- 表面 5：演出台（凹槽，纸面内沉，不投外阴影） ---- */
+.fangyu-view .fy-show {
+  background: var(--fy-well);
+  border-top: 1px solid var(--fy-line-strong);
+  box-shadow: inset 0 4px 9px rgba(30, 26, 18, 0.10), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
+}
+body.theme-dark .fangyu-view .fy-show {
+  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+
+/* =====================================================================
+   纸墨 × 档案 · 光影纵深（2026-11-04 定稿）
+   已验证浅色 / 夜版；只作用于 .fangyu-view 与 .fy-dock-overlay。
+   ===================================================================== */
+/* 纸墨 × 档案 · 纵深（定稿）· 浅色 + 夜版 */
+/* ---- 浅色 ---- */
+.fangyu-view .fy-flywin,
+.fy-dock-overlay .fy-flywin {
+  background: #fbfbf6;
+  border-color: rgba(30, 26, 18, 0.34);
+  border-radius: 2px;
+  box-shadow: -10px 28px 60px rgba(30, 26, 18, 0.07), -5px 4px 9px rgba(30, 26, 18, 0.12);
+}
+.fangyu-view .fy-flywin .fy-flybody,
+.fy-dock-overlay .fy-flywin .fy-flybody {
+  background: #eceee7;
+  box-shadow: inset 0 3px 6px rgba(30, 26, 18, 0.10);
+}
+.fangyu-view .fy-layer-row,
+.fy-dock-overlay .fy-layer-row {
+  background: rgba(243, 244, 238, 0.72);
+  border-color: rgba(30, 26, 18, 0.34);
+}
+.fangyu-view .fy-layer-row.is-sel,
+.fy-dock-overlay .fy-layer-row.is-sel {
+  background: color-mix(in srgb, #1b3fa0 8%, #f3f4ee);
+  border-color: rgba(30, 26, 18, 0.34);
+}
+.fangyu-view .fy-flywin .fy-flytab.on,
+.fy-dock-overlay .fy-flywin .fy-flytab.on,
+.fangyu-view .fy-flywin .fy-flytabs.is-single .fy-flytab.on,
+.fy-dock-overlay .fy-flywin .fy-flytabs.is-single .fy-flytab.on {
+  background: #1b3fa0;
+  color: #fffef9;
+}
+.fangyu-view .fy-flywin .fy-flytab.on::after,
+.fy-dock-overlay .fy-flywin .fy-flytab.on::after {
+  content: none;
+}
+.fangyu-view .fy-statusbar {
+  background: #f7f7f2;
+  border-bottom: 1px solid rgba(30, 26, 18, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.fangyu-view .fy-statusbar .fy-chip {
+  font-size: 11px;
+  padding: 3px 7px;
+  border: 1px solid rgba(30, 26, 18, 0.18);
+  border-radius: 2px;
+  background: #fbfbf6;
+  color: #5b6472;
+}
+/* 顶栏三段：竖排分区脊，先有线再有留白 */
+.fangyu-view .fy-statusbar {
+  min-height: 34px;
+}
+.fangyu-view .fy-statusbar .fy-sb-zone {
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  border-left: 1px dashed rgba(30, 26, 18, 0.18);
+  color: #1b3fa0;
+  font-family: var(--font-monospace), ui-monospace, Menlo, Consolas, monospace;
+  font-size: 7px;
+  letter-spacing: 0.1em;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  pointer-events: none;
+  user-select: none;
+}
+.fangyu-view .fy-toolrail {
+  background: #f7f7f2;
+  box-shadow: inset 1px 0 0 rgba(30, 26, 18, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+.fangyu-view .fy-toolrail .fy-rt {
+  border-radius: 2px;
+}
+.fangyu-view .fy-toolrail .fy-rt.is-cur {
+  background: rgba(27, 63, 160, 0.08);
+  color: #1b3fa0;
+  box-shadow: inset 2px 0 0 #1b3fa0;
+}
+.fangyu-view .fy-dockpanel {
+  background: #f7f7f2;
+  border-left: 1px solid rgba(30, 26, 18, 0.34);
+  border-radius: 2px 0 0 2px;
+  box-shadow: -7px 18px 40px rgba(30, 26, 18, 0.06), -3px 3px 7px rgba(30, 26, 18, 0.12);
+}
+.fangyu-view .fy-dockhead {
+  background: #f7f7f2;
+}
+.fangyu-view .fy-dockbody {
+  background: #eceee7;
+  box-shadow: inset 0 3px 6px rgba(30, 26, 18, 0.10);
+}
+.fangyu-view .fy-show {
+  background: #eceee7;
+  border-top: 1px solid rgba(30, 26, 18, 0.34);
+  box-shadow: inset 0 4px 9px rgba(30, 26, 18, 0.10), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
+}
+
+/* ---- 夜版 ---- */
+body.theme-dark .fangyu-view .fy-flywin,
+body.theme-dark .fy-dock-overlay .fy-flywin {
+  background: #20252b;
+  border-color: rgba(141, 177, 200, 0.42);
+  box-shadow: -10px 28px 60px rgba(0, 0, 0, 0.42), -5px 4px 9px rgba(0, 0, 0, 0.5);
+}
+body.theme-dark .fangyu-view .fy-flywin .fy-flybody,
+body.theme-dark .fy-dock-overlay .fy-flywin .fy-flybody {
+  background: #0f1217;
+  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.5);
+}
+body.theme-dark .fangyu-view .fy-layer-row,
+body.theme-dark .fy-dock-overlay .fy-layer-row {
+  background: rgba(21, 24, 29, 0.72);
+  border-color: rgba(141, 177, 200, 0.42);
+}
+body.theme-dark .fangyu-view .fy-layer-row.is-sel,
+body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel {
+  background: color-mix(in srgb, #8fa9cc 10%, #15181d);
+  border-color: rgba(141, 177, 200, 0.42);
+}
+body.theme-dark .fangyu-view .fy-flywin .fy-flytab.on,
+body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytab.on,
+body.theme-dark .fangyu-view .fy-flywin .fy-flytabs.is-single .fy-flytab.on,
+body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs.is-single .fy-flytab.on {
+  background: #8fa9cc;
+  color: #12181c;
+}
+body.theme-dark .fangyu-view .fy-statusbar {
+  background: #1a1e24;
+  border-bottom-color: rgba(141, 177, 200, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+body.theme-dark .fangyu-view .fy-statusbar .fy-chip {
+  background: #20252b;
+  border-color: #343b44;
+  color: #a7adb4;
+}
+body.theme-dark .fangyu-view .fy-statusbar .fy-sb-zone {
+  border-left-color: rgba(141, 177, 200, 0.28);
+  color: #8fa9cc;
+}
+body.theme-dark .fangyu-view .fy-toolrail {
+  background: #1a1e24;
+  box-shadow: inset 1px 0 0 #343b44, inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+body.theme-dark .fangyu-view .fy-toolrail .fy-rt.is-cur {
+  background: rgba(141, 177, 200, 0.12);
+  color: #8fa9cc;
+  box-shadow: inset 2px 0 0 #8fa9cc;
+}
+body.theme-dark .fangyu-view .fy-dockpanel {
+  background: #1a1e24;
+  border-left-color: rgba(141, 177, 200, 0.42);
+  box-shadow: -7px 18px 40px rgba(0, 0, 0, 0.36), -3px 3px 7px rgba(0, 0, 0, 0.44);
+}
+
+/* 展开坞的图签条 / 页签 / 面板卡：同一套卷宗语言 */
+.fangyu-view .fy-exhead {
+  background: #f7f7f2;
+  border-bottom-color: rgba(30, 26, 18, 0.34);
+}
+.fangyu-view .fy-exhead-title {
+  color: #5b6472;
+}
+.fangyu-view .fy-extab {
+  border-radius: 0;
+  color: #5b6472;
+  padding: 6px 11px;
+}
+.fangyu-view .fy-extab.on {
+  background: #1b3fa0;
+  color: #fffef9;
+  border-color: transparent;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+}
+.fangyu-view .fy-expanel {
+  border-radius: 2px;
+  border-color: rgba(30, 26, 18, 0.18);
+  background: #fbfbf6;
+}
+/* 面板正文原来吃主题的冷蓝底，换成面板自己的纸色 */
+.fangyu-view .fy-expanel .fy-toolbody {
+  background: #fbfbf6;
+}
+body.theme-dark .fangyu-view .fy-exhead {
+  background: #1a1e24;
+  border-bottom-color: rgba(141, 177, 200, 0.42);
+}
+body.theme-dark .fangyu-view .fy-exhead-title {
+  color: #a7adb4;
+}
+body.theme-dark .fangyu-view .fy-extab {
+  color: #a7adb4;
+}
+body.theme-dark .fangyu-view .fy-extab.on {
+  background: #8fa9cc;
+  color: #12181c;
+}
+body.theme-dark .fangyu-view .fy-expanel {
+  background: #20252b;
+  border-color: rgba(141, 177, 200, 0.42);
+}
+body.theme-dark .fangyu-view .fy-expanel .fy-toolbody {
+  background: #20252b;
+}
+
+/* ---- 卷宗结构 02：右坞书脊 ---- */
+/* 展开态 Dock 的左侧装订条：13px，三孔。只给展开坞，不贴到浮窗上 */
+.fangyu-view .fy-dockpanel {
+  position: relative;
+  padding-left: 13px;
+  --fy-spine-dot: rgba(30, 26, 18, 0.35);
+}
+.fangyu-view .fy-dockpanel::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 13px;
+  background-color: #eceee7;
+  background-image:
+    radial-gradient(circle, var(--fy-spine-dot) 0 2.2px, transparent 2.4px),
+    radial-gradient(circle, var(--fy-spine-dot) 0 2.2px, transparent 2.4px),
+    radial-gradient(circle, var(--fy-spine-dot) 0 2.2px, transparent 2.4px);
+  background-repeat: no-repeat;
+  background-position: 3.5px 22%, 3.5px 50%, 3.5px 78%;
+  background-size: 6px 6px;
+  border-right: 1px solid rgba(30, 26, 18, 0.18);
+  pointer-events: none;
+}
+body.theme-dark .fangyu-view .fy-dockpanel {
+  --fy-spine-dot: rgba(141, 177, 200, 0.35);
+}
+body.theme-dark .fangyu-view .fy-dockpanel::before {
+  background-color: #1a1e24;
+  border-right-color: rgba(141, 177, 200, 0.42);
+}
+body.theme-dark .fangyu-view .fy-dockhead {
+  background: #1a1e24;
+}
+body.theme-dark .fangyu-view .fy-dockbody {
+  background: #0f1217;
+  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.5);
+}
+body.theme-dark .fangyu-view .fy-show {
+  background: #0f1217;
+  border-top-color: rgba(141, 177, 200, 0.42);
+  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* ---- 演出台内部：换成暖纸，不再和外壳冷暖分裂 ---- */
+.fangyu-view .fy-show {
+  --paper: #f3f4ee;
+  --panel: #eceee7;
+  --well: #eceee7;
+  --ink: #10151f;
+  --muted: #5b6472;
+  --line: rgba(30, 26, 18, 0.18);
+  --line-strong: rgba(30, 26, 18, 0.34);
+  --line-weak: rgba(30, 26, 18, 0.08);
+}
+body.theme-dark .fangyu-view .fy-show {
+  --paper: #15181d;
+  --panel: #1a1e24;
+  --well: #0f1217;
+  --ink: #e9e5da;
+  --muted: #a7adb4;
+  --line: #343b44;
+  --line-strong: rgba(141, 177, 200, 0.42);
+  --line-weak: #262c33;
+}
+
+/* ---- 起步卡：从硬偏移换成软纸层 ---- */
+.fangyu-view .fy-empty-cta {
+  background: #fbfbf6;
+  border-color: rgba(30, 26, 18, 0.34);
+  box-shadow: -10px 24px 50px rgba(30, 26, 18, 0.10), -4px 4px 8px rgba(30, 26, 18, 0.12);
+}
+.fangyu-view .fy-empty-cta .k { color: #1b3fa0; }
+.fangyu-view .fy-empty-cta .t { color: #10151f; }
+.fangyu-view .fy-empty-cta .b { color: #5b6472; }
+.fangyu-view .fy-empty-cta .a .eb {
+  color: #5b6472;
+  border-color: rgba(30, 26, 18, 0.34);
+}
+body.theme-dark .fangyu-view .fy-empty-cta {
+  background: #20252b;
+  border-color: rgba(141, 177, 200, 0.42);
+  box-shadow: -10px 24px 50px rgba(0, 0, 0, 0.42), -4px 4px 8px rgba(0, 0, 0, 0.5);
+}
+body.theme-dark .fangyu-view .fy-empty-cta .k { color: #8fa9cc; }
+body.theme-dark .fangyu-view .fy-empty-cta .t { color: #e9e5da; }
+body.theme-dark .fangyu-view .fy-empty-cta .b { color: #a7adb4; }
+body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
+  color: #a7adb4;
+  border-color: rgba(141, 177, 200, 0.42);
+}
+
+/* ---- 卷宗结构 01：页签斜切 / 账页行 / 朱砂楔 ---- */
+/* 图签条也换成暖纸；主题的 secondary-alt 是冷蓝，衬得蓝页签像贴在玻璃上 */
+.fangyu-view .fy-flywin .fy-flytabs,
+.fy-dock-overlay .fy-flywin .fy-flytabs {
+  background: #f7f7f2;
+  border-bottom-color: rgba(30, 26, 18, 0.34);
+}
+/* 未激活页签不能吃主题的按钮冷底：透明，只留字 */
+.fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab,
+.fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab {
+  background: transparent;
+  color: #5b6472;
+}
+/* 激活页签只切右下角 8px；单工具浮窗的标题条不切 */
+.fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on,
+.fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on {
+  background: #1b3fa0;
+  color: #fffef9;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+}
+
+/* 图层分组：卡片改成账页行 —— 只留一条底缝，不再每行一张卡 */
+.fangyu-view .fy-layer-row,
+.fy-dock-overlay .fy-layer-row {
+  margin: 0 2px;
+  border: 0;
+  border-bottom: 1px dashed rgba(30, 26, 18, 0.18);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* 展开时由下面的内容块接缝，行底不再画线 */
+.fangyu-view .fy-layer-row:has(+ .fy-layer-content),
+.fy-dock-overlay .fy-layer-row:has(+ .fy-layer-content) {
+  border-bottom: 0;
+}
+/* 悬停仍要有一点反应：账页不是死纸 */
+.fangyu-view .fy-layer-row:hover,
+.fy-dock-overlay .fy-layer-row:hover {
+  background: rgba(30, 26, 18, 0.04);
+}
+.fangyu-view .fy-layer-row.is-sel:hover,
+.fy-dock-overlay .fy-layer-row.is-sel:hover {
+  background: #fbfbf6;
+}
+/* 行角裁切标记撤掉：每屏最多三处，不能每行一枚 */
+.fangyu-view .fy-layer-row::after,
+.fy-dock-overlay .fy-layer-row::after {
+  content: none;
+}
+/* 选中：铺一张更亮的纸 + 上下一道实线，不用蓝底 */
+.fangyu-view .fy-layer-row.is-sel,
+.fy-dock-overlay .fy-layer-row.is-sel {
+  background: #fbfbf6;
+  border-top: 1px solid rgba(30, 26, 18, 0.18);
+  border-bottom: 1px solid rgba(30, 26, 18, 0.18);
+}
+/* 朱砂楔：4px，上下收口 */
+.fangyu-view .fy-layer-row.is-sel::before,
+.fy-dock-overlay .fy-layer-row.is-sel::before {
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border-radius: 0;
+  background: #b04a35;
+  clip-path: polygon(0 0, 100% 18%, 100% 82%, 0 100%);
+}
+/* 规模条收成一条点线：账页行里不该再压一条厚色带 */
+.fangyu-view .fy-layer-row .fy-layer-scale,
+.fy-dock-overlay .fy-layer-row .fy-layer-scale {
+  height: 4px;
+  margin: 0 8px 6px;
+  background: repeating-linear-gradient(90deg, rgba(30, 26, 18, 0.14) 0 1px, transparent 1px 6px);
+}
+.fangyu-view .fy-layer-row .fy-layer-scale > i,
+.fy-dock-overlay .fy-layer-row .fy-layer-scale > i {
+  background: repeating-linear-gradient(90deg, rgba(27, 63, 160, 0.55) 0 1px, transparent 1px 6px);
+  opacity: 1;
+}
+/* 计数：平行四边形；靛蓝是总数，选中转朱砂 */
+.fangyu-view .fy-layer-row .fy-layer-count,
+.fy-dock-overlay .fy-layer-row .fy-layer-count {
+  clip-path: polygon(8% 0, 100% 0, 92% 100%, 0 100%);
+}
+.fangyu-view .fy-layer-row.is-sel .fy-layer-count,
+.fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
+  background: #b04a35;
+  border-color: #b04a35;
+}
+
+/* ---- 卷宗结构 · 夜版 ---- */
+body.theme-dark .fangyu-view .fy-flywin .fy-flytabs,
+body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs {
+  background: #1a1e24;
+  border-bottom-color: rgba(141, 177, 200, 0.42);
+}
+body.theme-dark .fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab,
+body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab {
+  background: transparent;
+  color: #a7adb4;
+}
+body.theme-dark .fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on,
+body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on {
+  background: #8fa9cc;
+  color: #12181c;
+}
+body.theme-dark .fangyu-view .fy-layer-row,
+body.theme-dark .fy-dock-overlay .fy-layer-row {
+  border-bottom-color: rgba(141, 177, 200, 0.22);
+  background: transparent;
+}
+body.theme-dark .fangyu-view .fy-layer-row:hover,
+body.theme-dark .fy-dock-overlay .fy-layer-row:hover {
+  background: rgba(141, 177, 200, 0.07);
+}
+body.theme-dark .fangyu-view .fy-layer-row.is-sel:hover,
+body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel:hover {
+  background: #20252b;
+}
+body.theme-dark .fangyu-view .fy-layer-row .fy-layer-scale,
+body.theme-dark .fy-dock-overlay .fy-layer-row .fy-layer-scale {
+  background: repeating-linear-gradient(90deg, rgba(141, 177, 200, 0.20) 0 1px, transparent 1px 6px);
+}
+body.theme-dark .fangyu-view .fy-layer-row .fy-layer-scale > i,
+body.theme-dark .fy-dock-overlay .fy-layer-row .fy-layer-scale > i {
+  background: repeating-linear-gradient(90deg, rgba(143, 169, 204, 0.65) 0 1px, transparent 1px 6px);
+}
+body.theme-dark .fangyu-view .fy-layer-row.is-sel,
+body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel {
+  background: #20252b;
+  border-top-color: rgba(141, 177, 200, 0.42);
+  border-bottom-color: rgba(141, 177, 200, 0.42);
+}
+body.theme-dark .fangyu-view .fy-layer-row.is-sel::before,
+body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel::before {
+  background: #c96a52;
+}
+body.theme-dark .fangyu-view .fy-layer-row.is-sel .fy-layer-count,
+body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
+  background: #c96a52;
+  border-color: #c96a52;
+  color: #fffef9;
+}
+
+/* =====================================================================
+   字体系统（2026-11-04 · 宋黑档案 / 标准密度）
+   3 个声音：Serif 标题 · Sans 操作 · Mono 数据。
+   6 级字阶：plate 8 / meta 10 / ui 11.5 / body 12.5 / title 15 / display 19。
+   只改字与字距，不改纸色、切角与层级结构。
+   ===================================================================== */
+.fangyu-view {
+  --fy-font-serif: "Noto Serif SC", "Songti SC", "Source Han Serif SC", "SimSun", serif;
+  --fy-font-sans: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, "Segoe UI", sans-serif;
+  --fy-font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  /* 6 级字阶：字号在这里，也只有在这里。
+     复合档（--fy-type-*）没法安全消费：唯一用法是 `font:` 简写，
+     而简写会把 font-variant-numeric 重置回 normal，正好打掉本块的 tabular-nums。 */
+  --fy-size-plate: 8px;
+  --fy-size-meta: 10px;
+  --fy-size-ui: 11.5px;
+  --fy-size-body: 12.5px;
+  --fy-size-title: 15px;
+  --fy-size-display: 19px;
+  /* 4 类字距：正文 0 / 小号标签 .01em / 数字 .04em / 大写拉丁 .12em */
+  --fy-track-flat: 0;
+  --fy-track-ui: 0.01em;
+  --fy-track-num: 0.04em;
+  --fy-track-caps: 0.12em;
+  font-family: var(--fy-font-sans);
+  font-variant-numeric: tabular-nums;
+  font-kerning: normal;
+}
+
+/* 顶栏：图名 / 分区脊 / 状态章，三级就够 *//* 顶栏：图名 / 分区脊 / 状态章，三级就够 */
+.fangyu-view .fy-statusbar {
+  min-height: 36px;
+  --fy-sb-ctl-h: 21px;
+}
+.fangyu-view .fy-statusbar .fy-sb-brand .l1 {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-plate);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: var(--fy-track-caps);
+}
+.fangyu-view .fy-statusbar .fy-sb-brand .l2 {
+  font-family: var(--fy-font-sans);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+.fangyu-view .fy-statusbar .fy-chip,
+.fangyu-view .fy-statusbar .fy-style-chip {
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-ui);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: var(--fy-track-ui);
+  font-variant-numeric: tabular-nums;
+}
+.fangyu-view .fy-statusbar .fy-sb-zone {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-plate);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: var(--fy-track-caps);
+}
+
+/* 浮窗 / 展开坞：同一套页签字 */
+.fangyu-view .fy-flywin .fy-flytab,
+.fy-dock-overlay .fy-flywin .fy-flytab {
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-ui);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: var(--fy-track-ui);
+}
+.fangyu-view .fy-flywin .fy-flytab.on,
+.fy-dock-overlay .fy-flywin .fy-flytab.on {
+  font-weight: 600;
+}
+.fangyu-view .fy-dockpanel .fy-extab {
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-ui);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: var(--fy-track-ui);
+}
+.fangyu-view .fy-dockpanel .fy-extab.on {
+  font-weight: 600;
+}
+.fangyu-view .fy-dockpanel .fy-exhead-title {
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-body);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* 账页行：序号 / 名称 / 计数，三级分开 */
+.fangyu-view .fy-layer-name {
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-body);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: var(--fy-track-flat);
+}
+.fangyu-view .fy-layer-count {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+  font-weight: 400;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.fangyu-view .fy-layer-plate,
+.fangyu-view .fy-layer-no {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-plate);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: var(--fy-track-num);
+}
+
+/* 属性：标题衬线，字段标签实一点，值用正文 */
+.fangyu-view .fy-props-title {
+  font-family: var(--fy-font-serif);
+  font-size: var(--fy-size-title);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: var(--fy-track-ui);
+}
+.fangyu-view .fy-props-label {
+  flex: 0 0 46px;
+  font-family: var(--fy-font-sans);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.fangyu-view .fy-props-value {
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-body);
+  font-weight: 400;
+  line-height: 1.45;
+}
+.fangyu-view .fy-props-value.is-mono {
+  font-family: var(--fy-font-mono);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.fangyu-view .fy-props-val {
+  font-family: var(--fy-font-mono);
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fangyu-view .fy-props-auto {
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-meta);
+  font-weight: 500;
+}
+.fangyu-view .fy-props-sec {
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-meta);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+/* 演出台：把已有的可读性下限抬到 10 / 10.5 / 11.5，标题回到衬线 */
+.fangyu-view .fy-show {
+  /* 这三个别名供 6773 / 6779 / 6781 三条 :is() 组规则用，覆盖 ~54 个选择器，
+     所以派生自字阶而不是各写一份。--fs-label 的 10.5px 是全站唯一的离阶值：
+     它牵动 .trkgrp .gnm / .bar .lb / .cell b / .mat .nm 等 6 处长名字，
+     并到 11.5 会涨 1px，属 step 2 的排布改动，纯重构阶段不动。 */
+  --fs-info: var(--fy-size-meta);
+  --fs-label: 10.5px;
+  --fs-name: var(--fy-size-ui);
+  font-family: var(--fy-font-sans);
+}
+.fangyu-view .fy-show-id h2 {
+  font-family: var(--fy-font-serif);
+  font-size: var(--fy-size-title);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: var(--fy-track-ui);
+}
+.fangyu-view .fy-show-id .kicker {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-plate);
+  font-weight: 500;
+  letter-spacing: var(--fy-track-caps);
+}
+.fangyu-view .fy-show-id .note {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+  font-weight: 400;
+  line-height: 1.5;
+}
+.fangyu-view .fy-show-id .tag {
+  font-family: var(--fy-font-mono);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+.fangyu-view .fy-show-pl .row .name {
+  font-family: var(--fy-font-serif);
+  font-size: var(--fy-size-body);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: var(--fy-track-ui);
+}
+.fangyu-view .fy-show-pl .row .meta {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+  font-weight: 400;
+  line-height: 1.4;
+}
+.fangyu-view .fy-show-pl .row .time {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+  font-weight: 400;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.fangyu-view .fy-show-pl .row .no {
+  font-family: var(--fy-font-mono);
+  font-weight: 400;
+  line-height: 1.2;
+}
+.fangyu-view .fy-show-pl .head {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-plate);
+  font-weight: 500;
+  letter-spacing: var(--fy-track-caps);
+}
+.fangyu-view .fy-show-pl .colophon {
+  font-family: var(--fy-font-mono);
+  line-height: 1.4;
+}
+.fangyu-view .fy-show-pl .new {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+  font-weight: 500;
+}
+.fangyu-view .fy-show-score .empty {
+  max-width: 34em;
+  padding: 18px;
+  font-family: var(--fy-font-sans);
+  font-size: var(--fy-size-ui);
+  font-weight: 400;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+.fangyu-view .fy-show-score .drop-hint {
+  /* 字号不在这儿：6768 的 :is() 组规则参数含 .bar .lb em，整条特异度 (0,3,1)，
+     压过本条的 (0,3,0)，真机实测由它经 --fs-info 供值（已派生自 --fy-size-meta）。
+     这里只补 mono 字族与行高。 */
+  font-family: var(--fy-font-mono);
+  line-height: 1.5;
+}
+.fangyu-view .fy-show-score .tick span {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-score .tick span em {
+  font-family: var(--fy-font-mono);
+}
+.fangyu-view .fy-show-score .trk .idx {
+  font-family: var(--fy-font-mono);
+}
+.fangyu-view .fy-show-score .corner .span {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-score .corner .unit {
+  font-family: var(--fy-font-mono);
+}
+.fangyu-view .fy-show-score .chip {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-score .rail-empty {
+  /* 同上：字号归 6768 的 :is() 组规则（(0,3,1)），本条 (0,3,0) 永远赢不了 */
+  font-family: var(--fy-font-mono);
+}
+.fangyu-view .fy-show-transport .clock .c {
+  font-family: var(--fy-font-mono);
+  font-weight: 600;
+}
+.fangyu-view .fy-show-transport .clock .y {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-foot {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
+}
+
+/* 字阶收敛：把 7.5–12 的近似档并到 8 / 10 / 11.5 / 12.5 / 15。
+   地图页边微字与图标字号不计入 UI 字阶。
+   以下几条是对应选择器的唯一字号出处（前段的近似档已删）。 */
+.fangyu-view .fy-statusbar .fy-sb-brand .l2 {
+  font-size: var(--fy-size-body);
+}
+.fangyu-view .fy-dockpanel .fy-docktitle {
+  font-size: var(--fy-size-body);
+  font-weight: 600;
+}
+.fangyu-view .fy-props-label {
+  font-size: var(--fy-size-ui);
+}
+.fangyu-view .fy-props-value.is-mono,
+.fangyu-view .fy-props-val {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-id .tag {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-score .tick span em,
+.fangyu-view .fy-show-score .corner .unit {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-score .trk .idx {
+  font-size: var(--fy-size-plate);
+}
+.fangyu-view .fy-show-pl .row .no {
+  font-size: var(--fy-size-plate);
+}
+.fangyu-view .fy-show-pl .colophon {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-transport .clock .c {
+  font-size: var(--fy-size-ui);
+}
+.fangyu-view .fy-show-score .who {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-rail .vseg {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-empty-cta .a .eb {
+  font-size: var(--fy-size-plate);
+}
+.fangyu-view .fy-scale-label {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-margin-deco :is(.l1, .l2, .k, .v) {
+  font-size: var(--fy-size-plate);
+  letter-spacing: var(--fy-track-caps);
+}
+/* 最后几处半档：地图 HUD / 演出台开关 / 空态小签 */
+.fangyu-view .fy-hud-zoom,
+.fangyu-view .fy-alive {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-empty-cta .eb-k {
+  font-size: var(--fy-size-plate);
+}
+.fangyu-view .fy-show .who {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show .vseg {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-show-transport .tbtn,
+.fangyu-view .fy-show-actions .abtn {
+  font-size: var(--fy-size-ui);
+}
+.fangyu-view .eb-k {
+  font-size: var(--fy-size-plate);
+}
+.fangyu-view .fy-show-pl .head b {
+  font-size: var(--fy-size-meta);
+}
+.fangyu-view .fy-flybody > .fy-muted {
+  font-size: var(--fy-size-ui);
+  line-height: 1.7;
 }
