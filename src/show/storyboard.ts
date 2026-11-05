@@ -2,15 +2,34 @@
  *  不碰 DOM，也不写盘；演出台只负责把这些结果画成卡片。 */
 
 import type { CameraClip, TextMaterial } from "../scene/types";
+import type { RangeV1 } from "../core/schema/types";
+import { effectiveRange } from "./effectiveRange";
 
 export interface TimeWindow {
   start: number;
   end: number;
 }
 
+/** 分镜板显示用的文字：本场片段覆盖了笔记区间就换成有效区间，
+ *  并带 `overridden` 供卡片画「覆」；没给的 key 原样返回。 */
+export type BoardText = TextMaterial & { overridden?: boolean };
+
+export function storyboardTexts(
+  texts: TextMaterial[],
+  ranges?: Record<string, RangeV1>
+): BoardText[] {
+  if (!ranges) return texts;
+  return texts.map((t) => {
+    const e = effectiveRange({ start: t.from, end: t.to }, ranges["t:" + t.id]);
+    if (!e.overridden) return { ...t, overridden: false };
+    return { ...t, from: e.start ?? t.from, to: e.end ?? t.to, overridden: true };
+  });
+}
+
+
 /** 按开始年排序；同起点的短卡在前，再按 id 定序——卡片顺序必须稳定，
  *  否则拖动换位后重绘会自己调头。 */
-export function storyboardOrder(texts: TextMaterial[]): TextMaterial[] {
+export function storyboardOrder<T extends TextMaterial>(texts: T[]): T[] {
   return texts.slice().sort((a, b) => a.from - b.from || a.to - b.to || a.id.localeCompare(b.id));
 }
 

@@ -9644,6 +9644,16 @@ body.theme-dark .prompt.fangyu-modal {
   pointer-events: none;
 }
 
+/* 分镜板卡片：同一场片段覆盖了文字笔记时的「覆」（与谱面条目同一套表达） */
+.fy-show-board .fy-board-card .row1 .cov {
+  margin-left: 6px;
+  padding: 0 3px;
+  font: 500 9px/1.5 var(--font-monospace, monospace);
+  color: var(--fy-accent, var(--accent));
+  border: 1px solid color-mix(in srgb, var(--fy-accent, var(--accent)) 40%, transparent);
+  border-radius: 2px;
+}
+
 /* 一键补齐预览卡：只在 Obsidian 模态壳内用，不依赖画布主题变量 */
 .fy-fill-modal .fill-head {
   display: flex;

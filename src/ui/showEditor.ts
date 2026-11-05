@@ -24,7 +24,7 @@ import { newCameraId, newTextId, setSceneLanes, setSceneStoryFields, setStoryLoo
 import { parseCameraClips, parseTexts } from "../scene/parse";
 import { compactLanes, copyLanes, flattenLanes, lanesEqual, parseLanes } from "../scene/lanes";
 import { fillLanes } from "../show/laneFill";
-import { overlappingCameras, overlapsRange, spanGeometry, storyboardOrder, swapTextSpans } from "../show/storyboard";
+import { overlappingCameras, overlapsRange, spanGeometry, storyboardOrder, storyboardTexts, swapTextSpans, type BoardText } from "../show/storyboard";
 import { buildShowTemplate, type TemplateOutput } from "../show/templates";
 import { buildAutoCameras, type AutoCamMode, type AutoCamPoint } from "../show/autoCamera";
 import { NewShowWizard } from "./newShowWizard";
@@ -1357,14 +1357,9 @@ export class ShowEditor {
     return s.range ?? (texts.length ? { start: Math.min(...texts.map((t) => t.from)), end: Math.max(...texts.map((t) => t.to)) } : null);
   }
 
-  /** 演出册用：文字按「有效区间」折算；不给覆盖表就原样返回。 */
-  private displayTexts(s: ShowData["scenes"][number], ranges?: Record<string, RangeV1>): TextMaterial[] {
-    const texts = s.texts ?? [];
-    if (!ranges) return texts;
-    return texts.map((t) => {
-      const e = effectiveRange({ start: t.from, end: t.to }, ranges["t:" + t.id]);
-      return { ...t, from: e.start ?? t.from, to: e.end ?? t.to };
-    });
+  /** 演出册 / 分镜板用：文字按「有效区间」折算；不给覆盖表就原样返回。 */
+  private displayTexts(s: { texts?: TextMaterial[] }, ranges?: Record<string, RangeV1>): BoardText[] {
+    return storyboardTexts(s.texts ?? [], ranges);
   }
 
   /** 一场的秒数：推不出年范围就返回 0。合计与行显示必须走同一个数（原先
@@ -1462,7 +1457,7 @@ export class ShowEditor {
         </div>
       </main>`;
     }
-    const texts = storyboardOrder(d.texts ?? []);
+    const texts = storyboardOrder(this.displayTexts(d, d.clipRanges));
     const outside = texts.filter((t) => t.to < w.start - 1e-6 || t.from > w.end + 1e-6).length;
     if (!texts.length) {
       return `<main class="fy-show-board">
@@ -1490,11 +1485,17 @@ export class ShowEditor {
     </main>`;
   }
 
-  private boardCardHTML(d: ShowData, t: TextMaterial, idx: number, w: { start: number; end: number }, y: number | null): string {
+  private boardCardHTML(d: ShowData, t: BoardText, idx: number, w: { start: number; end: number }, y: number | null): string {
     const geo = spanGeometry(t.from, t.to, w);
     const cams = overlappingCameras(d.cameras, t.from, t.to);
-    const places = d.places.filter((p) => overlapsRange(p.start, p.end, t.from, t.to));
-    const routes = d.routes.filter((r) => overlapsRange(r.start, r.end, t.from, t.to));
+    const places = d.places.filter((p) => {
+      const e = effectiveRange(p, d.clipRanges["p:" + p.id]);
+      return overlapsRange(e.start, e.end, t.from, t.to);
+    });
+    const routes = d.routes.filter((r) => {
+      const e = effectiveRange(r, d.clipRanges["r:" + r.path]);
+      return overlapsRange(e.start, e.end, t.from, t.to);
+    });
     const tags = [
       ...places.slice(0, 2).map((p) => `<span class="tag place" title="标点">${esc(p.label || p.title)}</span>`),
       ...routes.slice(0, 2).map((r) => `<span class="tag route" title="路线">${esc(r.name)}</span>`),
@@ -1508,7 +1509,7 @@ export class ShowEditor {
     return `<article class="fy-board-card ${sel ? "is-on" : ""} ${live ? "is-live" : ""} ${outside ? "is-outside" : ""}" data-board-card="${esc(t.id)}">
       <div class="idx">${pad(idx + 1)}</div>
       <div class="body">
-        <div class="row1"><span class="txt">${esc(t.text)}</span><span class="dur">${fmtSecs(this.secSpan(t.from, t.to))}</span></div>
+        <div class="row1"><span class="txt">${esc(t.text)}</span>${t.overridden ? `<span class="cov" title="本场片段覆盖了文字笔记区间">覆</span>` : ""}<span class="dur">${fmtSecs(this.secSpan(t.from, t.to))}</span></div>
         <div class="meta">
           <span class="time">${fmtYear(t.from)}–${fmtYear(t.to)}</span>
           <span>${enter}</span>
@@ -3516,11 +3517,14 @@ export class ShowEditor {
   private boardJump(id: string): void {
     const t = this.data?.texts.find((x) => x.id === id);
     if (!t) return;
+    const eff = effectiveRange({ start: t.from, end: t.to }, this.data?.clipRanges["t:" + id]);
+    const from = eff.start ?? t.from;
+    const to = eff.end ?? t.to;
     const w = this.sceneWin();
-    const outside = t.to < w.start - 1e-6 || t.from > w.end + 1e-6;
+    const outside = to < w.start - 1e-6 || from > w.end + 1e-6;
     this.pickText(t, false);
     this.host.pause();
-    this.host.setYear(clamp(t.from, w.start, w.end));
+    this.host.setYear(clamp(from, w.start, w.end));
     if (outside) new Notice(`「${t.text}」在故事区间（${fmtSpan(w.start, w.end)}）之外：拖时间条把它拖进来`, 4000);
     this.host.revealProps();
     this.host.refreshProps();
@@ -3614,6 +3618,10 @@ export class ShowEditor {
     const id = card.dataset.boardCard ?? "";
     const t = this.data?.texts.find((x) => x.id === id);
     if (!t) return;
+    if (this.data?.clipRanges["t:" + id]) {
+      new Notice("这条文字在本场被片段区间覆盖：先到谱面「恢复跟随笔记」，再拖分镜板。");
+      return;
+    }
     if (this.isLocked("t:" + id)) { new Notice("轨道已锁定：先解锁再改时长"); return; }
     const bar = card.querySelector("[data-spanbar]") as HTMLElement | null;
     if (!bar) return;
