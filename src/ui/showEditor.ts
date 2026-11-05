@@ -990,7 +990,12 @@ export class ShowEditor {
     try { return await this.host.app.vault.read(f); } catch { return null; }
   }
 
-  private pushStoryUndo(label: string, path: string, before: string | null, after: string | null): void {
+  private pushStoryUndo(label: string, path: string, before: string | null, after: string | null, lanes?: { before: string[][]; after: string[][] }): void {
+    // v1 落点：撤销项记「哪场 + 改前改后矩阵」（笔记原文只在同一次操作里真变了才带上）。
+    if (lanes && this.host.plugin.showLaneTarget(path) === "v1") {
+      this.host.plugin.pushShowUndo(label, path, lanes.before, lanes.after, { before, after });
+      return;
+    }
     if (!before || !after || before === after) return;
     this.host.pushOp(label, () => this.host.writeRaw(path, before), () => this.host.writeRaw(path, after));
   }
@@ -999,6 +1004,8 @@ export class ShowEditor {
     const live = this.host.getData();
     const path = live.activePath || this.data?.activePath || "";
     if (!path) return false;
+    const isV1 = this.host.plugin.showLaneTarget(path) === "v1";
+    const beforeLanes = this.laneMatrix().map((lane) => [...lane]);
     const before = await this.readStoryRaw(path);
     // 空轨只保留末尾一条作为落点，其余空轨在保存时清掉
     const clean = compactLanes(next.map((lane) => lane.filter(Boolean)));
@@ -1012,7 +1019,7 @@ export class ShowEditor {
     }
     let ok = false;
     try {
-      if (this.host.plugin.showLaneTarget(path) === "v1") {
+      if (isV1) {
         ok = (await this.host.plugin.writeStoryLanes(path, clean)) === "v1";
       } else {
         ok = await setSceneLanes(this.host.app, path, clean);
@@ -1028,7 +1035,8 @@ export class ShowEditor {
       new Notice("方舆：轨道写回失败（故事笔记没有 frontmatter？）");
       return false;
     }
-    this.pushStoryUndo(label, path, before, await this.readStoryRaw(path));
+    if (isV1) this.host.plugin.pushShowUndo(label, path, beforeLanes, clean);
+    else this.pushStoryUndo(label, path, before, await this.readStoryRaw(path));
     if (refresh) this.host.refresh();
     return true;
   }
@@ -1040,6 +1048,8 @@ export class ShowEditor {
     const live = this.host.getData();
     const path = live.activePath || this.data?.activePath || "";
     if (!path) return false;
+    const isV1 = this.host.plugin.showLaneTarget(path) === "v1";
+    const beforeLanes = next.lanes ? this.laneMatrix().map((lane) => [...lane]) : null;
     const before = await this.readStoryRaw(path);
     const idx = this.host.plugin.index;
     const meta = idx.sceneNotes.find((x) => x.path === path);
@@ -1073,7 +1083,7 @@ export class ShowEditor {
     let r: Awaited<ReturnType<typeof setSceneStoryFields>>;
     let laneOk = true;
     try {
-      if (clean && this.host.plugin.showLaneTarget(path) === "v1") {
+      if (clean && isV1) {
         // 轨道写 `方舆/演出/`；文字/运镜仍写笔记（这次写回不碰 `轨道:`）。
         laneOk = (await this.host.plugin.writeStoryLanes(path, clean)) === "v1";
         r = await setSceneStoryFields(this.host.app, path, { texts: next.texts, cameras: next.cameras });
@@ -1099,7 +1109,7 @@ export class ShowEditor {
       put(r.texts, undefined, null);
       this.render();
     }
-    this.pushStoryUndo(label, path, before, await this.readStoryRaw(path));
+    this.pushStoryUndo(label, path, before, await this.readStoryRaw(path), beforeLanes && clean ? { before: beforeLanes, after: clean } : undefined);
     return true;
   }
 
@@ -3000,6 +3010,8 @@ export class ShowEditor {
     const app = this.host.app;
     const f = app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
+    const beforeRaw = await this.readStoryRaw(path);
+    const beforeLanes = this.host.plugin.showLanesOf(path) ?? [];
     const deadline = Date.now() + 2500;
     while (Date.now() < deadline && !app.metadataCache.getFileCache(f)?.frontmatter) {
       await new Promise((r) => setTimeout(r, 80));
@@ -3022,6 +3034,7 @@ export class ShowEditor {
       if (tpl.look !== "auto") await setStoryLook(app, path, tpl.look);
       if (tpl.sound !== "auto") await setStorySound(app, path, tpl.sound);
       if (tpl.schedule) await setStorySchedule(app, path, tpl.schedule);
+      this.pushStoryUndo("套模板", path, beforeRaw, await this.readStoryRaw(path), tpl.lanes.length ? { before: beforeLanes, after: tpl.lanes } : undefined);
     } catch (e) {
       new Notice(`模板没有完全写进笔记：${String((e as Error).message || e)}`);
     }

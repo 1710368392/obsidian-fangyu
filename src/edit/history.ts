@@ -25,10 +25,41 @@ export interface GenericOp {
   redo: () => Promise<void> | void;
 }
 
-/** 撤销/重做栈：坐标修改（结构化）+ 面板操作（通用闭包）。 */
+/** 演出轨道改动：精确到「哪一场 + 改前改后矩阵」，undo/redo 由插件写回同一份演出文件。
+ *  同一次操作若顺带写了故事笔记（套模板 / 改文字带轨道），原文也一并记在这里，
+ *  保证「一次操作 = 一次撤销」。 */
+export interface ShowOp {
+  kind: "show";
+  label: string;
+  at: number;
+  storyPath: string;
+  showId?: string;
+  beforeLanes: string[][];
+  afterLanes: string[][];
+  beforeRaw?: string | null;
+  afterRaw?: string | null;
+  undo: () => Promise<void> | void;
+  redo: () => Promise<void> | void;
+}
+
+/** 演出册拖动顺序：改前改后的故事路径序列（索引顺序 + settings 兜底顺序一起回滚）。 */
+export interface ShowOrderOp {
+  kind: "show-order";
+  label: string;
+  at: number;
+  beforePaths: string[];
+  afterPaths: string[];
+  undo: () => Promise<void> | void;
+  redo: () => Promise<void> | void;
+}
+
+export type HistoryOp = CoordEdit | GenericOp | ShowOp | ShowOrderOp;
+
+/** 撤销/重做栈：坐标修改（结构化）+ 面板/演出操作（闭包，带结构化回滚信息）。 */
 export class EditHistory {
-  private undoStack: Array<CoordEdit | GenericOp> = [];
-  private redoStack: Array<CoordEdit | GenericOp> = [];
+  private undoStack: HistoryOp[] = [];
+  private redoStack: HistoryOp[] = [];
+  /** 上限对所有类型一致：60 步。演出改动体积小（只存 key 矩阵），不单独调低。 */
   private limit = 60;
 
   constructor(private app: App) {}
@@ -47,32 +78,32 @@ export class EditHistory {
     return this.redoStack.length > 0;
   }
 
-  peekUndo(): CoordEdit | GenericOp | null {
+  peekUndo(): HistoryOp | null {
     return this.undoStack[this.undoStack.length - 1] || null;
   }
 
-  peekRedo(): CoordEdit | GenericOp | null {
+  peekRedo(): HistoryOp | null {
     return this.redoStack[this.redoStack.length - 1] || null;
   }
 
   /** 只读快照：已做的修改（旧 → 新）。历史面板列表用 */
-  undoEntries(): Array<CoordEdit | GenericOp> {
+  undoEntries(): HistoryOp[] {
     return [...this.undoStack];
   }
 
   /** 只读快照：待重做的修改（将来的执行顺序）。历史面板列表用 */
-  redoEntries(): Array<CoordEdit | GenericOp> {
+  redoEntries(): HistoryOp[] {
     return [...this.redoStack];
   }
 
-  takeUndo(): CoordEdit | GenericOp | null {
+  takeUndo(): HistoryOp | null {
     const op = this.undoStack.pop();
     if (!op) return null;
     this.redoStack.push(op);
     return op;
   }
 
-  takeRedo(): CoordEdit | GenericOp | null {
+  takeRedo(): HistoryOp | null {
     const op = this.redoStack.pop();
     if (!op) return null;
     this.undoStack.push(op);
@@ -81,6 +112,13 @@ export class EditHistory {
 
   /** 面板操作入栈（同一段闭包做 undo 与 redo，栈行为与坐标一致） */
   pushGeneric(op: GenericOp) {
+    this.undoStack.push(op);
+    while (this.undoStack.length > this.limit) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+
+  /** 演出改动入栈：栈上限、清空重做与其它类型完全一致。 */
+  pushShow(op: ShowOp | ShowOrderOp) {
     this.undoStack.push(op);
     while (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack.length = 0;

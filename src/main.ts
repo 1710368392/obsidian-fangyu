@@ -3,7 +3,7 @@ import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { rewriteCoord } from "./index/coordWrite";
 import { PlaceIndex } from "./index/placeIndex";
-import { CoordEdit, EditHistory } from "./edit/history";
+import { CoordEdit, EditHistory, type ShowOp, type ShowOrderOp } from "./edit/history";
 import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
 import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai/extract";
 import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
@@ -932,6 +932,77 @@ export default class FangyuPlugin extends Plugin {
     this.showRuntime = { ...this.showRuntime, index: r.index, orderPaths: this.orderPathsOf(r.index) };
     this.showRuntimeSig = "";
     return true;
+  }
+
+  /** 记一笔「改演出轨道」的撤销项：存哪场 + 改前改后矩阵，undo/redo 直接写回同一份演出文件。
+   *  同一次操作顺带写了笔记原文时（套模板 / 改文字带轨道），原文一起记，保证一次操作一次撤销。 */
+  pushShowUndo(
+    label: string,
+    storyPath: string,
+    before: string[][],
+    after: string[][],
+    note?: { before: string | null; after: string | null }
+  ): void {
+    const path = normalizeStoryPath(storyPath);
+    const sameLanes = JSON.stringify(before) === JSON.stringify(after);
+    const sameNote = (note?.before ?? null) === (note?.after ?? null);
+    if (sameLanes && sameNote) return;
+    const showId = (this.showRuntime.index?.storyMap ?? {})[path];
+    const restore = async (lanes: string[][], raw?: string | null) => {
+      if (raw != null) {
+        const f = this.app.vault.getAbstractFileByPath(path);
+        if (f instanceof TFile) await this.app.vault.modify(f, raw);
+      }
+      if (!sameLanes) {
+        const r = await this.writeStoryLanes(path, lanes);
+        if (r !== "v1") new Notice("方舆：撤销未能写回演出文件（演出数据可能已关闭）");
+      }
+      this.refreshViews();
+    };
+    const op: ShowOp = {
+      kind: "show",
+      label,
+      at: Date.now(),
+      storyPath: path,
+      showId,
+      beforeLanes: before,
+      afterLanes: after,
+      beforeRaw: note?.before ?? null,
+      afterRaw: note?.after ?? null,
+      undo: () => restore(before, note?.before ?? null),
+      redo: () => restore(after, note?.after ?? null),
+    };
+    this.history.pushShow(op);
+  }
+
+  /** 记一笔「拖动演出册顺序」的撤销项：索引顺序与 settings 兜底顺序一起回滚。 */
+  pushShowOrderUndo(label: string, before: string[], after: string[]): void {
+    if (before.join("\n") === after.join("\n")) return;
+    const apply = async (paths: string[]) => {
+      const next: Record<string, number> = {};
+      paths.forEach((p, i) => {
+        if (p) next[p] = i;
+      });
+      this.settings.showOrder = next;
+      await this.saveData(this.settings);
+      await this.saveShowOrder(paths);
+      this.refreshViews();
+    };
+    const op: ShowOrderOp = {
+      kind: "show-order",
+      label,
+      at: Date.now(),
+      beforePaths: before,
+      afterPaths: after,
+      undo: () => apply(before),
+      redo: () => apply(after),
+    };
+    this.history.pushShow(op);
+  }
+
+  /** 演出册当前顺序（撤销项取「改前」用）。 */
+  currentShowOrderPaths(): string[] {
+    return [...this.showRuntime.orderPaths];
   }
 
   private orderPathsOf(index: ShowIndexV1): string[] {

@@ -1196,6 +1196,7 @@ export class FangyuMapView extends ItemView {
         void this.plugin.saveData(this.plugin.settings);
       },
       saveShowOrder: (paths) => {
+        const before = this.plugin.currentShowOrderPaths();
         const next: Record<string, number> = {};
         paths.forEach((p, i) => {
           if (p) next[p] = i;
@@ -1205,6 +1206,8 @@ export class FangyuMapView extends ItemView {
         void this.plugin.saveData(this.plugin.settings);
         // 权威顺序写进 index.json（v1 开启时）。
         void this.plugin.saveShowOrder(paths);
+        // 拖动一次 = 一条撤销项：撤销同时回滚索引顺序与 settings 兜底顺序。
+        this.plugin.pushShowOrderUndo("拖动演出顺序", before, paths);
       },
       app: this.app,
     });
