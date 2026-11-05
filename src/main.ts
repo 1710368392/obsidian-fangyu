@@ -19,6 +19,9 @@ import { openQuickJump } from "./ui/quickJump";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
 import { setCustomIcons } from "./map/icons";
 import { setCustomRouteBrushes } from "./index/routeBrushes";
+import { applyStoryRename, ensureShowData, loadShowIndex, summarizeIssues } from "./store/showStore";
+import type { IndexIssue } from "./core/schema/indexFile";
+import type { ShowIndexV1 } from "./core/schema/types";
 import {
   DEFAULT_SETTINGS,
   depthFromLevels,
@@ -36,6 +39,13 @@ export default class FangyuPlugin extends Plugin {
   private actFocus: { country: string; admin1: string } | null = null;
   /** 设置写盘串行链：并发 saveData 的完成顺序不确定，旧调后完成会把新状态覆盖回去。 */
   private saveQueue: Promise<void> = Promise.resolve();
+  /** 演出数据（`方舆/演出/`）的内存视图：索引 + 最近一次体检告警。 */
+  private showIndex: ShowIndexV1 | null = null;
+  private showIssues: IndexIssue[] = [];
+  /** 演出同步串行链：索引重建与改名事件都会触发，避免并发写同一份索引。 */
+  private showQueue: Promise<void> = Promise.resolve();
+  /** 状态栏告警入口；无告警时隐藏。 */
+  private showStatus: HTMLElement | null = null;
 
   async onload() {
     await this.loadSettings();
@@ -43,6 +53,12 @@ export default class FangyuPlugin extends Plugin {
     initDiagTrace(this.app, `${this.app.vault.configDir}/plugins/fangyu`, this.settings.diagTrace ?? "lean");
     this.index = new PlaceIndex(this.app);
     this.history = new EditHistory(this.app);
+
+    // 演出索引体检的可见入口：有「索引冲突 / 疑似孤儿」才显示，点开看详情。
+    this.showStatus = this.addStatusBarItem();
+    this.showStatus.addClass("mod-clickable");
+    this.showStatus.onclick = () => this.reportShowIssues();
+    this.renderShowStatus();
 
     this.registerView(VIEW_TYPE_FANGYU_MAP, (leaf: WorkspaceLeaf) => new FangyuMapView(leaf, this));
 
@@ -720,14 +736,24 @@ export default class FangyuPlugin extends Plugin {
     // 或热重载），onLayoutReady 的回调不会再触发，索引就永远不建、也不更新。
     this.registerEvent(
       this.app.metadataCache.on("changed", () => {
-        this.index.scheduleRebuild(() => this.refreshViews());
+        this.index.scheduleRebuild(() => this.afterIndexChange());
       })
     );
     this.registerEvent(
-      this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.refreshViews()))
+      this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.afterIndexChange()))
     );
     this.registerEvent(
-      this.app.vault.on("rename", () => this.index.scheduleRebuild(() => this.refreshViews()))
+      this.app.vault.on("rename", (file, oldPath) => {
+        // 演出 id 不重算：rename/move 显式走索引映射（只认 markdown，且开关开启）。
+        if (
+          this.settings.schemaV1 !== false &&
+          file instanceof TFile &&
+          file.path.toLowerCase().endsWith(".md")
+        ) {
+          this.enqueueShowTask(() => this.handleStoryRename(oldPath, file.path));
+        }
+        this.index.scheduleRebuild(() => this.afterIndexChange());
+      })
     );
 
     if (this.app.workspace.layoutReady) {
@@ -750,8 +776,118 @@ export default class FangyuPlugin extends Plugin {
       activeScene: this.settings.activeScene,
       browseScope: this.settings.browseScope,
     });
-    this.refreshViews();
+    this.afterIndexChange();
     return stats;
+  }
+
+  /** 每次索引重建后：刷新视图 + 体检演出数据（首次迁移也在这里发生）。 */
+  private afterIndexChange(): void {
+    this.refreshViews();
+    void this.syncShowData();
+  }
+
+  /** 演出数据同步（`方舆/演出/`）：首次迁移，之后只体检并刷新状态栏。
+   *  串行执行，失败停在原地不覆盖已有索引。开关关闭时什么都不写。 */
+  syncShowData(): Promise<void> {
+    return this.enqueueShowTask(async () => {
+      if (this.settings.schemaV1 === false) {
+        this.showIndex = null;
+        this.showIssues = [];
+        this.renderShowStatus();
+        return;
+      }
+      const sceneNotes = this.index.sceneNotes.map((s) => ({ path: s.path, name: s.name }));
+      try {
+        const result = await ensureShowData({
+          app: this.app,
+          sceneNotes,
+          settingsOrder: this.settings.showOrder,
+        });
+        this.showIndex = result.index;
+        this.showIssues = result.issues;
+      } catch (e) {
+        // 索引解析失败或写盘失败：不重建、不覆盖，保留旧数据让用户决定。
+        this.showIndex = null;
+        this.showIssues = [
+          {
+            code: "invalid-index",
+            severity: "error",
+            message: `演出数据同步中止：${e instanceof Error ? e.message : String(e)}`,
+          },
+        ];
+      }
+      this.renderShowStatus();
+    });
+  }
+
+  /** rename / move：只改索引里的路径映射，不重算演出 id。 */
+  private async handleStoryRename(fromPath: string, toPath: string): Promise<void> {
+    if (this.settings.schemaV1 === false) return;
+    let index = this.showIndex;
+    if (!index) {
+      try {
+        index = await loadShowIndex(this.app);
+      } catch (e) {
+        this.showIssues = [
+          {
+            code: "invalid-index",
+            severity: "error",
+            message: `演出索引无法读取：${e instanceof Error ? e.message : String(e)}`,
+          },
+        ];
+        this.renderShowStatus();
+        return;
+      }
+    }
+    // 还没迁移过：留给紧随其后的 syncShowData 按新路径首次落盘。
+    if (!index) return;
+
+    // 只处理「演出」的改名：有 id 映射的旧路径，或刚才还在演出册里的故事笔记。
+    // 普通笔记改名不产生演唱出告警，否则状态栏会被无关告警塞满。
+    const from = fromPath.replace(/\\/g, "/");
+    const mapped = (index.storyMap ?? {})[from];
+    const wasStory = this.index.sceneNotes.some((s) => s.path === from);
+    if (!mapped && !wasStory) return;
+
+    const applied = await applyStoryRename(this.app, index, fromPath, toPath);
+    if (applied.result.ok) this.showIndex = applied.result.index;
+    this.showIssues = applied.issues;
+    this.renderShowStatus();
+  }
+
+  private enqueueShowTask(task: () => Promise<void>): Promise<void> {
+    const run = this.showQueue.then(task, task);
+    this.showQueue = run.catch(() => {});
+    return run;
+  }
+
+  private renderShowStatus(): void {
+    const el = this.showStatus;
+    if (!el) return;
+    const text = this.settings.schemaV1 === false ? "" : summarizeIssues(this.showIssues);
+    if (!text) {
+      el.setText("");
+      el.hide();
+      return;
+    }
+    el.setText(text);
+    el.setAttribute("aria-label", "方舆：点击查看演出索引告警");
+    el.show();
+  }
+
+  /** 状态栏点击：把最近一次体检结果摊开给用户看。 */
+  private reportShowIssues(): void {
+    if (this.settings.schemaV1 === false) {
+      new Notice("方舆：演出数据落盘已关闭（设置 → 演出数据）");
+      return;
+    }
+    if (!this.showIssues.length) {
+      new Notice(`方舆：演出索引正常（${this.showIndex?.showOrder.length ?? 0} 场）`);
+      return;
+    }
+    const head = this.showIssues.slice(0, 8).map((i) => `· ${i.message}`).join("\n");
+    const more = this.showIssues.length > 8 ? `\n…还有 ${this.showIssues.length - 8} 条` : "";
+    new Notice(`方舆演出索引告警（${this.showIssues.length}）\n${head}${more}`, 10000);
   }
 
   /** 市级边界缓存状态（给设置面板显示） */

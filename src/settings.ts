@@ -177,6 +177,9 @@ export interface FangyuSettings {
   showPlWidth?: number;
   /** 演出册顺序：故事笔记路径 → 序号。演出的选中状态不参与排序。 */
   showOrder?: Record<string, number>;
+  /** 演出数据落盘（v1）：故事笔记的 `轨道:` 另存到 `方舆/演出/`，演出 id 与顺序由索引接管。
+   *  默认开启；关闭 = 停止同步（已写下的文件保留，不回删）。 */
+  schemaV1?: boolean;
   /** 用户最后一次手选年份：数字 = 该年；null = 全部年代；undefined = 从未手选过。
    *  自动播放/演出切场不写这里，避免下次重开停在自动初始化的上限年。 */
   lastUserYear?: number | null;
@@ -341,6 +344,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   showHeight: 540,
   showPlWidth: 198,
   showOrder: {},
+  schemaV1: true,
   activeScene: "",
   browseScope: "",
   browseScopeName: "",
@@ -705,6 +709,21 @@ export class FangyuSettingTab extends PluginSettingTab {
             this.plugin.settings.fxIntensity = v / 100;
             await this.plugin.saveSettings();
           })
+      );
+
+    containerEl.createEl("h3", { text: "演出数据" });
+
+    new Setting(containerEl)
+      .setName("演出数据落盘（v1）")
+      .setDesc(
+        "把故事笔记的「轨道」另存到 方舆/演出/，演出 id 与顺序改由 index.json 记；故事笔记本身不做任何改动。关闭只是停止同步，已写下的文件不会删。"
+      )
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.schemaV1 !== false).onChange(async (v) => {
+          this.plugin.settings.schemaV1 = v;
+          await this.plugin.saveSettings();
+          await this.plugin.syncShowData();
+        })
       );
 
     containerEl.createEl("h3", { text: "诊断" });
