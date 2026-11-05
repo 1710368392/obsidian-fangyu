@@ -1011,7 +1011,13 @@ export class ShowEditor {
       this.render();
     }
     let ok = false;
-    try { ok = await setSceneLanes(this.host.app, path, clean); } catch { ok = false; }
+    try {
+      if (this.host.plugin.showLaneTarget(path) === "v1") {
+        ok = (await this.host.plugin.writeStoryLanes(path, clean)) === "v1";
+      } else {
+        ok = await setSceneLanes(this.host.app, path, clean);
+      }
+    } catch { ok = false; }
     if (!ok) {
       if (owner && prev) {
         owner.lanes = prev.lanes;
@@ -1065,12 +1071,20 @@ export class ShowEditor {
     put(next.texts, next.cameras, clean);
     this.render();
     let r: Awaited<ReturnType<typeof setSceneStoryFields>>;
+    let laneOk = true;
     try {
-      r = await setSceneStoryFields(this.host.app, path, { texts: next.texts, cameras: next.cameras, lanes: clean ?? undefined });
+      if (clean && this.host.plugin.showLaneTarget(path) === "v1") {
+        // 轨道写 `方舆/演出/`；文字/运镜仍写笔记（这次写回不碰 `轨道:`）。
+        laneOk = (await this.host.plugin.writeStoryLanes(path, clean)) === "v1";
+        r = await setSceneStoryFields(this.host.app, path, { texts: next.texts, cameras: next.cameras });
+      } else {
+        r = await setSceneStoryFields(this.host.app, path, { texts: next.texts, cameras: next.cameras, lanes: clean ?? undefined });
+      }
     } catch {
       r = { ok: false, texts: [] };
+      laneOk = false;
     }
-    if (!r.ok) {
+    if (!r.ok || !laneOk) {
       put(prev.ownerTexts, prev.ownerCams, prev.ownerLanes ? prev.ownerLanes.map((l) => [...l]) : null);
       if (meta && prev.metaTexts) meta.texts = prev.metaTexts;
       if (meta && prev.metaCams) meta.cameras = prev.metaCams;
@@ -1955,7 +1969,11 @@ export class ShowEditor {
   private laneMatrix(): string[][] {
     const local = this.data?.lanes ?? [];
     if (local.length) return local;
-    return parseLanes(this.fmOf(this.data?.activePath || "")?.["轨道"]);
+    const path = this.data?.activePath || "";
+    // 空矩阵可能是「这场演出真的没有轨」；v1 有记录时不能回退读笔记，否则会复活旧轨道。
+    const v1 = path ? this.host.plugin.showLanesOf(path) : null;
+    if (v1) return v1;
+    return parseLanes(this.fmOf(path)?.["轨道"]);
   }
 
   private writeChain: Promise<unknown> = Promise.resolve();
@@ -2987,8 +3005,17 @@ export class ShowEditor {
       await new Promise((r) => setTimeout(r, 80));
     }
     try {
-      if (tpl.texts.length || tpl.cameras.length || tpl.lanes.length) {
-        const r = await setSceneStoryFields(app, path, { texts: tpl.texts, cameras: tpl.cameras, lanes: tpl.lanes });
+      // 轨道按落点分派：v1 写 `方舆/演出/`，否则写笔记 `轨道:`；文字/运镜始终写笔记。
+      if (tpl.lanes.length) {
+        if (this.host.plugin.showLaneTarget(path) === "v1") {
+          if ((await this.host.plugin.writeStoryLanes(path, tpl.lanes)) !== "v1") throw new Error("轨道写入失败");
+        } else {
+          const lr = await setSceneStoryFields(app, path, { lanes: tpl.lanes });
+          if (!lr.ok) throw new Error("轨道写入失败");
+        }
+      }
+      if (tpl.texts.length || tpl.cameras.length) {
+        const r = await setSceneStoryFields(app, path, { texts: tpl.texts, cameras: tpl.cameras });
         if (!r.ok) throw new Error("素材写入失败");
       }
       await setStoryTimebase(app, path, tpl.timebase);

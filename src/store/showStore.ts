@@ -8,12 +8,14 @@
 
 import { App, parseYaml, TFile } from "obsidian";
 import { legacySnapshotFromFrontmatter, legacySnapshotToV1 } from "../core/schema/legacy";
-import { resolveShowId, showIdForStoryPath } from "../core/schema/id";
+import { normalizeStoryPath, resolveShowId, showIdForStoryPath } from "../core/schema/id";
 import { diagnoseShowIndex, moveStoryPath, type IndexIssue, type MoveStoryPathResult } from "../core/schema/indexFile";
 import {
   SHOW_DATA_DIR,
   SHOW_INDEX_PATH,
   showFileRelPath,
+  type ClipV1,
+  type LaneV1,
   type ShowIndexV1,
   type ShowRefV1,
   type ShowV1,
@@ -257,6 +259,276 @@ export async function applyStoryRename(
     }
   }
   return { result: { ...result, index: next }, issues };
+}
+
+/* ─────────────────────────── 运行时读写（v1 单一真源） ─────────────────────────── */
+
+/** v1 演出 → 旧版二维 key 矩阵。读取端只消费 key，轨序/空轨原样保留。 */
+export function showLaneKeys(show: ShowV1): string[][] {
+  return show.lanes.map((lane) => lane.clips.map((c) => String(c.key)));
+}
+
+/** 旧版二维 key 矩阵 → v1 轨道。能对上的旧片段沿用原 id，新增的用确定性 id，
+ *  重复执行同一份矩阵得到同样的结果（幂等）。 */
+export function keysToShowLanes(keys: string[][], prev: LaneV1[] = []): LaneV1[] {
+  const pool = new Map<string, string[]>();
+  for (const lane of prev) {
+    for (const clip of lane.clips) {
+      const list = pool.get(String(clip.key)) ?? [];
+      list.push(clip.id);
+      pool.set(String(clip.key), list);
+    }
+  }
+  const occurrence = new Map<string, number>();
+  return keys.map((lane, laneIndex) => {
+    const id = prev[laneIndex]?.id || `lane-${laneIndex + 1}`;
+    const clips: ClipV1[] = lane.filter(Boolean).map((rawKey) => {
+      const key = String(rawKey);
+      const n = occurrence.get(key) ?? 0;
+      occurrence.set(key, n + 1);
+      const reused = pool.get(key)?.[n];
+      return {
+        id: reused || `cl:${key}#${n}`,
+        key: key as ClipV1["key"],
+        range: null,
+      };
+    });
+    return { id, clips };
+  });
+}
+
+export interface ShowRuntime {
+  index: ShowIndexV1 | null;
+  /** 故事路径 → 演出文件内容（只含能解析的场次）。 */
+  byPath: Map<string, ShowV1>;
+  /** 演出册顺序对应的故事路径；没入索引的演出按文件里的 storyPath 接在末尾。 */
+  orderPaths: string[];
+  issues: IndexIssue[];
+}
+
+/** 读一遍索引 + 全部单场文件，供插件内存缓存使用。坏文件记告警，不整批失败。 */
+export async function loadShowRuntime(app: App): Promise<ShowRuntime> {
+  const byPath = new Map<string, ShowV1>();
+  const issues: IndexIssue[] = [];
+  let index: ShowIndexV1 | null = null;
+  try {
+    index = await loadShowIndex(app);
+  } catch (e) {
+    issues.push({
+      code: "invalid-index",
+      severity: "error",
+      message: `演出索引无法解析：${e instanceof Error ? e.message : String(e)}`,
+    });
+  }
+  if (!index) return { index: null, byPath, orderPaths: [], issues };
+
+  const idToPath = new Map<string, string>();
+  for (const [path, id] of Object.entries(index.storyMap ?? {})) {
+    const norm = normalizeStoryPath(path);
+    if (!idToPath.has(id)) idToPath.set(id, norm);
+  }
+
+  for (const id of new Set([...index.showOrder, ...idToPath.keys()]) ) {
+    const path = showFileRelPath(id);
+    const f = app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof TFile)) continue;
+    try {
+      const raw = await readJson(app, path);
+      if (raw == null) continue;
+      const show = parseShowV1(raw);
+      const storyPath = normalizeStoryPath(show.storyPath || idToPath.get(id) || "");
+      if (storyPath) {
+        byPath.set(storyPath, show);
+        if (!idToPath.has(id)) idToPath.set(id, storyPath);
+      }
+    } catch (e) {
+      issues.push({
+        code: "invalid-show",
+        severity: "error",
+        message: `${path} 无法解析：${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  }
+
+  const orderPaths: string[] = [];
+  const seen = new Set<string>();
+  for (const id of index.showOrder) {
+    const p = idToPath.get(id);
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    orderPaths.push(p);
+  }
+  for (const [path] of byPath) {
+    if (seen.has(path)) continue;
+    seen.add(path);
+    orderPaths.push(path);
+  }
+  return { index, byPath, orderPaths, issues };
+}
+
+/** 把轨道写进该故事的演出文件。没有 id 映射返回 issue，不新建演出。 */
+export async function writeShowLanes(
+  app: App,
+  index: ShowIndexV1,
+  storyPath: string,
+  lanes: string[][]
+): Promise<{ ok: boolean; show?: ShowV1; issue?: IndexIssue }> {
+  const from = normalizeStoryPath(storyPath);
+  const id = (index.storyMap ?? {})[from];
+  if (!id) {
+    return {
+      ok: false,
+      issue: {
+        code: "mapping-missing",
+        severity: "warning",
+        message: `${from} 没有演出 id 映射，轨道没有写入（疑似孤儿，需先确认）`,
+        storyPath: from,
+      },
+    };
+  }
+  const path = showFileRelPath(id);
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) {
+    return {
+      ok: false,
+      issue: {
+        code: "orphan-story-map",
+        severity: "warning",
+        message: `演出 ${id} 的单场文件不存在，轨道没有写入`,
+        showId: id,
+        storyPath: from,
+      },
+    };
+  }
+  try {
+    const raw = await readJson(app, path);
+    const show = parseShowV1(raw);
+    const next: ShowV1 = { ...show, lanes: keysToShowLanes(lanes, show.lanes) };
+    await writeJson(app, path, next);
+    return { ok: true, show: next };
+  } catch (e) {
+    return {
+      ok: false,
+      issue: {
+        code: "invalid-show",
+        severity: "error",
+        message: `${path} 写入失败：${e instanceof Error ? e.message : String(e)}`,
+      },
+    };
+  }
+}
+
+/** 按故事路径顺序写索引顺序；未在列表里的已有序演出接在末尾，不静默丢条目。 */
+export async function writeShowOrder(
+  app: App,
+  index: ShowIndexV1,
+  paths: string[]
+): Promise<{ ok: boolean; index?: ShowIndexV1; issue?: IndexIssue }> {
+  const map = index.storyMap ?? {};
+  const ids: string[] = [];
+  for (const raw of paths) {
+    const id = map[normalizeStoryPath(raw)];
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  for (const id of index.showOrder) {
+    if (!ids.includes(id)) ids.push(id);
+  }
+  const next: ShowIndexV1 = {
+    ...index,
+    showOrder: ids,
+    revision: (index.revision ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await writeJson(app, SHOW_INDEX_PATH, next);
+    return { ok: true, index: next };
+  } catch (e) {
+    return {
+      ok: false,
+      issue: {
+        code: "invalid-index",
+        severity: "error",
+        message: `演出索引写入失败：${e instanceof Error ? e.message : String(e)}`,
+      },
+    };
+  }
+}
+
+/** 新建演出后的显式登记：只给调用方明确指定的故事建演出文件，绝不按路径自动发现。
+ *  已有映射时原样返回（幂等），不覆盖已有文件。 */
+export async function adoptStory(
+  app: App,
+  index: ShowIndexV1 | null,
+  input: { storyPath: string; name: string; frontmatter: Record<string, unknown> }
+): Promise<{ ok: boolean; id?: string; created?: string; index?: ShowIndexV1; issue?: IndexIssue }> {
+  const storyPath = normalizeStoryPath(input.storyPath);
+  const base: ShowIndexV1 = index ?? {
+    schemaVersion: 1,
+    kind: "fangyu.show-index",
+    showOrder: [],
+    storyMap: {},
+    revision: 0,
+  };
+  const existing = (base.storyMap ?? {})[storyPath];
+  if (existing) return { ok: true, id: existing, index: base };
+
+  // 刚创建的笔记 metadataCache 可能还没解析出来：空对象时直接读文件 frontmatter。
+  const frontmatter = Object.keys(input.frontmatter).length
+    ? input.frontmatter
+    : await readFrontmatter(app, storyPath);
+  const snapshot = legacySnapshotFromFrontmatter({
+    storyPath,
+    name: input.name,
+    frontmatter,
+  });
+  const show = legacySnapshotToV1(snapshot);
+  show.storyPath = storyPath;
+  show.name = input.name || show.name;
+
+  const catalog = await readShowCatalog(app);
+  const id = show.id;
+  if (catalog.shows.some((s) => s.id === id)) {
+    return {
+      ok: false,
+      issue: {
+        code: "story-id-shared",
+        severity: "error",
+        message: `演出 id ${id} 已被其他场次占用，未新建`,
+        showId: id,
+        storyPath,
+      },
+    };
+  }
+
+  const rel = showFileRelPath(id);
+  const order = [...base.showOrder, id];
+  const next: ShowIndexV1 = {
+    ...base,
+    showOrder: order,
+    storyMap: { ...(base.storyMap ?? {}), [storyPath]: id },
+    revision: (base.revision ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await ensureFolder(app, "方舆");
+    await ensureFolder(app, SHOW_DATA_DIR);
+    await writeJson(app, rel, show);
+    await writeJson(app, SHOW_INDEX_PATH, next);
+    return { ok: true, id, created: rel, index: next };
+  } catch (e) {
+    // 索引没写成 → 单场文件留着也没人引用，删掉，保持旧状态。
+    const f = app.vault.getAbstractFileByPath(rel);
+    if (f instanceof TFile) await app.vault.delete(f).catch(() => {});
+    return {
+      ok: false,
+      issue: {
+        code: "invalid-index",
+        severity: "error",
+        message: `新演出登记失败：${e instanceof Error ? e.message : String(e)}`,
+        storyPath,
+      },
+    };
+  }
 }
 
 /** 状态栏一句话摘要；没有告警返回空串。 */

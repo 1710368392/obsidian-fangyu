@@ -89,6 +89,8 @@ export async function exportPack(
     destRoot: string;
     /** 场景自带的底图世界（图片会一起打进包根） */
     world?: { id: string; image: string | null; source: string } | null;
+    /** v1 轨道：笔记里的 `轨道:` 可能落后（v1 开启后不再写笔记），打包副本用这份覆盖。 */
+    lanesOf?: (storyPath: string) => string[][] | null;
   }
 ): Promise<PackResult> {
   const scope = opts.folder.replace(/\/$/, "");
@@ -131,6 +133,9 @@ export async function exportPack(
     // 多场景包：每篇 `类型: 场景` 都要剥掉 `范围:`，否则包里的第二个场景会指回原库目录
     const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
     if (fm && /^\s*类型\s*[:：]\s*(场景|故事)\s*$/m.test(fm[1])) text = stripScope(text);
+    // v1 单一真源：副本按演出文件里的轨道写，原笔记的 `轨道:` 只当兼容读、不跟着改。
+    const lanes = opts.lanesOf?.(f.path);
+    if (lanes) text = setLanesField(text, lanes);
     if (opts.scenePath && f.path === opts.scenePath && worldName) {
       text = setField(text, "底图", worldName);
     }
@@ -215,6 +220,30 @@ export async function exportPack(
 /** 包目录名：<标题>.fangyu */
 export function packFolderName(title: string): string {
   return `${safeFileName(title)}.fangyu`;
+}
+
+/** 用 v1 轨道覆盖副本的 `轨道:`（空 = 删掉该字段）；只改包内副本，不碰原笔记。
+ *  写成一行 flow 序列（合法 YAML），避免自己拼缩进。 */
+export function setLanesField(content: string, lanes: string[][]): string {
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
+  if (!fm) return content;
+  const body = fm[1].split(/\r?\n/);
+  const out: string[] = [];
+  const want = lanes.some((l) => l.length) ? `轨道: ${JSON.stringify(lanes)}` : null;
+  let replaced = false;
+  for (let i = 0; i < body.length; i++) {
+    if (!/^\s*轨道\s*[:：]/.test(body[i])) {
+      out.push(body[i]);
+      continue;
+    }
+    replaced = true;
+    let j = i + 1;
+    while (j < body.length && (/^\s+\S/.test(body[j]) || /^\s*-\s/.test(body[j]))) j++;
+    if (want) out.push(want);
+    i = j - 1;
+  }
+  if (!replaced && want) out.push(want);
+  return content.replace(fm[0], `---\n${out.join("\n")}\n---`);
 }
 
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);

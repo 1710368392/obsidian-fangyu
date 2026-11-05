@@ -1200,8 +1200,11 @@ export class FangyuMapView extends ItemView {
         paths.forEach((p, i) => {
           if (p) next[p] = i;
         });
+        // 旧字段照写：关掉 v1 时演出册还能按这份顺序回退。
         this.plugin.settings.showOrder = next;
         void this.plugin.saveData(this.plugin.settings);
+        // 权威顺序写进 index.json（v1 开启时）。
+        void this.plugin.saveShowOrder(paths);
       },
       app: this.app,
     });
@@ -1252,9 +1255,13 @@ export class FangyuMapView extends ItemView {
     const scenes = idx.sceneNotes.map((n) => {
       let lanes: string[][] = [];
       if (!n.inactive) {
-        const f = this.app.vault.getAbstractFileByPath(n.path);
-        const fm = f instanceof TFile ? this.app.metadataCache.getFileCache(f)?.frontmatter : null;
-        lanes = parseLanes(fm?.["轨道"] ?? fm?.tracks);
+        const v1 = this.plugin.showLanesOf(n.path);
+        if (v1) lanes = v1;
+        else {
+          const f = this.app.vault.getAbstractFileByPath(n.path);
+          const fm = f instanceof TFile ? this.app.metadataCache.getFileCache(f)?.frontmatter : null;
+          lanes = parseLanes(fm?.["轨道"] ?? fm?.tracks);
+        }
       }
       return {
         path: n.path,
@@ -1712,18 +1719,21 @@ export class FangyuMapView extends ItemView {
     this.syncAudio();
   }
 
-  /** 当前故事的通用轨：读场景笔记 `轨道:`，文字素材没写进轨道就自动打包到顶部。 */
+  /** 当前故事的通用轨：优先读 `方舆/演出/`（v1），没有记录再回退笔记 `轨道:`。
+   *  文字素材没写进轨道就自动打包到顶部。 */
   private syncStoryLanes() {
     const active = this.plugin.settings.activeScene;
     if (!active) {
       this.storyLanes = [];
       return;
     }
+    const v1 = this.plugin.showLanesOf(active);
     const f = this.app.vault.getAbstractFileByPath(active);
     const fm = f instanceof TFile ? this.app.metadataCache.getFileCache(f)?.frontmatter : null;
+    const raw = v1 ?? fm?.["轨道"] ?? fm?.tracks;
     this.storyLanes = compactLanes(
       normalizeLaneKeys(
-        normalizeStoryLanes(fm?.["轨道"] ?? fm?.tracks, this.plugin.index.storyTexts ?? [], this.plugin.index.storyCameras ?? []),
+        normalizeStoryLanes(raw, this.plugin.index.storyTexts ?? [], this.plugin.index.storyCameras ?? []),
         this.plugin.index.places
       )
     );
@@ -1739,8 +1749,9 @@ export class FangyuMapView extends ItemView {
     const sceneFm = sceneFile instanceof TFile
       ? this.app.metadataCache.getFileCache(sceneFile)?.frontmatter
       : null;
-    const rawTracks = sceneFm?.["轨道"] ?? sceneFm?.tracks;
-    // 谱面素材只认场景笔记的 `轨道:`。没选故事 = 谱面是空的：演出台播的是故事，
+    // 谱面素材优先来自 `方舆/演出/`（v1）；没有记录才回退场景笔记的 `轨道:`。
+    const rawTracks = (active ? this.plugin.showLanesOf(active) : null) ?? sceneFm?.["轨道"] ?? sceneFm?.tracks;
+    // 谱面素材只认这场演出的轨道。没选故事 = 谱面是空的：演出台播的是故事，
     // 标点 / 路线是随时可建的静态素材，把它们各铺一轨凑成「全库总谱」既播不了也写不回（轨道: 没地方落）。
     const lanes = active
       ? compactLanes(normalizeLaneKeys(normalizeStoryLanes(rawTracks, meta?.texts ?? [], meta?.cameras ?? []), idx.places))
@@ -1765,6 +1776,14 @@ export class FangyuMapView extends ItemView {
     // 以前 active 排 0，点一下故事就把它顶到 01，整册编号跟着跳，长按排序也无从谈起。
     const customOrder = s.showOrder ?? {};
     const scenes = idx.sceneNotes.slice().sort((a, b) => {
+      // v1 开启时顺序的权威在 index.json；settings.showOrder 只作为旧读法的兜底。
+      const ra = this.plugin.showRankOf(a.path);
+      const rb = this.plugin.showRankOf(b.path);
+      if (ra != null || rb != null) {
+        if (ra == null) return 1;
+        if (rb == null) return -1;
+        if (ra !== rb) return ra - rb;
+      }
       const oa = customOrder[a.path];
       const ob = customOrder[b.path];
       if (oa != null || ob != null) {
@@ -1934,6 +1953,8 @@ export class FangyuMapView extends ItemView {
     await ensureFolder(this.app, folder);
     const text = showNoteLines({ name, folder, existed: fmtInterval(opts.start, opts.end) }).join("\n");
     if (!(await createNote(this.app, path, text))) { new Notice("方舆：同名笔记已存在"); return null; }
+    // 显式登记：新建演出才建 `方舆/演出/` 文件；复制/改名不自动新建。
+    await this.plugin.adoptShow(path, name);
     return { path, name };
   }
 

@@ -19,9 +19,21 @@ import { openQuickJump } from "./ui/quickJump";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
 import { setCustomIcons } from "./map/icons";
 import { setCustomRouteBrushes } from "./index/routeBrushes";
-import { applyStoryRename, ensureShowData, loadShowIndex, summarizeIssues } from "./store/showStore";
+import {
+  adoptStory,
+  applyStoryRename,
+  ensureShowData,
+  loadShowIndex,
+  loadShowRuntime,
+  showLaneKeys,
+  summarizeIssues,
+  writeShowLanes,
+  writeShowOrder,
+  type ShowRuntime,
+} from "./store/showStore";
 import type { IndexIssue } from "./core/schema/indexFile";
-import type { ShowIndexV1 } from "./core/schema/types";
+import { normalizeStoryPath } from "./core/schema/id";
+import type { ShowIndexV1, ShowV1 } from "./core/schema/types";
 import {
   DEFAULT_SETTINGS,
   depthFromLevels,
@@ -46,6 +58,15 @@ export default class FangyuPlugin extends Plugin {
   private showQueue: Promise<void> = Promise.resolve();
   /** 状态栏告警入口；无告警时隐藏。 */
   private showStatus: HTMLElement | null = null;
+  /** `方舆/演出/` 的内存视图：读取端同步取轨道与顺序，写回后就地更新。 */
+  private showRuntime: ShowRuntime = {
+    index: null,
+    byPath: new Map<string, ShowV1>(),
+    orderPaths: [],
+    issues: [],
+  };
+  /** 上次同步的轨道/顺序指纹：只有真的变了才重绘视图，避免每次元数据变更都多刷一遍。 */
+  private showRuntimeSig = "";
 
   async onload() {
     await this.loadSettings();
@@ -641,6 +662,7 @@ export default class FangyuPlugin extends Plugin {
             version: this.manifest.version,
             destRoot: `${base ? base + "/" : ""}方舆包`,
             world: this.index.sceneWorld,
+            lanesOf: (p) => this.showLanesOf(p),
           });
           new Notice(`方舆：已打包 ${r.files} 篇 → ${r.dir}`);
         } catch (e: any) {
@@ -793,6 +815,8 @@ export default class FangyuPlugin extends Plugin {
       if (this.settings.schemaV1 === false) {
         this.showIndex = null;
         this.showIssues = [];
+        this.showRuntime = { index: null, byPath: new Map(), orderPaths: [], issues: [] };
+        this.showRuntimeSig = "";
         this.renderShowStatus();
         return;
       }
@@ -805,6 +829,7 @@ export default class FangyuPlugin extends Plugin {
         });
         this.showIndex = result.index;
         this.showIssues = result.issues;
+        await this.reloadShowRuntime();
       } catch (e) {
         // 索引解析失败或写盘失败：不重建、不覆盖，保留旧数据让用户决定。
         this.showIndex = null;
@@ -818,6 +843,132 @@ export default class FangyuPlugin extends Plugin {
       }
       this.renderShowStatus();
     });
+  }
+
+  /** 重读 `方舆/演出/`；轨道/顺序真变了才重绘视图（元数据变更很频繁，不能每次都多刷一遍）。 */
+  private async reloadShowRuntime(): Promise<void> {
+    const runtime = await loadShowRuntime(this.app);
+    this.showRuntime = runtime;
+    const sig = JSON.stringify({
+      order: runtime.orderPaths,
+      lanes: Array.from(runtime.byPath, ([path, show]) => [path, showLaneKeys(show)]),
+    });
+    if (sig !== this.showRuntimeSig) {
+      this.showRuntimeSig = sig;
+      this.refreshViews();
+    }
+  }
+
+  /** 同步读 v1 轨道；null = 没有 v1 记录，调用方回退读故事笔记 `轨道:`。 */
+  showLanesOf(storyPath: string): string[][] | null {
+    if (this.settings.schemaV1 === false || !storyPath) return null;
+    const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
+    return show ? showLaneKeys(show) : null;
+  }
+
+  /** v1 索引里的演出册名次；null = 该故事没在 v1 索引里（按路径兜底排序）。 */
+  showRankOf(storyPath: string): number | null {
+    if (this.settings.schemaV1 === false) return null;
+    const i = this.showRuntime.orderPaths.indexOf(normalizeStoryPath(storyPath));
+    return i < 0 ? null : i;
+  }
+
+  /** 轨道写入落点：只有「v1 开启且该故事已有演出文件」才写 `方舆/演出/`。
+   *  否则回退笔记 frontmatter（未迁移的孤儿故事仍能正常编辑）。 */
+  showLaneTarget(storyPath: string): "v1" | "legacy" {
+    if (this.settings.schemaV1 === false || !storyPath) return "legacy";
+    return this.showRuntime.byPath.has(normalizeStoryPath(storyPath)) ? "v1" : "legacy";
+  }
+
+  /** 把轨道写进演出文件；成功后就地更新内存缓存，地图/谱面下一次 refresh 立即读到。 */
+  async writeStoryLanes(storyPath: string, lanes: string[][]): Promise<"v1" | "legacy" | "failed"> {
+    if (this.showLaneTarget(storyPath) !== "v1") return "legacy";
+    const index = this.showRuntime.index ?? this.showIndex;
+    if (!index) return "failed";
+    const r = await this.enqueueShowTask(() => writeShowLanes(this.app, index, storyPath, lanes));
+    if (!r.ok || !r.show) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return "failed";
+    }
+    this.showRuntime = {
+      ...this.showRuntime,
+      index,
+      byPath: new Map(this.showRuntime.byPath).set(normalizeStoryPath(storyPath), r.show),
+    };
+    this.showRuntimeSig = "";
+    return "v1";
+  }
+
+  /** 演出册拖动顺序：写索引 `showOrder`（v1 开启时），旧 settings.showOrder 仍由视图侧同步保留。 */
+  async saveShowOrder(paths: string[]): Promise<boolean> {
+    if (this.settings.schemaV1 === false) return false;
+    const index = this.showRuntime.index ?? this.showIndex;
+    if (!index) return false;
+    // 先乐观把新顺序放进内存：拖动结束的那次重绘不该看到旧序。
+    const ids = paths
+      .map((p) => (index.storyMap ?? {})[normalizeStoryPath(p)])
+      .filter((id): id is string => !!id);
+    const optimistic: ShowIndexV1 = {
+      ...index,
+      showOrder: [...ids, ...index.showOrder.filter((id) => !ids.includes(id))],
+    };
+    this.showRuntime = { ...this.showRuntime, index: optimistic, orderPaths: this.orderPathsOf(optimistic) };
+    const r = await this.enqueueShowTask(() => writeShowOrder(this.app, index, paths));
+    if (!r.ok || !r.index) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return false;
+    }
+    this.showIndex = r.index;
+    this.showRuntime = { ...this.showRuntime, index: r.index, orderPaths: this.orderPathsOf(r.index) };
+    this.showRuntimeSig = "";
+    return true;
+  }
+
+  private orderPathsOf(index: ShowIndexV1): string[] {
+    const idToPath = new Map<string, string>();
+    for (const [path, id] of Object.entries(index.storyMap ?? {})) {
+      if (!idToPath.has(id)) idToPath.set(id, normalizeStoryPath(path));
+    }
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const id of index.showOrder) {
+      const p = idToPath.get(id);
+      if (!p || seen.has(p)) continue;
+      seen.add(p);
+      out.push(p);
+    }
+    for (const path of this.showRuntime.byPath.keys()) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      out.push(path);
+    }
+    return out;
+  }
+
+  /** 新建演出后的显式登记：只给刚创建的那篇故事建演出文件 + 索引映射。 */
+  async adoptShow(storyPath: string, name: string): Promise<void> {
+    if (this.settings.schemaV1 === false) return;
+    const f = this.app.vault.getAbstractFileByPath(storyPath);
+    const frontmatter = f instanceof TFile ? this.app.metadataCache.getFileCache(f)?.frontmatter ?? {} : {};
+    const index = this.showRuntime.index ?? this.showIndex;
+    const r = await this.enqueueShowTask(() =>
+      adoptStory(this.app, index, { storyPath, name, frontmatter })
+    );
+    if (!r.ok) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return;
+    }
+    if (r.index) this.showIndex = r.index;
+    await this.reloadShowRuntime();
   }
 
   /** rename / move：只改索引里的路径映射，不重算演出 id。 */
@@ -853,11 +1004,12 @@ export default class FangyuPlugin extends Plugin {
     if (applied.result.ok) this.showIndex = applied.result.index;
     this.showIssues = applied.issues;
     this.renderShowStatus();
+    await this.reloadShowRuntime();
   }
 
-  private enqueueShowTask(task: () => Promise<void>): Promise<void> {
+  private enqueueShowTask<T>(task: () => Promise<T>): Promise<T> {
     const run = this.showQueue.then(task, task);
-    this.showQueue = run.catch(() => {});
+    this.showQueue = run.then(() => undefined, () => undefined);
     return run;
   }
 
