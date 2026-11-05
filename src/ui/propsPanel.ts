@@ -764,8 +764,8 @@ export class PropsPanel {
       const badge = slot.kind === "missing" ? "缺失" : slot.kind === "coord" ? "坐标" : "地点";
       const k = row.createSpan({ cls: `fy-rs-stop-k is-${slot.kind}`, text: badge });
       if (slot.kind === "missing") {
-        row.title = `第 ${slot.srcIndex + 1} 行（原文停靠顺序 ${slot.srcIndex + 1}）解析不到地点：${slot.raw ?? slot.name}`;
-        k.title = "这一行仍有原始记录，只是没解析到地点；不会改写笔记，也不会影响其它站的序号";
+        row.title = `原文停靠第 ${slot.srcIndex + 1} 项解析不到地点：${slot.raw ?? slot.name}`;
+        k.title = "这一项仍有原始记录，只是没解析到地点；不会改写笔记，也不会影响其它站的序号";
       } else if (slot.kind === "coord") {
         k.title = "只有内联坐标，没有对应地点笔记";
       } else {
