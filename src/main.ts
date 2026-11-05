@@ -820,7 +820,11 @@ export default class FangyuPlugin extends Plugin {
         this.renderShowStatus();
         return;
       }
-      const sceneNotes = this.index.sceneNotes.map((s) => ({ path: s.path, name: s.name }));
+      // 未激活包（`*.fangyu` 里的打包副本）不算故事：否则打包产物会被反复报「疑似孤儿」，
+      // 首次迁移时还会被当成新演出重复导入。当前激活的包 inactive=false，照常参与。
+      const sceneNotes = this.index.sceneNotes
+        .filter((s) => !s.inactive)
+        .map((s) => ({ path: s.path, name: s.name }));
       try {
         const result = await ensureShowData({
           app: this.app,
