@@ -12,6 +12,7 @@ import { RouteBookMigrateModal } from "./ui/routeBookMigrateModal";
 import { migrateLegacyRoutes, LegacyRouteCandidate } from "./index/routeBookMigrate";
 import { migrateStoryTimebase } from "./scene/migrateTimebase";
 import { clearLegacyCamera, setSceneLanes } from "./scene/write";
+import { lanesEqual } from "./core/scene/lanes";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { presetAvailable } from "./pack/preset";
 import { openPresetBrowser, PresetIntroModal } from "./ui/presetBrowser";
@@ -918,6 +919,14 @@ export default class FangyuPlugin extends Plugin {
     return "v1";
   }
 
+  /** 撤销/重做写回轨道：失败时明确提示，成功后刷新视图。
+   *  与 `pushShowUndo` 的 restore 共用，避免两条路径的提示口径分叉。 */
+  async restoreShowLanes(storyPath: string, lanes: string[][]): Promise<void> {
+    const r = await this.writeStoryLanes(storyPath, lanes);
+    if (r !== "v1") new Notice("方舆：撤销未能写回演出文件（演出数据可能已关闭）");
+    this.refreshViews();
+  }
+
   /** 演出册拖动顺序：写索引 `showOrder`（v1 开启时），旧 settings.showOrder 仍由视图侧同步保留。 */
   async saveShowOrder(paths: string[]): Promise<boolean> {
     if (this.settings.schemaV1 === false) return false;
@@ -956,7 +965,8 @@ export default class FangyuPlugin extends Plugin {
     note?: { before: string | null; after: string | null }
   ): void {
     const path = normalizeStoryPath(storyPath);
-    const sameLanes = JSON.stringify(before) === JSON.stringify(after);
+    // 逐项比较：轨数变化（哪怕新增的轨是空的）也算改动，不能被当成「无操作」吞掉
+    const sameLanes = lanesEqual(before, after);
     const sameNote = (note?.before ?? null) === (note?.after ?? null);
     if (sameLanes && sameNote) return;
     const showId = (this.showRuntime.index?.storyMap ?? {})[path];
@@ -965,11 +975,8 @@ export default class FangyuPlugin extends Plugin {
         const f = this.app.vault.getAbstractFileByPath(path);
         if (f instanceof TFile) await this.app.vault.modify(f, raw);
       }
-      if (!sameLanes) {
-        const r = await this.writeStoryLanes(path, lanes);
-        if (r !== "v1") new Notice("方舆：撤销未能写回演出文件（演出数据可能已关闭）");
-      }
-      this.refreshViews();
+      if (!sameLanes) await this.restoreShowLanes(path, lanes);
+      else this.refreshViews();
     };
     const op: ShowOp = {
       kind: "show",

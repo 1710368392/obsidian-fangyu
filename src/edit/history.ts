@@ -124,6 +124,25 @@ export class EditHistory {
     this.redoStack.length = 0;
   }
 
+  /** 给最近一步补上附加回滚：同一次手势里「区间 + 轨道结构」两处写入只占一条撤销。
+   *  返回 false = 栈是空的，调用方应自己补一条完整撤销项。 */
+  attachLast(undo: () => Promise<void> | void, redo: () => Promise<void> | void): boolean {
+    const last = this.undoStack[this.undoStack.length - 1];
+    // 坐标类撤销项没有闭包，不能附挂；返回 false 让调用方自己补一条
+    if (!last || !("undo" in last)) return false;
+    const prevUndo = last.undo.bind(last);
+    const prevRedo = last.redo.bind(last);
+    last.undo = async () => {
+      await prevUndo();
+      await undo();
+    };
+    last.redo = async () => {
+      await prevRedo();
+      await redo();
+    };
+    return true;
+  }
+
   clear() {
     this.undoStack.length = 0;
     this.redoStack.length = 0;

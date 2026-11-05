@@ -79,6 +79,18 @@ export function normalizeLaneKeys(lanes: string[][], places: LanePlaceRef[]): st
   return lanes.map((lane) => lane.map((key) => normalizePlaceKey(key, places)));
 }
 
+/** 深拷贝一层轨道矩阵：撤销快照必须和现场脱钩，后续 stage/写入不能改到它。 */
+export function copyLanes(lanes: string[][]): string[][] {
+  return lanes.map((lane) => [...lane]);
+}
+
+/** 逐项比较两张轨道矩阵：轨数、每轨条数、每条 key 都要一一对上。
+ *  只比内容会漏掉「轨数变了但新增的轨是空的」——空轨也是结构变化，必须能进撤销栈。 */
+export function lanesEqual(a: string[][], b: string[][]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((lane, i) => lane.length === (b[i]?.length ?? -1) && lane.every((k, j) => k === b[i][j]));
+}
+
 /** 谱面显示/保存前压缩空轨：只留非空轨 + 末尾一条空轨作为落点。 */
 /** 只裁掉末尾多余的空轨，保留中间的空行。
  *  中间空行是用户拖出来的「放置位置」：把最底下的素材往下拖一层时，

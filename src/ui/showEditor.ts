@@ -22,7 +22,7 @@ import { bindTermHints, closeTermCard, termHintHTML } from "./termHint";
 // 16 号批 4：镜头帧写回故事笔记的 `镜头:`
 import { newCameraId, newTextId, setSceneLanes, setSceneStoryFields, setStoryLook, setStorySchedule, setStorySound, setStoryTimebase } from "../scene/write";
 import { parseCameraClips, parseTexts } from "../scene/parse";
-import { compactLanes, parseLanes } from "../scene/lanes";
+import { compactLanes, copyLanes, lanesEqual, parseLanes } from "../scene/lanes";
 import { overlappingCameras, overlapsRange, spanGeometry, storyboardOrder, swapTextSpans } from "../show/storyboard";
 import { buildShowTemplate, type TemplateOutput } from "../show/templates";
 import { buildAutoCameras, type AutoCamMode, type AutoCamPoint } from "../show/autoCamera";
@@ -960,10 +960,6 @@ export class ShowEditor {
     return lanes;   // 搬空的轨留着，不顺手抹掉一层
   }
 
-  private lanesEqual(a: string[][], b: string[][]): boolean {
-    return a.length === b.length && a.every((lane, i) => lane.length === (b[i]?.length ?? -1) && lane.every((k, j) => k === b[i][j]));
-  }
-
   /** 只把轨道排布写进内存（不落盘、不重绘）：和素材时间同一帧生效，
    *  否则写回中间会出现「时间已改、还在旧轨」的跳回帧。 */
   private stageLanes(next: string[][]): void {
@@ -1005,13 +1001,22 @@ export class ShowEditor {
     return true;
   }
 
-  private async writeLanes(next: string[][], refresh = true, label = "改轨道"): Promise<boolean> {
+  /** 写回轨道矩阵。
+   *  `opts.before`：这次操作真正开始前的矩阵。拖动改区间时内存里的矩阵已经先 stage 成新值，
+   *  这里必须用调用方留下的旧快照，否则撤销项会拿「改后」和「改后」比，被当成无变化丢掉。
+   *  `opts.record=false`：由调用方把轨道回滚附到同一次手势已有的撤销项上（一次操作一条撤销）。 */
+  private async writeLanes(
+    next: string[][],
+    refresh = true,
+    label = "改轨道",
+    opts?: { before?: string[][]; record?: boolean }
+  ): Promise<boolean> {
     const live = this.host.getData();
     const path = live.activePath || this.data?.activePath || "";
     if (!path) return false;
     if (this.lanesLocked(path)) return false;
     const isV1 = this.host.plugin.showLaneTarget(path) === "v1";
-    const beforeLanes = this.laneMatrix().map((lane) => [...lane]);
+    const beforeLanes = copyLanes(opts?.before ?? this.laneMatrix());
     const before = await this.readStoryRaw(path);
     // 空轨只保留末尾一条作为落点，其余空轨在保存时清掉
     const clean = compactLanes(next.map((lane) => lane.filter(Boolean)));
@@ -1041,8 +1046,10 @@ export class ShowEditor {
       new Notice("方舆：轨道写回失败（故事笔记没有 frontmatter？）");
       return false;
     }
-    if (isV1) this.host.plugin.pushShowUndo(label, path, beforeLanes, clean);
-    else this.pushStoryUndo(label, path, before, await this.readStoryRaw(path));
+    if (opts?.record !== false) {
+      if (isV1) this.host.plugin.pushShowUndo(label, path, beforeLanes, clean);
+      else this.pushStoryUndo(label, path, before, await this.readStoryRaw(path));
+    }
     if (refresh) this.host.refresh();
     return true;
   }
@@ -2080,7 +2087,7 @@ export class ShowEditor {
     const from = patch.from ?? cur.from;
     const to = patch.to ?? cur.to;
     const nextLanes = this.settleLane("c:" + id, from, to, drop);
-    const laneChanged = !this.lanesEqual(nextLanes, this.data.lanes ?? []);
+    const laneChanged = !lanesEqual(nextLanes, this.data.lanes ?? []);
     if (!(await this.writeFields({ cameras: next, lanes: laneChanged ? nextLanes : undefined }, "改运镜"))) return;
     this.host.refresh();
     this.render();
@@ -2233,7 +2240,7 @@ export class ShowEditor {
     const from = patch.from ?? cur.from;
     const to = patch.to ?? cur.to;
     const nextLanes = this.settleLane("t:" + id, from, to, drop);
-    const laneChanged = !this.lanesEqual(nextLanes, this.data.lanes ?? []);
+    const laneChanged = !lanesEqual(nextLanes, this.data.lanes ?? []);
     if (!(await this.writeFields({ texts: next, lanes: laneChanged ? nextLanes : undefined }, "改文字"))) return;
     this.host.refresh();
   }
@@ -3074,10 +3081,13 @@ export class ShowEditor {
       await this.patchCameraNow(row.cam.id, { from: s, to: e }, drop);
       return;
     }
-    const prevLanes = this.laneMatrix();
+    // stage 会替换 this.data.lanes，所以这里必须先留一份和现场脱钩的旧快照
+    const prevLanes = copyLanes(this.laneMatrix());
     const nextLanes = this.settleLane(row.key, s, e, drop);
-    const laneChanged = !this.lanesEqual(nextLanes, prevLanes);
+    const laneChanged = !lanesEqual(nextLanes, prevLanes);
     if (laneChanged) this.stageLanes(nextLanes);   // 时间和轨道同一帧生效，再慢慢落盘
+    const history = this.host.plugin.history;
+    const opBefore = history.peekUndo();
     if (row.place) {
       const p = row.place;
       const ps = p.start, pe = p.end;
@@ -3090,6 +3100,8 @@ export class ShowEditor {
         if (laneChanged) this.stageLanes(prevLanes);
         this.invalidateRows();
         new Notice("存在区间写回失败：笔记里没有 frontmatter");
+        this.host.refresh();
+        return;
       }
     } else if (row.route) {
       const r = row.route;
@@ -3103,9 +3115,29 @@ export class ShowEditor {
         if (laneChanged) this.stageLanes(prevLanes);
         this.invalidateRows();
         new Notice("路线区间写回失败");
+        this.host.refresh();
+        return;
       }
     }
-    if (laneChanged) await this.writeLanes(nextLanes, false, "改轨道");
+    if (laneChanged) {
+      const storyPath = this.storyPath();
+      if (this.host.plugin.showLaneTarget(storyPath) === "v1") {
+        const clean = compactLanes(nextLanes.map((lane) => lane.filter(Boolean)));
+        const wrote = await this.writeLanes(nextLanes, false, "改轨道", { before: prevLanes, record: false });
+        const opAfter = history.peekUndo();
+        if (wrote && opAfter && opAfter !== opBefore) {
+          // 同一次拖动改了「区间 + 轨道结构」：附到区间那条撤销上，一次操作仍只占一条
+          history.attachLast(
+            () => this.host.plugin.restoreShowLanes(storyPath, copyLanes(prevLanes)),
+            () => this.host.plugin.restoreShowLanes(storyPath, copyLanes(clean))
+          );
+        } else if (wrote) {
+          this.host.plugin.pushShowUndo("改轨道", storyPath, prevLanes, clean);
+        }
+      } else {
+        await this.writeLanes(nextLanes, false, "改轨道", { before: prevLanes });
+      }
+    }
     this.host.refresh();
   }
 
