@@ -9629,3 +9629,17 @@ body.theme-dark .prompt.fangyu-modal {
   border: 1px dashed var(--fy-line);
   background: var(--fy-paper);
 }
+
+/* 片段区间覆盖素材笔记：条目右下角一颗「覆」，克制到不抢条形内容 */
+.fy-show-score .bar .cov {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  z-index: 2;
+  padding: 0 2px;
+  font: 500 7px/1.3 var(--font-monospace, monospace);
+  color: var(--fy-accent, var(--accent));
+  border: 1px solid color-mix(in srgb, var(--fy-accent, var(--accent)) 40%, transparent);
+  background: color-mix(in srgb, var(--fy-paper-2, var(--background-secondary)) 85%, transparent);
+  pointer-events: none;
+}

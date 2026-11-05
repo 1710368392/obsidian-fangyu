@@ -6,6 +6,8 @@
 
 import type { CameraClip, TextMaterial } from "../scene/types";
 import type { FangyuRoute, Place } from "../index/placeIndex";
+import type { RangeV1 } from "../core/schema/types";
+import { effectiveRangeAt } from "./effectiveRange";
 
 export type HealthSeverity = "error" | "warn" | "info";
 
@@ -31,6 +33,8 @@ export interface HealthScene {
   cameras: CameraClip[];
   /** 原始 `轨道:`（未做“删未知键”的归一化） */
   lanes: string[][];
+  /** 本场显式覆盖的片段区间（key → range）；体检按同一「有效区间」口径看文字/覆盖 */
+  clipRanges?: Record<string, RangeV1>;
   inactive?: boolean;
 }
 
@@ -115,8 +119,53 @@ export function checkHealth(input: HealthInput): HealthReport {
       });
     }
 
+    // 片段覆盖：同一「有效区间」口径的校验（起止颠倒 / 数字非法 / 整段在故事外）
+    for (const [key, range] of Object.entries(scene.clipRanges ?? {})) {
+      const badNumber =
+        (range.start != null && !Number.isFinite(range.start)) || (range.end != null && !Number.isFinite(range.end));
+      if (badNumber) {
+        add({
+          severity: "error",
+          category: "片段",
+          title: `片段区间不是有效数字：${clip(key, 30)}`,
+          path: scene.path,
+          kind: "scene",
+          ref: scene.path,
+        });
+      } else if (range.start != null && range.end != null && range.end <= range.start + EPS) {
+        add({
+          severity: "error",
+          category: "片段",
+          title: `片段区间起止为零或颠倒：${clip(key, 30)}`,
+          detail: `片段 ${range.start} → ${range.end}；它不会在播放里出现。`,
+          path: scene.path,
+          kind: "scene",
+          ref: scene.path,
+        });
+      } else if (
+        scene.range &&
+        range.start != null &&
+        range.end != null &&
+        (range.start > scene.range.end + EPS || range.end < scene.range.start - EPS)
+      ) {
+        add({
+          severity: "warn",
+          category: "片段",
+          title: `片段覆盖整段在故事区间外：${clip(key, 30)}`,
+          detail: `片段 ${range.start}–${range.end}，故事 ${scene.range.start}–${scene.range.end}；播放时看不到它。`,
+          path: scene.path,
+          kind: "scene",
+          ref: scene.path,
+        });
+      }
+    }
+
     const textIds = new Set<string>();
     for (const t of scene.texts) {
+      // 文字也按「有效区间」看：片段的 range 覆盖时，检查的是覆盖后的起止
+      const eff = effectiveRangeAt(`t:${t.id}`, { start: t.from, end: t.to }, scene.clipRanges);
+      const from = eff.start ?? t.from;
+      const to = eff.end ?? t.to;
       if (textIds.has(t.id)) {
         add({
           severity: "error",
@@ -129,27 +178,27 @@ export function checkHealth(input: HealthInput): HealthReport {
         });
       }
       textIds.add(t.id);
-      if (!(t.to > t.from + EPS)) {
+      if (!(to > from + EPS)) {
         add({
           severity: "error",
           category: "文字",
           title: `文字「${clip(t.text)}」起止为零或颠倒`,
-          detail: `起 ${t.from} → 止 ${t.to}；它不会在播放里出现。`,
+          detail: `起 ${from} → 止 ${to}；它不会在播放里出现。`,
           path: scene.path,
           kind: "scene",
           ref: scene.path,
         });
       } else if (scene.range) {
-        const outsideEnd = t.from > scene.range.end + EPS;
-        const outsideStart = t.to < scene.range.start - EPS;
+        const outsideEnd = from > scene.range.end + EPS;
+        const outsideStart = to < scene.range.start - EPS;
         const partial =
-          !outsideEnd && !outsideStart && (t.from < scene.range.start - EPS || t.to > scene.range.end + EPS);
+          !outsideEnd && !outsideStart && (from < scene.range.start - EPS || to > scene.range.end + EPS);
         if (outsideStart || outsideEnd) {
           add({
             severity: "warn",
             category: "文字",
             title: `文字「${clip(t.text)}」在故事区间外`,
-            detail: `文字 ${t.from}–${t.to}，故事 ${scene.range.start}–${scene.range.end}；播放时看不到它。`,
+            detail: `文字 ${from}–${to}，故事 ${scene.range.start}–${scene.range.end}；播放时看不到它。`,
             path: scene.path,
             kind: "scene",
             ref: scene.path,
@@ -159,7 +208,7 @@ export function checkHealth(input: HealthInput): HealthReport {
             severity: "warn",
             category: "文字",
             title: `文字「${clip(t.text)}」有一部分在故事区间外`,
-            detail: `文字 ${t.from}–${t.to}，故事 ${scene.range.start}–${scene.range.end}。`,
+            detail: `文字 ${from}–${to}，故事 ${scene.range.start}–${scene.range.end}。`,
             path: scene.path,
             kind: "scene",
             ref: scene.path,

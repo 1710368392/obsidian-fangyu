@@ -144,6 +144,8 @@ export interface RoutesRenderCtx {
   routeHidden(r: FangyuRoute): boolean;
   dockLayerOfRoute(r: FangyuRoute): DockLayer | null;
   routeProgress(r: FangyuRoute, y: number | null): number;
+  /** 路线在本场的有效区间：片段覆盖优先，否则跟随笔记。 */
+  routeRange(r: FangyuRoute): { start: number | null; end: number | null };
   routesForDraw(list: FangyuRoute[]): FangyuRoute[];
   colorOf(name: string): string;
   hexA(hex: string, a: number): string;
@@ -765,13 +767,15 @@ class RoutesRenderer {
     const traceActive = this.host.year != null && !!(rl?.routeTrace ?? rl?.role === "trace");
     const isActive = this.host.activeRoute === r.path || traceActive;
     const isLegacy = !!this.host.routePlay && this.host.routePlay.path === r.path;
-    const spanEnd = r.start != null ? (r.end != null && r.end > r.start ? r.end : r.start + 1) : null;
+    const rStart = this.host.routeRange(r).start;
+    const rEnd = this.host.routeRange(r).end;
+    const spanEnd = rStart != null ? (rEnd != null && rEnd > rStart ? rEnd : rStart + 1) : null;
     // 故事态：路线也听播放头。未出发不画，行进中只高亮走过的段，抵达后恢复整条。
     // 以前只有路线工作室的「播放这条」才生长；演出里路线一开场就全长铺着，
     // 未来的路提前剧透，和标点的出现节奏对不上。
     const storyMode = !!(this.host.plugin.settings.activeScene || "");
-    const storyTimed = storyMode && r.start != null && this.host.year != null && spanEnd != null;
-    if (storyTimed && this.host.year! < r.start! - 1e-9) return;
+    const storyTimed = storyMode && rStart != null && this.host.year != null && spanEnd != null;
+    if (storyTimed && this.host.year! < rStart! - 1e-9) return;
     const playing = isActive
       ? this.host.routeProgress(r, this.host.year)
       : isLegacy
@@ -783,7 +787,7 @@ class RoutesRenderer {
       (isActive || storyTimed) &&
       this.host.year != null &&
       spanEnd != null &&
-      this.host.year >= r.start! - 1e-9 &&
+      this.host.year >= rStart! - 1e-9 &&
       this.host.year <= spanEnd + 1e-9;
     const showProgress = inSpan || isLegacy;
     const style = this.routeStyle(r, null);

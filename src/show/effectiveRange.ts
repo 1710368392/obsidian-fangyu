@@ -1,0 +1,73 @@
+/** 片段区间的唯一口径。
+ *
+ *  `ClipV1.range` 为 null → 这条素材跟随自己的笔记 / 故事字段；
+ *  `range` 写了具体端点 → 本场片段覆盖素材（只影响这一场演出）。
+ *
+ *  播放、谱面、演出册时间跨度、体检、打包、导出一律从这里取「有效区间」，
+ *  不要在别处再写一遍 `range ?? note.start`。
+ */
+import type { RangeV1 } from "../core/schema/types";
+
+export interface MaterialRange {
+  start: number | null;
+  end: number | null;
+  fuzzyStart?: boolean;
+  fuzzyEnd?: boolean;
+}
+
+export interface EffectiveRange extends MaterialRange {
+  /** true = 本场片段的 range 压过了素材笔记 */
+  overridden: boolean;
+}
+
+/** 片段是否显式覆盖：写了任一端点就算；`null` / 两端全空 = 跟随素材。 */
+export function rangeOverrides(range: RangeV1 | null | undefined): boolean {
+  return !!range && (range.start != null || range.end != null);
+}
+
+/** 有效区间：片段覆盖优先，否则跟随素材。 */
+export function effectiveRange(material: MaterialRange, range: RangeV1 | null | undefined): EffectiveRange {
+  if (rangeOverrides(range)) {
+    const r = range as RangeV1;
+    return {
+      start: r.start,
+      end: r.end,
+      fuzzyStart: !!r.fuzzyStart,
+      fuzzyEnd: !!r.fuzzyEnd,
+      overridden: true,
+    };
+  }
+  return {
+    start: material.start,
+    end: material.end,
+    fuzzyStart: !!material.fuzzyStart,
+    fuzzyEnd: !!material.fuzzyEnd,
+    overridden: false,
+  };
+}
+
+/** 按素材 key 查本场覆盖（Map / 普通对象都收）。 */
+export function effectiveRangeAt(
+  key: string,
+  material: MaterialRange,
+  ranges: Map<string, RangeV1> | Record<string, RangeV1> | null | undefined
+): EffectiveRange {
+  const range = ranges instanceof Map ? ranges.get(key) : ranges?.[key];
+  return effectiveRange(material, range ?? null);
+}
+
+/** 片段覆盖的落盘形态：两端都必须是有限数；全空返回 null（= 跟随）。 */
+export function clipRangeOf(
+  start: number | null,
+  end: number | null,
+  fuzzyStart = false,
+  fuzzyEnd = false
+): RangeV1 | null {
+  const s = start != null && Number.isFinite(start) ? start : null;
+  const e = end != null && Number.isFinite(end) ? end : null;
+  if (s == null && e == null) return null;
+  const out: RangeV1 = { start: s, end: e };
+  if (fuzzyStart) out.fuzzyStart = true;
+  if (fuzzyEnd) out.fuzzyEnd = true;
+  return out;
+}

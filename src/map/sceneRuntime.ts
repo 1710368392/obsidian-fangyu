@@ -3,6 +3,7 @@ import { exitPoseLive, poseLive } from "../anim/enter";
 import type { EnterFx } from "../anim/enter";
 import { easeOf } from "../anim/ease";
 import type { Act, CameraClip } from "../scene/types";
+import { effectiveRangeAt } from "../show/effectiveRange";
 import { countryNe } from "./countryNames";
 import { formatYear } from "../geo/year";
 import type { Place } from "../index/placeIndex";
@@ -231,7 +232,15 @@ export class SceneRuntime {
       return;
     }
     const texts = idx.storyTexts ?? [];
-    const active = texts.filter((t) => y >= t.from && y < t.to);
+    const ranges = this.host.plugin.showClipRangesOf(this.host.plugin.settings.activeScene);
+    const spanOf = (t: { id: string; from: number; to: number }) => {
+      const eff = effectiveRangeAt(`t:${t.id}`, { start: t.from, end: t.to }, ranges);
+      return { from: eff.start ?? t.from, to: eff.end ?? t.to };
+    };
+    const active = texts.filter((t) => {
+      const span = spanOf(t);
+      return y >= span.from && y < span.to;
+    });
     let layers = idx.storySchedule?.layers;
     let focus = idx.storySchedule?.focus;
     let view = idx.storySchedule?.view;
@@ -241,15 +250,16 @@ export class SceneRuntime {
       if (t.view) view = t.view;
     }
     const text = active[active.length - 1] ?? null;
+    const textSpan = text ? spanOf(text) : null;
     // 状态栏的字幕读数跟着当前文字走（与调度是否变化无关）
     const textSig = `${idx.storyPath}|${text?.id ?? ""}`;
     if (textSig !== this.textSig) {
       this.textSig = textSig;
-      this.host.activeAct = text
+      this.host.activeAct = text && textSpan
         ? {
             name: text.text,
-            from: text.from,
-            to: text.to,
+            from: textSpan.from,
+            to: textSpan.to,
             tone: text.tone,
             layers: text.layers,
             focusText: text.focus,
@@ -269,8 +279,8 @@ export class SceneRuntime {
     this.scheduleSig = sig;
     this.applyAct({
       name: text?.text ?? "",
-      from: text?.from ?? this.host.timeMin,
-      to: text?.to ?? this.host.timeMax,
+      from: textSpan?.from ?? this.host.timeMin,
+      to: textSpan?.to ?? this.host.timeMax,
       layers,
       focusText: focus,
       view,

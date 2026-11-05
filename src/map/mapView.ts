@@ -128,6 +128,9 @@ import { RoutesRenderCtx, buildRouteScreenPoints, renderEngagements, renderRoute
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../scene/lanes";
+import { showClipRanges } from "../store/showStore";
+import { clipRangeOf, effectiveRange, effectiveRangeAt } from "../show/effectiveRange";
+import type { RangeV1 } from "../core/schema/types";
 import { Exporters, ExportHost } from "../export/exporters";
 import { ShowAudio, SOUND_KIND_PRIORITY, type AmbienceKind, type SoundCue, type SoundCueKind } from "../audio/showAudio";
 import { buildFxPlan, type FxPlan } from "./fx";
@@ -424,6 +427,9 @@ export class FangyuMapView extends ItemView {
   private acts: Act[] = [];
   /** 当前故事的通用轨（上→下）。轨序同时决定地图绘制层级。 */
   private storyLanes: string[][] = [];
+  /** 当前故事里被片段显式覆盖的区间（key → range）；播放/绘制与谱面同口径。 */
+  private storyClipRanges: Map<string, RangeV1> = new Map();
+  private storyClipRangesSig = "";
   /** 字幕条 DOM（这一幕/年份变化时才碰；不常驻——静置 1.6s 自己收） */
   private actBarEl: HTMLElement | null = null;
   private actBarKey = "";
@@ -1163,6 +1169,23 @@ export class FangyuMapView extends ItemView {
       toggleRowHidden: (id) => this.toggleShowRow(id),
       writePlaceInterval: (p, a, b) => this.writePlaceIntervalOp(p, a, b),
       writeRouteInterval: (r, a, b) => this.propsPanel ? this.propsPanel.writeRouteInterval(r, a, b) : Promise.resolve(false),
+      writeClipRange: async (key, range) => {
+        const active = this.plugin.settings.activeScene;
+        if (!active) return false;
+        const ok = await this.plugin.writeStoryClipRange(
+          active,
+          key,
+          range ? clipRangeOf(range.start, range.end) : null
+        );
+        if (!ok) return false;
+        // 覆盖变了：地图轨道（含缓存）、特效、声场、谱面都要按新有效区间重算
+        this.syncStoryLanes();
+        this.syncFx();
+        this.syncAudio();
+        this.invalidate();
+        if (this.tracks?.visible) this.tracks.refresh();
+        return true;
+      },
       writeKeys: (p, keys) => this.writePlaceKeys(p, keys),
       resolveMaterial: (id) => {
         const places = this.plugin.index.places;
@@ -1278,6 +1301,7 @@ export class FangyuMapView extends ItemView {
         texts: n.texts ?? [],
         cameras: n.cameras ?? [],
         lanes,
+        clipRanges: n.inactive ? undefined : Object.fromEntries(this.plugin.showClipRangesOf(n.path)),
         inactive: n.inactive,
       };
     });
@@ -1732,6 +1756,7 @@ export class FangyuMapView extends ItemView {
     const active = this.plugin.settings.activeScene;
     if (!active) {
       this.storyLanes = [];
+      this.setStoryClipRanges(new Map());
       return;
     }
     const v1 = this.plugin.showLanesOf(active);
@@ -1744,6 +1769,17 @@ export class FangyuMapView extends ItemView {
         this.plugin.index.places
       )
     );
+    this.setStoryClipRanges(this.plugin.showClipRangesOf(active));
+  }
+
+  /** 片段覆盖变了：丢掉按 place.id 缓存的轨道，下一帧按有效区间重新编译。 */
+  private setStoryClipRanges(next: Map<string, RangeV1>) {
+    const sig = JSON.stringify(Array.from(next));
+    if (sig === this.storyClipRangesSig) return;
+    this.storyClipRangesSig = sig;
+    this.storyClipRanges = next;
+    this.trackCache.clear();
+    this.emphasisCache.clear();
   }
 
   private buildShowData(): ShowData {
@@ -1814,6 +1850,7 @@ export class FangyuMapView extends ItemView {
       sceneSource: active ? idx.sceneSource : "",
       trackKeys,
       lanes,
+      clipRanges: active ? Object.fromEntries(this.plugin.showClipRangesOf(active)) : {},
       lockedKeys,
       rowHidden: s.rowHidden || {},
       texts: meta?.texts ?? [],
@@ -2307,20 +2344,22 @@ export class FangyuMapView extends ItemView {
     const restrict = laneKeys.size > 0;
     const out: SoundCue[] = [];
     for (const p of this.plugin.index.places) {
-      if (p.start == null) continue;
+      const eff = this.effectivePlaceRange(p);
+      if (eff.start == null) continue;
       if (restrict && !laneKeys.has(`p:${p.id}`)) continue;
       const l = String(p.layer ?? "");
       const kind: SoundCueKind = /战|役|battle/i.test(l) ? "battle" : /关|隘|pass/i.test(l) ? "pass" : "city";
-      out.push({ at: p.start, kind, priority: SOUND_KIND_PRIORITY[kind], label: p.label });
+      out.push({ at: eff.start, kind, priority: SOUND_KIND_PRIORITY[kind], label: p.label });
     }
     for (const r of this.plugin.index.routes) {
       if (this.routeHidden(r)) continue;
       if (restrict && !laneKeys.has(`r:${r.path}`)) continue;
       const blob = `${r.name} ${r.style} ${r.layer ?? ""} ${r.brushId ?? ""}`;
       const navy = /水|江|河|湖|海|船|航|吴|赤壁|灭吴/i.test(blob);
-      if (r.start != null) {
+      const eff = effectiveRangeAt(`r:${r.path}`, r, this.storyClipRanges);
+      if (eff.start != null) {
         const kind: SoundCueKind = navy ? "navy" : "route";
-        out.push({ at: r.start, kind, priority: SOUND_KIND_PRIORITY[kind], label: r.name });
+        out.push({ at: eff.start, kind, priority: SOUND_KIND_PRIORITY[kind], label: r.name });
       }
       for (const e of r.engagements ?? []) {
         out.push({ at: e.clash, kind: "clash", priority: SOUND_KIND_PRIORITY.clash, label: r.name });
@@ -2407,6 +2446,7 @@ export class FangyuMapView extends ItemView {
       lanes: [keys],
       places: this.plugin.index.places,
       routes: this.plugin.index.routes,
+      ranges: Object.fromEntries(this.storyClipRanges),
       colorOfPlace: (p) => this.colorOfPlace(p),
       colorOfRoute: (r) => this.routeColor(r),
       // 故事自己写了 `画面:` 就优先，否则回全局设置/自动推断。
@@ -2529,9 +2569,15 @@ export class FangyuMapView extends ItemView {
     return undefined;
   }
 
+  /** 点的「有效区间」：本场片段覆盖优先，否则跟随笔记。全库/其它场次没有片段 → 原样。 */
+  private effectivePlaceRange(p: Place) {
+    return effectiveRangeAt(`p:${p.id}`, p, this.storyClipRanges);
+  }
+
   private trackFor(p: Place): CompiledTrack | null {
     if (!this.timeMap) return null;
-    if (p.start == null && !p.keys?.length) return null;
+    const eff = this.effectivePlaceRange(p);
+    if (eff.start == null && !p.keys?.length) return null;
     let tr = this.trackCache.get(p.id);
     if (tr) return tr;
 
@@ -2539,14 +2585,15 @@ export class FangyuMapView extends ItemView {
       tr = compileTrack({
         id: `${p.id}#kf`,
         kind: "presence",
-        range: [this.timeMap.min, this.timeMap.max],
+        // 片段覆盖时把可见窗口夹到覆盖区间；关键帧本身不跟着改编
+        range: [eff.start ?? this.timeMap.min, eff.end ?? this.timeMap.max],
         keys: p.keys.map((k) => ({
           t: k.t,
           ease: (k.ease as EaseName) || "inOut",
           props: k.props,
         })),
       });
-    } else if (p.start != null) {
+    } else if (eff.start != null) {
       const zero = !!this.player?.reduced;
       const fx = this.fxOf(p);
       const prim = (fx?.prim || "").toLowerCase();
@@ -2555,7 +2602,7 @@ export class FangyuMapView extends ItemView {
       const stagger = fx?.stagger && !this.player?.degraded ? hashId(p.id) % fx.stagger : 0;
       const delay = (fx?.delay ?? 0) + stagger;
       const appearDur = isPulse ? undefined : zero ? 0 : fx?.dur;
-      tr = presenceTrack(p.id, this.timeMap, p.start, p.end, {
+      tr = presenceTrack(p.id, this.timeMap, eff.start, eff.end, {
         appear: {
           dur: appearDur,
           delay,
@@ -2583,7 +2630,8 @@ export class FangyuMapView extends ItemView {
   /** emphasis 轨道：`动效: 原语: pulse / flash` 的光环爆点。
    *  它不改透明度，只叠光环，所以和 presence 混合而不是覆盖。 */
   private emphasisFor(p: Place): CompiledTrack | null {
-    if (!this.timeMap || p.start == null || p.keys?.length) return null;
+    const eff = this.effectivePlaceRange(p);
+    if (!this.timeMap || eff.start == null || p.keys?.length) return null;
     if (this.player?.reduced || this.player?.degraded) return null;
     const fx = this.fxOf(p);
     const prim = (fx?.prim || "").toLowerCase();
@@ -2592,7 +2640,7 @@ export class FangyuMapView extends ItemView {
     let tr = this.emphasisCache.get(p.id);
     if (!tr) {
       const stagger = fx?.stagger && !this.player?.degraded ? hashId(p.id) % fx.stagger : 0;
-      const at = p.start + this.timeMap.yearsForMs((fx?.delay ?? 0) + stagger, p.start);
+      const at = eff.start + this.timeMap.yearsForMs((fx?.delay ?? 0) + stagger, eff.start);
       tr = pulseTrack(p.id, this.timeMap, at, {
         times: prim === "flash" ? 1 : fx?.times ?? 2,
         period: prim === "flash" ? fx?.dur ?? 520 : fx?.period ?? 600,
@@ -2605,9 +2653,10 @@ export class FangyuMapView extends ItemView {
   }
 
   private aliveAt(p: Place, y: number): boolean {
-    if (p.start == null) return true; // 没写年代 = 视为一直存在
-    if (y < p.start) return false;
-    if (p.end != null && y > p.end) return false;
+    const eff = this.effectivePlaceRange(p);
+    if (eff.start == null) return true; // 没写年代 = 视为一直存在
+    if (y < eff.start) return false;
+    if (eff.end != null && y > eff.end) return false;
     return true;
   }
 
@@ -2618,17 +2667,19 @@ export class FangyuMapView extends ItemView {
     let max = -Infinity;
     let withTime = 0;
     for (const p of places) {
-      if (p.start == null) continue;
+      const eff = this.effectivePlaceRange(p);
+      if (eff.start == null) continue;
       withTime++;
-      min = Math.min(min, p.start);
-      max = Math.max(max, p.end ?? p.start);
+      min = Math.min(min, eff.start);
+      max = Math.max(max, eff.end ?? eff.start);
     }
     // 路线自己的日期也纳入时间轴：否则只有路线有日期时时间条不出现
     for (const r of this.plugin.index.routes) {
-      if (r.start == null) continue;
+      const eff = effectiveRangeAt(`r:${r.path}`, r, this.storyClipRanges);
+      if (eff.start == null) continue;
       withTime++;
-      min = Math.min(min, r.start);
-      max = Math.max(max, r.end ?? r.start);
+      min = Math.min(min, eff.start);
+      max = Math.max(max, eff.end ?? eff.start);
     }
     // 镜头关键帧也可能落在地点年代之外
     for (const c of this.plugin.index.camera) {
@@ -2638,9 +2689,10 @@ export class FangyuMapView extends ItemView {
     }
     // 文字素材也是时间轴内容：一个只有文字的故事也得有年份可播
     for (const t of this.plugin.index.storyTexts ?? []) {
+      const eff = effectiveRangeAt(`t:${t.id}`, { start: t.from, end: t.to }, this.storyClipRanges);
       withTime++;
-      min = Math.min(min, t.from);
-      max = Math.max(max, t.to);
+      min = Math.min(min, eff.start ?? t.from);
+      max = Math.max(max, eff.end ?? t.to);
     }
     const hide = withTime === 0;
     this.timeBar?.toggleClass("is-hidden", hide);
@@ -2661,16 +2713,19 @@ export class FangyuMapView extends ItemView {
 
     // 时间域重建：固定时基是唯一映射（1 秒 = N 年）；没写时基用默认速率
     const fixed = this.plugin.index.storyTimebase ?? DEFAULT_RATE;
-    this.acts = (this.plugin.index.storyTexts ?? []).map((t) => ({
-      name: t.text,
-      from: t.from,
-      to: t.to,
-      tone: t.tone,
-      layers: t.layers,
-      focusText: t.focus,
-      view: t.view,
-      enter: t.enter,
-    }));
+    this.acts = (this.plugin.index.storyTexts ?? []).map((t) => {
+      const eff = effectiveRangeAt(`t:${t.id}`, { start: t.from, end: t.to }, this.storyClipRanges);
+      return {
+        name: t.text,
+        from: eff.start ?? t.from,
+        to: eff.end ?? t.to,
+        tone: t.tone,
+        layers: t.layers,
+        focusText: t.focus,
+        view: t.view,
+        enter: t.enter,
+      };
+    });
     this.timeMap = new TimeMap(min, max, { rate: fixed });
     this.trackCache.clear();
     this.emphasisCache.clear();
@@ -3080,6 +3135,7 @@ export class FangyuMapView extends ItemView {
       routeHidden: (r) => v.routeHidden(r),
       dockLayerOfRoute: (r) => v.dockLayerOfRoute(r),
       routeProgress: (r, y) => v.routeProgress(r, y),
+      routeRange: (r) => effectiveRangeAt(`r:${r.path}`, r, v.storyClipRanges),
       routesForDraw: (list) => v.routesForDraw(list),
       colorOf: (name) => v.colorOf(name),
       hexA: (hex, a) => v.hexA(hex, a),
@@ -3454,6 +3510,7 @@ export class FangyuMapView extends ItemView {
       setYear: (y) => v.setYear(y),
       visiblePlaces: () => v.visiblePlaces(),
       aliveAt: (p, y) => v.aliveAt(p, y),
+      placeRange: (p) => v.effectivePlaceRange(p),
       yearText: (y) => v.yearText(y),
       hiddenLayerNames: () => v.hiddenLayerNames(),
       stopFlow: () => v.stopFlow(),
@@ -4179,13 +4236,14 @@ export class FangyuMapView extends ItemView {
 
     // 有 start：借用 Player 的 inPoint/outPoint，路线进度由 world year 推出。
     // 这样时间轴、地点动画、路线生长是同一个时钟，拖动时间轴也能看到路线。
-    if (r.start != null && this.player && this.timeMap) {
-      const end = r.end != null && r.end > r.start ? r.end : r.start + Math.max(1, r.stops.length - 1);
+    const eff = effectiveRangeAt(`r:${r.path}`, r, this.storyClipRanges);
+    if (eff.start != null && this.player && this.timeMap) {
+      const end = eff.end != null && eff.end > eff.start ? eff.end : eff.start + Math.max(1, r.stops.length - 1);
       this.activeRoute = path;
       this.routeInOut = true;
-      this.player.inPoint = r.start;
+      this.player.inPoint = eff.start;
       this.player.outPoint = end;
-      this.setYear(r.start);
+      this.setYear(eff.start);
       this.player.play();
       this.syncTimeBar();
       this.invalidate();
@@ -4250,9 +4308,10 @@ export class FangyuMapView extends ItemView {
 
   /** 路线在某一年的进度：0 = 起点，1 = 终点 */
   private routeProgress(r: FangyuRoute, y: number | null): number {
-    if (r.start == null || y == null) return 0;
-    const end = r.end != null && r.end > r.start ? r.end : r.start + 1;
-    return clamp((y - r.start) / (end - r.start), 0, 1);
+    const eff = effectiveRangeAt(`r:${r.path}`, r, this.storyClipRanges);
+    if (eff.start == null || y == null) return 0;
+    const end = eff.end != null && eff.end > eff.start ? eff.end : eff.start + 1;
+    return clamp((y - eff.start) / (end - eff.start), 0, 1);
   }
 
   /** 有「流动」路线时保持一条轻量刷新循环 */
@@ -5442,7 +5501,13 @@ private gridBreath(): number {
     if (y == null) return;
     const texts = this.plugin.index.storyTexts ?? [];
     if (!texts.length) return;
-    const active = texts.filter((t) => y >= t.from && y < t.to);
+    const effOf = (t: TextMaterial) => effectiveRangeAt(`t:${t.id}`, { start: t.from, end: t.to }, this.storyClipRanges);
+    const active = texts.filter((t) => {
+      const e = effOf(t);
+      const from = e.start ?? t.from;
+      const to = e.end ?? t.to;
+      return y >= from && y < to;
+    });
     if (!active.length) return;
     // 文字按轨序叠放：下轨先画，上轨后画（压在上面）；同轨按时间顺序。
     const laneOf = new Map<string, number>();
@@ -5450,7 +5515,9 @@ private gridBreath(): number {
     active.sort((a, b) => {
       const la = laneOf.get("t:" + a.id) ?? -1;
       const lb = laneOf.get("t:" + b.id) ?? -1;
-      return la - lb || a.from - b.from;
+      const ea = effOf(a);
+      const eb = effOf(b);
+      return la - lb || (ea.start ?? a.from) - (eb.start ?? b.from);
     });
     const u = this.unit;
     const hiddenRows = this.plugin.settings.rowHidden;
@@ -5462,12 +5529,15 @@ private gridBreath(): number {
       if (t.id === this.editingTextId) continue;
       const p = t.space === "map" ? this.project({ gLng: t.x, gLat: t.y }) : { x: t.x * this.w, y: t.y * usableH, visible: true };
       if (!p.visible) continue;
-      const dur = Math.max(0.3, Math.min(1.5, (t.to - t.from) * 0.25));
+      const eff = effOf(t);
+      const from = eff.start ?? t.from;
+      const to = eff.end ?? t.to;
+      const dur = Math.max(0.3, Math.min(1.5, (to - from) * 0.25));
       const smooth = (n: number) => n * n * (3 - 2 * n);
       // 淡入从 from 之前就开始：播放头正好停在起点时文字已经是全显，
       // 不会出现「拖到这条文字上却看不见」的编辑错觉。
-      const ain = smooth(clamp((y - (t.from - dur)) / dur, 0, 1));
-      const aout = smooth(clamp((t.to - y) / dur, 0, 1));
+      const ain = smooth(clamp((y - (from - dur)) / dur, 0, 1));
+      const aout = smooth(clamp((to - y) / dur, 0, 1));
       const alpha = Math.min(ain, aout);
       if (alpha <= 0.01) continue;
       // 图上锚点（map space）仍按世界宽度折行；屏幕锚点贴字不折行，交给 `框宽` 管
@@ -6757,11 +6827,21 @@ private gridBreath(): number {
    *  被眼睛隐藏的片段不接管。 */
   private activeCameraClip(y: number): CameraClip | null {
     const clips = this.plugin.index.storyCameras ?? [];
-    const active = clips.filter((c) => y >= c.from && y < c.to && !this.plugin.settings.rowHidden?.["c:" + c.id]);
+    const effOf = (c: CameraClip) =>
+      effectiveRangeAt(`c:${c.id}`, { start: c.from, end: c.to }, this.storyClipRanges);
+    const active = clips.filter((c) => {
+      if (this.plugin.settings.rowHidden?.["c:" + c.id]) return false;
+      const e = effOf(c);
+      return y >= (e.start ?? c.from) && y < (e.end ?? c.to);
+    });
     if (!active.length) return null;
     const lane = new Map<string, number>();
     this.storyLanes.forEach((items, i) => items.forEach((key) => lane.set(key, i)));
-    active.sort((a, b) => (lane.get("c:" + a.id) ?? 1e9) - (lane.get("c:" + b.id) ?? 1e9) || b.from - a.from);
+    active.sort(
+      (a, b) =>
+        (lane.get("c:" + a.id) ?? 1e9) - (lane.get("c:" + b.id) ?? 1e9) ||
+        (effOf(b).start ?? b.from) - (effOf(a).start ?? a.from)
+    );
     return active[0];
   }
 

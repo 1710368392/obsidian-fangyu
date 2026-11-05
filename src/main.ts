@@ -26,8 +26,10 @@ import {
   ensureShowData,
   loadShowIndex,
   loadShowRuntime,
+  showClipRanges,
   showLaneKeys,
   summarizeIssues,
+  writeShowClipRanges,
   writeShowLanes,
   writeShowOrder,
   type ShowRuntime,
@@ -35,7 +37,9 @@ import {
 import { offModeStatusText, shouldLockShowEdits, writeBackRows, type WriteBackRow } from "./store/showGuard";
 import type { IndexIssue } from "./core/schema/indexFile";
 import { normalizeStoryPath } from "./core/schema/id";
-import { showFileRelPath, type ShowIndexV1, type ShowV1 } from "./core/schema/types";
+import { showFileRelPath, type RangeV1, type ShowIndexV1, type ShowV1 } from "./core/schema/types";
+import { clipRangeOf } from "./show/effectiveRange";
+import { fmtInterval } from "./ui/timeTracks";
 import {
   DEFAULT_SETTINGS,
   depthFromLevels,
@@ -674,6 +678,7 @@ export default class FangyuPlugin extends Plugin {
             destRoot: `${base ? base + "/" : ""}方舆包`,
             world: this.index.sceneWorld,
             lanesOf: (p) => this.showLanesOf(p),
+            overrideOf: (p) => this.activeOverrideField(p),
           });
           new Notice(`方舆：已打包 ${r.files} 篇 → ${r.dir}`);
         } catch (e: any) {
@@ -869,6 +874,7 @@ export default class FangyuPlugin extends Plugin {
     const sig = JSON.stringify({
       order: runtime.orderPaths,
       lanes: Array.from(runtime.byPath, ([path, show]) => [path, showLaneKeys(show)]),
+      ranges: Array.from(runtime.byPath, ([path, show]) => [path, Array.from(showClipRanges(show))]),
     });
     if (sig !== this.showRuntimeSig) {
       this.showRuntimeSig = sig;
@@ -925,6 +931,80 @@ export default class FangyuPlugin extends Plugin {
     const r = await this.writeStoryLanes(storyPath, lanes);
     if (r !== "v1") new Notice("方舆：撤销未能写回演出文件（演出数据可能已关闭）");
     this.refreshViews();
+  }
+
+  /** 本场片段显式覆盖过的区间（key → range）；没有覆盖的片段不在里面。 */
+  showClipRangesOf(storyPath: string): Map<string, RangeV1> {
+    if (this.settings.schemaV1 === false || !storyPath) return new Map();
+    const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
+    return show ? showClipRanges(show) : new Map();
+  }
+
+  /** 只写片段区间，不动轨序；`null` = 恢复跟随素材笔记。 */
+  async writeStoryClipRange(storyPath: string, key: string, range: RangeV1 | null): Promise<boolean> {
+    if (this.showLaneTarget(storyPath) !== "v1") return false;
+    const index = this.showRuntime.index ?? this.showIndex;
+    if (!index) return false;
+    const patch: Record<string, RangeV1 | null> = {};
+    patch[key] = clipRangeOf(range?.start ?? null, range?.end ?? null, !!range?.fuzzyStart, !!range?.fuzzyEnd);
+    const r = await this.enqueueShowTask(() => writeShowClipRanges(this.app, index, storyPath, patch));
+    if (!r.ok || !r.show) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return false;
+    }
+    this.showRuntime = {
+      ...this.showRuntime,
+      index,
+      byPath: new Map(this.showRuntime.byPath).set(normalizeStoryPath(storyPath), r.show),
+    };
+    this.showRuntimeSig = "";
+    return true;
+  }
+
+  async restoreStoryClipRange(storyPath: string, key: string, range: RangeV1 | null): Promise<void> {
+    if (!(await this.writeStoryClipRange(storyPath, key, range))) {
+      new Notice("方舆：撤销未能写回片段区间（演出数据可能已关闭）");
+    }
+    this.refreshViews();
+  }
+
+  /** 记一笔「改片段区间」的撤销项：只存一个片段的改前改后，不重写整场轨道。 */
+  pushClipRangeUndo(
+    label: string,
+    storyPath: string,
+    key: string,
+    before: RangeV1 | null,
+    after: RangeV1 | null
+  ): void {
+    const norm = (r: RangeV1 | null) =>
+      JSON.stringify([r?.start ?? null, r?.end ?? null, !!r?.fuzzyStart, !!r?.fuzzyEnd]);
+    if (norm(before) === norm(after)) return;
+    const path = normalizeStoryPath(storyPath);
+    this.history.pushGeneric({
+      kind: "generic",
+      label,
+      at: Date.now(),
+      undo: () => this.restoreStoryClipRange(path, key, before),
+      redo: () => this.restoreStoryClipRange(path, key, after),
+    });
+  }
+
+  /** 打包用：当前故事里被片段覆盖的素材笔记 → 有效 `存在:` 写法（只改包内副本）。 */
+  activeOverrideField(notePath: string): string | null {
+    const story = this.settings.activeScene;
+    if (!story) return null;
+    const ranges = this.showClipRangesOf(story);
+    if (!ranges.size) return null;
+    const place = this.index.places.find((p) => p.path === notePath);
+    const route = place ? null : this.index.routes.find((r) => r.path === notePath || r.bookPath === notePath);
+    const key = place ? `p:${place.id}` : route ? `r:${route.path}` : `r:${notePath}`;
+    const range = ranges.get(key);
+    if (!range || range.start == null) return null;
+    const end = range.end == null ? range.start : range.end;
+    return fmtInterval(range.start, end);
   }
 
   /** 演出册拖动顺序：写索引 `showOrder`（v1 开启时），旧 settings.showOrder 仍由视图侧同步保留。 */

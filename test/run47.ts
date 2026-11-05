@@ -118,6 +118,7 @@ function makeRouteHost(route: any, zoom = 6) {
     routeHidden: () => false,
     dockLayerOfRoute: () => null,
     routeProgress: () => 0,
+    routeRange: (r: any) => ({ start: r.start, end: r.end }),
     routesForDraw: (l: any[]) => l,
     colorOf: () => "#000000",
     hexA: (hex: string) => hex,
@@ -230,6 +231,9 @@ async function main() {
       _act: null,
       setActFocus(f: any) {
         this._act = f;
+      },
+      showClipRangesOf() {
+        return new Map();
       },
       get effectiveFocus() {
         return this._act ?? this.settings.focus;

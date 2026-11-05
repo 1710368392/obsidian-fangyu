@@ -16,6 +16,7 @@ import {
   showFileRelPath,
   type ClipV1,
   type LaneV1,
+  type RangeV1,
   type ShowIndexV1,
   type ShowRefV1,
   type ShowV1,
@@ -268,15 +269,40 @@ export function showLaneKeys(show: ShowV1): string[][] {
   return show.lanes.map((lane) => lane.clips.map((c) => String(c.key)));
 }
 
+/** 本场显式覆盖过区间的片段（key → range）；`range` 为 null 的不返回。
+ *  有效区间的唯一读法：`effectiveRangeAt(key, 素材区间, showClipRanges(show))`。 */
+export function showClipRanges(show: ShowV1): Map<string, RangeV1> {
+  const out = new Map<string, RangeV1>();
+  for (const lane of show.lanes) {
+    for (const clip of lane.clips) {
+      const range = clip.range;
+      if (range && (range.start != null || range.end != null)) out.set(String(clip.key), range);
+    }
+  }
+  return out;
+}
+
 /** 旧版二维 key 矩阵 → v1 轨道。能对上的旧片段沿用原 id，新增的用确定性 id，
- *  重复执行同一份矩阵得到同样的结果（幂等）。 */
-export function keysToShowLanes(keys: string[][], prev: LaneV1[] = []): LaneV1[] {
+ *  重复执行同一份矩阵得到同样的结果（幂等）。
+ *
+ *  区间：默认沿用上一版同一 key 的 `range`（这样拖轨/排序不会把手动覆盖弄丢）；
+ *  `ranges` 里显式给出的 key 以它为准，`null` = 恢复跟随素材笔记。 */
+export function keysToShowLanes(
+  keys: string[][],
+  prev: LaneV1[] = [],
+  ranges?: Record<string, RangeV1 | null>
+): LaneV1[] {
   const pool = new Map<string, string[]>();
+  const rangePool = new Map<string, Array<RangeV1 | null>>();
   for (const lane of prev) {
     for (const clip of lane.clips) {
-      const list = pool.get(String(clip.key)) ?? [];
+      const key = String(clip.key);
+      const list = pool.get(key) ?? [];
       list.push(clip.id);
-      pool.set(String(clip.key), list);
+      pool.set(key, list);
+      const rl = rangePool.get(key) ?? [];
+      rl.push(clip.range ?? null);
+      rangePool.set(key, rl);
     }
   }
   const occurrence = new Map<string, number>();
@@ -287,10 +313,12 @@ export function keysToShowLanes(keys: string[][], prev: LaneV1[] = []): LaneV1[]
       const n = occurrence.get(key) ?? 0;
       occurrence.set(key, n + 1);
       const reused = pool.get(key)?.[n];
+      const carried = rangePool.get(key)?.[n] ?? null;
+      const explicit = !!ranges && Object.prototype.hasOwnProperty.call(ranges, key);
       return {
         id: reused || `cl:${key}#${n}`,
         key: key as ClipV1["key"],
-        range: null,
+        range: explicit ? (ranges![key] ?? null) : carried,
       };
     });
     return { id, clips };
@@ -371,7 +399,8 @@ export async function writeShowLanes(
   app: App,
   index: ShowIndexV1,
   storyPath: string,
-  lanes: string[][]
+  lanes: string[][],
+  ranges?: Record<string, RangeV1 | null>
 ): Promise<{ ok: boolean; show?: ShowV1; issue?: IndexIssue }> {
   const from = normalizeStoryPath(storyPath);
   const id = (index.storyMap ?? {})[from];
@@ -403,7 +432,67 @@ export async function writeShowLanes(
   try {
     const raw = await readJson(app, path);
     const show = parseShowV1(raw);
-    const next: ShowV1 = { ...show, lanes: keysToShowLanes(lanes, show.lanes) };
+    const next: ShowV1 = { ...show, lanes: keysToShowLanes(lanes, show.lanes, ranges) };
+    await writeJson(app, path, next);
+    return { ok: true, show: next };
+  } catch (e) {
+    return {
+      ok: false,
+      issue: {
+        code: "invalid-show",
+        severity: "error",
+        message: `${path} 写入失败：${e instanceof Error ? e.message : String(e)}`,
+      },
+    };
+  }
+}
+
+/** 只改片段区间，不动轨序。`patch[key] = null` = 恢复跟随素材笔记。 */
+export async function writeShowClipRanges(
+  app: App,
+  index: ShowIndexV1,
+  storyPath: string,
+  patch: Record<string, RangeV1 | null>
+): Promise<{ ok: boolean; show?: ShowV1; issue?: IndexIssue }> {
+  const from = normalizeStoryPath(storyPath);
+  const id = (index.storyMap ?? {})[from];
+  if (!id) {
+    return {
+      ok: false,
+      issue: {
+        code: "mapping-missing",
+        severity: "warning",
+        message: `${from} 没有演出 id 映射，片段区间没有写入`,
+        storyPath: from,
+      },
+    };
+  }
+  const path = showFileRelPath(id);
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) {
+    return {
+      ok: false,
+      issue: {
+        code: "orphan-story-map",
+        severity: "warning",
+        message: `演出 ${id} 的单场文件不存在，片段区间没有写入`,
+        showId: id,
+        storyPath: from,
+      },
+    };
+  }
+  try {
+    const raw = await readJson(app, path);
+    const show = parseShowV1(raw);
+    const lanes = show.lanes.map((lane) => ({
+      ...lane,
+      clips: lane.clips.map((clip) => {
+        const key = String(clip.key);
+        if (!Object.prototype.hasOwnProperty.call(patch, key)) return clip;
+        return { ...clip, range: patch[key] ?? null };
+      }),
+    }));
+    const next: ShowV1 = { ...show, lanes };
     await writeJson(app, path, next);
     return { ok: true, show: next };
   } catch (e) {

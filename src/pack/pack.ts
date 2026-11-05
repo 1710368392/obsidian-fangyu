@@ -91,6 +91,9 @@ export async function exportPack(
     world?: { id: string; image: string | null; source: string } | null;
     /** v1 轨道：笔记里的 `轨道:` 可能落后（v1 开启后不再写笔记），打包副本用这份覆盖。 */
     lanesOf?: (storyPath: string) => string[][] | null;
+    /** 片段区间覆盖：素材笔记 → 有效的 `存在:` 写法（只写进包内副本，原笔记不动）。
+     *  包格式没有片段区间字段，覆盖只能折算成副本笔记上的区间。 */
+    overrideOf?: (notePath: string) => string | null;
   }
 ): Promise<PackResult> {
   const scope = opts.folder.replace(/\/$/, "");
@@ -136,6 +139,9 @@ export async function exportPack(
     // v1 单一真源：副本按演出文件里的轨道写，原笔记的 `轨道:` 只当兼容读、不跟着改。
     const lanes = opts.lanesOf?.(f.path);
     if (lanes) text = setLanesField(text, lanes);
+    // 片段覆盖折算进副本的 `存在:`：包解压后没有演出文件，覆盖只能落在笔记上
+    const override = opts.overrideOf?.(f.path);
+    if (override) text = setField(text, "存在", override);
     if (opts.scenePath && f.path === opts.scenePath && worldName) {
       text = setField(text, "底图", worldName);
     }

@@ -5,6 +5,8 @@
  *  - 事件时间全部是世界年，所以拖动时间轴、暂停、逐帧都得到同一套画面。 */
 
 import type { FangyuRoute, Place } from "../index/placeIndex";
+import type { RangeV1 } from "../core/schema/types";
+import { effectiveRangeAt } from "../show/effectiveRange";
 
 export type FxStyleKey = "inkFire" | "goldStone" | "river" | "cavalry";
 
@@ -150,6 +152,8 @@ export interface FxPlanInput {
   lanes: string[][];
   places: Place[];
   routes: FangyuRoute[];
+  /** 本场片段覆盖（key → range）；缺省 = 全部跟随素材笔记 */
+  ranges?: Record<string, RangeV1>;
   colorOfPlace: (p: Place) => string;
   colorOfRoute: (r: FangyuRoute) => string;
   styleOverride?: FxStyleChoice;
@@ -262,11 +266,12 @@ export function buildFxPlan(input: FxPlanInput): FxPlan {
     if (!key.startsWith("p:")) continue;
     const p = placeByKey.get(key);
     if (!p) continue;
+    const eff = effectiveRangeAt(key, p, input.ranges);
     places.push({
       place: p,
       kind: placeKindOf(p),
       color: cssColorToInt(input.colorOfPlace(p)),
-      at: p.start != null && Number.isFinite(p.start) ? p.start : null,
+      at: eff.start != null && Number.isFinite(eff.start) ? eff.start : null,
     });
   }
   const routes: FxRoute[] = [];
@@ -274,13 +279,14 @@ export function buildFxPlan(input: FxPlanInput): FxPlan {
     if (!key.startsWith("r:")) continue;
     const r = routeByKey.get(key);
     if (!r) continue;
+    const eff = effectiveRangeAt(key, r, input.ranges);
     routes.push({
       route: r,
       kind: routeKindOf(r),
       color: cssColorToInt(input.colorOfRoute(r)),
       width: Math.max(1, r.width || 2),
-      start: r.start != null && Number.isFinite(r.start) ? r.start : null,
-      end: r.end != null && Number.isFinite(r.end) ? r.end : null,
+      start: eff.start != null && Number.isFinite(eff.start) ? eff.start : null,
+      end: eff.end != null && Number.isFinite(eff.end) ? eff.end : null,
     });
   }
 
@@ -409,8 +415,14 @@ export function buildFxPlan(input: FxPlanInput): FxPlan {
   const laneSig = input.lanes
     .map((lane) => lane.join(","))
     .join("|");
+  const rangeSig = input.ranges
+    ? Object.keys(input.ranges)
+        .sort()
+        .map((k) => `${k}:${input.ranges![k].start ?? ""}-${input.ranges![k].end ?? ""}`)
+        .join(",")
+    : "";
   return {
-    id: `${input.storyPath}|${style}|${laneSig}`,
+    id: `${input.storyPath}|${style}|${laneSig}|${rangeSig}`,
     storyPath: input.storyPath,
     storyName: input.storyName,
     style,

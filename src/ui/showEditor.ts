@@ -27,6 +27,8 @@ import { overlappingCameras, overlapsRange, spanGeometry, storyboardOrder, swapT
 import { buildShowTemplate, type TemplateOutput } from "../show/templates";
 import { buildAutoCameras, type AutoCamMode, type AutoCamPoint } from "../show/autoCamera";
 import { NewShowWizard } from "./newShowWizard";
+import { effectiveRange, clipRangeOf } from "../show/effectiveRange";
+import { type RangeV1 } from "../core/schema/types";
 
 export interface ShowSceneMeta {
   path: string;
@@ -68,6 +70,8 @@ export interface ShowData {
   trackKeys: string[];
   /** 通用轨道：一条轨可以放多条素材；数组顺序 = 从上到下 = 从前往后叠放 */
   lanes: string[][];
+  /** 本场显式覆盖区间的片段（key → range）；不在表里 = 跟随素材笔记 */
+  clipRanges: Record<string, RangeV1>;
   /** 锁定的轨道（不能拖/改区间/关键帧） */
   lockedKeys: string[];
   /** 行级隐藏（眼睛） */
@@ -142,6 +146,8 @@ export interface ShowHost {
   writeRaw(path: string, raw: string): Promise<void>;
   writePlaceInterval(place: Place, start: number, end: number): Promise<boolean>;
   writeRouteInterval(route: FangyuRoute, start: number, end: number): Promise<boolean>;
+  /** 只改本场片段区间；null = 恢复跟随笔记。返回 false = 这一场没有演出文件 */
+  writeClipRange(key: string, range: { start: number | null; end: number | null } | null): Promise<boolean>;
   writeKeys(place: Place, keys: PlaceKeyframe[]): Promise<boolean>;
   resolveMaterial(id: string): { kind: "place"; place: Place } | { kind: "route"; route: FangyuRoute } | null;
   samplePlace(p: Place, year: number): AnimProps | null;
@@ -218,6 +224,10 @@ interface TrackRow {
   /** 存在区间某一端是约数（笔记写「约 / 前后 / c.」）：条目的端把手常驻斜纹 */
   fuzzyS?: boolean;
   fuzzyE?: boolean;
+  /** true = 本场片段区间覆盖了素材笔记（条目上会出「覆」标记） */
+  overridden?: boolean;
+  /** 覆盖时的片段区间；null / 未设 = 跟随素材 */
+  clipRange?: { start: number | null; end: number | null } | null;
   keys: PlaceKeyframe[];
   order: number;
 }
@@ -803,6 +813,21 @@ export class ShowEditor {
         order: l ? l.order : -998,
       });
     }
+    // 片段显式覆盖：谱面条目、属性面板都按「有效区间」显示（与播放/导出同口径）
+    for (const row of pool.values()) {
+      const range = d.clipRanges[row.key];
+      if (!range) continue;
+      const eff = effectiveRange(
+        { start: row.start, end: row.end, fuzzyStart: row.fuzzyS, fuzzyEnd: row.fuzzyE },
+        range
+      );
+      row.start = eff.start;
+      row.end = eff.end;
+      row.fuzzyS = eff.fuzzyStart;
+      row.fuzzyE = eff.fuzzyEnd;
+      row.overridden = eff.overridden;
+      row.clipRange = eff.overridden ? { start: eff.start, end: eff.end } : null;
+    }
     const lanes: TrackRow[][] = [];
     for (const lane of d.lanes ?? []) {
       const clips = lane
@@ -1320,16 +1345,30 @@ export class ShowEditor {
     </div>`;
   }
 
-  /** 一场故事的年范围：演出册的行、合计时长、空态开演卡共用这一份推导，别各算各的。 */
-  private storySpan(s: ShowData["scenes"][number]): { start: number; end: number } | null {
-    const texts = s.texts ?? [];
+  /** 一场故事的年范围：演出册的行、合计时长、空态开演卡共用这一份推导，别各算各的。
+   *  `ranges` = 本场片段覆盖表：给了就按有效区间算（演出册跨度与谱面同口径）。 */
+  private storySpan(
+    s: ShowData["scenes"][number],
+    ranges?: Record<string, RangeV1>
+  ): { start: number; end: number } | null {
+    const texts = this.displayTexts(s, ranges);
     return s.range ?? (texts.length ? { start: Math.min(...texts.map((t) => t.from)), end: Math.max(...texts.map((t) => t.to)) } : null);
+  }
+
+  /** 演出册用：文字按「有效区间」折算；不给覆盖表就原样返回。 */
+  private displayTexts(s: ShowData["scenes"][number], ranges?: Record<string, RangeV1>): TextMaterial[] {
+    const texts = s.texts ?? [];
+    if (!ranges) return texts;
+    return texts.map((t) => {
+      const e = effectiveRange({ start: t.from, end: t.to }, ranges["t:" + t.id]);
+      return { ...t, from: e.start ?? t.from, to: e.end ?? t.to };
+    });
   }
 
   /** 一场的秒数：推不出年范围就返回 0。合计与行显示必须走同一个数（原先
    *  合计只看 `s.range`，行却会用文字层兜底推导 —— 同一场故事两处不同长）。 */
-  private storyDurSec(s: ShowData["scenes"][number]): number {
-    const range = this.storySpan(s);
+  private storyDurSec(s: ShowData["scenes"][number], ranges?: Record<string, RangeV1>): number {
+    const range = this.storySpan(s, ranges);
     if (!range) return 0;
     try {
       return new TimeMap(range.start, range.end, { rate: s.timebase ?? DEFAULT_RATE }).duration;
@@ -1338,16 +1377,17 @@ export class ShowEditor {
     }
   }
 
-  private storyDur(s: ShowData["scenes"][number]): string {
-    return this.storySpan(s) ? fmtSecs(this.storyDurSec(s)) : "—";
+  private storyDur(s: ShowData["scenes"][number], ranges?: Record<string, RangeV1>): string {
+    return this.storySpan(s, ranges) ? fmtSecs(this.storyDurSec(s, ranges)) : "—";
   }
 
   private playlistHTML(d: ShowData, idx: number, n: number): string {
     const rows = d.scenes.map((s, i) => {
       const active = s.path === d.activePath;
-      const storyTexts = s.texts ?? [];
-      const range = this.storySpan(s);
-      const dur = this.storyDur(s);
+      const ranges = active ? d.clipRanges : undefined;
+      const storyTexts = this.displayTexts(s, ranges);
+      const range = this.storySpan(s, ranges);
+      const dur = this.storyDur(s, ranges);
       const bands = storyTexts.length
         ? storyTexts.map((t) => `<i style="flex:${Math.max(0.2, t.to - t.from)} 1 0;background:${safeColor(t.tone, "#b08442")}"></i>`).join("")
         : `<i style="flex:1 1 0;background:var(--fy-show-line)"></i>`;
@@ -1532,9 +1572,10 @@ export class ShowEditor {
       const icon = r.kind === "route" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
       const kindName = r.kind === "route" ? "路线" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点";
       const fzCls = (r.fuzzyS ? " fz-s" : "") + (r.fuzzyE ? " fz-e" : "");
-      return `<div class="bar ${kindCls}${fzCls} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
+      const cov = r.overridden ? `<span class="cov" title="本场片段区间覆盖素材笔记（右键可恢复跟随）">覆</span>` : "";
+      return `<div class="bar ${kindCls}${fzCls} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.overridden ? "（片段覆盖）" : ""}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
         <button class="clip-eye" data-eye="${esc(r.key)}" data-ico="${r.hidden ? "eye-off" : "eye"}" title="${r.hidden ? "显示这条素材" : "隐藏这条素材"}"></button>
-        <span class="clip-thumb" data-ico="${icon}"></span><span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
+        <span class="clip-thumb" data-ico="${icon}"></span>${cov}<span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
       </div>${kfHTML}`;
     };
     let list = "";
@@ -1777,6 +1818,21 @@ export class ShowEditor {
     </div>`;
   }
 
+  /** 本场片段区间：显示有效起止 + 「覆盖 / 恢复跟随笔记」。
+   *  只在谱面上（在轨）的素材才有片段；覆盖说明要克制，一行状态 + 一颗按钮。 */
+  private clipRangeHTML(d: ShowData, key: string): string {
+    const row = this.rows().find((r) => r.key === key);
+    if (!row) return "";
+    const has = !!row.overridden;
+    return `<div class="ins-sec"><div class="k">本场区间 <span class="r">${has ? "已覆盖" : "跟随笔记"}</span></div>
+      <div class="kv"><span>有效</span><b>${fmtRange(row.start, row.end, row.fuzzyS, row.fuzzyE)}</b></div>
+      <div class="tiny">${has ? "这一场用片段区间；素材笔记改日期不会影响它。" : "跟随素材笔记；改的是笔记的 <code>存在:</code>。"}</div>
+      <div class="btns">${has
+        ? `<button class="b" data-clip-follow="${esc(key)}">恢复跟随笔记</button>`
+        : `<button class="b" data-clip-override="${esc(key)}" ${row.start == null ? "disabled" : ""}>用当前区间覆盖本场</button>`}</div>
+    </div>`;
+  }
+
   private placeInspector(d: ShowData, p: Place): string {
     // rows() 每次都是新对象，别用 indexOf(row) 算序号——永远是 -1（会显示 PL-00）
     const all = this.rows();
@@ -1799,15 +1855,16 @@ export class ShowEditor {
       <svg viewBox="0 0 36 14"><path d="${this.easePath(k)}" fill="none" stroke="currentColor" stroke-width="1.2"></path></svg><span>${label}</span></button>`).join("");
     const canKey = year != null && year >= d.allRange.min - 1e-6 && year <= d.allRange.max + 1e-6;
     return `<div class="insp">
-      <div class="ins-head"><span class="code">PL-${pad(idx)}</span><div class="title"><div class="nm">${esc(p.label || p.title)}</div><div class="kind">${esc(p.layer)} · ${fmtRange(p.start, p.end)}${hasKeys ? " · 关键帧接管" : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-head"><span class="code">PL-${pad(idx)}</span><div class="title"><div class="nm">${esc(p.label || p.title)}</div><div class="kind">${esc(p.layer)} · ${fmtRange(row?.start ?? p.start, row?.end ?? p.end, row?.fuzzyS ?? p.fuzzyStart, row?.fuzzyE ?? p.fuzzyEnd)}${row?.overridden ? " · 片段覆盖" : ""}${hasKeys ? " · 关键帧接管" : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
       <div class="ins-sec"><div class="k">时间 <span class="r">存在 / 年</span></div>
         <div class="tstrip">
-          <span>起</span><input data-field="start" data-place="${esc(p.id)}" value="${p.start == null ? "" : fmtYear(p.start)}" placeholder="未设">
-          <span class="arr">→</span><span>止</span><input data-field="end" data-place="${esc(p.id)}" value="${p.end == null ? "" : fmtYear(p.end)}" placeholder="未设">
-          <span class="dur">${p.start != null ? `${Math.max(0, (p.end ?? p.start) - p.start).toFixed(2)} 年 · ${fmtSecs(this.secSpan(p.start, p.end ?? p.start))}` : ""}</span>
+          <span>起</span><input data-field="start" data-place="${esc(p.id)}" value="${(row?.start ?? p.start) == null ? "" : fmtYear((row?.start ?? p.start) as number)}" placeholder="未设">
+          <span class="arr">→</span><span>止</span><input data-field="end" data-place="${esc(p.id)}" value="${(row?.end ?? p.end) == null ? "" : fmtYear((row?.end ?? p.end) as number)}" placeholder="未设">
+          <span class="dur">${row?.start != null ? `${Math.max(0, (row.end ?? row.start) - row.start).toFixed(2)} 年 · ${fmtSecs(this.secSpan(row.start, row.end ?? row.start))}` : ""}</span>
         </div>
-        <div class="tiny">区间只写笔记；<b>有关键帧时，透明度/缩放的接管会盖过存在区间。</b></div>
+        <div class="tiny">${row?.overridden ? "本场片段覆盖中：改这里的日子只动这一场。" : "区间只写笔记；"}<b>${hasKeys ? "有关键帧时，透明度/缩放的接管会盖过存在区间。" : ""}</b></div>
       </div>
+      ${this.clipRangeHTML(d, "p:" + p.id)}
       <div class="ins-sec"><div class="k">动画 <span class="r">${kfN} 帧 · ${def[1]}${hasKeys ? "" : " · 自动"}</span></div>
         <div class="props">${propTabs}</div>
         <div class="vrow"><span>播放头</span><b data-val>${current == null ? "—" : Number(current).toFixed(2)}</b><span class="u">${def[5]}</span><span class="selinfo">${selKey ? "选中 " + fmtYear(selKey.t) : ""}</span></div>
@@ -1827,12 +1884,16 @@ export class ShowEditor {
 
   private routeInspector(d: ShowData, r: FangyuRoute): string {
     const idx = this.rows().findIndex((x) => x.route?.path === r.path) + 1;
+    const row = this.rows().find((x) => x.route?.path === r.path) ?? null;
+    const from = row?.start ?? r.start;
+    const to = row?.end ?? r.end;
     return `<div class="insp">
-      <div class="ins-head"><span class="code">RT-${pad(idx)}</span><div class="title"><div class="nm">${esc(r.name)}</div><div class="kind">路线 · ${esc(r.layer || "未挂靠")} · ${fmtRange(r.start, r.end)}</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-head"><span class="code">RT-${pad(idx)}</span><div class="title"><div class="nm">${esc(r.name)}</div><div class="kind">路线 · ${esc(r.layer || "未挂靠")} · ${fmtRange(from, to)}${row?.overridden ? " · 片段覆盖" : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
       <div class="ins-sec"><div class="k">时间 <span class="r">存在 / 年</span></div>
-        <div class="tstrip"><span>起</span><input data-field="start" data-route="${esc(r.path)}" value="${r.start == null ? "" : fmtYear(r.start)}" placeholder="未设"><span class="arr">→</span><span>止</span><input data-field="end" data-route="${esc(r.path)}" value="${r.end == null ? "" : fmtYear(r.end)}" placeholder="未设"><span class="dur">${r.start != null ? fmtSecs(this.secSpan(r.start, r.end ?? r.start)) : ""}</span></div>
-        <div class="tiny">写回路线笔记 / 路线册的 <code>存在:</code>。</div>
+        <div class="tstrip"><span>起</span><input data-field="start" data-route="${esc(r.path)}" value="${from == null ? "" : fmtYear(from)}" placeholder="未设"><span class="arr">→</span><span>止</span><input data-field="end" data-route="${esc(r.path)}" value="${to == null ? "" : fmtYear(to)}" placeholder="未设"><span class="dur">${from != null ? fmtSecs(this.secSpan(from, to ?? from)) : ""}</span></div>
+        <div class="tiny">${row?.overridden ? "本场片段覆盖中：改这里的日子只动这一场。" : "写回路线笔记 / 路线册的 <code>存在:</code>。"}</div>
       </div>
+      ${this.clipRangeHTML(d, "r:" + r.path)}
       <div class="ins-sec"><div class="k">路线</div>
         <div class="kv"><span>站点</span><b>${r.stops.length}${r.missing ? `（缺 ${r.missing}）` : ""}</b></div>
         <div class="kv"><span>风格</span><b>${esc(r.style || "—")}</b></div>
@@ -1863,8 +1924,11 @@ export class ShowEditor {
     const yLabel = map ? "纬" : "纵";
     const defFocus = d.schedule?.focus ? `默认：${d.schedule.focus}` : "不接管";
     const defLayers = d.schedule?.layers?.length ? `默认：${d.schedule.layers.join(" / ")}` : "默认不接管";
+    const row = this.rows().find((x) => x.text?.id === t.id) ?? null;
+    const from = row?.start ?? t.from;
+    const to = row?.end ?? t.to;
     return `<div class="insp">
-      <div class="ins-head"><span class="code">TX-${pad(idx)}</span><div class="title"><div class="nm">${esc(t.text)}</div><div class="kind">文字 · ${fmtYear(t.from)}–${fmtYear(t.to)}</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-head"><span class="code">TX-${pad(idx)}</span><div class="title"><div class="nm">${esc(t.text)}</div><div class="kind">文字 · ${fmtYear(from)}–${fmtYear(to)}${row?.overridden ? " · 片段覆盖" : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
       <div class="ins-sec"><div class="k">内容</div>
         <textarea class="fin tx-body" data-text-body rows="2">${esc(t.text)}</textarea>
         <div class="frow"><span>对齐</span><select class="fin" data-text-align>
@@ -1877,11 +1941,12 @@ export class ShowEditor {
       </div>
       <div class="ins-sec"><div class="k">时间 <span class="r">可拖条带 / 改这里</span></div>
         <div class="tstrip">
-          <span>起</span><input data-text-from value="${fmtYear(t.from)}"><span class="arr">→</span><span>止</span><input data-text-to value="${fmtYear(t.to)}">
-          <span class="dur">${Math.max(0, t.to - t.from).toFixed(2)} 年 · ${fmtSecs(this.secSpan(t.from, t.to))}</span>
+          <span>起</span><input data-text-from value="${fmtYear(from)}"><span class="arr">→</span><span>止</span><input data-text-to value="${fmtYear(to)}">
+          <span class="dur">${Math.max(0, to - from).toFixed(2)} 年 · ${fmtSecs(this.secSpan(from, to))}</span>
         </div>
-        <div class="tiny">按当前时基 1 秒 = ${this.timebaseOf(d).toFixed(2)} 年折算。</div>
+        <div class="tiny">按当前时基 1 秒 = ${this.timebaseOf(d).toFixed(2)} 年折算。${row?.overridden ? "本场片段覆盖中。" : ""}</div>
       </div>
+      ${this.clipRangeHTML(d, "t:" + t.id)}
       <div class="ins-sec"><div class="k">位置</div>
         <div class="frow"><span>锚定</span><select class="fin" data-text-space>
           <option value="screen"${!map ? " selected" : ""}>屏幕</option>
@@ -1932,16 +1997,21 @@ export class ShowEditor {
 
   private cameraInspector(d: ShowData, c: CameraClip): string {
     const idx = this.rows().findIndex((r) => r.cam?.id === c.id) + 1;
+    const row = this.rows().find((r) => r.cam?.id === c.id) ?? null;
+    const from = row?.start ?? c.from;
+    const to = row?.end ?? c.to;
     const easeOpts = EASES.map(([k, label]) => `<option value="${k}"${(c.ease || "inOut") === k ? " selected" : ""}>${label}</option>`).join("");
     const viewText = (v: { lat: number; lng: number; zoom: number }) => `${v.lat.toFixed(3)}, ${v.lng.toFixed(3)} · ${v.zoom.toFixed(2)}×`;
     return `<div class="insp">
-      <div class="ins-head"><span class="code">CAM-${pad(idx)}</span><div class="title"><div class="nm">${esc(c.name || "镜头")}</div><div class="kind">运镜${termHintHTML("运镜")} · ${fmtYear(c.from)}–${fmtYear(c.to)}</div></div><button class="x" data-deselect title="收起">×</button></div>
+      <div class="ins-head"><span class="code">CAM-${pad(idx)}</span><div class="title"><div class="nm">${esc(c.name || "镜头")}</div><div class="kind">运镜${termHintHTML("运镜")} · ${fmtYear(from)}–${fmtYear(to)}${row?.overridden ? " · 片段覆盖" : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
       <div class="ins-sec">
         <label class="frow"><span>名称</span><input class="fin" data-cam-name value="${esc(c.name || "")}" placeholder="镜头" /></label>
       </div>
       <div class="ins-sec"><div class="k">时间 <span class="r">可拖条带 / 改这里</span></div>
-        <div class="tstrip"><span>起</span><input data-cam-from value="${fmtYear(c.from)}"><span class="arr">→</span><span>止</span><input data-cam-to value="${fmtYear(c.to)}"><span class="dur">${Math.max(0, c.to - c.from).toFixed(2)} 年 · ${fmtSecs(this.secSpan(c.from, c.to))}</span></div>
+        <div class="tstrip"><span>起</span><input data-cam-from value="${fmtYear(from)}"><span class="arr">→</span><span>止</span><input data-cam-to value="${fmtYear(to)}"><span class="dur">${Math.max(0, to - from).toFixed(2)} 年 · ${fmtSecs(this.secSpan(from, to))}</span></div>
+        <div class="tiny">${row?.overridden ? "本场片段覆盖中：改这里的日子只动这一场。" : ""}</div>
       </div>
+      ${this.clipRangeHTML(d, "c:" + c.id)}
       <div class="ins-sec"><div class="k">起景</div>
         <div class="tiny">${viewText(c.start)}</div>
         <div class="btns"><button class="b" data-cam-set="start">用当前视图设起景</button></div>
@@ -2659,6 +2729,16 @@ export class ShowEditor {
       return;
     }
     if (t.closest("[data-board-add]")) { void this.addText(); return; }
+    const followBtn = t.closest("[data-clip-follow]") as HTMLElement | null;
+    if (followBtn) { void this.setClipOverride(followBtn.dataset.clipFollow!, null); return; }
+    const overrideBtn = t.closest("[data-clip-override]") as HTMLElement | null;
+    if (overrideBtn) {
+      const row = this.rows().find((r) => r.key === overrideBtn.dataset.clipOverride);
+      if (row && row.start != null) {
+        void this.setClipOverride(row.key, { start: row.start, end: row.end ?? row.start + 0.5 });
+      }
+      return;
+    }
     const tr = t.closest("[data-tr]") as HTMLElement | null;
     if (tr) { this.onTransport(tr.dataset.tr!); return; }
     // 文字 / 调度的按钮
@@ -3072,6 +3152,8 @@ export class ShowEditor {
     const s = this.quantEdge(Math.min(start, end), row.key);
     const e = this.quantEdge(Math.max(start, end), row.key);
     if (e - s < 1 / 12) { this.render(); return; }
+    // 片段已显式覆盖：拖动只改这一场的片段区间，素材笔记不动
+    if (row.overridden) { await this.commitOverriddenInterval(row, s, e, drop); return; }
     if (row.text) {
       const text = row.text;
       await this.patchTextNow(text.id, { from: s, to: e }, drop);
@@ -3151,6 +3233,54 @@ export class ShowEditor {
     if (!key) return;
     key.ease = k;
     await this.commitKeys(p, (p.keys ?? []).slice());
+  }
+
+  /** 已覆盖的片段：改的是 `ClipV1.range`，不碰素材笔记；轨道结构变了也算同一条撤销。 */
+  private async commitOverriddenInterval(row: TrackRow, s: number, e: number, drop?: DropHint) {
+    const storyPath = this.storyPath();
+    const prevLanes = copyLanes(this.laneMatrix());
+    const nextLanes = this.settleLane(row.key, s, e, drop);
+    const laneChanged = !lanesEqual(nextLanes, prevLanes);
+    if (laneChanged) this.stageLanes(nextLanes);
+    const before = row.clipRange ?? { start: row.start, end: row.end };
+    const ok = await this.host.writeClipRange(row.key, { start: s, end: e });
+    if (!ok) {
+      if (laneChanged) this.stageLanes(prevLanes);
+      new Notice("片段区间写回失败（这一场还没有演出文件）");
+      this.host.refresh();
+      return;
+    }
+    if (laneChanged) await this.writeLanes(nextLanes, false, "改轨道", { before: prevLanes });
+    const restore = async (range: { start: number | null; end: number | null } | null, lanes: string[][]) => {
+      await this.host.writeClipRange(row.key, range);
+      if (laneChanged) await this.host.plugin.restoreShowLanes(storyPath, copyLanes(lanes));
+      this.host.refresh();
+    };
+    this.host.pushOp(
+      "改片段区间",
+      () => restore(before ? { start: before.start, end: before.end } : null, prevLanes),
+      () => restore({ start: s, end: e }, copyLanes(nextLanes))
+    );
+    this.host.refresh();
+  }
+
+  /** 片段覆盖 / 恢复跟随笔记：写演出文件，进撤销栈。 */
+  private async setClipOverride(key: string, range: { start: number | null; end: number | null } | null) {
+    const d = this.data;
+    if (!d) return;
+    const before = d.clipRanges[key] ?? null;
+    const after = range ? clipRangeOf(range.start, range.end) : null;
+    const ok = await this.host.writeClipRange(key, after ? { start: after.start, end: after.end } : null);
+    if (!ok) {
+      new Notice("片段区间写回失败（这一场还没有演出文件）");
+      return;
+    }
+    const restore = async (r: RangeV1 | null) => {
+      await this.host.writeClipRange(key, r ? { start: r.start, end: r.end } : null);
+      this.host.refresh();
+    };
+    this.host.pushOp(after ? "片段区间覆盖" : "恢复跟随笔记", () => restore(before), () => restore(after));
+    this.host.refresh();
   }
 
   private keyValue(p: Place, prop: keyof Omit<AnimProps, "trail">, year: number): number {

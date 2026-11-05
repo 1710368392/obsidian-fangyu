@@ -11,6 +11,7 @@ import type { MarkerInfo } from "../map/render/marks";
 import type { LayerPanel } from "../ui/layerPanel";
 import { clamp } from "../geo/mercator";
 import { applyPaletteTheme } from "../map/palette";
+import { effectiveRangeAt } from "../show/effectiveRange";
 import { globeRadius } from "../map/globe";
 import { formatSpan } from "../geo/year";
 import { countryZh } from "../map/countryNames";
@@ -127,6 +128,8 @@ export interface ExportHost {
   setYear(y: number | null): void;
   visiblePlaces(): Place[];
   aliveAt(p: Place, y: number): boolean;
+  /** 标点在本场的有效区间（片段覆盖优先；导出与图注同口径） */
+  placeRange(p: Place): { start: number | null; end: number | null };
   yearText(y: number): string;
   hiddenLayerNames(): string[];
   stopFlow(): void;
@@ -160,7 +163,7 @@ export class Exporters {
     const alive = this.host
       .visiblePlaces()
       .filter((p) => this.host.aliveAt(p, y))
-      .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+      .sort((a, b) => (this.host.placeRange(a).start ?? 0) - (this.host.placeRange(b).start ?? 0));
 
     const lines: string[] = [
       "---",
@@ -180,7 +183,8 @@ export class Exporters {
     } else {
       lines.push("| 地点 | 层级 | 存续 | 笔记 |", "|---|---|---|---|");
       for (const p of alive) {
-        const span = formatSpan(p.start, p.end) || "—";
+        const eff = this.host.placeRange(p);
+        const span = formatSpan(eff.start, eff.end) || "—";
         const link = p.path.replace(/\.md$/, "");
         lines.push(`| ${p.label || p.title} | ${p.hierarchy || "—"} | ${span} | [[${link}\\|${p.title}]] |`);
       }
@@ -630,7 +634,14 @@ export class Exporters {
   ): Promise<string> {
     let years = opts.years;
     if (!years && opts.source === "chapters") {
-      const fromChapters = chapterYearsFrom(this.host.plugin.index.storyTexts ?? []);
+      const scenePath = this.host.plugin.settings.activeScene;
+      const ranges = this.host.plugin.showClipRangesOf(scenePath);
+      const fromChapters = chapterYearsFrom(
+        (this.host.plugin.index.storyTexts ?? []).map((t) => {
+          const eff = effectiveRangeAt(`t:${t.id}`, { start: t.from, end: t.to }, ranges);
+          return { from: eff.start ?? t.from };
+        })
+      );
       if (fromChapters.length) years = fromChapters;
       else new Notice("方舆：本场没有章节文字，已回退到手填的 `图版:` 年份");
     }
