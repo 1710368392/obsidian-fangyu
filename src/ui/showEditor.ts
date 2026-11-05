@@ -3306,8 +3306,9 @@ export class ShowEditor {
     new FillPreviewModal(this.host.app, {
       fallback: this.fillFallback(d),
       candidates: pool,
+      baseLanes: d.lanes,
       rangeOf: (key) => this.candidateSpan(key, d),
-      onSubmit: (keys) => { void this.applyFill(keys); },
+      onSubmit: (keys, pick) => { void this.applyFill(keys, pick); },
     }).open();
   }
 
@@ -3354,7 +3355,7 @@ export class ShowEditor {
     return null;
   }
 
-  private async applyFill(keys: string[]) {
+  private async applyFill(keys: string[], pick?: { lane: number }) {
     const d = this.data;
     if (!d || !keys.length) return;
     const spanOf = (key: string) => this.candidateSpan(key, d);
@@ -3362,7 +3363,7 @@ export class ShowEditor {
       const span = spanOf(key);
       return { key, start: span?.start ?? null, end: span?.end ?? null };
     });
-    const plan = fillLanes(d.lanes, spans, this.fillFallback(d), spanOf);
+    const plan = fillLanes(d.lanes, spans, this.fillFallback(d), spanOf, pick);
     if (!plan.placed.length) {
       new Notice("这些素材都已经在本场谱面上。");
       return;

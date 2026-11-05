@@ -9733,6 +9733,17 @@ body.theme-dark .prompt.fangyu-modal {
   font: 400 12px/1.5 var(--font-interface);
   color: var(--text-faint);
 }
+.fy-fill-modal .fill-row.is-muted {
+  opacity: 0.55;
+}
+.fy-fill-modal .fill-kinds select {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
 .fy-fill-modal .fill-foot {
   display: flex;
   align-items: center;

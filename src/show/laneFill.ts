@@ -33,6 +33,11 @@ export interface FillPlan {
   skipped: string[];
 }
 
+/** `lane` 指定时只往这一轨补；放不下的另开新轨（不挤进别的已有轨）。 */
+export interface FillOptions {
+  lane?: number;
+}
+
 export interface InsertResult {
   lanes: string[][];
   lane: number;
@@ -88,15 +93,21 @@ export function insertIntoLanes(
   return { lanes: copy, lane: at, created: true };
 }
 
-/** 一键补齐：候选按开始年排序，逐条 first-fit 到已有轨；都满就新开一条。 */
+/** 一键补齐：候选按开始年排序，逐条 first-fit 到已有轨；都满就新开一条。
+ *  `opts.lane` 给了就只认这一轨：放不下的一条一律新开轨（不落到别的已占轨）。 */
 export function fillLanes(
   base: string[][],
   candidates: FillCandidate[],
   fallback: { start: number; end: number },
-  spanOf: SpanOf
+  spanOf: SpanOf,
+  opts?: FillOptions
 ): FillPlan {
   const lanes = base.map((lane) => lane.slice());
   while (lanes.length && lanes[lanes.length - 1].length === 0) lanes.pop();
+  const fixed = opts?.lane != null ? Math.max(0, Math.floor(opts.lane)) : null;
+  while (fixed != null && lanes.length <= fixed) lanes.push([]);
+  /** 指定轨模式下，只有这些「本批新开」的轨允许继续接放不下的候选。 */
+  const overflowStart = fixed != null ? lanes.length : 0;
   const existing = new Set(lanes.flat());
   const skipped: string[] = [];
 
@@ -120,15 +131,31 @@ export function fillLanes(
   for (const item of items) {
     const interval = { from: item.from, to: item.to };
     let at = -1;
-    for (let i = 0; i < lanes.length; i++) {
-      if (!busy(lanes[i], item.key, interval, resolve)) {
-        at = i;
-        break;
+    if (fixed != null) {
+      if (!busy(lanes[fixed], item.key, interval, resolve)) at = fixed;
+      else {
+        for (let i = overflowStart; i < lanes.length; i++) {
+          if (!busy(lanes[i], item.key, interval, resolve)) {
+            at = i;
+            break;
+          }
+        }
+        if (at < 0) {
+          lanes.push([]);
+          at = lanes.length - 1;
+        }
       }
-    }
-    if (at < 0) {
-      lanes.push([]);
-      at = lanes.length - 1;
+    } else {
+      for (let i = 0; i < lanes.length; i++) {
+        if (!busy(lanes[i], item.key, interval, resolve)) {
+          at = i;
+          break;
+        }
+      }
+      if (at < 0) {
+        lanes.push([]);
+        at = lanes.length - 1;
+      }
     }
     lanes[at].push(item.key);
     placed.push({ key: item.key, lane: at, start: item.from, end: item.to });
