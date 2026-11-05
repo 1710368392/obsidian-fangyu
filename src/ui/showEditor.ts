@@ -31,6 +31,7 @@ import { NewShowWizard } from "./newShowWizard";
 import { effectiveRange, clipRangeOf, withClipRange } from "../show/effectiveRange";
 import { type RangeV1 } from "../core/schema/types";
 import { FillPreviewModal, type FillCandidateView } from "./fillModal";
+import { DragClickGuard } from "./dragClickGuard";
 
 export interface ShowSceneMeta {
   path: string;
@@ -391,7 +392,11 @@ export class ShowEditor {
     guide?: HTMLElement;
   } = null;
   private dragMat: { kind: "place" | "route"; id: string; name: string } | null = null;
-  private suppressClick = false;
+  /** 拖拽尾巴 click：按本次手势的位移/时间判定，别再让全局标记吞掉下一次真点击 */
+  private clickGuard = new DragClickGuard();
+  private guardMove = (ev: PointerEvent) => this.clickGuard.move(ev);
+  private guardUp = (ev: PointerEvent) => this.clickGuard.end(ev);
+  private guardCancel = () => this.clickGuard.cancel();
   /** 演出册：长按计时 / 拖动排序（与谱面条拖拽分开，互不抢事件） */
   private plPressTimer = 0;
   private plPressRow: HTMLElement | null = null;
@@ -455,6 +460,10 @@ export class ShowEditor {
     });
     this.root.addEventListener("dblclick", (ev) => this.onDblClick(ev));
     this.root.addEventListener("pointerdown", (ev) => this.onPointerDown(ev));
+    // 拖拽尾巴判定：指针位移/松手坐标要跟着整段手势走，不能只看某个元素上的 move
+    window.addEventListener("pointermove", this.guardMove, { passive: true, capture: true });
+    window.addEventListener("pointerup", this.guardUp, true);
+    window.addEventListener("pointercancel", this.guardCancel, true);
     this.root.addEventListener("input", (ev) => this.onInput(ev));
     this.root.addEventListener("change", (ev) => this.onChange(ev));
     this.root.addEventListener("dragstart", (ev) => this.onDragStart(ev));
@@ -598,6 +607,9 @@ export class ShowEditor {
     this.stopRaf();
     this.endPlaylistPress(false);
     this.cancelPlaylistDrag();
+    window.removeEventListener("pointermove", this.guardMove, true);
+    window.removeEventListener("pointerup", this.guardUp, true);
+    window.removeEventListener("pointercancel", this.guardCancel, true);
     this.renderDeferred = false;
     this.root.remove();
   }
@@ -2740,7 +2752,7 @@ export class ShowEditor {
   private onClick(ev: MouseEvent) {
     const t = ev.target as HTMLElement;
     if (t.closest("input,textarea,select")) return;
-    if (this.suppressClick) { this.suppressClick = false; return; }
+    if (this.clickGuard.consume(ev)) return;
     const d = this.data;
     if (!d) return;
     const viewModeBtn = t.closest("[data-view-mode]") as HTMLElement | null;
@@ -3481,6 +3493,8 @@ export class ShowEditor {
 
   private onPointerDown(ev: PointerEvent) {
     if (ev.button !== 0) return;
+    // 任何一次新的按下都作废上一轮的尾巴（真实 click 只会在本次按下之前派发）
+    this.clickGuard.cancel();
     const t = ev.target as HTMLElement;
     if (t.closest("input,textarea,select,.fy-show-resize")) return;
     if (t.closest("[data-eye]")) { ev.stopPropagation(); return; }
@@ -3575,6 +3589,7 @@ export class ShowEditor {
       dropId: null as string | null,
     };
     this.boardDrag = st;
+    this.clickGuard.begin(ev);
     const list = this.root.querySelector("[data-board]") as HTMLElement | null;
     const clearDrop = () => {
       this.root.querySelectorAll(".fy-board-card.is-drop").forEach((n) => n.classList.remove("is-drop"));
@@ -3585,7 +3600,6 @@ export class ShowEditor {
       if (!st.moved && Math.hypot(dx, dy) < 7) return;
       if (!st.moved) {
         st.moved = true;
-        this.suppressClick = true;
         card.classList.add("is-drag-src");
         this.root.classList.add("is-board-dragging");
         const r = card.getBoundingClientRect();
@@ -3666,6 +3680,7 @@ export class ShowEditor {
       moved: false,
     };
     this.boardSpan = st;
+    this.clickGuard.begin(ev);
     const rect = bar.getBoundingClientRect();
     const ppy = (win.end - win.start) / Math.max(1, rect.width);
     const x0 = ev.clientX;
@@ -3698,7 +3713,6 @@ export class ShowEditor {
       window.removeEventListener("pointercancel", onUp);
       this.boardSpan = null;
       if (!st.moved) return;
-      this.suppressClick = true;
       this.sel = { kind: "text", id: st.id };
       this.host.clearMapSelection();
       if (Math.abs(st.from - st.from0) < 1e-6 && Math.abs(st.to - st.to0) < 1e-6) {
@@ -3814,7 +3828,10 @@ export class ShowEditor {
     list.appendChild(ghost);
     row.classList.add("is-drag-src");
     list.classList.add("is-sorting");
-    this.suppressClick = true;
+    // 长按本身就是一次明确的排序交互：松手那下 click 不算「点这一行切演出」。
+    // 起点用按下时的坐标：长按期间位移超过 8px 早就被 earlyMove 取消了，这里没动过
+    this.clickGuard.begin({ clientX: x, clientY: y });
+    this.clickGuard.arm();
     this.plDragRow = row;
     this.plDragList = list;
     this.plGhost = ghost;
@@ -3885,9 +3902,6 @@ export class ShowEditor {
     if (!targetPath || ti < 0) {
       this.cleanupPlaylistDrag();
       window.setTimeout(() => this.flushDeferredRender(), 0);
-      window.setTimeout(() => {
-        this.suppressClick = false;
-      }, 250);
       return;
     }
     next.splice(ti + (after ? 1 : 0), 0, src);
@@ -3900,10 +3914,6 @@ export class ShowEditor {
     } else {
       window.setTimeout(() => this.flushDeferredRender(), 0);
     }
-    // 长按/拖动后的 click 不能当成「切换演出」
-    window.setTimeout(() => {
-      this.suppressClick = false;
-    }, 250);
   }
 
   private cancelPlaylistDrag() {
@@ -4037,6 +4047,7 @@ export class ShowEditor {
     const row = this.rowOf(bar.dataset.bar || "");
     if (!row || row.start == null) return;
     ev.stopPropagation();
+    this.clickGuard.begin(ev);
     const lane = bar.parentElement!;
     const rect = lane.getBoundingClientRect();
     // 每帧量一次轨道边界（一帧一次计算，成本可忽略）：拖出边界不再插占位轨，
@@ -4231,7 +4242,6 @@ export class ShowEditor {
       }
       if (this.renderDeferred) { this.renderDeferred = false; this.render(); }
       if (!moved) { this.selectTrack(row.key); return; }
-      this.suppressClick = true;
       // 落点在视窗外面：把视窗带过去，不然条会变成贴在边缘的 3px 细条，
       // 用户既看不见也再抓不到（表现为「拖完东西消失了」）
       const vw = this.viewWin();
@@ -4321,6 +4331,7 @@ export class ShowEditor {
     const key = (p.keys ?? []).find((k) => Math.abs(k.t - t0) < 1e-6);
     if (!key) return;
     ev.stopPropagation();
+    this.clickGuard.begin(ev);
     this.sel = { kind: "place", id: p.id, prop, keyT: t0 };
     this.prop = prop;
     const lane = el.parentElement!;
@@ -4348,7 +4359,6 @@ export class ShowEditor {
     }, () => {
       this.hideGuide();
       if (!moved) { this.render(); return; }
-      this.suppressClick = true;
       key.t = curT;
       if (this.sel?.kind === "place") (this.sel as any).keyT = curT;
       void this.commitKeys(p, (p.keys ?? []).slice());
@@ -4374,6 +4384,7 @@ export class ShowEditor {
     const isDot = dot.classList.contains("gk") || dot.classList.contains("gkh");
     ev.preventDefault();
     ev.stopPropagation();
+    this.clickGuard.begin(ev);
     if (isDot) {
       const t = Number(dot.dataset.gk);
       const key = (p.keys ?? []).find((k) => Math.abs(k.t - t) < 1e-6);
@@ -4395,7 +4406,6 @@ export class ShowEditor {
         if (vv) vv.textContent = v.toFixed(2);
       }, () => {
         if (!moved) { this.render(); return; }
-        this.suppressClick = true;
         (key.props as any)[prop] = v;
         void this.commitKeys(p, (p.keys ?? []).slice());
       });
@@ -4418,7 +4428,8 @@ export class ShowEditor {
       keys.push(key);
       (this.sel as any).keyT = year;
     }
-    this.suppressClick = true;
+    // 这一下已经按「点空白加帧」处理完了：同一次手势的 click 别再走一遍 onClick
+    this.clickGuard.arm();
     void this.commitKeys(p, keys);
   }
 
