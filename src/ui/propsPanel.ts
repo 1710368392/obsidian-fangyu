@@ -51,6 +51,9 @@ import { setSegStyle } from "../index/styleBlock";
 import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, resolveIconKey, setCustomIcons } from "../map/icons";
 import { formatSpan, formatYear } from "../geo/year";
 import { fmtInterval } from "./timeTracks";
+import { effectiveRange, type MaterialRange } from "../show/effectiveRange";
+import { insertIntoLanes, type LaneSpan, type SpanOf } from "../show/laneFill";
+import { lanesEqual } from "../scene/lanes";
 import { routeLayerOf } from "../map/layers";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
@@ -928,6 +931,7 @@ export class PropsPanel {
     const spanRow = row("年代");
     spanRow.createSpan({ cls: "fy-props-ro", text: formatSpan(r.start, r.end) || "无" });
     spanRow.title = "改区间请到「轨道」面板拖这条线";
+    this.renderShowContext(container, "r:" + r.path, r);
 
     // 交战摘要（要改去「编排战事…」，那里是填表不是抄 DSL）
     if (r.engagements?.length) {
@@ -1379,6 +1383,81 @@ export class PropsPanel {
   /** 笔记路径 → 渲染好的正文 HTML：渲染过一次就同步复用，不必再等异步 */
   private noteHtml = new Map<string, string>();
 
+  /** 「本场」上下文：这个标点/路线在当前打开的演出里处在哪条轨、有效起止是什么。
+   *  只读演出文件；「加入本场」也只写 `方舆/演出/`，不动素材笔记。 */
+  private renderShowContext(container: HTMLElement, key: string, material: MaterialRange) {
+    container.createDiv({ cls: "fy-props-sec", text: "本场" });
+    const active = this.host.plugin.settings.activeScene;
+    if (!active) {
+      container.createDiv({ cls: "fy-muted", text: "当前没有打开的演出。" });
+      return;
+    }
+    const story = this.host.app.vault.getAbstractFileByPath(active);
+    const lanes = story instanceof TFile ? this.host.plugin.showLanesOf(active) : null;
+    if (!lanes) {
+      container.createDiv({ cls: "fy-muted", text: "这个演出没有可用的演出文件，引用失效。" });
+      return;
+    }
+    const ranges = this.host.plugin.showClipRangesOf(active);
+    const eff = effectiveRange(material, ranges.get(key));
+    const laneIdx = lanes.findIndex((lane) => lane.includes(key));
+
+    const row = (label: string) => {
+      const el = container.createDiv({ cls: "fy-optrow fy-props-row" });
+      el.createSpan({ cls: "fy-props-label", text: label });
+      return el;
+    };
+    const state = row("状态");
+    state.createSpan({
+      cls: "fy-props-value",
+      text: laneIdx >= 0 ? `在本场 · 第 ${laneIdx + 1} 轨` : "场外",
+    });
+    if (eff.overridden) state.createSpan({ cls: "fy-muted", text: " · 已覆盖" });
+    row("有效起止").createSpan({
+      cls: "fy-props-value",
+      text: eff.start == null ? "未设年代" : fmtInterval(eff.start, eff.end ?? eff.start),
+    });
+
+    if (laneIdx >= 0) return;
+
+    const span: LaneSpan = { start: eff.start, end: eff.end };
+    const spanOf: SpanOf = (k) => {
+      const p = k.startsWith("p:") ? this.host.plugin.index.places.find((x) => "p:" + x.id === k) ?? null : null;
+      const rt = k.startsWith("r:") ? this.host.plugin.index.routes.find((x) => "r:" + x.path === k) ?? null : null;
+      const m = p ?? rt;
+      if (!m) return null;
+      const e = effectiveRange(m, ranges.get(k));
+      return { start: e.start, end: e.end };
+    };
+
+    const pick = row("加入");
+    const sel = pick.createEl("select", { cls: "fy-props-select" });
+    for (let i = 0; i < lanes.length; i++) sel.createEl("option", { text: `第 ${i + 1} 轨`, value: String(i) });
+    sel.createEl("option", { text: "新开一条", value: "new" });
+    sel.value = lanes.length ? "0" : "new";
+    sel.title = "从这一轨往下找空位；同轨不重叠，都撞车就新开一条";
+    const add = pick.createEl("button", { cls: "fy-btn fy-btn-mini", text: "加入本场" });
+    add.title = "把这个素材写进本场轨道（只改演出文件）";
+    add.onclick = async () => {
+      const before = lanes.map((lane) => lane.slice());
+      const at = sel.value === "new" ? before.length : Number(sel.value);
+      const res = insertIntoLanes(before, key, span, spanOf, at);
+      if (lanesEqual(before, res.lanes)) {
+        new Notice("方舆：已在本场，无需重复加入");
+        return;
+      }
+      const ok = await this.host.plugin.writeStoryLanes(active, res.lanes);
+      if (ok !== "v1") {
+        new Notice("方舆：写入演出文件失败，素材没有加入本场");
+        return;
+      }
+      this.host.plugin.pushShowUndo(`加入本场 · ${key}`, active, before, res.lanes);
+      new Notice(`已加入本场 · 第 ${res.lane + 1} 轨`);
+      this.host.refreshTracks();
+      this.host.refresh();
+    };
+  }
+
   /** 「属性」面板 · 标点模式：地图/列表里选中一个点时，先给它的身份卡与常用入口。
    *  图层样式仍在同一面板里：点分组行右侧「图层样式 →」切回层模式。 */
   private renderPlaceProps(container: HTMLElement, p: Place) {
@@ -1421,6 +1500,7 @@ export class PropsPanel {
 
     value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
     value(row("图标"), p.icon ? iconLabel(p.icon) : "按分组推导");
+    this.renderShowContext(container, "p:" + p.id, p);
 
     if (!l) {
       container.createDiv({
