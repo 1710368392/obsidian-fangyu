@@ -20,7 +20,9 @@ export type IndexIssueCode =
   | "revision-regressed"
   | "same-revision-divergent-order"
   | "mapping-missing"
-  | "path-already-mapped";
+  | "path-already-mapped"
+  | "invalid-show"
+  | "story-without-show";
 
 export interface IndexIssue {
   code: IndexIssueCode;
