@@ -6086,6 +6086,8 @@ body.theme-dark .fangyu-view {
 .fy-rs-stop-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fy-rs-stop-d { color: var(--text-faint); font-size: 8px; }
 .fy-rs-stop-k { padding: 0 2px; border: 1px solid var(--background-modifier-border); border-radius: 2px; color: var(--text-faint); font-size: 7.5px; }
+.fy-rs-stop.is-missing .fy-rs-stop-n,
+.fy-rs-stop-k.is-missing { color: var(--text-error); }
 .fy-rs-stop-hint { margin-top: 3px; color: var(--text-faint); font-size: 8.5px; line-height: 1.5; }
 .fy-flybody[data-tool="routes"] { min-height: 420px; }
 .fy-props-brush-name {

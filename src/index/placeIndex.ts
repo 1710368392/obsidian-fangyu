@@ -157,6 +157,23 @@ export function parseInterval(
 }
 
 
+/** 站点三态：真实地点 / 仅内联坐标 / 缺失（原文有这一站，但解析不到地点） */
+export type RouteStopKind = "place" | "coord" | "missing";
+
+/** 原文「停靠」数组的一项在内存里的只读镜像。
+ *  缺失站也保留一条（带原始序号），只为显示与定位，不参与路线几何，也不回写笔记。 */
+export interface RouteStopSlot {
+  kind: RouteStopKind;
+  /** 原文 stops 数组里的序号（0 基）；缺失站也占位，避免后面各站错位 */
+  srcIndex: number;
+  name: string;
+  /** 原文写法（缺失站展示用） */
+  raw?: string;
+  date?: string;
+  note?: string;
+  placeId?: string;
+}
+
 export interface RouteStop {
   name: string;
   /** 原始日期写法（展示用） */
@@ -169,6 +186,10 @@ export interface RouteStop {
   gLat: number;
   gLng: number;
   placeId?: string;
+  /** 三态标记（进 stops 的只会是 place / coord） */
+  kind: RouteStopKind;
+  /** 原文 stops 数组里的序号（0 基，含缺失站） */
+  srcIndex: number;
 }
 
 export type RouteDash = BrushDash;
@@ -334,6 +355,8 @@ export interface FangyuRoute {
   stops: RouteStop[];
   /** 有几站没解析到 */
   missing: number;
+  /** 原文站点全表（含缺失站，按原始序号）；只读，用于三态徽标 */
+  stopSlots?: RouteStopSlot[];
   /** 稳定路线 id（旧路线 = 笔记路径；路线册路线 = 册路径#id） */
   id: string;
   /** 路线册路径；旧单路线笔记为空 */
@@ -1207,6 +1230,30 @@ function deriveLayer(tags: string[]): string | null {
   return null;
 }
 
+/** 原文站点的一项转成可展示文本（缺失站只用于展示/定位，不回写）。 */
+export function rawStopText(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (raw && typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    for (const k of ["名称", "name", "地点", "链接", "link", "引用", "ref"]) {
+      const v = o[k];
+      if (typeof v === "string" && v.trim()) return v.trim();
+    }
+    try {
+      return JSON.stringify(raw);
+    } catch {
+      return String(raw);
+    }
+  }
+  return String(raw);
+}
+
+/** 缺站占位：保留原文与原始序号，只读。 */
+export function missingStopSlot(raw: unknown, srcIndex: number): RouteStopSlot {
+  const text = rawStopText(raw);
+  return { kind: "missing", srcIndex, name: text.trim() || "（空站）", raw: text };
+}
+
 /** 停靠站：名字或 [[笔记引用]]，`|` 后可带日期/备注/内联坐标 */
 export interface ParsedStop {
   name: string;
@@ -1355,17 +1402,20 @@ export function resolveRoutes(
   const out: FangyuRoute[] = [];
   raws.forEach((r, i) => {
     const stops: RouteStop[] = [];
+    const slots: RouteStopSlot[] = [];
     let missing = 0;
-    for (const raw of r.stops) {
+    for (let srcIndex = 0; srcIndex < r.stops.length; srcIndex++) {
+      const raw = r.stops[srcIndex];
       const st = parseStop(raw);
       if (!st) {
         missing++;
+        slots.push(missingStopSlot(raw, srcIndex));
         continue;
       }
       // 内联坐标站：没有笔记，直接落点（WGS-84 输入，同 Place 一致转 GCJ）
       if (st.coord) {
         const [gLng, gLat] = wgs84ToGcj02(st.coord[1], st.coord[0]);
-        stops.push({
+        const stop: RouteStop = {
           name: st.name,
           date: st.date,
           year: st.date ? parseYearToken(st.date, false) : null,
@@ -1374,7 +1424,11 @@ export function resolveRoutes(
           lng: st.coord[1],
           gLat,
           gLng,
-        });
+          kind: "coord",
+          srcIndex,
+        };
+        stops.push(stop);
+        slots.push({ kind: "coord", srcIndex, name: st.name, raw: rawStopText(raw), date: st.date, note: st.note });
         continue;
       }
       let hit: Place | undefined;
@@ -1382,6 +1436,7 @@ export function resolveRoutes(
         hit = resolveRef(st.ref.target, st.ref.sub) ?? undefined;
         if (!hit) {
           missing++;
+          slots.push(missingStopSlot(raw, srcIndex));
           continue;
         }
       } else {
@@ -1403,13 +1458,14 @@ export function resolveRoutes(
         }
         if (!hit) {
           missing++;
+          slots.push(missingStopSlot(raw, srcIndex));
           continue;
         }
       }
       // 引用站没写逐站日期时继承笔记的存在起点：路线时间能从笔记推导，
       // 不必每站手抄日期（显式日期仍然优先）
       const fallbackYear = st.ref && !st.date ? hit.start : null;
-      stops.push({
+      const stop: RouteStop = {
         name: st.name,
         date: st.date,
         year: st.date
@@ -1422,6 +1478,18 @@ export function resolveRoutes(
         lng: hit.lng,
         gLat: hit.gLat,
         gLng: hit.gLng,
+        placeId: hit.id,
+        kind: "place",
+        srcIndex,
+      };
+      stops.push(stop);
+      slots.push({
+        kind: "place",
+        srcIndex,
+        name: st.name,
+        raw: rawStopText(raw),
+        date: st.date,
+        note: st.note,
         placeId: hit.id,
       });
     }
@@ -1540,6 +1608,7 @@ export function resolveRoutes(
         engagements: engagements.length ? engagements : undefined,
         stops,
         missing,
+        stopSlots: slots.length ? slots : undefined,
         style,
         segStyles: (r as any).segStyles,
         curve: spec.curve,

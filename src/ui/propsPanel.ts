@@ -1,6 +1,6 @@
 import { MarkdownRenderer, Menu, Modal, Notice, parseYaml, setIcon, TFile } from "obsidian";
 import type { App, Component } from "obsidian";
-import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS } from "../index/placeIndex";
+import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS, RouteStopSlot } from "../index/placeIndex";
 import { DockLayer, OutlineLevels } from "../settings";
 import { LEVEL_LABELS } from "../settings";
 import { NewIconModal } from "./newIconModal";
@@ -746,14 +746,31 @@ export class PropsPanel {
 
   private renderRouteStops(body: HTMLElement, route: FangyuRoute) {
     const box = body.createDiv({ cls: "fy-rs-stops" });
-    box.createDiv({ cls: "fy-rs-group-h", text: `站点 · ${route.stops.length}` });
-    for (let i = 0; i < route.stops.length; i++) {
-      const st = route.stops[i];
-      const row = box.createDiv({ cls: "fy-rs-stop" });
+    // 用原文全表（含缺失站）显示，序号与笔记里的停靠行一一对应；缺失站只标徽标，不参与路线几何。
+    const slots: RouteStopSlot[] = route.stopSlots?.length
+      ? route.stopSlots
+      : route.stops.map((st, i) => ({ kind: st.kind, srcIndex: i, name: st.name, date: st.date, placeId: st.placeId }));
+    const missing = slots.filter((s) => s.kind === "missing").length;
+    box.createDiv({
+      cls: "fy-rs-group-h",
+      text: `站点 · ${slots.length}${missing ? `（缺 ${missing}）` : ""}`,
+    });
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      const row = box.createDiv({ cls: "fy-rs-stop" + (slot.kind === "missing" ? " is-missing" : "") });
       row.createSpan({ cls: "fy-rs-stop-i", text: String(i + 1) });
-      row.createSpan({ cls: "fy-rs-stop-n", text: st.name });
-      if (st.date) row.createSpan({ cls: "fy-rs-stop-d", text: st.date });
-      row.createSpan({ cls: "fy-rs-stop-k", text: st.placeId ? "引用" : "坐标" });
+      row.createSpan({ cls: "fy-rs-stop-n", text: slot.name });
+      if (slot.date) row.createSpan({ cls: "fy-rs-stop-d", text: slot.date });
+      const badge = slot.kind === "missing" ? "缺失" : slot.kind === "coord" ? "坐标" : "地点";
+      const k = row.createSpan({ cls: `fy-rs-stop-k is-${slot.kind}`, text: badge });
+      if (slot.kind === "missing") {
+        row.title = `第 ${slot.srcIndex + 1} 行（原文停靠顺序 ${slot.srcIndex + 1}）解析不到地点：${slot.raw ?? slot.name}`;
+        k.title = "这一行仍有原始记录，只是没解析到地点；不会改写笔记，也不会影响其它站的序号";
+      } else if (slot.kind === "coord") {
+        k.title = "只有内联坐标，没有对应地点笔记";
+      } else {
+        k.title = "已解析到地点笔记";
+      }
     }
     box.createDiv({ cls: "fy-rs-stop-hint", text: "站序在属性面板里拖动；加站 / 删站用地图上方的编辑条。" });
   }
