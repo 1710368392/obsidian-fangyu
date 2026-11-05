@@ -598,28 +598,31 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "export-plates",
-      name: "批量导出图版（按故事的 `图版:` 年份）",
+      name: "批量导出图版（选择年份来源）",
       callback: async () => {
         const view = await this.ensureView();
         if (!view) {
           new Notice("方舆：地图视图创建失败");
           return;
         }
-        try {
-          const p = await view.exportPlateBatch();
-          new Notice("方舆：图版已导出 → " + p);
-        } catch (e: any) {
-          console.error("[fangyu] 批量图版导出失败", e);
+        const run = async (source: "manual" | "chapters") => {
           try {
-            await this.app.vault.adapter.write(
-              await diagFile("plates-error.txt"),
-              String(e?.stack || e)
-            );
-          } catch (e2) {
-            /* ignore */
+            const p = await view.exportPlateBatch({ source });
+            new Notice("方舆：图版已导出 → " + p);
+          } catch (e: any) {
+            console.error("[fangyu] 批量图版导出失败", e);
+            try {
+              await this.app.vault.adapter.write(
+                await diagFile("plates-error.txt"),
+                String(e?.stack || e)
+              );
+            } catch (e2) {
+              /* ignore */
+            }
+            new Notice("方舆：" + (e?.message || "批量图版导出失败，详见控制台"));
           }
-          new Notice("方舆：" + (e?.message || "批量图版导出失败，详见控制台"));
-        }
+        };
+        new PlateBatchSourceModal(this.app, (source) => void run(source)).open();
       },
     });
 
@@ -1651,6 +1654,37 @@ export default class FangyuPlugin extends Plugin {
     setCustomRouteBrushes(this.settings.customRouteBrushes);
     await this.saveData(this.settings);
     this.refreshViews();
+  }
+}
+
+/** 批量图版导出的年份来源：手填（笔记 `图版:`）/ 本场章节（只读演出文字素材）。 */
+class PlateBatchSourceModal extends Modal {
+  constructor(app: App, private onPick: (source: "manual" | "chapters") => void) {
+    super(app);
+  }
+
+  onOpen() {
+    const { contentEl, titleEl } = this;
+    titleEl.setText("批量导出图版 · 年份来源");
+    contentEl.createEl("p", {
+      text:
+        "「本场章节」只读当前演出的文字素材起年（去重升序），不改任何笔记；" +
+        "没有章节文字时回退到故事笔记里的 `图版:` 年份。",
+    });
+    const bar = contentEl.createDiv({ cls: "modal-button-container" });
+    bar.createEl("button", { text: "故事笔记手填（图版:）" }).onclick = () => {
+      this.close();
+      this.onPick("manual");
+    };
+    const ch = bar.createEl("button", { text: "本场章节（只读）", cls: "mod-cta" });
+    ch.onclick = () => {
+      this.close();
+      this.onPick("chapters");
+    };
+  }
+
+  onClose() {
+    this.contentEl.empty();
   }
 }
 

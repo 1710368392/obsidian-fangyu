@@ -137,6 +137,16 @@ export interface ExportHost {
   setWorld(id: string): void;
 }
 
+/** 本场章节年份：演出文字素材的起年去重升序。只读内存，不碰笔记。 */
+export function chapterYearsFrom(texts: Array<{ from: number }>): number[] {
+  const out: number[] = [];
+  for (const t of texts) {
+    if (!Number.isFinite(t.from)) continue;
+    if (!out.includes(t.from)) out.push(t.from);
+  }
+  return out.sort((a, b) => a - b);
+}
+
 export class Exporters {
   constructor(private host: ExportHost) {}
 
@@ -615,8 +625,16 @@ export class Exporters {
    * 版式由 plateLayout 固定，所以一组图拼进设定集时尺度和图例是对齐的。
    * （原「按图层复合导出」已随复合功能移除——视角统一由场景笔记的 `幕:` 定义。）
    */
-  async exportPlateBatch(opts: { years?: number[]; title?: string } = {}): Promise<string> {
-    const years = opts.years ?? this.host.plugin.index.plateYears;
+  async exportPlateBatch(
+    opts: { years?: number[]; title?: string; source?: "manual" | "chapters" } = {}
+  ): Promise<string> {
+    let years = opts.years;
+    if (!years && opts.source === "chapters") {
+      const fromChapters = chapterYearsFrom(this.host.plugin.index.storyTexts ?? []);
+      if (fromChapters.length) years = fromChapters;
+      else new Notice("方舆：本场没有章节文字，已回退到手填的 `图版:` 年份");
+    }
+    years = years ?? this.host.plugin.index.plateYears ?? undefined;
     if (!years || !years.length) {
       new Notice("方舆：没有可导出的年份 —— 在故事笔记里写 `图版: [184, 208, 234, 280]` 或 `图版: 每20年`");
       throw new Error("方舆：图版年份为空");

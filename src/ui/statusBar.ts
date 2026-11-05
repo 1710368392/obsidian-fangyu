@@ -175,7 +175,7 @@ export class StatusBar {
       );
       menu.addItem((mi) =>
         mi
-          .setTitle("批量导出图版（按故事图版年份）")
+          .setTitle("批量导出图版（选择年份来源）")
           .setIcon("images")
           .onClick(() => this.host.runCommand("export-plates"))
       );

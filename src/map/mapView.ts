@@ -6828,7 +6828,7 @@ private gridBreath(): number {
     return this.exporters!.exportPlate(opts);
   }
 
-  async exportPlateBatch(opts: { years?: number[]; title?: string } = {}) {
+  async exportPlateBatch(opts: { years?: number[]; title?: string; source?: "manual" | "chapters" } = {}) {
     return this.exporters!.exportPlateBatch(opts);
   }
 
