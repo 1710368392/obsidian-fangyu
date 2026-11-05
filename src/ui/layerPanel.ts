@@ -1,6 +1,6 @@
 import { Menu, Notice, setIcon, TFile } from "obsidian";
 import type { App } from "obsidian";
-import { FangyuRoute, Place, PlaceStyle } from "../index/placeIndex";
+import { FangyuRoute, Place, PlaceStyle, routeStopSlots } from "../index/placeIndex";
 import { DockLayer } from "../settings";
 import { layerMatches } from "../map/layers";
 import { iconLabel, iconNamesAll } from "../map/icons";
@@ -33,6 +33,7 @@ export interface LayerPanelHost {
   layersBarEl: HTMLElement;
   layersEl: HTMLElement;
   layersTopEl: HTMLElement;
+  /** 调整站序：from/to 都是**原文停靠序号**（srcIndex），缺失站也占一行 */
   moveStop(path: string, from: number, to: number): void;
   deleteRoute(route: FangyuRoute): Promise<boolean>;
   openNewIcon(initialName: string, done: (id: string) => void, onCancel?: () => void): void;
@@ -1136,27 +1137,36 @@ export class LayerPanel {
       // 三级展开（站点 / 线段交替）——内容挂在路线行后面（同级兄弟，缩进更深）
       if (this.openRouteIds.has(route.path)) {
         const sub = container.createDiv({ cls: "fy-layer-content fy-route-stops" });
-        for (let i = 0; i < route.stops.length; i++) {
-          const stop = route.stops[i];
-          const stRow = sub.createDiv({ cls: "fy-layer-item fy-stop-row2" });
-          stRow.dataset.stopIdx = String(i);
+        // 站点行用原文全表（含缺失站），拖动调序按 srcIndex 写回；段行仍按已解析站，线段样式约定不变
+        for (const slot of routeStopSlots(route)) {
+          const si = slot.srcIndex;
+          const ri = route.stops.findIndex((s) => s.srcIndex === si);
+          const stop = ri >= 0 ? route.stops[ri] : null;
+          const isMissing = slot.kind === "missing" || !stop;
+          const stRow = sub.createDiv({ cls: "fy-layer-item fy-stop-row2" + (isMissing ? " is-missing" : "") });
+          stRow.dataset.stopIdx = String(si);
           stRow.draggable = true;
           const sthumb = stRow.createSpan({ cls: "fy-thumb" });
           const sd = sthumb.createSpan({ cls: "fy-row-pin" });
           sd.style.background = this.host.routeColor(route);
-          stRow.createSpan({ cls: "fy-layer-item-name", text: stop.name });
-          if (stop.date) stRow.createSpan({ cls: "fy-n", text: stop.date });
-          stRow.title = "拖动调序；点击定位到站";
-          stRow.onclick = () => this.host.animateTo({ lng: stop.gLng, lat: stop.gLat }, Math.max(this.host.zoom, 8), 420);
+          stRow.createSpan({ cls: "fy-layer-item-name", text: isMissing ? slot.raw ?? slot.name : stop!.name });
+          if (slot.date) stRow.createSpan({ cls: "fy-n", text: slot.date });
+          if (isMissing) {
+            stRow.createSpan({ cls: "fy-n", text: "缺失" });
+            stRow.title = `原文停靠第 ${si + 1} 项解析不到地点：${slot.raw ?? slot.name}；拖动只整行搬走`;
+          } else {
+            stRow.title = "拖动调序；点击定位到站";
+            stRow.onclick = () => this.host.animateTo({ lng: stop!.gLng, lat: stop!.gLat }, Math.max(this.host.zoom, 8), 420);
+          }
           stRow.ondragstart = (ev) => {
-            this.dragStopIdx = i;
-            ev.dataTransfer?.setData("text/plain", String(i));
+            this.dragStopIdx = si;
+            ev.dataTransfer?.setData("text/plain", String(si));
             if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
             stRow.addClass("is-dragging");
           };
           stRow.ondragend = () => stRow.removeClass("is-dragging");
           stRow.ondragover = (ev) => {
-            if (this.dragStopIdx == null || this.dragStopIdx === i) return;
+            if (this.dragStopIdx == null || this.dragStopIdx === si) return;
             ev.preventDefault();
             const r = stRow.getBoundingClientRect();
             this.clearDropMarks();
@@ -1167,18 +1177,18 @@ export class LayerPanel {
             ev.stopPropagation();
             const from = this.dragStopIdx;
             this.clearDropMarks();
-            if (from == null || from === i) return;
+            if (from == null || from === si) return;
             const r = stRow.getBoundingClientRect();
             const after = ev.clientY - r.top > r.height / 2;
-            let to = i + (after ? 1 : 0);
+            let to = si + (after ? 1 : 0);
             if (from < to) to -= 1;
             this.dragStopIdx = null;
             this.host.moveStop(route.path, from, to);
           };
-          // 段行（站 i → 站 i+1）：点选进状态栏改该段样式
-          if (i + 1 < route.stops.length) {
-            const segSt = route.segStyles?.[i] ?? {};
-            const segSelNow = this.host.segSel?.path === route.path && this.host.segSel.idx === i;
+          // 段行（已解析站 ri → ri+1）：点选进状态栏改该段样式
+          if (!isMissing && ri + 1 < route.stops.length) {
+            const segSt = route.segStyles?.[ri] ?? {};
+            const segSelNow = this.host.segSel?.path === route.path && this.host.segSel.idx === ri;
             const segRow = sub.createDiv({ cls: "fy-layer-item fy-seg-row2" });
             segRow.toggleClass("is-sel", segSelNow);
             const g2 = segRow.createSpan({ cls: "fy-thumb" });
@@ -1193,7 +1203,7 @@ export class LayerPanel {
             if (segSt.dash && segSt.dash !== "solid") p2.setAttribute("stroke-dasharray", "4 3");
             svg2.appendChild(p2);
             g2.appendChild(svg2);
-            segRow.createSpan({ cls: "fy-layer-item-name", text: `${stop.name} → ${route.stops[i + 1].name}` });
+            segRow.createSpan({ cls: "fy-layer-item-name", text: `${stop!.name} → ${route.stops[ri + 1].name}` });
             const ov: string[] = [];
             if (segSt.dash) ov.push(segSt.dash === "solid" ? "实线" : segSt.dash === "dotted" ? "点线" : "虚线");
             if (segSt.width != null) ov.push(`宽${segSt.width}`);
@@ -1201,9 +1211,9 @@ export class LayerPanel {
             segRow.createSpan({ cls: "fy-n", text: ov.length ? ov.join(" · ") : "跟随整条" });
             segRow.title = "点击选中这一段，状态栏改它的样式";
             segRow.onclick = (ev) => {
-              if (this.panelMultiMaybe(ev, `seg:${route.path}:${i}`)) return;
+              if (this.panelMultiMaybe(ev, `seg:${route.path}:${ri}`)) return;
               this.host.selectedRoutePath = route.path;
-              this.host.segSel = { path: route.path, idx: i };
+              this.host.segSel = { path: route.path, idx: ri };
               this.host.updateStatus(true);
               this.renderLayers();
             };

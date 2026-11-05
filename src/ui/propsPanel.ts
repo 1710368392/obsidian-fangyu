@@ -1,13 +1,13 @@
 import { MarkdownRenderer, Menu, Modal, Notice, parseYaml, setIcon, TFile } from "obsidian";
 import type { App, Component } from "obsidian";
-import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS, RouteStopSlot } from "../index/placeIndex";
+import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS, RouteStopSlot, routeStopSlots } from "../index/placeIndex";
 import { DockLayer, OutlineLevels } from "../settings";
 import { LEVEL_LABELS } from "../settings";
 import { NewIconModal } from "./newIconModal";
 import { IconPickerModal } from "./iconPickerModal";
 import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
-import { appendStopItem, removeStopItem, updateInlineStopCoord, updateInlineStopValue } from "../index/routeStops";
+import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
 import {
   appendRouteBookItem,
@@ -25,8 +25,11 @@ import {
   cloneRouteItem,
   insertStopInItem,
   mergeRouteItems,
+  moveStopInItem,
+  removeStopInItem,
   reverseRouteItem,
   splitRouteItem,
+  updateInlineStopInItem,
 } from "../index/routeOps";
 import {
   allRouteBrushes,
@@ -583,7 +586,7 @@ export class PropsPanel {
     });
     main.createDiv({
       cls: "fy-rs-route-sub",
-      text: `${route.stops.length} 站 · ${route.bookPath ? "路线册" : "独立笔记"}${route.layer ? " · " + route.layer : ""}`,
+      text: `${routeStopSlots(route).length} 站 · ${route.bookPath ? "路线册" : "独立笔记"}${route.layer ? " · " + route.layer : ""}`,
     });
 
     if (this.host.routeLocked(route)) {
@@ -750,9 +753,7 @@ export class PropsPanel {
   private renderRouteStops(body: HTMLElement, route: FangyuRoute) {
     const box = body.createDiv({ cls: "fy-rs-stops" });
     // 用原文全表（含缺失站）显示，序号与笔记里的停靠行一一对应；缺失站只标徽标，不参与路线几何。
-    const slots: RouteStopSlot[] = route.stopSlots?.length
-      ? route.stopSlots
-      : route.stops.map((st, i) => ({ kind: st.kind, srcIndex: i, name: st.name, date: st.date, placeId: st.placeId }));
+    const slots: RouteStopSlot[] = routeStopSlots(route);
     const missing = slots.filter((s) => s.kind === "missing").length;
     box.createDiv({
       cls: "fy-rs-group-h",
@@ -761,7 +762,7 @@ export class PropsPanel {
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i];
       const row = box.createDiv({ cls: "fy-rs-stop" + (slot.kind === "missing" ? " is-missing" : "") });
-      row.createSpan({ cls: "fy-rs-stop-i", text: String(i + 1) });
+      row.createSpan({ cls: "fy-rs-stop-i", text: String(slot.srcIndex + 1) });
       row.createSpan({ cls: "fy-rs-stop-n", text: slot.name });
       if (slot.date) row.createSpan({ cls: "fy-rs-stop-d", text: slot.date });
       const badge = slot.kind === "missing" ? "缺失" : slot.kind === "coord" ? "坐标" : "地点";
@@ -782,6 +783,9 @@ export class PropsPanel {
   private renderRouteBatch(body: HTMLElement, route: FangyuRoute) {
     const seg = this.routeStudioScope;
     const book = !!route.bookPath;
+    const slots = routeStopSlots(route);
+    // 「段 N」按已解析站选，但写进原文要用它的 srcIndex；有缺失站时两者不相等
+    const atSrc = seg != null ? route.stops[seg + 1]?.srcIndex ?? null : null;
     const g = body.createDiv({ cls: "fy-rs-group fy-rs-batch" });
     g.createDiv({ cls: "fy-rs-group-h", text: "批量" });
     const row = g.createDiv({ cls: "fy-rs-batch-row" });
@@ -798,20 +802,23 @@ export class PropsPanel {
     btn(
       "在此段插站",
       seg == null ? "先在上方选一段（段 N = 第 N 站 → 第 N+1 站）" : book ? "到地图上点一个标记或空白处" : needBook,
-      seg != null && book,
-      () => { if (seg != null) this.host.beginRouteInsertAt(seg + 1); }
+      atSrc != null && book,
+      () => { if (atSrc != null) this.host.beginRouteInsertAt(atSrc); }
     );
+    const splitBlocked = slots.some((s) => s.kind === "missing");
     btn(
       "在此段拆分",
       seg == null
         ? "先在上方选一段"
-        : seg > route.stops.length - 3
-          ? "最后一段拆不出两半：两侧都要留得住站"
-          : book
-            ? "在这一段的终点劈开：前半保住原 id，后半叫「· 后半」"
-            : needBook,
-      seg != null && book && seg <= route.stops.length - 3,
-      () => { if (seg != null) void this.splitRoute(route, seg + 1); }
+        : splitBlocked
+          ? "这条路线有缺站：先在笔记里修好再拆，切点才对得上原文停靠"
+          : seg > route.stops.length - 3
+            ? "最后一段拆不出两半：两侧都要留得住站"
+            : book
+              ? "在这一段的终点劈开：前半保住原 id，后半叫「· 后半」"
+              : needBook,
+      seg != null && book && !splitBlocked && seg <= route.stops.length - 3,
+      () => { if (atSrc != null) void this.splitRoute(route, atSrc); }
     );
   }
 
@@ -891,7 +898,7 @@ export class PropsPanel {
     const sw = head.createDiv({ cls: "fy-route-swatch" });
     sw.style.background = this.host.routeColor(r);
     head.createSpan({ cls: "fy-props-title", text: r.name });
-    head.createSpan({ cls: "fy-props-n", text: `${r.stops.length} 站` });
+    head.createSpan({ cls: "fy-props-n", text: `${routeStopSlots(r).length} 站` });
 
     const row = (label: string) => {
       const el = container.createDiv({ cls: "fy-optrow fy-props-row" });
@@ -954,16 +961,21 @@ export class PropsPanel {
     }
 
     container.createDiv({ cls: "fy-props-sec", text: "站点 · 拖动改顺序" });
-    r.stops.forEach((st, i) => {
-      const el = container.createDiv({ cls: "fy-stop-row" });
+    // 用原文全表（含缺失站）：拖动与换序都按 srcIndex 写回，不被解析结果错位
+    routeStopSlots(r).forEach((slot) => {
+      const si = slot.srcIndex;
+      const el = container.createDiv({ cls: "fy-stop-row" + (slot.kind === "missing" ? " is-missing" : "") });
       el.draggable = true;
       el.createSpan({ cls: "fy-stop-grip", text: "⋮⋮" });
-      el.createSpan({ cls: "fy-stop-i", text: String(i + 1) });
-      el.createSpan({ cls: "fy-stop-n", text: st.name });
-      if (st.date) el.createSpan({ cls: "fy-stop-d", text: st.date });
+      el.createSpan({ cls: "fy-stop-i", text: String(si + 1) });
+      el.createSpan({ cls: "fy-stop-n", text: slot.kind === "missing" ? slot.raw ?? slot.name : slot.name });
+      if (slot.date) el.createSpan({ cls: "fy-stop-d", text: slot.date });
+      if (slot.kind === "missing") {
+        el.title = `原文停靠第 ${si + 1} 项解析不到地点：${slot.raw ?? slot.name}`;
+      }
       el.ondragstart = (ev) => {
-        this.host.panel!.dragStopIdx = i;
-        ev.dataTransfer?.setData("text/plain", String(i));
+        this.host.panel!.dragStopIdx = si;
+        ev.dataTransfer?.setData("text/plain", String(si));
         if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
         el.addClass("is-dragging");
       };
@@ -972,7 +984,7 @@ export class PropsPanel {
         this.clearStopDropMarks();
       };
       el.ondragover = (ev) => {
-        if (this.host.panel!.dragStopIdx == null || this.host.panel!.dragStopIdx === i) return;
+        if (this.host.panel!.dragStopIdx == null || this.host.panel!.dragStopIdx === si) return;
         ev.preventDefault();
         const rect = el.getBoundingClientRect();
         const after = ev.clientY - rect.top > rect.height / 2;
@@ -983,11 +995,11 @@ export class PropsPanel {
         ev.preventDefault();
         const from = this.host.panel!.dragStopIdx;
         this.clearStopDropMarks();
-        if (from == null || from === i) return;
+        if (from == null || from === si) return;
         const rect = el.getBoundingClientRect();
         const after = ev.clientY - rect.top > rect.height / 2;
         // moveListBlockItem 的 to 是「移除之后」的下标
-        const adj = from < i ? i - 1 : i;
+        const adj = from < si ? si - 1 : si;
         this.moveStop(r.path, from, after ? adj + 1 : adj);
       };
     });
@@ -1242,25 +1254,17 @@ export class PropsPanel {
     await this.patchRouteNote(path, (raw) => setFieldLine(raw, legacyKeys, value), label ?? `路线 · ${keys[0]}`);
   }
 
-  async moveStop(path: string, from: number, to: number) {
+  /** 调整站序：from/to 都是**原文停靠序号**（srcIndex，缺失站也占一行）。
+   *  缺失站按原文整行搬动，不经过解析、不补成地点。 */
+  async moveStop(path: string, fromSrc: number, toSrc: number) {
     const route = this.routeByPath(path);
     if (route?.bookPath) {
-      await this.editBookRoute(
-        route,
-        (item) => {
-          const key = this.stopKeyOf(item);
-          const arr = item[key];
-          if (!Array.isArray(arr) || from < 0 || from >= arr.length) return false;
-          const [moved] = arr.splice(from, 1);
-          arr.splice(Math.max(0, Math.min(arr.length, to)), 0, moved);
-        },
-        "调整站序"
-      );
+      await this.editBookRoute(route, (item) => moveStopInItem(item, fromSrc, toSrc), "调整站序");
       return;
     }
     await this.patchRouteNote(
       path,
-      (raw) => moveListBlockItem(raw, ["停靠", "途经", "stops", "路线点", "站点"], from, to),
+      (raw) => moveListBlockItem(raw, ["停靠", "途经", "stops", "路线点", "站点"], fromSrc, toSrc),
       "调整站序"
     );
   }
@@ -1316,38 +1320,20 @@ export class PropsPanel {
     return this.editRouteNote(route.path, (raw) => appendStopItem(raw, value), label);
   }
 
-  async removeRouteStop(route: FangyuRoute, index: number, label = "路线删站"): Promise<boolean> {
+  /** 删站：srcIndex 是**原文停靠序号**；删缺失站=删那一条原文，等于主动清掉坏站。 */
+  async removeRouteStop(route: FangyuRoute, srcIndex: number, label = "路线删站"): Promise<boolean> {
     if (route.bookPath) {
-      return this.editBookRoute(
-        route,
-        (item) => {
-          const key = this.stopKeyOf(item);
-          const arr = item[key];
-          if (!Array.isArray(arr) || index < 0 || index >= arr.length) return false;
-          arr.splice(index, 1);
-        },
-        label
-      );
+      return this.editBookRoute(route, (item) => removeStopInItem(item, srcIndex), label);
     }
-    return this.editRouteNote(route.path, (raw) => removeStopItem(raw, index), label);
+    return this.editRouteNote(route.path, (raw) => removeStopItem(raw, srcIndex), label);
   }
 
-  async updateRouteStopCoord(route: FangyuRoute, index: number, lat: number, lng: number, label = "移动路线站"): Promise<boolean> {
+  /** 改内联坐标：srcIndex 是**原文停靠序号**；只动那一行的坐标段，缺失站不动。 */
+  async updateRouteStopCoord(route: FangyuRoute, srcIndex: number, lat: number, lng: number, label = "移动路线站"): Promise<boolean> {
     if (route.bookPath) {
-      return this.editBookRoute(
-        route,
-        (item) => {
-          const key = this.stopKeyOf(item);
-          const arr = item[key];
-          if (!Array.isArray(arr) || index < 0 || index >= arr.length) return false;
-          const next = updateInlineStopValue(String(arr[index]), lat, lng);
-          if (next == null) return false;
-          arr[index] = next;
-        },
-        label
-      );
+      return this.editBookRoute(route, (item) => updateInlineStopInItem(item, srcIndex, lat, lng), label);
     }
-    return this.editRouteNote(route.path, (raw) => updateInlineStopCoord(raw, index, lat, lng), label);
+    return this.editRouteNote(route.path, (raw) => updateInlineStopCoord(raw, srcIndex, lat, lng), label);
   }
 
   async writeRouteInterval(route: FangyuRoute, s: number, e: number): Promise<boolean> {

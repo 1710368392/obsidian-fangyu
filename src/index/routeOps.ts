@@ -13,6 +13,7 @@
  */
 
 import { newRouteId } from "./routeBook";
+import { updateInlineStopValue } from "./routeStops";
 
 const STOP_KEYS = ["停靠", "途经", "stops", "路线点", "站点"];
 const SEG_KEYS = ["线段样式", "segStyles"];
@@ -80,6 +81,35 @@ export function insertStopInItem(item: Record<string, any>, at: number, value: a
     const segs = item[sk] as any[];
     segs.splice(Math.min(segs.length, i), 0, {});
   }
+  return true;
+}
+
+/** 删原文停靠第 srcIndex 项（缺失站同样按原文删掉那一条，不补成地点）。
+ *  srcIndex 是**原文行号**，不是已解析站的下标。 */
+export function removeStopInItem(item: Record<string, any>, srcIndex: number): boolean {
+  const stops = stopsOf(item);
+  if (srcIndex < 0 || srcIndex >= stops.length) return false;
+  stops.splice(srcIndex, 1);
+  return true;
+}
+
+/** 移动原文停靠项：from/to 都是 srcIndex，to 是「移除之后」的下标。
+ *  缺失站按整段原样搬走，不经过解析。 */
+export function moveStopInItem(item: Record<string, any>, fromSrc: number, toSrc: number): boolean {
+  const stops = stopsOf(item);
+  if (fromSrc < 0 || fromSrc >= stops.length) return false;
+  const [moved] = stops.splice(fromSrc, 1);
+  stops.splice(Math.max(0, Math.min(stops.length, toSrc)), 0, moved);
+  return true;
+}
+
+/** 改原文停靠第 srcIndex 项的内联坐标；引用站 / 缺失站返回 false（不改别人的坐标）。 */
+export function updateInlineStopInItem(item: Record<string, any>, srcIndex: number, lat: number, lng: number): boolean {
+  const stops = stopsOf(item);
+  if (srcIndex < 0 || srcIndex >= stops.length) return false;
+  const next = updateInlineStopValue(String(stops[srcIndex]), lat, lng);
+  if (next == null) return false;
+  stops[srcIndex] = next;
   return true;
 }
 

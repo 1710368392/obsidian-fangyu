@@ -1,5 +1,5 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
-import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf } from "../index/placeIndex";
+import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf, routeStopSlots } from "../index/placeIndex";
 import { routeBrushById } from "../index/routeBrushes";
 import type { PlaceStyle } from "../index/placeIndex";
 import { setSegStyle, spliceStyleBlock } from "../index/styleBlock";
@@ -3629,13 +3629,13 @@ export class FangyuMapView extends ItemView {
   private selectedLayerId: string | null = null;
   /** 选中路线：与图层选中互斥，属性面板据此切换成路线模式 */
   private selectedRoutePath: string | null = null;
-  /** 选中路线上的第几站（0 基）；只用于编辑，不落到笔记 */
+  /** 选中路线上的第几站（**原文停靠序号 srcIndex**，缺失站也占一行）；只用于编辑，不落到笔记 */
   private selectedRouteStop: number | null = null;
   /** 加站模式：下一次地图点击是「加一站」，不是拖动/选中 */
   private routeAddMode = false;
-  /** 加站的落点：null = 追加到尾部；数字 = 插到第 N 站之前（路线册才有这个能力） */
+  /** 加站的落点：null = 追加到尾部；数字 = 插到原文停靠第 N 项之前（路线册才有这个能力） */
   private routeAddInsertAt: number | null = null;
-  /** 站点手柄拖动：只在内存里预览，松手才写库 */
+  /** 站点手柄拖动：只在内存里预览，松手才写库（index 也是原文停靠序号） */
   private routeStopDrag:
     | {
         path: string;
@@ -5731,20 +5731,20 @@ private gridBreath(): number {
     return null;
   }
 
-  /** 只在已选中路线时命中站点手柄；返回 0 基站序。 */
+  /** 只在已选中路线时命中站点手柄；返回**原文停靠序号**（srcIndex，缺失站也占一行）。 */
   private routeStopAt(mx: number, my: number): { route: FangyuRoute; index: number } | null {
     const r = this.selectedRouteObj();
     if (!r || this.routeLocked(r)) return null;
     let best = 11;
     let out: { route: FangyuRoute; index: number } | null = null;
-    r.stops.forEach((st, i) => {
+    r.stops.forEach((st) => {
       const p = this.project(st);
       if (p.visible === false) return;
       if (this.globeActive && !this.pointInGlobe(p.x, p.y)) return;
       const d = Math.hypot(p.x - mx, p.y - my);
       if (d < best) {
         best = d;
-        out = { route: r, index: i };
+        out = { route: r, index: st.srcIndex };
       }
     });
     return out;
@@ -5941,14 +5941,15 @@ private gridBreath(): number {
       this.routeAddMode = false;
       this.canvas.removeClass("is-route-adding");
     }
-    const key = [r.path, r.stops.length, this.selectedRouteStop, this.routeAddMode, this.routeAddInsertAt, r.missing, this.routeLocked(r)].join("|");
+    const slots = routeStopSlots(r);
+    const key = [r.path, slots.length, this.selectedRouteStop, this.routeAddMode, this.routeAddInsertAt, r.missing, this.routeLocked(r)].join("|");
     if (key === this.routeEditKey) return;
     this.routeEditKey = key;
     bar.removeClass("is-hidden");
     bar.toggleClass("is-adding", this.routeAddMode);
     bar.toggleClass("is-locked", this.routeLocked(r));
     const missing = r.missing ? ` · 缺 ${r.missing}` : "";
-    this.routeEditNameEl?.setText(`${r.name} · ${r.stops.length} 站${missing}`);
+    this.routeEditNameEl?.setText(`${r.name} · ${slots.length} 站${missing}`);
     const locked = this.routeLocked(r);
     this.routeEditLockEl?.toggleClass("is-hidden", !locked);
     if (this.routeEditHintEl) {
@@ -5973,9 +5974,11 @@ private gridBreath(): number {
       this.routeEditAddEl.disabled = r.missing > 0 || locked;
     }
     if (this.routeEditDelEl) {
-      const can = !locked && !r.missing && !this.routeAddMode && this.selectedRouteStop != null && r.stops.length > 2;
+      // 选中态存的是原文停靠序号；缺失站可以删（删掉那条原文），已解析站仍要留够 2 站
+      const slot = this.selectedRouteStop != null ? slots.find((s) => s.srcIndex === this.selectedRouteStop) : undefined;
+      const can = !locked && !this.routeAddMode && slot != null && (slot.kind === "missing" || r.stops.length > 2);
       this.routeEditDelEl.disabled = !can;
-      this.routeEditDelEl.setText(this.selectedRouteStop != null ? `删第 ${this.selectedRouteStop + 1} 站` : "删站");
+      this.routeEditDelEl.setText(slot ? `删第 ${slot.srcIndex + 1} 站` : "删站");
     }
   }
 
@@ -5996,7 +5999,7 @@ private gridBreath(): number {
     if (this.routeAddMode) new Notice("点击标记（引用站）或空白（坐标站）追加一站；Esc 取消");
   }
 
-  /** 从路线工作室「在此段插站」进来：进入加站模式，但落点是第 at 站之前。
+  /** 从路线工作室「在此段插站」进来：进入加站模式，但落点是原文停靠第 at 项之前（srcIndex）。
    *  插站要同步挪逐段样式的索引，旧笔记路线做不到，先挡在面板层。 */
   private beginRouteInsertAt(at: number) {
     const r = this.selectedRouteObj();
@@ -6080,10 +6083,10 @@ private gridBreath(): number {
         return;
       }
       const [lng, lat] = gcj02ToWgs84(p.lng, p.lat);
-      value = `新站${at != null ? at + 1 : r.stops.length + 1} | ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      value = `新站${at != null ? at + 1 : routeStopSlots(r).length + 1} | ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
       label = "坐标站";
     }
-    const oldCount = r.stops.length;
+    const oldCount = routeStopSlots(r).length;
     const path = r.path;
     const ok = await this.propsPanel!.addRouteStop(r, value, at != null ? "路线插站" : "路线加站", at);
     this.exitRouteAddMode();
@@ -6092,6 +6095,7 @@ private gridBreath(): number {
       return;
     }
     this.selectedRoutePath = path;
+    // at 是原文停靠序号；追加时新站落在原文末尾（序号 = 旧行数）
     this.selectedRouteStop = at != null ? Math.min(at, oldCount) : oldCount;
     this.panel?.renderLayers();
     this.dock?.refreshToolBody("props");
@@ -6104,20 +6108,19 @@ private gridBreath(): number {
 
   private async deleteSelectedRouteStop() {
     const r = this.selectedRouteObj();
-    const index = this.selectedRouteStop;
-    if (!r || index == null) return;
+    const srcIndex = this.selectedRouteStop;
+    if (!r || srcIndex == null) return;
     if (this.warnRouteLocked(r)) return;
-    if (r.missing > 0) {
-      new Notice("这条路线有缺站，先在笔记里修好再删站");
-      return;
-    }
-    if (r.stops.length <= 2) {
+    const slot = routeStopSlots(r).find((s) => s.srcIndex === srcIndex);
+    if (!slot) return;
+    // 缺失站不参与几何：删它就是删掉那条原文（用户主动清坏站），不增不减其它序号
+    if (slot.kind !== "missing" && r.stops.length <= 2) {
       new Notice("路线至少保留 2 站");
       return;
     }
     const path = r.path;
-    const name = r.stops[index]?.name ?? "站";
-    const ok = await this.propsPanel!.removeRouteStop(r, index, "路线删站");
+    const name = slot.kind === "missing" ? slot.raw ?? slot.name : slot.name;
+    const ok = await this.propsPanel!.removeRouteStop(r, srcIndex, "路线删站");
     if (!ok) {
       new Notice("删站失败：这一站的停靠列表格式不支持编辑");
       return;
@@ -6133,22 +6136,23 @@ private gridBreath(): number {
     new Notice(`已删站：${name} · Ctrl+Z 可撤销`);
   }
 
-  private beginRouteStopDrag(r: FangyuRoute, index: number, mx: number, my: number) {
-    const st = r.stops[index];
-    if (!st || r.missing > 0) return;
+  private beginRouteStopDrag(r: FangyuRoute, srcIndex: number, mx: number, my: number) {
+    // 选中态用原文停靠序号；缺失站没有坐标，不参与地图拖动
+    const st = r.stops.find((s) => s.srcIndex === srcIndex);
+    if (!st) return;
     const place = st.placeId ? this.plugin.index.places.find((p) => p.id === st.placeId) : undefined;
     if (!place && this.currentWorld) {
       new Notice("图片世界暂不支持拖动坐标站");
       return;
     }
     this.selectedRoutePath = r.path;
-    this.selectedRouteStop = index;
+    this.selectedRouteStop = srcIndex;
     this.routeAddMode = false;
     this.canvas.removeClass("is-route-adding");
     this.canvas.addClass("is-dragging-route-stop");
     this.routeStopDrag = {
       path: r.path,
-      index,
+      index: srcIndex,
       moved: false,
       inline: !place,
       start: { x: mx, y: my },
@@ -6166,7 +6170,7 @@ private gridBreath(): number {
     const p = this.unproject(mx, my);
     if (!p) return;
     const r = this.plugin.index.routes.find((x) => x.path === d.path);
-    const st = r?.stops[d.index];
+    const st = r?.stops.find((s) => s.srcIndex === d.index);
     if (!r || !st) return;
     let wLat = p.lat;
     let wLng = p.lng;
@@ -6211,10 +6215,11 @@ private gridBreath(): number {
     }
     if (!d.place) {
       const r = this.plugin.index.routes.find((x) => x.path === d.path);
-      const st = r?.stops[d.index];
+      const st = r?.stops.find((s) => s.srcIndex === d.index);
       if (!r || !st) return;
       const lat = st.lat;
       const lng = st.lng;
+      // d.index 是原文停靠序号：只改内联坐标那一行
       const ok = await this.propsPanel!.updateRouteStopCoord(r, d.index, lat, lng, "移动路线站");
       if (!ok) {
         await this.plugin.rebuildIndex();
@@ -6247,7 +6252,7 @@ private gridBreath(): number {
     this.selected = null;
     this.interaction!.select(null);
     this.focusRoutePath(route);
-    this.selectedRouteStop = Math.min(d.index, route.stops.length - 1);
+    this.selectedRouteStop = d.index;
     this.syncRouteEditBar();
     this.updateStatus(true);
     this.invalidate();
@@ -6289,11 +6294,11 @@ private gridBreath(): number {
       ctx.restore();
       return;
     }
-    r.stops.forEach((st, i) => {
+    r.stops.forEach((st) => {
       const p = this.project(st);
       if (p.visible === false) return;
       if (this.globeActive && !this.pointInGlobe(p.x, p.y)) return;
-      const selected = this.selectedRouteStop === i;
+      const selected = this.selectedRouteStop === st.srcIndex;
       const size = selected ? 7 : 5.2;
       ctx.beginPath();
       if (st.placeId) ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
@@ -6313,7 +6318,7 @@ private gridBreath(): number {
       ctx.textAlign = "left";
       ctx.textBaseline = "bottom";
       ctx.fillStyle = this.hexA(color, 0.9);
-      ctx.fillText(String(i + 1), p.x + 8, p.y - 7);
+      ctx.fillText(String(st.srcIndex + 1), p.x + 8, p.y - 7);
     });
     ctx.restore();
   }

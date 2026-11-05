@@ -3796,6 +3796,12 @@ body.theme-dark .fy-chip-tint {
   box-shadow: inset 0 -2px 0 var(--interactive-accent);
 }
 
+/* 缺失站：原文里有这一行但解析不到地点；红字提示，不参与路线几何 */
+.fy-stop-row.is-missing .fy-stop-n,
+.fy-layer-item.is-missing .fy-layer-item-name {
+  color: var(--text-error);
+}
+
 /* 路线行选中态（与分组行同一套语言） */
 .fy-route-row.is-sel {
   background: color-mix(in srgb, var(--interactive-accent) 13%, transparent);

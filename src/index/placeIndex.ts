@@ -174,6 +174,20 @@ export interface RouteStopSlot {
   placeId?: string;
 }
 
+/** 原文停靠全表的只读镜像：优先用索引里的 `stopSlots`（含缺失站与 srcIndex），
+ *  老数据没带时按已解析站降级（序号即数组下标）。
+ *  所有站点写操作都用它定位「原文第几项」，不要拿 `stops` 的数组下标去写。 */
+export function routeStopSlots(route: { stops: RouteStop[]; stopSlots?: RouteStopSlot[] }): RouteStopSlot[] {
+  if (route.stopSlots?.length) return route.stopSlots;
+  return route.stops.map((st, i) => ({
+    kind: st.kind,
+    srcIndex: Number.isFinite(st.srcIndex) ? st.srcIndex : i,
+    name: st.name,
+    date: st.date,
+    placeId: st.placeId,
+  }));
+}
+
 export interface RouteStop {
   name: string;
   /** 原始日期写法（展示用） */
