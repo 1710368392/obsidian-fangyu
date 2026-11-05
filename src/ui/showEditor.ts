@@ -22,13 +22,15 @@ import { bindTermHints, closeTermCard, termHintHTML } from "./termHint";
 // 16 号批 4：镜头帧写回故事笔记的 `镜头:`
 import { newCameraId, newTextId, setSceneLanes, setSceneStoryFields, setStoryLook, setStorySchedule, setStorySound, setStoryTimebase } from "../scene/write";
 import { parseCameraClips, parseTexts } from "../scene/parse";
-import { compactLanes, copyLanes, lanesEqual, parseLanes } from "../scene/lanes";
+import { compactLanes, copyLanes, flattenLanes, lanesEqual, parseLanes } from "../scene/lanes";
+import { fillLanes } from "../show/laneFill";
 import { overlappingCameras, overlapsRange, spanGeometry, storyboardOrder, swapTextSpans } from "../show/storyboard";
 import { buildShowTemplate, type TemplateOutput } from "../show/templates";
 import { buildAutoCameras, type AutoCamMode, type AutoCamPoint } from "../show/autoCamera";
 import { NewShowWizard } from "./newShowWizard";
 import { effectiveRange, clipRangeOf } from "../show/effectiveRange";
 import { type RangeV1 } from "../core/schema/types";
+import { FillPreviewModal, type FillCandidateView } from "./fillModal";
 
 export interface ShowSceneMeta {
   path: string;
@@ -1587,7 +1589,14 @@ export class ShowEditor {
     const hasClips = lanes.some((lane) => lane.length > 0);
     if (hasClips) return list;
     if (d.activePath) {
-      return list + `<div class="empty">谱面是空的：从右侧「图层」把标点 / 路线拖进来，或点上方「T / 镜头」加素材。</div>`;
+      // 时间线空着：先给一张「补齐」卡（本场范围内尚未上轨的素材，预览后再写）
+      return list + `<div class="empty is-card is-fill"><div class="card">
+        <span class="k">FILL / 补齐</span>
+        <h4>谱面还空着。</h4>
+        <p>把本场范围内还没上轨的标点 / 路线一次补齐；同轨不重叠，可先预览再剔除。</p>
+        <button class="pri" data-fill-all>预览候选</button>
+        <p class="hint">也可以从右侧「图层」把素材拖进谱面。</p>
+      </div></div>`;
     }
     // 未选故事：开演卡。三张卡取**演出册册序的头三场**（册序是用户自己拖排出来的，
     // 这里没有「最近播放」这类持久化数据，不拿顺序冒充最近）。
@@ -2729,6 +2738,7 @@ export class ShowEditor {
       return;
     }
     if (t.closest("[data-board-add]")) { void this.addText(); return; }
+    if (t.closest("[data-fill-all]")) { this.openFillPreview(); return; }
     const followBtn = t.closest("[data-clip-follow]") as HTMLElement | null;
     if (followBtn) { void this.setClipOverride(followBtn.dataset.clipFollow!, null); return; }
     const overrideBtn = t.closest("[data-clip-override]") as HTMLElement | null;
@@ -3280,6 +3290,94 @@ export class ShowEditor {
       this.host.refresh();
     };
     this.host.pushOp(after ? "片段区间覆盖" : "恢复跟随笔记", () => restore(before), () => restore(after));
+    this.host.refresh();
+  }
+
+  /** 一键补齐：预览候选 → 按 first-fit 铺进空谱面，整批只占一条撤销。 */
+  private openFillPreview() {
+    const d = this.data;
+    if (!d) return;
+    const pool = this.candidatesForFill(d);
+    if (!pool.length) {
+      new Notice("本场范围内没有可补齐的素材。");
+      return;
+    }
+    new FillPreviewModal(this.host.app, {
+      fallback: this.fillFallback(d),
+      candidates: pool,
+      rangeOf: (key) => this.candidateSpan(key, d),
+      onSubmit: (keys) => { void this.applyFill(keys); },
+    }).open();
+  }
+
+  /** 候选：本场目录里、本场区间内、且还没上轨的标点 / 路线。 */
+  private candidatesForFill(d: ShowData): FillCandidateView[] {
+    const keys = new Set(flattenLanes(d.lanes));
+    const own = (path: string) => !d.activeFolder || path.startsWith(d.activeFolder + "/");
+    const out: FillCandidateView[] = [];
+    const win = d.sceneRange;
+    const inWin = (from: number | null, to: number | null) =>
+      !win || from == null || (from <= win.end + 1e-6 && (to ?? from) >= win.start - 1e-6);
+    for (const p of d.places) {
+      const key = "p:" + p.id;
+      if (keys.has(key) || !own(p.path)) continue;
+      const eff = effectiveRange(p, d.clipRanges[key]);
+      if (!inWin(eff.start, eff.end)) continue;
+      out.push({ key, kind: "place", name: p.label || p.title, start: eff.start, end: eff.end, layer: p.layer });
+    }
+    for (const r of d.routes) {
+      const key = "r:" + r.path;
+      if (keys.has(key) || !own(r.path)) continue;
+      const eff = effectiveRange(r, d.clipRanges[key]);
+      if (!inWin(eff.start, eff.end)) continue;
+      out.push({ key, kind: "route", name: r.name, start: eff.start, end: eff.end, layer: r.layer });
+    }
+    out.sort((a, b) => (a.start ?? 1e9) - (b.start ?? 1e9) || a.name.localeCompare(b.name));
+    return out;
+  }
+
+  private fillFallback(d: ShowData): { start: number; end: number } {
+    if (d.sceneRange) return d.sceneRange;
+    return { start: d.allRange.min, end: d.allRange.max };
+  }
+
+  private candidateSpan(key: string, d: ShowData): { start: number | null; end: number | null } | null {
+    if (key.startsWith("p:")) {
+      const p = d.places.find((x) => "p:" + x.id === key);
+      if (p) return effectiveRange(p, d.clipRanges[key]);
+    }
+    if (key.startsWith("r:")) {
+      const r = d.routes.find((x) => "r:" + x.path === key);
+      if (r) return effectiveRange(r, d.clipRanges[key]);
+    }
+    return null;
+  }
+
+  private async applyFill(keys: string[]) {
+    const d = this.data;
+    if (!d || !keys.length) return;
+    const spanOf = (key: string) => this.candidateSpan(key, d);
+    const spans = keys.map((key) => {
+      const span = spanOf(key);
+      return { key, start: span?.start ?? null, end: span?.end ?? null };
+    });
+    const plan = fillLanes(d.lanes, spans, this.fillFallback(d), spanOf);
+    if (!plan.placed.length) {
+      new Notice("这些素材都已经在本场谱面上。");
+      return;
+    }
+    const before = copyLanes(this.laneMatrix());
+    const after = compactLanes(plan.lanes.map((lane) => lane.filter(Boolean)));
+    this.stageLanes(after);
+    const wrote = await this.writeLanes(after, false, "一键补齐", { before, record: false });
+    if (!wrote) {
+      this.stageLanes(before);
+      new Notice("一键补齐没有写进演出文件。");
+      this.host.refresh();
+      return;
+    }
+    this.host.plugin.pushShowUndo(`一键补齐 · ${plan.placed.length} 条`, this.storyPath(), before, after);
+    new Notice(`已补齐 ${plan.placed.length} 条${plan.skipped.length ? `，跳过 ${plan.skipped.length} 条已在谱面` : ""}（可整体撤回）`);
     this.host.refresh();
   }
 
