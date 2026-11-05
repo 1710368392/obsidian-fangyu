@@ -106,12 +106,6 @@ export interface ShowHost {
   /** 镜头跟随（16 号批 1 从取景面板挪过来的，播放时才有意义） */
   getCamFollow(): boolean;
   toggleCameraFollow(): void;
-  /** 演出声音开关（只影响故事播放，不影响浏览） */
-  getSoundEnabled(): boolean;
-  toggleSound(): void;
-  /** 演出画面特效开关（只影响故事播放，不影响浏览） */
-  getFxEnabled(): boolean;
-  toggleFx(): void;
   playWindow(start: number, end: number): void;
   pause(): void;
   canUndo(): boolean;
@@ -1303,8 +1297,6 @@ export class ShowEditor {
           <button class="vseg ${this.viewMode === "board" ? "on" : ""}" data-view-mode="board" title="故事板：按文字卡片看完整叙事，拖动换位">故事板</button>
         </div>
         <button class="abtn" data-present title="演示模式：藏起工具坞 / 状态栏 / 演出台，只留字幕和播放条">演示</button>
-        <button class="abtn" data-fx title="演出画面特效（开关）">${this.host.getFxEnabled() ? "效" : "素"}</button>
-        <button class="abtn" data-sound title="演出声音（开关）">${this.host.getSoundEnabled() ? "声" : "静"}</button>
         <button class="abtn" data-undo ${canU ? "" : "disabled"} title="撤销（Ctrl+Z）">↶</button>
         <button class="abtn" data-redo ${canR ? "" : "disabled"} title="重做（Ctrl+Shift+Z）">↷</button>
         <button class="abtn" data-show-more title="导出与更多">⋯</button>
@@ -2725,8 +2717,6 @@ export class ShowEditor {
     if (t.closest("[data-lane-up]")) { void this.moveSelectedLane(-1); return; }
     if (t.closest("[data-lane-down]")) { void this.moveSelectedLane(1); return; }
     if (t.closest("[data-present]")) { this.host.runCommand("show-mode"); return; }
-    if (t.closest("[data-sound]")) { this.host.toggleSound(); this.sync(); return; }
-    if (t.closest("[data-fx]")) { this.host.toggleFx(); this.sync(); return; }
     if (t.closest("[data-undo]")) { void this.host.undo(); return; }
     if (t.closest("[data-redo]")) { void this.host.redo(); return; }
     // 导出与更多（16 号批 5）：截图 / 图版不再各摊一块，统一从这个 ⋯ 进
@@ -4692,20 +4682,6 @@ export class ShowEditor {
     if (loopWord) loopWord.textContent = loop ? "循环" : "一次";
     const speed = this.root.querySelector("[data-speed]") as HTMLElement | null;
     if (speed) speed.textContent = this.host.getSpeed() + "×";
-    const sound = this.root.querySelector("[data-sound]") as HTMLButtonElement | null;
-    if (sound) {
-      const on = this.host.getSoundEnabled();
-      sound.textContent = on ? "声" : "静";
-      sound.classList.toggle("is-off", !on);
-      sound.title = on ? "演出声音：开（点击静音）" : "演出声音：关（点击开启）";
-    }
-    const fx = this.root.querySelector("[data-fx]") as HTMLButtonElement | null;
-    if (fx) {
-      const on = this.host.getFxEnabled();
-      fx.textContent = on ? "效" : "素";
-      fx.classList.toggle("is-off", !on);
-      fx.title = on ? "演出画面特效：开（点击关闭）" : "演出画面特效：关（点击开启）";
-    }
     const undo = this.root.querySelector("[data-undo]") as HTMLButtonElement | null;
     if (undo) undo.disabled = !this.host.canUndo();
     const redo = this.root.querySelector("[data-redo]") as HTMLButtonElement | null;

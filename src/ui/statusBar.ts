@@ -13,6 +13,9 @@ export interface StatusBarModel {
   provinceTiers: boolean;
   /** 标点名字上图（顶栏「名字」章） */
   placeLabels: boolean;
+  /** 演出声音 / 画面特效（与设置页写的是同一对设置项） */
+  soundOn: boolean;
+  fxOn: boolean;
   levelText: string;
   focusText: string;
   /** 浏览 / 演出 / 演示 + 当前年份，状态章第一枚 */
@@ -55,6 +58,10 @@ export interface StatusBarHost {
   toggleProvinceTiers(): void;
   /** 标点名字上图开关 */
   togglePlaceLabels(): void;
+  /** 演出声音开关（唯一入口：状态栏；设置页与命令面板也读写同一项） */
+  toggleSound(): void;
+  /** 演出画面特效开关（唯一入口：状态栏；设置页与命令面板也读写同一项） */
+  toggleFx(): void;
   /** 打开聚焦选择器（国家 / 一级行政区） */
   openFocusPicker(): void;
   /** 自定义底图世界（⋯ 菜单里的手动切换） */
@@ -245,6 +252,8 @@ export class StatusBar {
       m.showText,
       m.graticule,
       m.provinceTiers,
+      m.soundOn,
+      m.fxOn,
       m.levelText,
       m.focusText,
       m.modeText,
@@ -339,6 +348,20 @@ export class StatusBar {
       m.placeLabels,
       "点一下开关标点名字上图（按权重自动分配：3 必出、2 挤不下就让位、1 只在选中时出）",
       () => this.host.togglePlaceLabels()
+    );
+    // 声音 / 特效只有这一处开关按钮（时间条与演出台上的同名按钮已撤），
+    // 读写的是设置页同一对字段，状态始终一致。
+    toggleChip(
+      `声音 ${m.soundOn ? "开" : "关"}`,
+      m.soundOn,
+      "点一下开关演出音效（与设置页「演出音效」是同一项；只在播放故事时出声）",
+      () => this.host.toggleSound()
+    );
+    toggleChip(
+      `特效 ${m.fxOn ? "开" : "关"}`,
+      m.fxOn,
+      "点一下开关演出画面特效（与设置页「画面特效」是同一项；只在播放故事时生效）",
+      () => this.host.toggleFx()
     );
     // 边界层级换成可以点的按钮组（原来只是「边界：洲国省」的只读文字）。
     // chips 是 flex 容器，appendChild 就是把它插到「省名」之后、「聚焦」之前。

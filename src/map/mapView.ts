@@ -438,8 +438,7 @@ export class FangyuMapView extends ItemView {
   private propsC: AnimProps = { ...NEUTRAL };
   private playBtn?: HTMLButtonElement;
   private speedBtn?: HTMLButtonElement;
-  private sndBtn?: HTMLButtonElement;
-  private fxChip?: HTMLButtonElement;
+
   private fx?: PixiFx;
   private fxCanvas?: HTMLCanvasElement;
   private fxLoading = false;
@@ -1071,10 +1070,7 @@ export class FangyuMapView extends ItemView {
         this.toggleCameraFollow();
         this.updateStatus();
       },
-      getSoundEnabled: () => this.plugin.settings.soundEnabled !== false,
-      toggleSound: () => this.toggleSound(),
-      getFxEnabled: () => this.plugin.settings.fxEnabled !== false,
-      toggleFx: () => this.toggleFx(),
+      // 声音 / 特效开关只在顶部状态栏；演出台不再摆同名按钮
       // 拍镜头帧要读当前视图（16 号批 4）
       getView: () => ({ lng: this.center.lng, lat: this.center.lat, zoom: this.zoom }),
       // 导出入口收在演出台的 ⋯ 里（16 号批 5），实际执行仍是那几个命令
@@ -2098,21 +2094,7 @@ export class FangyuMapView extends ItemView {
       this.cycleSpeed();
     };
 
-    const snd = bar.createEl("button", { cls: "fy-btn fy-time-sound", text: "声" });
-    this.sndBtn = snd;
-    snd.title = "演出声音（开/关）";
-    snd.onclick = () => {
-      snd.blur();
-      this.toggleSound();
-    };
-
-    const fx = bar.createEl("button", { cls: "fy-btn fy-time-fx", text: "效" });
-    this.fxChip = fx;
-    fx.title = "演出画面特效（开/关）";
-    fx.onclick = () => {
-      fx.blur();
-      this.toggleFx();
-    };
+    // 声音 / 特效开关不再在时间条上重复：顶部状态栏是唯一按钮入口
 
     this.timeAlive = bar.createDiv({ cls: "fy-alive" });
     this.timeRange.setAttribute("aria-label", "年份播放头");
@@ -2289,12 +2271,6 @@ export class FangyuMapView extends ItemView {
     // 视图半加载（onLoad 中途出错留下一个没有运行时的实例）时，演出台的切场会经过这里；
     // 断言炸掉的话切场整条链静默失败，演出册点了没反应。
     this.sceneRuntime?.syncTimeBar();
-    const on = this.plugin.settings.soundEnabled !== false;
-    this.sndBtn?.setText(on ? "声" : "静");
-    this.sndBtn?.toggleClass("is-off", !on);
-    const fx = this.plugin.settings.fxEnabled !== false;
-    this.fxChip?.setText(fx ? "效" : "素");
-    this.fxChip?.toggleClass("is-off", !fx);
     this.syncPresentHud();
   }
 
@@ -2310,7 +2286,7 @@ export class FangyuMapView extends ItemView {
     this.sceneRuntime!.togglePlay();
   }
 
-  /** 演出台头部 / 命令面板共用：切换声音并立即生效（无需重建索引） */
+  /** 状态栏 / 命令面板 / 设置页共用：切换声音并立即生效（无需重建索引） */
   toggleSound(): void {
     const on = this.plugin.settings.soundEnabled === false;
     this.plugin.settings.soundEnabled = on;
@@ -2321,6 +2297,7 @@ export class FangyuMapView extends ItemView {
       this.audio?.seek(this.year);
     }
     this.syncTimeBar();
+    this.updateStatus(true);
   }
 
   /** 从当前谱面派生音效事件；只保留演出轨里的标点/路线 */
@@ -2481,7 +2458,7 @@ export class FangyuMapView extends ItemView {
     };
   }
 
-  /** 演出台 / 时间条 / 命令面板共用：切换画面特效并立即生效 */
+  /** 状态栏 / 命令面板 / 设置页共用：切换画面特效并立即生效 */
   toggleFx(): void {
     const on = this.plugin.settings.fxEnabled === false;
     this.plugin.settings.fxEnabled = on;
@@ -2489,6 +2466,7 @@ export class FangyuMapView extends ItemView {
     if (!on) this.fx?.setEnabled(false);
     else this.syncFx();
     this.syncTimeBar();
+    this.updateStatus(true);
   }
 
   fxReport(): Record<string, unknown> {
@@ -2803,6 +2781,8 @@ export class FangyuMapView extends ItemView {
       toggleGraticule: () => this.toggleGraticule(),
       toggleProvinceTiers: () => this.toggleProvinceTiers(),
       togglePlaceLabels: () => this.togglePlaceLabels(),
+      toggleSound: () => this.toggleSound(),
+      toggleFx: () => this.toggleFx(),
       openFocusPicker: () => this.openFocusPicker(),
       worlds: () => (this.plugin.settings.worlds ?? []).map((w) => ({ id: w.id, name: w.name })),
       currentWorld: () => this.currentWorld,
@@ -2906,6 +2886,8 @@ export class FangyuMapView extends ItemView {
       graticule: s.globeGraticule,
       provinceTiers: s.provinceLabelTiers,
       placeLabels: s.placeLabels,
+      soundOn: s.soundEnabled !== false,
+      fxOn: s.fxEnabled !== false,
       levelText: lvOn,
       focusText: focusTxt,
       modeText,

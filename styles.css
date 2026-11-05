@@ -7452,13 +7452,6 @@ body.theme-dark .fy-preset-btn.is-primary { color: #1f1a14; }
 }
 
 
-/* 时间条与演出台的演出声音 / 画面特效开关 */
-.fy-time-sound.is-off,
-.fy-time-fx.is-off,
-.fy-show-actions .abtn.is-off {
-  opacity: .42;
-}
-
 /* ---------- 首次使用三步教练层 ---------- */
 .fy-tour {
   position: absolute;
