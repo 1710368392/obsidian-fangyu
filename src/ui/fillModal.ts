@@ -1,6 +1,6 @@
 /** 一键补齐的预览卡：勾选 / 按类型剔除 / 按轨道剔除，确认后整批落轨。 */
 import { Modal, type App } from "obsidian";
-import { fillLanes, type FillPlan } from "../show/laneFill";
+import { previewFill, type FillPreview } from "../show/laneFill";
 import { styleFangyuModal } from "./modalStyle";
 
 export interface FillCandidateView {
@@ -30,8 +30,9 @@ export class FillPreviewModal extends Modal {
   /** 只往指定轨补；auto = 顺次 first-fit */
   private mode: "auto" | "only" = "auto";
   private onlyLane = 0;
-  /** 按轨道剔除：勾掉一条轨，落在该轨的候选就不进本批 */
-  private mutedLanes = new Set<number>();
+  /** 按轨道剔除：勾掉一条轨，落在该轨的候选就不进本批。
+   *  存候选 key 而不是轨号：剩余候选会重新铺轨，轨号一变就会剔错人。 */
+  private mutedKeys = new Set<string>();
   /** 预计落轨（用本场现有轨道算，mode 变了重算） */
   private laneOf = new Map<string, number>();
   private counts = new Map<number, number>();
@@ -44,22 +45,21 @@ export class FillPreviewModal extends Modal {
     this.replan();
   }
 
-  /** 按当前模式重算预计落轨；剔除只影响入批，不改预计标注。 */
+  /** 按当前模式 + 当前可见候选（已剔类型）重算预计落轨与每轨条数。
+   *  类型剔除后必须重跑，否则 chip 计数与预计轨数还停在打开弹窗那一刻。 */
   private replan(): void {
-    const plan: FillPlan = fillLanes(
+    const pre: FillPreview = previewFill(
       this.opts.baseLanes ?? [],
-      this.opts.candidates.map((c) => ({ key: c.key, start: c.start, end: c.end })),
+      this.visible()
+        .filter((c) => !this.mutedKeys.has(c.key))
+        .map((c) => ({ key: c.key, start: c.start, end: c.end })),
       this.opts.fallback,
       (key) => this.opts.rangeOf(key),
       this.mode === "only" ? { lane: this.onlyLane } : undefined
     );
-    this.laneOf.clear();
-    this.counts.clear();
-    for (const p of plan.placed) {
-      this.laneOf.set(p.key, p.lane);
-      this.counts.set(p.lane, (this.counts.get(p.lane) ?? 0) + 1);
-    }
-    const maxLane = plan.placed.reduce((m, p) => Math.max(m, p.lane), -1);
+    this.laneOf = pre.laneOf;
+    this.counts = pre.laneCounts;
+    const maxLane = pre.plan.placed.reduce((m, p) => Math.max(m, p.lane), -1);
     this.laneOptions = Math.max(1, this.opts.baseLanes?.length ?? 0, maxLane + 1);
     if (this.onlyLane >= this.laneOptions) this.onlyLane = this.laneOptions - 1;
   }
@@ -80,7 +80,7 @@ export class FillPreviewModal extends Modal {
   }
 
   private laneMuted(c: FillCandidateView): boolean {
-    return this.mutedLanes.has(this.laneOf.get(c.key) ?? 0);
+    return this.mutedKeys.has(c.key);
   }
 
   private picked(): FillCandidateView[] {
@@ -106,6 +106,9 @@ export class FillPreviewModal extends Modal {
       b.addEventListener("click", () => {
         if (this.muted.has(kind)) this.muted.delete(kind);
         else this.muted.add(kind);
+        // 可见候选变了 → 预计落轨重排；旧轨剔除一并清掉
+        this.mutedKeys.clear();
+        this.replan();
         this.render();
       });
     }
@@ -129,7 +132,7 @@ export class FillPreviewModal extends Modal {
     auto.addEventListener("click", () => {
       if (this.mode === "auto") return;
       this.mode = "auto";
-      this.mutedLanes.clear();
+      this.mutedKeys.clear();
       this.replan();
       this.render();
     });
@@ -138,7 +141,7 @@ export class FillPreviewModal extends Modal {
     only.addEventListener("click", () => {
       if (this.mode === "only") return;
       this.mode = "only";
-      this.mutedLanes.clear();
+      this.mutedKeys.clear();
       this.replan();
       this.render();
     });
@@ -150,7 +153,7 @@ export class FillPreviewModal extends Modal {
       sel.value = String(this.onlyLane);
       sel.addEventListener("change", () => {
         this.onlyLane = Number(sel.value);
-        this.mutedLanes.clear();
+        this.mutedKeys.clear();
         this.replan();
         this.render();
       });
@@ -160,14 +163,25 @@ export class FillPreviewModal extends Modal {
     const laneIds = Array.from(this.counts.keys()).sort((a, b) => a - b);
     for (const lane of laneIds) {
       const n = this.counts.get(lane) ?? 0;
-      const b = laneChips.createEl("button", {
-        cls: `chip ${this.mutedLanes.has(lane) ? "" : "on"}`,
-      });
+      const b = laneChips.createEl("button", { cls: "chip on" });
       b.setText(`第 ${lane + 1} 轨 ${n}`);
       b.title = "勾掉这一轨：落在该轨的候选不进本批";
       b.addEventListener("click", () => {
-        if (this.mutedLanes.has(lane)) this.mutedLanes.delete(lane);
-        else this.mutedLanes.add(lane);
+        // 整轨剔除 = 把这轨当前的候选记为剔除；剩余候选随后重排，计数跟着变
+        for (const c of this.visible()) {
+          if ((this.laneOf.get(c.key) ?? -1) === lane) this.mutedKeys.add(c.key);
+        }
+        this.replan();
+        this.render();
+      });
+    }
+    if (this.mutedKeys.size) {
+      const undo = laneChips.createEl("button", { cls: "chip" });
+      undo.setText(`恢复轨道 · ${this.mutedKeys.size} 条`);
+      undo.title = "把按轨道剔除的候选放回本批";
+      undo.addEventListener("click", () => {
+        this.mutedKeys.clear();
+        this.replan();
         this.render();
       });
     }
@@ -210,10 +224,25 @@ export class FillPreviewModal extends Modal {
   private footerText?: HTMLElement;
   private goBtn?: HTMLButtonElement;
 
+  /** 预计轨数 = 真的按本批候选跑一遍 `fillLanes` 的轨数（含尾部空轨），
+   *  与 `applyFill` 落盘后的行数同口径；别再数「不同轨号」凑一个数。 */
   private updateFooter(): void {
-    const n = this.picked().length;
-    const lanes = new Set(this.picked().map((c) => this.laneOf.get(c.key) ?? 0)).size;
-    if (this.footerText) this.footerText.setText(`将补齐 ${n} 条 · 预计 ${lanes} 轨（整批一条撤销）`);
+    const picked = this.picked();
+    const pre: FillPreview = previewFill(
+      this.opts.baseLanes ?? [],
+      picked.map((c) => ({ key: c.key, start: c.start, end: c.end })),
+      this.opts.fallback,
+      (key) => this.opts.rangeOf(key),
+      this.mode === "only" ? { lane: this.onlyLane } : undefined
+    );
+    const n = pre.plan.placed.length;
+    if (this.footerText) {
+      this.footerText.setText(
+        n
+          ? `将补齐 ${n} 条 · 落盘 ${pre.totalLanes} 轨（含尾部空轨，整批一条撤销）`
+          : "当前没有可补齐的候选"
+      );
+    }
     if (this.goBtn) this.goBtn.disabled = n === 0;
   }
 }

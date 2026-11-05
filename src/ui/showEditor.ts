@@ -28,7 +28,7 @@ import { overlappingCameras, overlapsRange, spanGeometry, storyboardOrder, story
 import { buildShowTemplate, type TemplateOutput } from "../show/templates";
 import { buildAutoCameras, type AutoCamMode, type AutoCamPoint } from "../show/autoCamera";
 import { NewShowWizard } from "./newShowWizard";
-import { effectiveRange, clipRangeOf } from "../show/effectiveRange";
+import { effectiveRange, clipRangeOf, withClipRange } from "../show/effectiveRange";
 import { type RangeV1 } from "../core/schema/types";
 import { FillPreviewModal, type FillCandidateView } from "./fillModal";
 
@@ -556,6 +556,8 @@ export class ShowEditor {
       // 不保住本地这两列，写完这一次 refresh 就会把条打回旧位置，重建后再跳回来（闪）
       next.places = this.data.places;
       next.routes = this.data.routes;
+      // 覆盖片段刚松手就已经乐观上屏；演出文件还没落盘时别让索引里的旧 range 打回来
+      next.clipRanges = this.data.clipRanges;
       next.schedule = this.data.schedule;
       next.timebase = this.data.timebase;
     }
@@ -1180,6 +1182,16 @@ export class ShowEditor {
       row.route.start = from;
       row.route.end = to;
     }
+    this.invalidateRows();
+  }
+
+  /** 覆盖片段拖动：只改本场的 `clipRanges`，绝不碰素材笔记的内存副本。
+   *  素材区间被改了的话，「恢复跟随笔记」清掉覆盖后会读回那个脏值，
+   *  界面直到重建索引（reload）才回到笔记里的真实区间。 */
+  private stageClipRange(key: string, from: number, to: number): void {
+    const d = this.data;
+    if (!d) return;
+    d.clipRanges = withClipRange(d.clipRanges, key, from, to);
     this.invalidateRows();
   }
 
@@ -2118,7 +2130,10 @@ export class ShowEditor {
       await this.queue(() => this.applyIntervalNow(row, start, end, drop));
     } catch (e) {
       // 拖拽路径已经乐观落位过，写回失败要把内存里的区间退回去，否则画面和笔记不一致
-      if (orig) this.stageInterval(row, orig.from, orig.to);
+      if (orig) {
+        if (row.overridden) this.stageClipRange(row.key, orig.from, orig.to);
+        else this.stageInterval(row, orig.from, orig.to);
+      }
       new Notice(`方舆：这次改动没写进笔记（${String((e as Error).message || e)}），已保留画面上的结果`);
       this.render();
     }
@@ -3257,6 +3272,13 @@ export class ShowEditor {
     const ok = await this.host.writeClipRange(row.key, { start: s, end: e });
     if (!ok) {
       if (laneChanged) this.stageLanes(prevLanes);
+      // 松手时乐观写进内存的覆盖区间也要退回去，别让失败值留在下一次重算里
+      if (this.data) {
+        this.data.clipRanges = {
+          ...this.data.clipRanges,
+          [row.key]: { start: before.start, end: before.end },
+        };
+      }
       new Notice("片段区间写回失败（这一场还没有演出文件）");
       this.host.refresh();
       return;
@@ -3289,9 +3311,12 @@ export class ShowEditor {
     const restore = async (r: RangeV1 | null) => {
       await this.host.writeClipRange(key, r ? { start: r.start, end: r.end } : null);
       this.host.refresh();
+      this.host.refreshProps();
     };
     this.host.pushOp(after ? "片段区间覆盖" : "恢复跟随笔记", () => restore(before), () => restore(after));
     this.host.refresh();
+    // 属性页的「本场」行也写着覆盖状态，跟着一起换，别等重新选中
+    this.host.refreshProps();
   }
 
   /** 一键补齐：预览候选 → 按 first-fit 铺进空谱面，整批只占一条撤销。 */
@@ -4199,7 +4224,11 @@ export class ShowEditor {
       // s0/e0 就是拖拽起点那一刻的区间（声明后没人改过），比再读一次 row 更准：
       // row 是索引里的活对象，中途重排过就可能已经不是「原来那个位置」了
       const orig = { from: s0, to: e0 };
-      if (moved) this.stageInterval(row, curS, curE);
+      // 覆盖片段只动本场区间；普通片段才动素材笔记（含内存里的那份）
+      if (moved) {
+        if (row.overridden) this.stageClipRange(row.key, curS, curE);
+        else this.stageInterval(row, curS, curE);
+      }
       if (this.renderDeferred) { this.renderDeferred = false; this.render(); }
       if (!moved) { this.selectTrack(row.key); return; }
       this.suppressClick = true;

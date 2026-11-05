@@ -56,6 +56,17 @@ export function effectiveRangeAt(
   return effectiveRange(material, range ?? null);
 }
 
+/** 覆盖片段拖动后的本场区间表：返回新表，只写这一场的覆盖；
+ *  素材笔记的区间（内存里的对象）一个字段都不碰。 */
+export function withClipRange(
+  ranges: Record<string, RangeV1>,
+  key: string,
+  start: number,
+  end: number
+): Record<string, RangeV1> {
+  return { ...ranges, [key]: { start, end } };
+}
+
 /** 片段覆盖的落盘形态：两端都必须是有限数；全空返回 null（= 跟随）。 */
 export function clipRangeOf(
   start: number | null,

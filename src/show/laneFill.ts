@@ -93,6 +93,34 @@ export function insertIntoLanes(
   return { lanes: copy, lane: at, created: true };
 }
 
+/** 预览一次补齐的落轨结果：预计轨号 / 每轨条数 / 最终轨数。
+ *  `totalLanes` 就是 `fillLanes(...).lanes.length`，已含 `compactLanes` 那条
+ *  尾部拖拽落点空轨；调用方展示「预计轨数」别再自己数不同轨号。 */
+export interface FillPreview {
+  plan: FillPlan;
+  laneOf: Map<string, number>;
+  laneCounts: Map<number, number>;
+  /** 落盘后的轨道数（含尾部空轨），与 `fillLanes` 的返回完全同口径 */
+  totalLanes: number;
+}
+
+export function previewFill(
+  base: string[][],
+  candidates: FillCandidate[],
+  fallback: { start: number; end: number },
+  spanOf: SpanOf,
+  opts?: FillOptions
+): FillPreview {
+  const plan = fillLanes(base, candidates, fallback, spanOf, opts);
+  const laneOf = new Map<string, number>();
+  const laneCounts = new Map<number, number>();
+  for (const p of plan.placed) {
+    laneOf.set(p.key, p.lane);
+    laneCounts.set(p.lane, (laneCounts.get(p.lane) ?? 0) + 1);
+  }
+  return { plan, laneOf, laneCounts, totalLanes: plan.lanes.length };
+}
+
 /** 一键补齐：候选按开始年排序，逐条 first-fit 到已有轨；都满就新开一条。
  *  `opts.lane` 给了就只认这一轨：放不下的一条一律新开轨（不落到别的已占轨）。 */
 export function fillLanes(

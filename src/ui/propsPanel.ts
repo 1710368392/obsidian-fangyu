@@ -52,7 +52,7 @@ import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, resolveIcon
 import { formatSpan, formatYear } from "../geo/year";
 import { fmtInterval } from "./timeTracks";
 import { effectiveRange, type MaterialRange } from "../show/effectiveRange";
-import { insertIntoLanes, type LaneSpan, type SpanOf } from "../show/laneFill";
+import { insertIntoLanes, type SpanOf } from "../show/laneFill";
 import { lanesEqual } from "../scene/lanes";
 import { routeLayerOf } from "../map/layers";
 import type FangyuPlugin from "../main";
@@ -1420,16 +1420,6 @@ export class PropsPanel {
 
     if (laneIdx >= 0) return;
 
-    const span: LaneSpan = { start: eff.start, end: eff.end };
-    const spanOf: SpanOf = (k) => {
-      const p = k.startsWith("p:") ? this.host.plugin.index.places.find((x) => "p:" + x.id === k) ?? null : null;
-      const rt = k.startsWith("r:") ? this.host.plugin.index.routes.find((x) => "r:" + x.path === k) ?? null : null;
-      const m = p ?? rt;
-      if (!m) return null;
-      const e = effectiveRange(m, ranges.get(k));
-      return { start: e.start, end: e.end };
-    };
-
     const pick = row("加入");
     const sel = pick.createEl("select", { cls: "fy-props-select" });
     for (let i = 0; i < lanes.length; i++) sel.createEl("option", { text: `第 ${i + 1} 轨`, value: String(i) });
@@ -1439,9 +1429,41 @@ export class PropsPanel {
     const add = pick.createEl("button", { cls: "fy-btn fy-btn-mini", text: "加入本场" });
     add.title = "把这个素材写进本场轨道（只改演出文件）";
     add.onclick = async () => {
-      const before = lanes.map((lane) => lane.slice());
+      // 每次点击都按**当前**演出文件重算：不重选就再点，闭包里那份 lanes 已经是旧盘面，
+      // 拿它插入会以为「刚加进去」、再写一遍盘，甚至报成另一个轨号。
+      const cur = this.host.plugin.showLanesOf(active);
+      if (!cur) {
+        new Notice("方舆：演出数据已关闭，无法加入本场");
+        return;
+      }
+      const hit = cur.findIndex((lane) => lane.includes(key));
+      if (hit >= 0) {
+        new Notice(`方舆：已在本场 · 第 ${hit + 1} 轨`);
+        return;
+      }
+      const curRanges = this.host.plugin.showClipRangesOf(active);
+      const live =
+        (key.startsWith("p:") ? this.host.plugin.index.places.find((x) => "p:" + x.id === key) : null) ??
+        (key.startsWith("r:") ? this.host.plugin.index.routes.find((x) => "r:" + x.path === key) : null) ??
+        material;
+      const curEff = effectiveRange(live, curRanges.get(key));
+      const curSpanOf: SpanOf = (k) => {
+        const p = k.startsWith("p:") ? this.host.plugin.index.places.find((x) => "p:" + x.id === k) ?? null : null;
+        const rt = k.startsWith("r:") ? this.host.plugin.index.routes.find((x) => "r:" + x.path === k) ?? null : null;
+        const m = p ?? rt;
+        if (!m) return null;
+        const e = effectiveRange(m, curRanges.get(k));
+        return { start: e.start, end: e.end };
+      };
+      const before = cur.map((lane) => lane.slice());
       const at = sel.value === "new" ? before.length : Number(sel.value);
-      const res = insertIntoLanes(before, key, span, spanOf, at);
+      const res = insertIntoLanes(
+        before,
+        key,
+        { start: curEff.start, end: curEff.end },
+        curSpanOf,
+        at
+      );
       if (lanesEqual(before, res.lanes)) {
         new Notice("方舆：已在本场，无需重复加入");
         return;
@@ -1455,6 +1477,8 @@ export class PropsPanel {
       new Notice(`已加入本场 · 第 ${res.lane + 1} 轨`);
       this.host.refreshTracks();
       this.host.refresh();
+      // 状态行 / 按钮区块换成「已在本场 · 第 N 轨」，不用关面板再开
+      this.host.dock.refreshToolBody("props");
     };
   }
 
