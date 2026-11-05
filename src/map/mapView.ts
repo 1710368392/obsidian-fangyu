@@ -65,6 +65,7 @@ import {
   paletteTheme,
 } from "./palette";
 import { lineUnit } from "./units";
+import { advanceFlowPhase, bboxOnScreen, flowShouldRun } from "./flowGate";
 import { loadOutline, Outline } from "./outline";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, dropWorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
@@ -148,6 +149,8 @@ export const fyDiag: {
   ensureSize: number;
   syncPrec: number; syncPrecLoad: number;
   refresh: number; setWorld: number; fit: number; animate: number;
+  /** 流动循环真正的 rAF 回调次数：门控测试就靠它看「有没有空转」 */
+  flowTick: number;
 } = {
   invalidate: 0, syncDraw: 0, lastSyncDrawAt: 0,
   draw: 0, drawMsMax: 0, lastDrawAt: 0,
@@ -155,6 +158,7 @@ export const fyDiag: {
   ensureSize: 0,
   syncPrec: 0, syncPrecLoad: 0,
   refresh: 0, setWorld: 0, fit: 0, animate: 0,
+  flowTick: 0,
 };
 if (typeof window !== "undefined") (window as any).__fyDiag = fyDiag;
 import { rewriteCoord } from "../index/coordWrite";
@@ -667,6 +671,12 @@ export class FangyuMapView extends ItemView {
     });
     this.ro.observe(this.mapWrap);
     this.registerDomEvent(window, "resize", () => this.resize());
+    // 流动循环的门控唤醒/停摆：窗口失焦或隐藏就停，回来再起——相位原样保留。
+    this.registerDomEvent(window, "blur", () => this.stopFlow());
+    this.registerDomEvent(window, "focus", () => this.flowSync());
+    this.registerDomEvent(document, "visibilitychange", () => this.flowSync());
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.flowSync()));
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.flowSync()));
     // 不依赖 RO 的兜底：每 400ms 比对一次容器尺寸。
     // 收起侧栏时 RO 只报了一次（甚至一次不报），画布就一直卡在旧宽度，右侧留一条空白。
     this.sizeWatch = window.setInterval(() => this.ensureSize(), 400);
@@ -4314,18 +4324,36 @@ export class FangyuMapView extends ItemView {
     return clamp((y - eff.start) / (end - eff.start), 0, 1);
   }
 
-  /** 有「流动」路线时保持一条轻量刷新循环 */
+  /** 有「流动」路线时保持一条轻量刷新循环。
+   *
+   *  门控（flowGate）：只有**真的会被看见**的流动才跑——
+   *    - 至少一条 `flow > 0`、未被隐藏（图层/行级/演出接管/范围过滤）的路线；
+   *    - 该路线的投影包围盒落在画布内（允许 32px 余量，不做精确裁剪）；
+   *    - 画布可见：容器在文档里、本标签页在前台、窗口聚焦、未暂停。
+   *  全图不可见（窗口失焦 / 隐藏 / 切走）时停掉 rAF；回来时按上次相位继续，
+   *  用真实经过时间推进（上限 100ms/帧），相位不丢也不跳大步。
+   *  多条路线共用这一条循环；逐帧导出由导出器冻结相位。 */
   private ensureFlow() {
     if (this.flowRaf) return;
     if (!this.plugin.index.routes.some((r) => r.flow > 0)) return;
+    let last = performance.now();
     const step = () => {
-      // 视图已销毁 / 标签页在后台就停掉，别空转
-      if (!this.containerEl.isConnected || document.hidden) {
+      // 视图已销毁 / 标签页在后台 / 窗口失焦 → 停掉循环，别空转（回来重新起）
+      if (!this.flowCanvasVisible()) {
         this.flowRaf = 0;
         return;
       }
-      this.flowPhase = (this.flowPhase + 0.55) % 3600;
-      if (this.isViewActive()) this.invalidate();
+      // 没有一条「看得见」的流动 → 循环整个停下；下次绘制/切回前台再唤醒
+      if (!this.flowShouldTick()) {
+        this.flowRaf = 0;
+        return;
+      }
+      const now = performance.now();
+      const dt = now - last;
+      last = now;
+      this.flowPhase = advanceFlowPhase(this.flowPhase, dt);
+      fyDiag.flowTick++;
+      this.invalidate();
       this.flowRaf = requestAnimationFrame(step);
     };
     this.flowRaf = requestAnimationFrame(step);
@@ -4336,6 +4364,53 @@ export class FangyuMapView extends ItemView {
       cancelAnimationFrame(this.flowRaf);
       this.flowRaf = 0;
     }
+  }
+
+  /** 从「看不见」回到「看得见」时唤醒循环（切回标签页 / 窗口重新聚焦 / 图层重开）。
+   *  相位原样保留，`last` 在 ensureFlow 里重置为当前时刻，所以不会跳一大步。 */
+  private flowWake() {
+    if (this.flowRaf) return;
+    if (!this.flowCanvasVisible()) return;
+    if (!this.flowShouldTick()) return;
+    this.ensureFlow();
+  }
+
+  /** 焦点 / 可见性 / 标签页变化后的同步：不该跑就停，该跑就起。 */
+  private flowSync() {
+    if (this.flowRaf && !this.flowCanvasVisible()) {
+      this.stopFlow();
+      return;
+    }
+    this.flowWake();
+  }
+
+  /** 画布本身是否该跑：容器在文档里、标签页在前台、窗口聚焦、不是逐帧导出。
+   *  单独抽出来给 ensureFlow / flowWake / flowShouldTick 共用——失焦后任何一次
+   *  重绘都从这条路径重启，只看 `document.hidden` 会漏掉「窗口失焦但没隐藏」。 */
+  private flowCanvasVisible(): boolean {
+    return this.containerEl.isConnected && !document.hidden && document.hasFocus() && this.isViewActive();
+  }
+
+  /** 门控判定：有没有「真的会被看见」的流动路线。visiblePlaces 的图层/行级/
+   *  演出接管/范围过滤过滤会把标点藏掉，但路线不跟着 visiblePlaces 走，
+   *  所以要单独按 routeHidden + 投影包围盒过一遍。 */
+  private flowShouldTick(): boolean {
+    const active = this.flowCanvasVisible() && !this.stillExport;
+    const routes: Array<{ flow: number; hidden: boolean; onScreen: boolean }> = [];
+    for (const r of this.plugin.index.routes) {
+      if (!(r.flow > 0)) continue;
+      const hidden = this.routeHidden(r);
+      routes.push({ flow: r.flow, hidden, onScreen: hidden ? false : this.flowBBoxOnScreen(r) });
+    }
+    return flowShouldRun(routes, { active, paused: false });
+  }
+
+  /** 路线投影包围盒（含手柄半径）是否落进画布（加 32px 边距，不做精确裁剪）。 */
+  private flowBBoxOnScreen(r: FangyuRoute): boolean {
+    if (!r.stops.length) return false;
+    const pts = r.stops.map((st) => this.project({ gLng: st.gLng, gLat: st.gLat }));
+    if (pts.every((p) => p.visible === false)) return false;
+    return bboxOnScreen(pts, this.w, this.h);
   }
 
   /**
