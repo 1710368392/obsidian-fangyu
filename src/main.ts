@@ -31,6 +31,9 @@ export default class FangyuPlugin extends Plugin {
   settings!: FangyuSettings;
   index!: PlaceIndex;
   history!: EditHistory;
+  /** 演出幕接管的聚焦：运行期覆盖，不写 settings、不落盘。
+   *  演出熄灭 / 切场 / 停止时清空，画面回到用户自己的 settings.focus。 */
+  private actFocus: { country: string; admin1: string } | null = null;
   /** 设置写盘串行链：并发 saveData 的完成顺序不确定，旧调后完成会把新状态覆盖回去。 */
   private saveQueue: Promise<void> = Promise.resolve();
 
@@ -1073,6 +1076,16 @@ export default class FangyuPlugin extends Plugin {
       const v = leaf.view;
       if (v instanceof FangyuMapView) v.refresh();
     }
+  }
+
+  /** 演出幕接管聚焦（只在内存里生效；null = 收回覆盖，回到用户设置） */
+  setActFocus(focus: { country: string; admin1: string } | null): void {
+    this.actFocus = focus;
+  }
+
+  /** 取景 / 渲染读的聚焦：演出覆盖优先，否则用户自己写的 settings.focus */
+  get effectiveFocus(): { country: string; admin1: string } {
+    return this.actFocus ?? this.settings.focus;
   }
 
   /**

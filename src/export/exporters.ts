@@ -232,7 +232,7 @@ export class Exporters {
     globe: boolean;
     cam: { center: { lng: number; lat: number }; zoom: number };
   }> {
-    const focus = this.host.plugin.settings.focus;
+    const focus = this.host.plugin.effectiveFocus;
     const off = document.createElement("canvas");
     off.width = Math.max(1, Math.round(opts.mapW * opts.S));
     off.height = Math.max(1, Math.round(opts.mapH * opts.S));
@@ -365,7 +365,7 @@ export class Exporters {
     // 全国图版自动横版：中国是横向的，A4 竖版上下会空掉一半。
     // 场景图版仍按用户设置（设定集多为竖版）。
     // 聚焦态不算全国图版——它按用户设置定向（聚焦对象形状各异，见下面取景分支）。
-    const focus = this.host.plugin.settings.focus;
+    const focus = this.host.plugin.effectiveFocus;
     const hasFocus = !!(focus.country || focus.admin1);
     const national =
       !this.host.plugin.index.scope && !this.host.currentWorld && this.host.basemap === "outline" && !hasFocus;
@@ -662,7 +662,7 @@ export class Exporters {
     if (years.length === 1) return this.exportPlate({ year: years[0], title: opts.title, dir: opts.dir });
 
     const st = this.host.plugin.settings;
-    const focus = st.focus;
+    const focus = this.host.plugin.effectiveFocus;
     const hasFocus = !!(focus.country || focus.admin1);
     const national =
       !this.host.plugin.index.scope && !this.host.currentWorld && this.host.basemap === "outline" && !hasFocus;

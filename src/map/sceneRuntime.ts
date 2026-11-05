@@ -219,10 +219,17 @@ export class SceneRuntime {
       this.scheduleSig = "";
       this.textSig = "";
       this.host.activeAct = null;
-      // 换场 / 熄灭：上一场的上场层覆盖立刻作废，画面交还图层面板
+      // 换场 / 熄灭：上一场的上场层覆盖与聚焦覆盖立刻作废，
+      // 画面交还图层面板与用户自己的静态聚焦
       this.host.showLayers = null;
+      this.host.plugin.setActFocus(null);
     }
-    if (!idx.storyPath || y == null) return;
+    if (!idx.storyPath || y == null) {
+      // 演出停止（全部年代）：聚焦覆盖收回，回到演前的静态聚焦
+      this.host.plugin.setActFocus(null);
+      this.scheduleSig = "";
+      return;
+    }
     const texts = idx.storyTexts ?? [];
     const active = texts.filter((t) => y >= t.from && y < t.to);
     let layers = idx.storySchedule?.layers;
@@ -251,7 +258,12 @@ export class SceneRuntime {
           }
         : null;
     }
-    if (!layers?.length && !focus && !view) return;
+    if (!layers?.length && !focus && !view) {
+      // 这一幕没有导演指令 = 不接管：聚焦覆盖收回，仍是用户自己的静态聚焦
+      this.host.plugin.setActFocus(null);
+      this.scheduleSig = "";
+      return;
+    }
     const sig = JSON.stringify({ layers: layers ?? null, focus: focus ?? null, view: view ?? null });
     if (sig === this.scheduleSig) return;
     this.scheduleSig = sig;
@@ -317,12 +329,12 @@ export class SceneRuntime {
       // 调度里没写层、或层名全没匹配上：不接管显隐，别把地图清空
       this.host.showLayers = null;
     }
-    if (act.focusText !== undefined) this.host.plugin.settings.focus = this.resolveActFocus(act.focusText);
+    if (act.focusText !== undefined) this.host.plugin.setActFocus(this.resolveActFocus(act.focusText));
     trace("applyAct", `${act.name} enter=${act.enter ?? "-"} layers=${ids ? ids.length : "-"}`);
-    // 保存 → 视图刷新链（saveSettings → refreshViews → refresh → fitToFocus）会重取景，
+    // 聚焦是运行期覆盖，不写 settings、不落盘；只走刷新链重取景，
     // **在它之后**再落镜头，幕的取景才是最终权威（2026-10-25 实测：顺序反了
     // 会被刷新链的取景覆盖，幕写的缩放根本落不了地）
-    void this.host.plugin.saveSettings();
+    this.host.plugin.refreshViews();
     this.host.panel.renderLayers();
     this.host.updateStatus();
     if (act.view) this.host.animateTo({ lng: act.view.lng, lat: act.view.lat }, act.view.zoom, 420);

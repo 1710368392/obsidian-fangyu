@@ -114,7 +114,7 @@ import {
   planPlaceLabels,
 } from "./render/placeLabels";
 import { MarkerFeedback } from "./feedback";
-import { SPIDER, markerRadius, type FeedbackLevel } from "./markerSpec";
+import { MARKER, SPIDER, markerRadius, type FeedbackLevel } from "./markerSpec";
 import { StatusBar, StatusBarModel } from "../ui/statusBar";
 import { FocusModal } from "../ui/focusModal";
 import { ToolDock } from "../ui/toolDock";
@@ -459,9 +459,6 @@ export class FangyuMapView extends ItemView {
   private actExit: { at: number; layers: Set<string> } | null = null;
   /** 点亮演出时的上场层覆盖（纯屏幕态）。null = 演出没说话，层显隐仍归图层面板 */
   private showLayers: Set<string> | null = null;
-  /** 进入演出前的用户聚焦；熄灭时恢复，避免演出调度把「中国·湖北」留在全库视图。
-   *  null = 本次会话开始时就在演出里，没有可靠的上一份用户聚焦，熄灭按空聚焦处理。 */
-  private focusBeforeShow: { country: string; admin1: string } | null = null;
   /** 首次使用的三步教练层 */
   private tour?: FirstRunTour;
   private tourClosed = false;
@@ -514,6 +511,10 @@ export class FangyuMapView extends ItemView {
   private worldAdmin2For = "";
   private worldAdmin2Loading = false;
   private bubbles: Array<{ x: number; y: number; r: number; key: string; places: Place[] }> = [];
+  /** 本帧可见点快照（drawStack 开头建立）：站点标记门控与标点渲染共用同一份可见集合 */
+  private framePlaces: Place[] = [];
+  /** framePlaces 的 id 索引，首次查询时才建：没有站点标记的图不必付这份开销 */
+  private framePlacesById: Map<string, Place> | null = null;
   private lastFit: any = null;
   private interactions = 0;
 
@@ -611,9 +612,6 @@ export class FangyuMapView extends ItemView {
 
     this.center = { ...this.plugin.settings.center };
     this.zoom = this.plugin.settings.zoom;
-    // 重载时如果直接落在演出里，没有可靠的「演出前聚焦」；熄灭时回到空聚焦，
-    // 而不是把上一场调度写下的省份留在全库浏览态。
-    this.focusBeforeShow = this.plugin.settings.activeScene ? { country: "", admin1: "" } : null;
 
     this.bindEvents();
     this.registerKeys();
@@ -1124,8 +1122,6 @@ export class FangyuMapView extends ItemView {
         try {
           const prev = this.plugin.settings.activeScene;
           if (path) this.clearTimeFilter();
-          // 从浏览态第一次点亮演出：记住用户原来的聚焦；A→B 换场不覆盖它。
-          if (path && !prev) this.focusBeforeShow = { ...this.plugin.settings.focus };
           this.plugin.settings.activeScene = path;
           // 熄灭 = 留在原图志范围内浏览全部素材；点「全库一图」才真正跳出范围
           if (path) {
@@ -1136,9 +1132,8 @@ export class FangyuMapView extends ItemView {
             this.plugin.settings.browseScope = folder;
             this.plugin.settings.browseScopeName =
               folder.split("/").pop()?.replace(/\.fangyu$/i, "") || "图志";
-            // 演出调度会把聚焦写进 settings.focus；熄灭时还给用户
-            this.plugin.settings.focus = this.focusBeforeShow ?? { country: "", admin1: "" };
-            this.focusBeforeShow = null;
+            // 演出调度只在内存里覆盖聚焦；熄灭时收回覆盖，settings.focus 原样还用户
+            this.plugin.setActFocus(null);
           }
           // 切场 / 熄灭：上一场的上场层覆盖立刻作废，画面交还图层管理
           this.showLayers = null;
@@ -2825,8 +2820,10 @@ export class FangyuMapView extends ItemView {
       .filter((k) => s.outlineLevels[k])
       .map((k) => lvName[k])
       .join("");
-    const focusTxt = s.focus.country
-      ? `聚焦：${countryZh(s.focus.country)}${s.focus.admin1 && s.focus.admin1 !== "全部" ? "·" + s.focus.admin1 : ""}`
+    // 演出幕的聚焦是运行期覆盖，状态栏显示「实际生效」的那一份
+    const focusNow = this.plugin.effectiveFocus;
+    const focusTxt = focusNow.country
+      ? `聚焦：${countryZh(focusNow.country)}${focusNow.admin1 && focusNow.admin1 !== "全部" ? "·" + focusNow.admin1 : ""}`
       : "";
     // 左上角跟「当前演出」走：取激活场景笔记的名称（演出台标题用的是同一个）
     const activeScene = this.plugin.index.sceneNotes.find(
@@ -2882,7 +2879,7 @@ export class FangyuMapView extends ItemView {
       modeText,
       modeKind,
       canExitShow: inShow,
-      focusClearable: !inShow && !!(s.focus.country || s.focus.admin1),
+      focusClearable: !inShow && !!(focusNow.country || focusNow.admin1),
       selectedText: selTxt,
       selectedColor: selColor,
       selectedStyleJson: sel ? JSON.stringify(sel.style ?? null) : "",
@@ -3073,7 +3070,33 @@ export class FangyuMapView extends ItemView {
       colorOf: (name) => v.colorOf(name),
       hexA: (hex, a) => v.hexA(hex, a),
       ensureFlow: () => v.ensureFlow(),
+      stopMarkerVisible: (stop) => v.stopMarkerVisible(stop),
     };
+  }
+
+  /** 站点标记门控：这一站此刻**没有可见标点**时才画标记，避免标记压在标点底盘上。
+   *  口径与标点渲染同源，逐条对应 renderMarkers / renderPoint 里的闸：
+   *   1. 无 placeId / 查不到点（内联坐标站、缺站）→ 没有标点；
+   *   2. 不在本帧 visiblePlaces()（图层隐藏、行级眼睛、单独查看、范围过滤、演出接管）→ 没有标点；
+   *   3. 图版导出且当年不存世（renderMarkers 点分支的 aliveAt 闸）→ 没有标点；
+   *   4. 球背或屏幕越界（renderPoint 的两道早退）→ 没有标点；
+   *   5. 不透明度 ≤ MARKER.skipAlpha（renderPoint 的淡出早退）→ 没有标点。
+   *  聚合气泡态不复刻分组：气泡就是这批点的可见表示，按「有可见标点」处理。
+   *  「被别的绘制盖住但本身仍在画」仍算可见——这里只判在不在画，不查遮挡像素。 */
+  private stopMarkerVisible(stop: { placeId?: string }): boolean {
+    const id = stop.placeId;
+    if (!id) return false;
+    if (!this.framePlacesById) {
+      this.framePlacesById = new Map(this.framePlaces.map((p) => [p.id, p]));
+    }
+    const p = this.framePlacesById.get(id);
+    if (!p) return false;
+    if (this.stillExport && this.year != null && !this.aliveAt(p, this.year)) return false;
+    const s = this.project(p);
+    if (s.visible === false) return false;
+    if (s.x < -20 || s.y < -20 || s.x > this.w + 20 || s.y > this.h + 20) return false;
+    const a = this.propsFor(p, this.actFxPoseFor(p));
+    return a.opacity * this.alphaOfPlace(p) > MARKER.skipAlpha;
   }
 
   /** 路线字段写回 / 路线块改写：实现随属性面板搬到 ui/propsPanel.ts。 */
@@ -4324,6 +4347,9 @@ private gridBreath(): number {
 
   private drawStack(ctx: CanvasRenderingContext2D) {
     const places = this.visiblePlaces();
+    // 本帧可见点快照：站点标记门控直接查这份，不再自己重算一遍可见性
+    this.framePlaces = places;
+    this.framePlacesById = null;
     const tier = this.effectiveTier(places);
     const solo = this.soloItemId && !this.stillExport ? this.soloItemId : null;
     if (!(solo || tier === 0 || this.player?.playing || this.year != null)) {
@@ -4753,7 +4779,7 @@ private gridBreath(): number {
       admin3: this.admin3,
       admin3Loading: this.admin3Loading,
       levels: this.plugin.settings.outlineLevels,
-      focus: this.plugin.settings.focus,
+      focus: this.plugin.effectiveFocus,
       rotating: this.rotating,
       graticuleOn: this.plugin.settings.outlineGraticule,
       scaleBarOn: this.plugin.settings.outlineScaleBar,
@@ -4821,7 +4847,7 @@ private gridBreath(): number {
       admin3: this.admin3,
       admin3Loading: this.admin3Loading,
       levels: this.plugin.settings.outlineLevels,
-      focus: this.plugin.settings.focus,
+      focus: this.plugin.effectiveFocus,
       labelsOn: this.plugin.settings.outlineLabels,
       rotating: this.rotating,
       gridFade: this.gridFade,
@@ -6519,8 +6545,9 @@ private gridBreath(): number {
 
   /** 聚焦变化后取景到对应范围 */
   fitToFocus() {
-    trace("fitToFocus", `country=${this.plugin.settings.focus.country || "-"}`);
-    const { country, admin1 } = this.plugin.settings.focus;
+    const focus = this.plugin.effectiveFocus;
+    trace("fitToFocus", `country=${focus.country || "-"}`);
+    const { country, admin1 } = focus;
     const corners = (b: [number, number, number, number]) =>
       this.fitToPlaces(
         [
@@ -6591,7 +6618,7 @@ private gridBreath(): number {
       this.fitAll(false);
       return;
     }
-    const f = this.plugin.settings.focus;
+    const f = this.plugin.effectiveFocus;
     if (f.country) {
       this.fitToFocus();
       this.fitSettled = true;
@@ -6608,7 +6635,7 @@ private gridBreath(): number {
 
   /** 聚焦目标的数据是否已就绪（world / admin1）——没就绪就等到了再取景 */
   private focusDataReady(): boolean {
-    const f = this.plugin.settings.focus;
+    const f = this.plugin.effectiveFocus;
     if (!f.country) return true;
     if (!this.world) return false;
     if (f.admin1 && f.country !== "中国" && !this.worldAdmin1) return false;
@@ -6622,7 +6649,7 @@ private gridBreath(): number {
       this.worldAdmin1 = await loadWorldAdmin1(this.app);
       // 聚焦指向某个外国时，取景要等 world（国界包围盒）和 admin1（省包围盒）都到位。
       // 数据晚到一步，取景就早跑一步，结果落在全世界——这里补一次。
-      const f = this.plugin.settings.focus;
+      const f = this.plugin.effectiveFocus;
       if (this.worldAdmin1 && f.country && f.country !== "中国") {
         if (!this.world) await this.ensureWorld();
         if (this.focusDataReady()) {

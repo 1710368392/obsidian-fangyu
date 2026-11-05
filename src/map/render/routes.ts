@@ -148,6 +148,16 @@ export interface RoutesRenderCtx {
   colorOf(name: string): string;
   hexA(hex: string, a: number): string;
   ensureFlow(): void;
+  /** 该站此刻有没有「可见标点」（有则让位给标点，不再叠站点标记）。
+   *  实现在视图里，复用标点渲染的可见性/透明度口径，不另起一套。 */
+  stopMarkerVisible(stop: { placeId?: string }): boolean;
+}
+
+/** 站点标记半径（px）：跟线宽走，并随缩放微调，钳在 [1.6, 5.6]。
+ *  低缩放时是贴着线的小点，放大后仍是「站」而不是「城」。 */
+function stopMarkRadius(zoom: number, width: number): number {
+  const z = Math.min(1, Math.max(0, (zoom - 2) / 12));
+  return Math.min(5.6, Math.max(1.6, (1.15 + width * 0.75) * (0.72 + 0.6 * z)));
 }
 
 class RoutesRenderer {
@@ -699,6 +709,51 @@ class RoutesRenderer {
     ctx.restore();
   }
 
+  /** 停靠站标记（`站点标记`）：画在每一站的位置上，颜色/粗细/透明度跟随路线样式。
+   *  只复用 drawOneRoute 已经投影好的锚点，不额外投影一遍——大量路线时这是主要开销。
+   *  站 i 归属「站 i-1 → i」那一段；首站没有入站段，跟第 0 段走。
+   *  画在路线之后、箭头之前：端点箭头不会被标记盖掉；选中手柄与交战队都在
+   *  drawStack 之后绘制，仍然压在最上面。 */
+  private drawStopMarks(
+    ctx: CanvasRenderingContext2D,
+    anchors: RoutesScreenPoint[],
+    r: FangyuRoute,
+    showProgress: boolean,
+    growOnly: boolean
+  ) {
+    if (r.stopMarks === false) return;
+    for (let i = 0; i < r.stops.length && i < anchors.length; i++) {
+      const a = anchors[i];
+      if (!a || a.visible === false || !this.inDisk(a)) continue;
+      // 这一站已经有可见标点：标记让位，别压在标点底盘上
+      if (this.host.stopMarkerVisible(r.stops[i])) continue;
+      // 故事态行进中只给已经抵达的站画标记，别把未来的停靠点提前剧透
+      if (growOnly) {
+        const at = r.stops[i].year ?? r.start;
+        if (at != null && this.host.year != null && this.host.year < at - 1e-9) continue;
+      }
+      const seg = i > 0 ? i - 1 : 0;
+      const so = r.segStyles?.[seg];
+      if ((so?.stopMarks ?? r.stopMarks) === false) continue;
+      const color = so?.color ?? this.host.routeColor(r);
+      const width = so?.width ?? r.width ?? 2;
+      const alpha = Math.min(1, Math.max(0.12, (so?.opacity ?? r.opacity ?? 1) * (showProgress ? 0.6 : 0.95)));
+      const rad = stopMarkRadius(this.host.zoom, width);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      // 纸色衬底先铺一档：压省界与深色纸上都读得出来
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, rad + 1, 0, Math.PI * 2);
+      ctx.fillStyle = ROUTE_CASING;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   drawOneRoute(ctx: CanvasRenderingContext2D, r: FangyuRoute) {
     const rc = this.host.routeColor(r);
     const allAnchors = r.stops.map((s) => this.host.project(s));
@@ -809,6 +864,7 @@ class RoutesRenderer {
     }
 
     ctx.setLineDash([]);
+    this.drawStopMarks(ctx, allAnchors, r, showProgress, growOnly);
     if (!growOnly) {
       this.drawArrowheads(ctx, pts, style, baseAlpha, !(showProgress && playing < 0.999));
       this.drawRouteLabel(ctx, pts, r, rc);
