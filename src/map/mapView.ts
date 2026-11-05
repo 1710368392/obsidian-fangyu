@@ -1196,6 +1196,14 @@ export class FangyuMapView extends ItemView {
         void this.plugin.saveData(this.plugin.settings);
       },
       saveShowOrder: (paths) => {
+        if (this.plugin.showEditLocked()) {
+          new Notice(
+            "方舆：演出数据已关闭，另有 v1 演出记录，演出册排序已置为只读。\n" +
+              "可先执行「方舆：把演出数据写回故事笔记」，或重新开启演出数据。",
+            8000
+          );
+          return;
+        }
         const before = this.plugin.currentShowOrderPaths();
         const next: Record<string, number> = {};
         paths.forEach((p, i) => {

@@ -1,5 +1,5 @@
 import { initDiagTrace, diagFile } from "./util/diagTrace";
-import { Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { App, Modal, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { rewriteCoord } from "./index/coordWrite";
 import { PlaceIndex } from "./index/placeIndex";
@@ -11,7 +11,7 @@ import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
 import { RouteBookMigrateModal } from "./ui/routeBookMigrateModal";
 import { migrateLegacyRoutes, LegacyRouteCandidate } from "./index/routeBookMigrate";
 import { migrateStoryTimebase } from "./scene/migrateTimebase";
-import { clearLegacyCamera } from "./scene/write";
+import { clearLegacyCamera, setSceneLanes } from "./scene/write";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { presetAvailable } from "./pack/preset";
 import { openPresetBrowser, PresetIntroModal } from "./ui/presetBrowser";
@@ -31,9 +31,10 @@ import {
   writeShowOrder,
   type ShowRuntime,
 } from "./store/showStore";
+import { offModeStatusText, shouldLockShowEdits, writeBackRows, type WriteBackRow } from "./store/showGuard";
 import type { IndexIssue } from "./core/schema/indexFile";
 import { normalizeStoryPath } from "./core/schema/id";
-import type { ShowIndexV1, ShowV1 } from "./core/schema/types";
+import { showFileRelPath, type ShowIndexV1, type ShowV1 } from "./core/schema/types";
 import {
   DEFAULT_SETTINGS,
   depthFromLevels,
@@ -478,6 +479,12 @@ export default class FangyuPlugin extends Plugin {
       callback: () => void this.redoEdit(),
     });
 
+    this.addCommand({
+      id: "writeback-shows",
+      name: "把演出数据写回故事笔记（一次性）",
+      callback: () => void this.writeBackShowsToNotes(),
+    });
+
     const levels: Array<[string, string, number]> = [
       ["level-globe", "视角：地球", 2.2],
       ["level-asia", "视角：亚洲", 3.4],
@@ -815,7 +822,9 @@ export default class FangyuPlugin extends Plugin {
       if (this.settings.schemaV1 === false) {
         this.showIndex = null;
         this.showIssues = [];
-        this.showRuntime = { index: null, byPath: new Map(), orderPaths: [], issues: [] };
+        // 关闭状态下仍只读地扫一遍演出文件：只用于「是否还有 v1 记录」的告警、
+        // 轨道只读判定和反向写回清单。这里不写任何文件。
+        this.showRuntime = await loadShowRuntime(this.app);
         this.showRuntimeSig = "";
         this.renderShowStatus();
         return;
@@ -1005,6 +1014,86 @@ export default class FangyuPlugin extends Plugin {
     return [...this.showRuntime.orderPaths];
   }
 
+  /** 关闭 v1 但该故事另有演出文件 = 轨道编辑只读，避免改动写进笔记、重开后又被 v1 覆盖。
+   *  不传路径时判断整库（拖动顺序用）。 */
+  showEditLocked(storyPath?: string): boolean {
+    if (storyPath) {
+      return shouldLockShowEdits(this.settings.schemaV1, this.showRuntime.byPath.has(normalizeStoryPath(storyPath)));
+    }
+    return shouldLockShowEdits(this.settings.schemaV1, this.showRuntime.byPath.size > 0);
+  }
+
+  /** 演出文件比故事笔记新的场次数（关闭状态下的提示用）。 */
+  private newerShowCount(): number {
+    let n = 0;
+    for (const [storyPath, show] of this.showRuntime.byPath) {
+      const sf = this.app.vault.getAbstractFileByPath(showFileRelPath(show.id));
+      const nf = this.app.vault.getAbstractFileByPath(storyPath);
+      if (sf instanceof TFile && nf instanceof TFile && sf.stat.mtime > nf.stat.mtime) n++;
+    }
+    return n;
+  }
+
+  /** 一次性反向写回：把 `方舆/演出/` 的轨道写进故事笔记 `轨道:`。先预览、再确认，不自动同步。 */
+  async writeBackShowsToNotes(): Promise<void> {
+    const runtime = await this.enqueueShowTask(() => loadShowRuntime(this.app));
+    const rows = writeBackRows(
+      runtime.orderPaths.map((path) => ({
+        path,
+        lanes: runtime.byPath.get(path) ? showLaneKeys(runtime.byPath.get(path)!) : [],
+      }))
+    );
+    if (!rows.length) {
+      new Notice("方舆：没有可写回的演出轨道（方舆/演出/ 下没有记录）");
+      return;
+    }
+    new ShowWriteBackModal(this.app, rows, () => this.applyShowWriteBack(rows)).open();
+  }
+
+  private async applyShowWriteBack(rows: WriteBackRow[]): Promise<void> {
+    const before: Array<{ path: string; raw: string }> = [];
+    const after: Array<{ path: string; raw: string }> = [];
+    let done = 0;
+    for (const row of rows) {
+      const f = this.app.vault.getAbstractFileByPath(row.path);
+      if (!(f instanceof TFile)) continue;
+      let raw = "";
+      try {
+        raw = await this.app.vault.read(f);
+      } catch {
+        continue;
+      }
+      if (!(await setSceneLanes(this.app, row.path, row.lanes))) continue;
+      before.push({ path: row.path, raw });
+      done++;
+      try {
+        after.push({ path: row.path, raw: await this.app.vault.read(f) });
+      } catch {
+        /* 读不到就不记这一步的重做 */
+      }
+    }
+    if (!done) {
+      new Notice("方舆：没有写回任何笔记（目标笔记可能缺少 frontmatter）");
+      return;
+    }
+    const restore = async (items: Array<{ path: string; raw: string }>) => {
+      for (const it of items) {
+        const f = this.app.vault.getAbstractFileByPath(it.path);
+        if (f instanceof TFile) await this.app.vault.modify(f, it.raw);
+      }
+      this.refreshViews();
+    };
+    this.history.pushGeneric({
+      kind: "generic",
+      label: `写回演出数据（${done} 场）`,
+      at: Date.now(),
+      undo: () => restore(before),
+      redo: () => restore(after),
+    });
+    await this.rebuildIndex();
+    new Notice(`方舆：已把 ${done} 场演出轨道写回故事笔记（一次性，之后不会再自动同步）`, 6000);
+  }
+
   private orderPathsOf(index: ShowIndexV1): string[] {
     const idToPath = new Map<string, string>();
     for (const [path, id] of Object.entries(index.storyMap ?? {})) {
@@ -1091,21 +1180,38 @@ export default class FangyuPlugin extends Plugin {
   private renderShowStatus(): void {
     const el = this.showStatus;
     if (!el) return;
-    const text = this.settings.schemaV1 === false ? "" : summarizeIssues(this.showIssues);
+    const text =
+      this.settings.schemaV1 === false
+        ? offModeStatusText(this.showRuntime.byPath.size, this.newerShowCount())
+        : summarizeIssues(this.showIssues);
     if (!text) {
       el.setText("");
       el.hide();
       return;
     }
     el.setText(text);
-    el.setAttribute("aria-label", "方舆：点击查看演出索引告警");
+    el.setAttribute(
+      "aria-label",
+      this.settings.schemaV1 === false ? "方舆：演出数据已关闭，点击查看说明" : "方舆：点击查看演出索引告警"
+    );
     el.show();
   }
 
   /** 状态栏点击：把最近一次体检结果摊开给用户看。 */
   private reportShowIssues(): void {
     if (this.settings.schemaV1 === false) {
-      new Notice("方舆：演出数据落盘已关闭（设置 → 演出数据）");
+      const n = this.showRuntime.byPath.size;
+      if (!n) {
+        new Notice("方舆：演出数据落盘已关闭（设置 → 演出数据）");
+        return;
+      }
+      const newer = this.newerShowCount();
+      new Notice(
+        `方舆：演出数据落盘已关闭，另有 ${n} 场 v1 演出记录不在旧读法里（${newer} 场比笔记新）。\n` +
+          `为避免改动写进笔记后又被 v1 覆盖，这些故事的改轨与演出册排序已置为只读。\n` +
+          `要回到旧读法：命令面板执行「方舆：把演出数据写回故事笔记」，先预览、确认后一次性写回。`,
+        12000
+      );
       return;
     }
     if (!this.showIssues.length) {
@@ -1545,5 +1651,41 @@ export default class FangyuPlugin extends Plugin {
     setCustomRouteBrushes(this.settings.customRouteBrushes);
     await this.saveData(this.settings);
     this.refreshViews();
+  }
+}
+
+/** 反向写回的预览与确认：只做一次性，看完清单再点写回，不自动同步。 */
+class ShowWriteBackModal extends Modal {
+  constructor(
+    app: App,
+    private rows: WriteBackRow[],
+    private onConfirm: () => void | Promise<void>
+  ) {
+    super(app);
+  }
+
+  onOpen() {
+    const { contentEl, titleEl } = this;
+    titleEl.setText("把演出数据写回故事笔记（一次性）");
+    contentEl.createEl("p", {
+      text:
+        `将把 ${this.rows.length} 场演出当前轨道写进各自笔记的「轨道:」字段。` +
+        "笔记原有轨道会被覆盖；`方舆/演出/` 不删，也不会再自动同步。",
+    });
+    const list = contentEl.createEl("ul");
+    for (const r of this.rows) {
+      list.createEl("li", { text: `${r.path} · ${r.laneCount} 轨 / ${r.clipCount} 条素材` });
+    }
+    const bar = contentEl.createDiv({ cls: "modal-button-container" });
+    bar.createEl("button", { text: "取消" }).onclick = () => this.close();
+    const ok = bar.createEl("button", { text: "写回", cls: "mod-cta" });
+    ok.onclick = () => {
+      this.close();
+      void this.onConfirm();
+    };
+  }
+
+  onClose() {
+    this.contentEl.empty();
   }
 }

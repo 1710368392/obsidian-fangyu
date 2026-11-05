@@ -1000,10 +1000,22 @@ export class ShowEditor {
     this.host.pushOp(label, () => this.host.writeRaw(path, before), () => this.host.writeRaw(path, after));
   }
 
+  /** 关闭 v1 但该故事另有演出文件：改轨只读，并说明解除方式（避免改动写进笔记后又被 v1 覆盖）。 */
+  private lanesLocked(path: string): boolean {
+    if (!this.host.plugin.showEditLocked(path)) return false;
+    new Notice(
+      "方舆：演出数据已关闭，这篇故事另有 v1 演出记录，改轨已置为只读。\n" +
+        "可先在命令面板执行「方舆：把演出数据写回故事笔记」，或重新开启演出数据。",
+      8000
+    );
+    return true;
+  }
+
   private async writeLanes(next: string[][], refresh = true, label = "改轨道"): Promise<boolean> {
     const live = this.host.getData();
     const path = live.activePath || this.data?.activePath || "";
     if (!path) return false;
+    if (this.lanesLocked(path)) return false;
     const isV1 = this.host.plugin.showLaneTarget(path) === "v1";
     const beforeLanes = this.laneMatrix().map((lane) => [...lane]);
     const before = await this.readStoryRaw(path);
@@ -1048,6 +1060,7 @@ export class ShowEditor {
     const live = this.host.getData();
     const path = live.activePath || this.data?.activePath || "";
     if (!path) return false;
+    if (next.lanes && this.lanesLocked(path)) return false;
     const isV1 = this.host.plugin.showLaneTarget(path) === "v1";
     const beforeLanes = next.lanes ? this.laneMatrix().map((lane) => [...lane]) : null;
     const before = await this.readStoryRaw(path);
@@ -3010,6 +3023,7 @@ export class ShowEditor {
     const app = this.host.app;
     const f = app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
+    if (tpl.lanes.length && this.lanesLocked(path)) return;
     const beforeRaw = await this.readStoryRaw(path);
     const beforeLanes = this.host.plugin.showLanesOf(path) ?? [];
     const deadline = Date.now() + 2500;
