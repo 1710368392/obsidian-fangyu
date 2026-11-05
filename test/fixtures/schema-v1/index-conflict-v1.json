@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "kind": "fangyu.show-index",
+  "revision": 3,
+  "updatedAt": "2026-11-05T08:00:00Z",
+  "showOrder": ["show-silk", "show-missing", "show-silk"],
+  "storyMap": {
+    "演出/丝路.md": "show-silk",
+    "演出/敦煌.md": "show-silk",
+    "演出/旧稿.md": "show-lost"
+  }
+}

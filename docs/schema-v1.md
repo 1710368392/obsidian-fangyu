@@ -1,0 +1,293 @@
+# 方舆 v1 数据格式（内部施工规格）
+
+状态：**骨架轮**。只定义格式、类型、只读适配器与迁移注册表，不迁移任何用户数据，不接运行时。
+
+## 1. 目标与边界
+
+v1 解决三件事：
+
+1. 演出数据离开故事笔记 frontmatter 的 `轨道:`，进入库内专用数据目录。
+2. 演出顺序离开插件 `data.json`，进入演出数据。
+3. 为后续的面、路线分支、嵌套轨、片段级关键帧、片段区间留出稳定字段。
+
+本轮明确不做：写文件、建目录、改笔记、改 `data.json`、改 `mapView` / `showEditor`、开启特性开关、调用 AI、渲染面/分支。
+
+## 2. 存储布局
+
+```
+<库根>/方舆/演出/
+  index.json              # 演出顺序（唯一权威）
+  <urlEncodedShowId>.json # 单场演出
+```
+
+- 目录不是笔记目录：不创建 `.md`，后续接入时索引必须跳过该目录。
+- 单场文件名 = `encodeURIComponent(id)`，避免路径分隔符、空格和中文直接进文件名；路径由 `showFileRelPath()` 生成。
+- `index.json` 只存顺序、映射与诊断字段，不存演出副本：
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "fangyu.show-index",
+  "revision": 12,
+  "updatedAt": "2026-11-05T08:00:00Z",
+  "showOrder": ["s_1a2b3c4d", "s_5e6f7a8b"],
+  "storyMap": {
+    "演出/丝路.md": "s_1a2b3c4d",
+    "演出/敦煌.md": "s_5e6f7a8b"
+  }
+}
+```
+
+- `storyMap` 的键统一用 `/`（Windows 反斜杠在读入时归一），值是演出 id。
+- `revision` 每次写索引递增；`updatedAt` 是生成时间。两者只用于诊断，不参与排序。
+- 单场演出文件顶层必须带 `schemaVersion: 1` 与 `kind: "fangyu.show"`。
+- 演出 id **一经分配就持久化在 `storyMap` 里**，之后不再按路径重算；`showIdForStoryPath()` 只是映射与演出文件都查不到时的兜底派生。
+
+## 3. 版本规则
+
+| 版本 | 来源 | 识别方式 |
+|---|---|---|
+| `0` | 故事笔记 frontmatter `轨道:` | 无 `schemaVersion`，但有 `轨道` / `tracks`；或直接传二维数组 |
+| `1` | `方舆/演出/*.json` | 必须显式 `schemaVersion: 1` |
+
+- `detectSchemaVersion()` 只认版本号与旧格式特征；两者都不满足直接报错，避免把未知数据误当旧库。
+- 旧格式读取结果的 `schemaVersion` 固定为 `0`，同时保留 `sourceFormat: "legacy"`。
+- 新格式版本不匹配、字段类型错误：抛 `SchemaVersionError` / `SchemaDataError`，不静默吞掉。
+- 未来版本 >1 暂不识别；新增字段必须可选，或放进 `extensions`。
+
+### 3.1 演出 id 的分配与改名
+
+解析顺序固定为三步，前一步命中就不走下一步：
+
+| 顺序 | 依据 | 结果 |
+|---|---|---|
+| 1 | `index.storyMap[storyPath]` | 直接沿用，`source: "map"` |
+| 2 | 已读到的演出文件里 `storyPath` 相同 | 回收该文件的 id，`source: "show-file"` |
+| 3 | 兜底派生 `showIdForStoryPath()` | `source: "derived"`，**并置 `suspectedOrphan: true`** |
+
+- 第 3 步的结果必须被报告成「疑似孤儿」：索引里没有这条路径的映射，可能是外部直接改了文件，也可能是新演出。上层确认前不得静默新建演出。
+- 改名/移动走显式入口 `moveStoryPath(index, fromPath, toPath)`（由上层在 rename 事件里调用，本轮不接事件）：
+  - 只改 `storyMap` 的键、删除旧键、`revision + 1`；**不重算 id**，`showOrder` 不动。
+  - 源路径没有映射且没有任何演出文件对得上 → 拒绝，返回 `mapping-missing`，不新建。
+  - 目标路径已经映射到**另一个** id → 拒绝，返回 `path-already-mapped`，不合并。
+- 改名后单场文件里的 `storyPath` 可能仍是旧值；这是写侧的事，诊断层会以 `story-id-mismatch` 报出来，读取时以映射为准。
+
+### 3.2 索引的多设备冲突策略
+
+原则：**保内容、报冲突、不静默丢顺序**。
+
+- **保内容**：单场演出文件按 id 独立，任何一方都不得用索引覆盖别人的演出文件；索引里永远不存演出正文。
+- **报冲突**：`diagnoseShowIndex()` 返回结构化 `issues`（见下表），不抛错、不自动合并、不修复索引。
+- **不静默丢顺序**：任何 id 都不会被诊断层删除。重复 id 按首次位置去重；孤儿保留原位；有文件但没入索引的演出追加到末尾；冲突时把双方条目并集保留。
+
+判定与恢复：
+
+| 情况 | 判定 | 处理 |
+|---|---|---|
+| `revision` 比本地记忆的**小** | `revision-regressed`（error） | 视为同步回退：`accept = false`，**不用远端索引覆盖本地顺序** |
+| `revision` 相同但顺序不同 | `same-revision-divergent-order`（error） | 视为多设备分叉：`accept = false`，保留并集顺序，提示用户确认 |
+| `revision` 更大 | 正常 | `accept = true`，以远端顺序为准；被对方删掉的条目视为有意删除，不复活 |
+| 重复 id | `duplicate-order-id`（warning） | 按首次位置去重，条目保留 |
+| 顺序里的 id 没有文件 | `orphan-order-id`（warning） | 保留位置，标为缺失演出 |
+| 映射指向不存在的文件 | `orphan-story-map`（warning） | 保留映射，报疑似孤儿 |
+| 有演出文件但不在顺序里 | `unindexed-show`（warning） | 追加到末尾，不丢 |
+| 有演出文件但没有映射 | `show-not-mapped`（warning） | 报疑似孤儿；id 改名后不可稳定 |
+| 映射与文件 `storyPath` 不一致 | `story-id-mismatch`（warning） | 读取以映射为准，提示写侧修正 |
+| 两个路径映射到同一 id | `story-id-shared`（error） | 拒绝自动处理，提示用户拆分 |
+| 索引无法解析 | `invalid-index`（error） | `accept = false`，不返回半成品 |
+
+用户可见的恢复步骤（后续 UI 轮实现，本轮只给数据）：
+
+1. 只提示、不自动写：先把 `issues` 原样呈现（哪场演出、哪个路径、哪种冲突）。
+2. 内容侧：以单场文件为准；缺文件就恢复文件或从备份找回，绝不用索引重建演出。
+3. 顺序侧：在「分叉」时并集展示双方的顺序，让用户确认最终顺序；确认后以本地为基准写出一份新索引并 `revision + 1`。
+4. 写索引前重新读一遍 `revision`，与上次看到的不同就放弃本次写入（乐观锁），避免二次覆盖。
+
+## 4. 类型与字段
+
+### 4.1 `ShowV1`（单场演出）
+
+| 字段 | 必填 | 类型 | 说明 |
+|---|---|---|---|
+| `schemaVersion` | 是 | `1` | 版本 |
+| `kind` | 是 | `"fangyu.show"` | 文件类型 |
+| `id` | 是 | `string` | 稳定演出 id |
+| `storyPath` | 是 | `string` | 来源故事笔记路径 |
+| `name` | 是 | `string` | 显示名 |
+| `timebase` | 否 | `TimebaseV1 \| null` | `null` = 沿用插件默认时基，不写死 |
+| `range` | 否 | `RangeV1 \| null` | 演出总区间 |
+| `lanes` | 是 | `LaneV1[]` | 数组顺序 = 轨序 |
+| `chapters` | 否 | `ChapterV1[]` | 显式章节；旧格式归一为空数组 |
+| `faces` | 否 | `FaceGeometryV1[]` | **留位**，本轮不消费 |
+| `routeBranches` | 否 | `RouteBranchV1[]` | **留位**，本轮不消费 |
+| `ai` | 否 | `AiHooksV1 \| null` | **接口占位**，默认 `enabled: false` |
+| `extensions` | 否 | `Record<string, unknown>` | 未消化实验字段；读取原样保留 |
+
+### 4.2 `LaneV1`
+
+| 字段 | 必填 | 类型 | 说明 |
+|---|---|---|---|
+| `id` | 是 | `string` | 演出内唯一 |
+| `name` | 否 | `string` | 显示名 |
+| `clips` | 是 | `ClipV1[]` | 数组顺序 = 轨内顺序 |
+| `hidden` | 否 | `boolean` | 行级显隐 |
+| `nested` | 否 | `LaneV1[]` | **留位**：嵌套轨，本轮不递归渲染 |
+| `extensions` | 否 | `Record<string, unknown>` | 保留 |
+
+### 4.3 `ClipV1`
+
+| 字段 | 必填 | 类型 | 说明 |
+|---|---|---|---|
+| `id` | 是 | `string` | 演出内唯一；迁移数据用 `lg:<key>` |
+| `key` | 是 | `MaterialKey` | `命名空间:标识` |
+| `range` | 否 | `RangeV1 \| null` | **留位**：片段自己的起止；`null` = 继承素材区间 |
+| `hidden` | 否 | `boolean` | 片段显隐 |
+| `keyframes` | 否 | `ClipKeyframeV1[]` | **留位**：片段级逐帧；`at` 为 0..1 |
+| `extensions` | 否 | `Record<string, unknown>` | 保留 |
+
+迁移规则：旧 `轨道:` 只存 key，因此迁移生成的片段一律 `range: null`，不凭空造出区间。
+
+### 4.4 `ChapterV1`
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 演出内唯一 |
+| `title` | 否 | 章节名 |
+| `range` | 是 | 章节区间 |
+| `textKey` | 否 | 关联的文字素材 |
+| `laneId` | 否 | 关联轨 |
+| `extensions` | 否 | 保留 |
+
+### 4.5 时基 `TimebaseV1`
+
+```ts
+{ mode: "fixed"; secondsPerYear: number }
+```
+
+- 对应现有「1 秒 = N 年」；`mode` 是为以后扩展时基留的判别位。
+- `null` 表示沿用插件默认，不把默认值写进每场演出。
+- 非正数、非有限数直接报错。
+
+### 4.6 区间 `RangeV1`
+
+```ts
+{ start: number | null; end: number | null; fuzzyStart?: boolean; fuzzyEnd?: boolean }
+```
+
+沿用现有 `存在:` 的开放端与「约 / 前后」语义；`start`、`end` 允许单端为空。
+
+### 4.7 素材 key 命名空间
+
+| 前缀 | 含义 | 本轮 |
+|---|---|---|
+| `p:` | 标点 | 已实现 |
+| `r:` | 路线 | 已实现 |
+| `t:` | 文字 | 已实现 |
+| `c:` | 运镜 | 已实现 |
+| `f:` | 面 | **留位**，允许出现，读取保留 |
+| `b:` | 路线分支 | **留位**，允许出现，读取保留 |
+
+key 语法：`/^[a-z][a-z0-9_-]*:(.+)$/`。未知前缀不丢弃、不猜测含义；消费端按自身支持的命名空间筛选。
+
+### 4.8 点的时间表达（多段生命）
+
+点的时间不复制进演出数据，仍在素材侧；v1 提供统一类型：
+
+```ts
+type LifeTimeV1 =
+  | { mode: "single"; range: RangeV1 }
+  | { mode: "segments"; segments: { id: string; range: RangeV1; label?: string }[] };
+```
+
+- `single` 兼容现有单区间；`segments` 支持一个点多段存在。
+- 后续写入时由素材侧决定落在哪个 frontmatter 字段；本轮不定义磁盘写法，避免演出数据出现第三份时间真源。
+
+### 4.9 AI 接口占位
+
+```ts
+{ enabled: boolean; provider?: string; model?: string; prompt?: string; sourceKeys?: MaterialKey[]; targetLaneId?: string }
+{ enabled: boolean; provider?: string; model?: string; prompt?: string; mood?: string; targetLaneId?: string }
+```
+
+- 分别对应叙事与配乐；形状已绑在 v1，但本轮不执行、不联网、不写结果。
+- 新增能力只能加可选字段，不能改变 `enabled` 语义。
+
+### 4.10 索引 `ShowIndexV1`
+
+| 字段 | 必填 | 类型 | 说明 |
+|---|---|---|---|
+| `schemaVersion` | 是 | `1` | 版本 |
+| `kind` | 是 | `"fangyu.show-index"` | 文件类型 |
+| `showOrder` | 是 | `string[]` | 顺序唯一权威；重复 id 在严格读取时报错 |
+| `storyMap` | 否 | `Record<string, string>` | 故事路径（`/`）→ 演出 id；id 持久化落点 |
+| `revision` | 否 | `number` | 非负整数，每次写索引递增；冲突诊断用 |
+| `updatedAt` | 否 | `string` | 生成时间（ISO），只用于诊断 |
+| `extensions` | 否 | `Record<string, unknown>` | 保留 |
+
+索引不存演出内容、不存单场文件的快照。
+
+## 5. 归一内存模型
+
+`readShow()` 把两种来源都变成 `UnifiedShow`：
+
+- 旧格式：`轨道:` → `LaneV1[]`，`空轨保留`，key 原样，片段 `range: null`，`schemaVersion: 0`。
+- 新格式：直接解析 v1，顺序由 `index.json` 注入；取值优先 `storyMap`（当前实现由迁移/写侧调用 `resolveShowId()` 决定 id）；`schemaVersion: 1`。
+- 读取端只看 `UnifiedShow`，不关心来源。
+
+### 特性开关
+
+- `enableSchemaV1` 默认 `false`；未传、传 `undefined`、传 `false` 都走旧格式。
+- 关闭时完全忽略 `v1Show` / `v1Index`，行为与当前版本一致。
+- 打开时：有 v1 演出且可解析 → 读 v1；没有 v1 → 回退旧格式；有 v1 但损坏 → 抛错，不静默回退。
+- 本轮没有把开关接进任何视图，因此默认路径不受影响。
+
+## 6. 迁移注册表
+
+- 只允许 `from → from + 1` 的单步；按 `from` 升序执行。
+- 缺步骤、起始版本高于目标版本、步骤抛错：立即中止。
+- 失败返回**调用方传入的原文对象**（`original`），不返回半成品；步骤在克隆副本上跑，污染不了原文。
+- 空实现步骤（identity）是合法步骤，用于占位未来版本。
+- `runMigrations()` 是纯内存函数；**本轮不写文件**。
+
+升级路径：
+
+1. v0 旧库：继续只读，不自动迁移。
+2. 迁移轮：显式命令 → 快照 → 逐场转 v1 → 先写单场文件 → 最后写 `index.json` → 校验通过后再切开关。
+3. 未来 v1→v2：在注册表追加 `1→2`；旧 v1 仍按 v1 读，直到显式升级。
+
+真实迁移必须满足的额外约束（本轮未实现，施工时补）：
+
+- 幂等：同一场重复迁移不产生第二个 id。
+- 原子顺序：单场文件成功后才更新索引；索引最后写。
+- 回滚：索引与单场文件要么一起回滚，要么保留旧格式作为唯一可读来源。
+- 迁移前快照原文，迁移失败不删任何旧数据。
+
+## 7. 留位字段的语义
+
+| 留位 | 位置 | 语义 | 本轮行为 |
+|---|---|---|---|
+| 面的几何 | `ShowV1.faces` | 环（外环 / 洞），坐标为 `{lng,lat}` | 只保形；不渲染、不命中、不参与打包 |
+| 路线分支 | `ShowV1.routeBranches` | 从 `routeKey` 的第 `fromStopIndex` 站分出去，走 `branchKey` | 只保形；不改路线数据、不画分支 |
+| 嵌套轨 | `LaneV1.nested` | 轨中轨，用于以后分组/折叠 | 只保形；不递归渲染、不参与排序 |
+| 片段级关键帧 | `ClipV1.keyframes` | `at` 为片段内 0..1；值可含透明度/缩放/位移/缓动 | 只保形；不采样、不插值 |
+| 片段区间 | `ClipV1.range` | 片段自己的起止；`null` = 继承素材 | 只保形；不改现有区间写入 |
+| AI 叙事/配乐 | `ShowV1.ai` | 明确的 provider/model/prompt/目标轨字段 | 只保形；不联网、不执行 |
+
+## 8. 兼容规则
+
+1. 旧格式永远可读；任何新功能不得让旧库读不出来。
+2. v1 核心字段缺失/类型错 → 报错；可选字段缺失 → 用默认值。
+3. 未知顶层字段忽略；想跨版本保留的实验字段必须放 `extensions`。
+4. 未知素材前缀保留，不丢弃、不猜测。
+5. 留位字段只保证「能存、能读回」，不保证当前版本有行为。
+6. 顺序只有 `index.json` 一份权威；单场文件不存 `order`，避免双源。id 只有 `storyMap` 一份权威，单场文件里的 `id` 是同一份事实的副本。
+
+## 9. 最大风险
+
+1. **改名绕过了映射入口**：外部直接移动笔记（或上层没接 rename 事件）时映射不会更新，只能退化成「疑似孤儿」；单场文件里的 `storyPath` 也可能长期滞后。骨架只能报告，不能自愈。
+2. **顺序单文件冲突**：`index.json` 在多设备同时重排时仍是单点冲突；`revision` 能发现回退与分叉，但防不住并发写入，写侧必须自己带乐观锁。
+3. **告警没有消费端**：本轮只产出结构化 `issues`，UI 尚未接；如果后续直接接读写而不展示这些告警，冲突会重新变成静默。
+4. **点时间仍是第三份真源**：多段生命写在素材侧，演出数据不复制；后续如果图数据也存时间，必须先定义唯一权威。
+5. **片段区间与多段区间语义重叠**：`ClipV1.range` 与 `LifeTimeV1.segments` 都可能表达区间；施工前必须定「片段裁剪」与「素材存在」谁覆盖谁。
+6. **严格解析 vs 前向兼容**：v1 校验偏严；未来加字段必须可选或进 `extensions`，否则旧客户端会拒绝新文件。
+7. **文件名编码**：id 用 URL 编码进文件名，可逆但不利于人工排查；迁移轮应同时写 `id` / `storyPath` 以便定位。

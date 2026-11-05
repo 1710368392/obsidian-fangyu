@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "kind": "fangyu.show",
+  "id": "show-silk",
+  "storyPath": "演出/丝路.md",
+  "name": "丝路",
+  "timebase": { "mode": "fixed", "secondsPerYear": 2 },
+  "range": { "start": -138, "end": -126 },
+  "lanes": [
+    {
+      "id": "lane-map",
+      "name": "地图",
+      "clips": [
+        { "id": "clip-1", "key": "p:地点/长安#1" },
+        {
+          "id": "clip-2",
+          "key": "r:路线/丝路",
+          "range": { "start": -138, "end": -120 },
+          "keyframes": [{ "at": 0.5, "opacity": 0.4 }]
+        }
+      ],
+      "nested": [
+        { "id": "lane-nested", "clips": [{ "id": "clip-c1", "key": "c:c1" }] }
+      ]
+    },
+    {
+      "id": "lane-text",
+      "clips": [{ "id": "clip-3", "key": "t:t1" }]
+    }
+  ],
+  "chapters": [
+    { "id": "ch1", "title": "序章", "range": { "start": -138, "end": -130 } }
+  ],
+  "faces": [
+    {
+      "id": "face-qin",
+      "key": "f:疆域/秦",
+      "rings": [{ "points": [{ "lng": 108, "lat": 34 }, { "lng": 109, "lat": 35 }] }]
+    }
+  ],
+  "routeBranches": [
+    {
+      "id": "branch-1",
+      "routeKey": "r:路线/丝路",
+      "fromStopIndex": 1,
+      "branchKey": "b:支线/陇右"
+    }
+  ],
+  "ai": {
+    "narrative": { "enabled": false, "prompt": "按年叙述这条路线" },
+    "music": { "enabled": false, "mood": "苍凉" }
+  },
+  "extensions": { "experimental": { "flag": true } }
+}
