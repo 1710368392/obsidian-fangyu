@@ -8,6 +8,7 @@ import { CoordEdit, EditHistory, type ShowOp, type ShowOrderOp } from "./edit/hi
 import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
 import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai/extract";
 import { BatchCoordModal, BatchRow } from "./ui/batchCoordModal";
+import { BatchTableModal } from "./ui/batchTableModal";
 import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
 import { RouteBookMigrateModal } from "./ui/routeBookMigrateModal";
 import { migrateLegacyRoutes, LegacyRouteCandidate } from "./index/routeBookMigrate";
@@ -449,6 +450,14 @@ export default class FangyuPlugin extends Plugin {
       name: "缩放到全部地点",
       callback: () => {
         void this.mapView().then((v) => v?.fitAll());
+      },
+    });
+
+    this.addCommand({
+      id: "batch-table",
+      name: "打开点表 / 路线表（批量编辑）",
+      callback: () => {
+        new BatchTableModal(this.app, this).open();
       },
     });
 

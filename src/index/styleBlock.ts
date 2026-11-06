@@ -163,6 +163,89 @@ export function styleBlockLines(style: PlaceStyle): string[] {
   return out;
 }
 
+/** 样式子键的单键补丁（批量改外观用）：只动命中的那几行，其余键原样。 */
+const STYLE_PATCH_KEYS: { id: string; keys: string[]; fmt: (v: any) => string }[] = [
+  { id: "color", keys: ["颜色", "color"], fmt: (v) => `"${String(v)}"` },
+  { id: "shape", keys: ["形状", "shape"], fmt: (v) => (typeof v === "string" && /^(circle|square|diamond|triangle)$/.test(v) ? shapeCn(v as any) : String(v)) },
+  { id: "size", keys: ["大小", "size"], fmt: (v) => String(Number(v)) },
+  { id: "stroke", keys: ["描边", "stroke"], fmt: (v) => (v === true || v === "开" || v === "true" ? "开" : "关") },
+  { id: "icon", keys: ["图标", "icon"], fmt: (v) => yamlPlain(String(v)) },
+];
+
+function yamlPlain(s: string): string {
+  if (/^[^\s\-?:,[\]{}#&*!|>'"%@`][^#:\n]*$/.test(s) && !/^(true|false|null|yes|no)$/i.test(s)) return s;
+  return `"${s.replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * 样式块按子键打补丁（对比 `spliceStyleBlock` 的整块重写，这里只改目标子键）。
+ * `patch` 的键 = color / shape / size / stroke / icon；值 null = 删该键。
+ * 返回新行数组；**无需改动返回 null**。
+ */
+export function patchStyleKeys(
+  lines: string[],
+  patch: Partial<Record<"color" | "shape" | "size" | "stroke" | "icon", string | number | boolean | null>>
+): string[] | null {
+  const range = fmRange(lines);
+  if (!range) return null;
+  const [start, end] = range;
+  const existing = blockRange(lines, start, end);
+  const entries = Object.entries(patch).filter(([k, v]) => v !== undefined && STYLE_PATCH_KEYS.some((s) => s.id === k)) as [
+    string,
+    string | number | boolean | null,
+  ][];
+  if (!entries.length) return null;
+
+  if (!existing) {
+    const want = entries.filter(([, v]) => v !== null);
+    if (!want.length) return null;
+    const body: string[] = [];
+    for (const [k, v] of want) {
+      const spec = STYLE_PATCH_KEYS.find((s) => s.id === k)!;
+      body.push(`  ${spec.keys[0]}: ${spec.fmt(v)}`);
+    }
+    const out = lines.slice();
+    out.splice(end, 0, "样式:", ...body);
+    return out;
+  }
+
+  const [ki, after] = existing;
+  let body = lines.slice(ki + 1, after);
+  // 每个子键：有就改值（沿用原键名与缩进），没有就在块尾插一行；null 则删行
+  for (const [k, v] of entries) {
+    const spec = STYLE_PATCH_KEYS.find((s) => s.id === k)!;
+    const idx = body.findIndex((l) => {
+      const t = l.trim();
+      return spec.keys.some((key) => new RegExp(`^${key}\\s*[:：]`).test(t));
+    });
+    if (v === null) {
+      if (idx >= 0) body.splice(idx, 1);
+      continue;
+    }
+    const value = spec.fmt(v);
+    if (idx >= 0) {
+      const indent = /^\s*/.exec(body[idx])?.[0] ?? "  ";
+      const used = spec.keys.find((key) => new RegExp(`^${key}\\s*[:：]`).test(body[idx].trim())) ?? spec.keys[0];
+      body[idx] = `${indent}${used}: ${value}`;
+    } else {
+      const indent = body.length ? /^\s*/.exec(body[0])?.[0] ?? "  " : "  ";
+      body.push(`${indent}${spec.keys[0]}: ${value}`);
+    }
+  }
+  // 空块 = 整块删掉
+  if (!body.filter((l) => l.trim()).length) {
+    const out = lines.slice();
+    out.splice(ki, after - ki);
+    return out;
+  }
+  const old = lines.slice(ki, after);
+  const next = [lines[ki], ...body];
+  if (old.length === next.length && old.every((l, i) => l === next[i])) return null;
+  const out = lines.slice();
+  out.splice(ki, after - ki, ...next);
+  return out;
+}
+
 /**
  * 把样式块写进（或从）frontmatter 行数组。返回新行数组；**无需改动返回 null**
  * （幂等：同样的内容写两遍，第二遍是 null，调用方据此跳过落盘）。

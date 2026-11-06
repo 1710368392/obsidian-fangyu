@@ -9770,3 +9770,64 @@ body.theme-dark .prompt.fangyu-modal {
   opacity: 0.5;
   cursor: default;
 }
+
+/* ── 点表 / 路线表（批量编辑） ───────────────────────────────────────── */
+.fy-bt-modal { width: min(1180px, 96vw); }
+.fy-bt-modal .modal-content { padding-top: 6px; }
+.fy-bt-content { display: flex; flex-direction: column; gap: 8px; }
+.fy-bt-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fy-bt-tab { background: transparent; border: 1px solid var(--background-modifier-border); color: var(--text-muted); padding: 4px 12px; border-radius: 6px; cursor: pointer; }
+.fy-bt-tab.on { color: var(--text-normal); border-color: var(--interactive-accent); background: var(--background-secondary-alt); font-weight: 600; }
+.fy-bt-spacer { flex: 1; }
+.fy-bt-crumb { color: var(--text-muted); font-size: 12px; }
+.fy-bt-btn { background: var(--background-secondary); border: 1px solid var(--background-modifier-border); color: var(--text-normal); padding: 4px 10px; border-radius: 5px; cursor: pointer; font-size: 12px; }
+.fy-bt-btn:hover { background: var(--background-modifier-hover); }
+.fy-bt-btn.primary { border-color: var(--interactive-accent); background: var(--interactive-accent); color: var(--text-on-accent); }
+.fy-bt-btn:disabled { opacity: .45; cursor: not-allowed; }
+.fy-bt-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+.fy-bt-filters label { display: flex; align-items: center; gap: 4px; }
+.fy-bt-filters label.grow { flex: 1; min-width: 200px; }
+.fy-bt-filters select, .fy-bt-filters input { font-size: 12px; }
+.fy-bt-filters input[type="search"] { width: 100%; }
+.fy-bt-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: var(--background-secondary); font-size: 12px; }
+.fy-bt-form label { display: flex; align-items: center; gap: 4px; }
+.fy-bt-form input { width: 96px; font-size: 12px; }
+.fy-bt-form select { font-size: 12px; max-width: 150px; }
+.fy-bt-form label.check { gap: 5px; color: var(--text-muted); }
+.fy-bt-error { color: var(--color-red); font-size: 12px; padding: 4px 0; white-space: pre-wrap; }
+.fy-bt-head { display: grid; border: 1px solid var(--background-modifier-border); border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--background-secondary-alt); font-size: 11px; color: var(--text-muted); }
+.fy-bt-hc { padding: 7px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; }
+.fy-bt-hc.sortable { cursor: pointer; user-select: none; }
+.fy-bt-hc.sortable:hover { color: var(--text-normal); }
+.fy-bt-scroll { height: 46vh; min-height: 240px; overflow-y: auto; overflow-x: hidden; border: 1px solid var(--background-modifier-border); border-radius: 0 0 6px 6px; position: relative; }
+.fy-bt-canvas { position: relative; }
+.fy-bt-row { position: absolute; left: 0; right: 0; height: 30px; display: grid; align-items: center; border-bottom: 1px solid var(--background-modifier-border-faint); font-size: 12px; }
+.fy-bt-row:hover { background: var(--background-modifier-hover); }
+.fy-bt-c { padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 4px; }
+.fy-bt-c.name { color: var(--text-normal); }
+.fy-bt-c.center { justify-content: center; }
+.fy-bt-c.mono { font-family: var(--font-monospace); font-size: 11px; color: var(--text-muted); }
+.fy-bt-c.exists { padding: 0 2px; }
+.fy-bt-sub { color: var(--text-faint); font-size: 11px; }
+.fy-bt-warn { color: var(--color-orange); }
+.fy-bt-cellbtn { background: transparent; border: 1px dashed transparent; color: inherit; font: inherit; text-align: left; padding: 1px 4px; border-radius: 3px; cursor: text; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-bt-cellbtn:hover { border-color: var(--background-modifier-border); background: var(--background-primary); }
+.fy-bt-exists-input { width: 100%; font-size: 11px; padding: 1px 4px; }
+.fy-bt-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.fy-bt-selcount b { color: var(--text-normal); }
+.fy-bt-summary { font-size: 12px; color: var(--text-muted); padding: 2px 0; }
+.fy-bt-summary b { color: var(--text-normal); }
+.fy-bt-preview-scroll, .fy-bt-resultscroll { height: 50vh; min-height: 240px; overflow-y: auto; border: 1px solid var(--background-modifier-border); border-radius: 6px; position: relative; }
+.fy-bt-preview-canvas { position: relative; }
+.fy-bt-prow { position: absolute; left: 0; right: 0; height: 48px; padding: 4px 8px; border-bottom: 1px solid var(--background-modifier-border-faint); overflow: hidden; }
+.fy-bt-prow.skip { opacity: .75; }
+.fy-bt-prow .tt { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-bt-prow .tt .path { color: var(--text-faint); font-size: 11px; margin-left: 8px; }
+.fy-bt-prow .dd { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+.fy-bt-diff { margin-right: 10px; }
+.fy-bt-skip { color: var(--color-red); }
+.fy-bt-resultcanvas { position: relative; }
+.fy-bt-rrow { position: absolute; left: 0; right: 0; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-bottom: 1px solid var(--background-modifier-border-faint); font-size: 11px; overflow: hidden; white-space: nowrap; }
+.fy-bt-rrow .name { font-size: 12px; }
+.fy-bt-rrow .path { color: var(--text-faint); }
+.fy-bt-rrow .reason { color: var(--color-red); overflow: hidden; text-overflow: ellipsis; }
