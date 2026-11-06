@@ -3,6 +3,7 @@ import { App, Modal, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { rewriteCoord } from "./index/coordWrite";
 import { PlaceIndex } from "./index/placeIndex";
+import { ExistNoticeGate, existNoticeText, existStatusText, summarizeExistIssues } from "./index/existNotice";
 import { CoordEdit, EditHistory, type ShowOp, type ShowOrderOp } from "./edit/history";
 import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
 import { extractForFile, findPlaces, insertCoordField, setCoordLine } from "./ai/extract";
@@ -65,6 +66,10 @@ export default class FangyuPlugin extends Plugin {
   private showQueue: Promise<void> = Promise.resolve();
   /** 状态栏告警入口；无告警时隐藏。 */
   private showStatus: HTMLElement | null = null;
+  /** 非法 `存在:` 段的状态栏入口；有段读不出来才显示。 */
+  private existStatus: HTMLElement | null = null;
+  /** 非法段提示的会话内去重闸门：同一批问题只弹一次 Notice。 */
+  private existGate = new ExistNoticeGate();
   /** `方舆/演出/` 的内存视图：读取端同步取轨道与顺序，写回后就地更新。 */
   private showRuntime: ShowRuntime = {
     index: null,
@@ -87,6 +92,12 @@ export default class FangyuPlugin extends Plugin {
     this.showStatus.addClass("mod-clickable");
     this.showStatus.onclick = () => this.reportShowIssues();
     this.renderShowStatus();
+
+    // 非法 `存在:` 段的可见入口：索引重建后刷新，有段读不出来才显示；点击开健康页。
+    this.existStatus = this.addStatusBarItem();
+    this.existStatus.addClass("mod-clickable");
+    this.existStatus.onclick = () => void this.openExistHealth();
+    this.renderExistStatus();
 
     this.registerView(VIEW_TYPE_FANGYU_MAP, (leaf: WorkspaceLeaf) => new FangyuMapView(leaf, this));
 
@@ -822,6 +833,7 @@ export default class FangyuPlugin extends Plugin {
   /** 每次索引重建后：刷新视图 + 体检演出数据（首次迁移也在这里发生）。 */
   private afterIndexChange(): void {
     this.refreshViews();
+    this.syncExistNotice();
     void this.syncShowData();
   }
 
@@ -1293,6 +1305,38 @@ export default class FangyuPlugin extends Plugin {
       this.settings.schemaV1 === false ? "方舆：演出数据已关闭，点击查看说明" : "方舆：点击查看演出索引告警"
     );
     el.show();
+  }
+
+  /** 非法 `存在:` 段：状态栏常驻 + 同一批只弹一次 Notice。 */
+  private syncExistNotice(): void {
+    const issues = this.index.existIssues;
+    this.renderExistStatus();
+    if (!this.existGate.shouldAnnounce(issues)) return;
+    new Notice(existNoticeText(summarizeExistIssues(issues)), 10000);
+  }
+
+  private renderExistStatus(): void {
+    const el = this.existStatus;
+    if (!el) return;
+    const issues = this.index.existIssues;
+    if (!issues.length) {
+      el.setText("");
+      el.hide();
+      return;
+    }
+    el.setText(existStatusText(summarizeExistIssues(issues)));
+    el.setAttribute("aria-label", "方舆：有 存在: 段读不出来，点击打开数据健康页");
+    el.show();
+  }
+
+  /** 状态栏点击：复用已有的数据健康页入口；地图还没开就先打开视图。 */
+  private async openExistHealth(): Promise<void> {
+    let view = await this.mapView();
+    if (!view) {
+      await this.activateView();
+      view = await this.mapView();
+    }
+    view?.openHealthCheck();
   }
 
   /** 状态栏点击：把最近一次体检结果摊开给用户看。 */
