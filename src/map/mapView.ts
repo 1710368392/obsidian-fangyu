@@ -125,6 +125,7 @@ import type { DockHost } from "../ui/toolDock";
 import { StyleBarCtx, renderStyleBar } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
 import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
+import { LAYER_PALETTE, LAYER_PALETTE_BLUEPRINT, LAYER_PALETTE_DARK } from "../ui/palette";
 import {
   RoutesRenderCtx,
   RoutesScreenPoint,
@@ -191,36 +192,10 @@ import type FangyuPlugin from "../main";
 
 export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 
-/** 工具坞槽位：一个槽位 = 一个工具，或多个粘合成组的工具（组内共享浮窗/面板，顶部标签切换）。
- *  open 是两种形态共享的开关状态：收起形态 = 浮窗显示；展开形态 = 内容展开（否则只剩标题条）。
- *  fx/fy 是收起形态特有的浮窗位置；heights（在 toolDock 上）是展开形态特有的面板高度。 */
-const PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
-/** 蓝图模式下图层只用蓝色的八档深浅 —— 图纸不靠彩色区分图层（2026-10-26） */
-const PALETTE_BLUEPRINT = [
-  "#1B3FA0",
-  "#2E56B8",
-  "#4169C8",
-  "#557CD2",
-  "#6B8FDA",
-  "#83A2E2",
-  "#9BB7E9",
-  "#B4CBF0",
-];
-/** 深色模式下图层用哑色纸面墨色，红色只留给路线/演出 */
-const PALETTE_DARK = [
-  "#c2a26d",
-  "#86a9a2",
-  "#a996bd",
-  "#8db1c8",
-  "#d07a64",
-  "#a7adb4",
-  "#b9a279",
-  "#7e9bb3",
-];
-/** 当前图层配色：跟着图面主题走 */
+/** 当前图层配色：跟着图面主题走（三套色板统一来自 ui/palette.ts） */
 const layerPalette = () => {
   const t = paletteTheme();
-  return t === "blueprint" ? PALETTE_BLUEPRINT : t === "dark" ? PALETTE_DARK : PALETTE;
+  return t === "blueprint" ? LAYER_PALETTE_BLUEPRINT : t === "dark" ? LAYER_PALETTE_DARK : LAYER_PALETTE;
 };
 
 /** 暗色纸面上把路线色提亮一档，避免深褐/深紫糊进陆地；只用于路线，不动图层点色 */

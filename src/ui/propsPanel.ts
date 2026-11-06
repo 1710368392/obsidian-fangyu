@@ -9,6 +9,7 @@ import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
+import { LAYER_PALETTE } from "./palette";
 import {
   appendRouteBookItem,
   emptyRouteBook,
@@ -62,7 +63,6 @@ import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
 import type { LayerPanel } from "./layerPanel";
 
-const PALETTE = ["#378ADD", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD", "#D85A30", "#0F6E56", "#993C1D"];
 const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 /** 属性面板 / 图标库 / 新建层与标点菜单：只通过 host 反查视图与另外两个 UI 模块。 */
@@ -721,7 +721,7 @@ export class PropsPanel {
     const auto = sw.createEl("button", { cls: "fy-props-auto" + (spec.color === "auto" ? " is-on" : ""), text: "自动" });
     auto.title = "跟随笔刷 / 图层 / 风格色";
     auto.onclick = () => void this.writeRouteStyleField(route, "color", null);
-    for (const c of PALETTE) {
+    for (const c of LAYER_PALETTE) {
       const b = sw.createEl("button", { cls: "fy-props-color" + (String(spec.color).toLowerCase() === c.toLowerCase() ? " is-on" : "") });
       b.style.background = c;
       b.title = c;
@@ -1639,7 +1639,7 @@ export class PropsPanel {
       };
     }
 
-    // 颜色（PALETTE 八色 + 「自动」= 清掉自定义色，回落到按类型配色）
+    // 颜色（八色主色板 + 「自动」= 清掉自定义色，回落到按类型配色）
     const swRow = row("颜色").createDiv({ cls: "fy-props-sw" });
     const auto = swRow.createEl("button", {
       cls: "fy-props-auto" + (l.style.color ? "" : " is-on"),
@@ -1650,7 +1650,7 @@ export class PropsPanel {
       delete l.style.color;
       commit();
     };
-    for (const c of PALETTE) {
+    for (const c of LAYER_PALETTE) {
       const b = swRow.createEl("button", { cls: "fy-props-color" + (l.style.color === c ? " is-on" : "") });
       b.style.background = c;
       b.title = c;

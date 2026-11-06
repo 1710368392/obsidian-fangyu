@@ -2,6 +2,7 @@ import { Menu, setIcon } from "obsidian";
 import { FangyuRoute, Place, PlaceStyle } from "../index/placeIndex";
 import { DockLayer } from "../settings";
 import type FangyuPlugin from "../main";
+import { PLACE_PALETTE, QUICK_COLORS } from "./palette";
 
 /** 状态栏右侧情境样式条：高频 6–7 件，全量编辑仍归属性面板。
  *  只通过本接口读写视图状态，不直接依赖 FangyuMapView。 */
@@ -126,7 +127,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
         const cwid = el.createSpan({ cls: "fy-style-ctl" });
         cwid.createSpan({ cls: "fy-style-k", text: "颜色" });
         const sw = cwid.createSpan({ cls: "fy-style-sw" });
-        for (const c of ["#c25b4e", "#5b7fb4", "#6a9a5f", "#b08b3e", "#8d6ac2", "#4a8a8a"]) {
+        for (const c of QUICK_COLORS) {
           const i = sw.createEl("i", { attr: { style: `background:${c}` } });
           i.onclick = () => {
             for (const p of places) host.writePlaceStyle(p, { ...(p.style ?? {}), color: c });
@@ -208,7 +209,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
     cwid.createSpan({ cls: "fy-style-k", text: "颜色" });
     const sw = cwid.createSpan({ cls: "fy-style-sw" });
     const cur = segSt.color ?? host.routeColor(route);
-    for (const c of ["#c25b4e", "#5b7fb4", "#6a9a5f", "#b08b3e", "#8d6ac2", "#4a8a8a"]) {
+    for (const c of QUICK_COLORS) {
       const i = sw.createEl("i", { attr: { style: `background:${c}` } });
       i.toggleClass("on", c.toLowerCase() === cur.toLowerCase());
       i.onclick = () => seg({ 颜色: c });
@@ -258,7 +259,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
     cw.createSpan({ cls: "fy-style-k", text: "颜色" });
     const sw = cw.createSpan({ cls: "fy-style-sw" });
     const layerColor = host.layerOf(p)?.style.color;
-    const colors = ["#c25b4e", "#5b7fb4", "#6a9a5f", "#b08b3e", "#8d6ac2", "#4a8a8a", "#a06a8a", "#8a6a4a"];
+    const colors = PLACE_PALETTE;
     const cur = st.color ?? layerColor ?? "";
     for (const c of colors) {
       const i = sw.createEl("i", { attr: { style: `background:${c}` } });
@@ -342,7 +343,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
     cw.createSpan({ cls: "fy-style-k", text: "颜色" });
     const sw = cw.createSpan({ cls: "fy-style-sw" });
     const cur = host.routeColor(r);
-    for (const c of ["#c25b4e", "#5b7fb4", "#6a9a5f", "#b08b3e", "#8d6ac2", "#4a8a8a"]) {
+    for (const c of QUICK_COLORS) {
       const i = sw.createEl("i", { attr: { style: `background:${c}` } });
       i.toggleClass("on", c.toLowerCase() === cur.toLowerCase());
       i.onclick = () => field(["路线颜色", "颜色", "color"], c);
