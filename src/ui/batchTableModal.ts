@@ -276,8 +276,10 @@ export class BatchTableModal extends Modal {
       ${this.renderFilters()}
       ${this.renderBatchForm()}
       ${this.formError ? `<div class="fy-bt-error">${esc(this.formError)}</div>` : ""}
-      <div class="fy-bt-head" style="grid-template-columns:${this.cols().map((c) => c.width + "px").join(" ")}">${this.renderHead()}</div>
-      <div class="fy-bt-scroll"><div class="fy-bt-canvas"></div></div>
+      <div class="fy-bt-tablewrap">
+        <div class="fy-bt-head" style="grid-template-columns:${this.cols().map((c) => c.width + "px").join(" ")};width:${this.totalColWidth()}px">${this.renderHead()}</div>
+        <div class="fy-bt-scroll"><div class="fy-bt-canvas" style="width:${this.totalColWidth()}px"></div></div>
+      </div>
       <div class="fy-bt-foot">
         <span class="fy-bt-selcount">已选 <b>${this.currentSel().size}</b> 行 · 当前筛选 <b>${rows.length}</b> 行</span>
         <span class="fy-bt-spacer"></span>
@@ -294,6 +296,11 @@ export class BatchTableModal extends Modal {
 
   private cols(): Column[] {
     return this.tab === "places" ? PLACE_COLS : ROUTE_COLS;
+  }
+
+  /** 列宽合计：窄窗口下整表横向滚动，不裁掉右边的「演出引用 / 坐标站数」。 */
+  private totalColWidth(): number {
+    return this.cols().reduce((n, c) => n + c.width, 0);
   }
 
   private renderHead(): string {

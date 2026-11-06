@@ -9796,6 +9796,7 @@ body.theme-dark .prompt.fangyu-modal {
 .fy-bt-form label.check { gap: 5px; color: var(--text-muted); }
 .fy-bt-error { color: var(--color-red); font-size: 12px; padding: 4px 0; white-space: pre-wrap; }
 .fy-bt-head { display: grid; border: 1px solid var(--background-modifier-border); border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--background-secondary-alt); font-size: 11px; color: var(--text-muted); }
+.fy-bt-tablewrap { overflow-x: auto; }
 .fy-bt-hc { padding: 7px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; }
 .fy-bt-hc.sortable { cursor: pointer; user-select: none; }
 .fy-bt-hc.sortable:hover { color: var(--text-normal); }
