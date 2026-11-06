@@ -175,10 +175,11 @@ export interface FangyuSettings {
   showHeight?: number;
   /** 演出册（左列）宽度（px）；拉到最窄就只剩层号 */
   showPlWidth?: number;
-  /** 演出册顺序：故事笔记路径 → 序号。演出的选中状态不参与排序。 */
+  /** 旧库演出册顺序兜底：故事笔记路径 → 序号。唯一权威是 `方舆/演出/index.json.showOrder`；
+   *  这里只在索引缺失时用于读取、以及首次迁移的初始顺序，拖动不再写入。 */
   showOrder?: Record<string, number>;
-  /** 演出数据落盘（v1）：故事笔记的 `轨道:` 另存到 `方舆/演出/`，演出 id 与顺序由索引接管。
-   *  默认开启；关闭 = 停止同步（已写下的文件保留，不回删）。 */
+  /** 演出数据落盘（v1）：轨道只写 `方舆/演出/`，顺序由 `index.json` 接管。
+   *  默认开启；关闭 = 轨道/顺序只读（笔记 `轨道:` 只作只读回退，已写下的文件保留、不回删）。 */
   schemaV1?: boolean;
   /** 用户最后一次手选年份：数字 = 该年；null = 全部年代；undefined = 从未手选过。
    *  自动播放/演出切场不写这里，避免下次重开停在自动初始化的上限年。 */
@@ -716,7 +717,7 @@ export class FangyuSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("演出数据落盘（v1）")
       .setDesc(
-        "把故事笔记的「轨道」另存到 方舆/演出/，演出 id 与顺序改由 index.json 记；故事笔记本身不做任何改动。关闭只是停止同步，已写下的文件不会删。"
+        "把轨道写进 方舆/演出/，演出 id 与顺序改由 index.json 记；写入只落 JSON，笔记里的 `轨道:` 只作只读回退（迁移不删它）。文字/运镜/时基/调度仍写故事笔记。关闭 = 轨道/顺序一律只读，已写下的文件不会删。"
       )
       .addToggle((t) =>
         t.setValue(this.plugin.settings.schemaV1 !== false).onChange(async (v) => {

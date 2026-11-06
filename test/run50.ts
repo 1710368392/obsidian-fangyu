@@ -95,7 +95,7 @@ function ok(cond: boolean, msg: string, detail?: string) {
   ok(!shouldLockShowEdits(undefined, true), "开关默认开启：不锁");
   ok(!shouldLockShowEdits(true, true), "开关开启：不锁");
   ok(shouldLockShowEdits(false, true), "开关关闭 + 有 v1 记录：只读");
-  ok(!shouldLockShowEdits(false, false), "开关关闭 + 无 v1 记录：照常可改");
+  ok(shouldLockShowEdits(false, false), "开关关闭：一律只读（笔记 轨道: 只读回退）");
 
   ok(offModeStatusText(0, 0) === "", "没有演出文件：状态栏不打扰");
   const text = offModeStatusText(3, 2);

@@ -507,7 +507,7 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "writeback-shows",
-      name: "把演出数据写回故事笔记（一次性）",
+      name: "迁移：把演出数据写回故事笔记（会写笔记，一次性）",
       callback: () => void this.writeBackShowsToNotes(),
     });
 
@@ -918,19 +918,47 @@ export default class FangyuPlugin extends Plugin {
     return i < 0 ? null : i;
   }
 
-  /** 轨道写入落点：只有「v1 开启且该故事已有演出文件」才写 `方舆/演出/`。
-   *  否则回退笔记 frontmatter（未迁移的孤儿故事仍能正常编辑）。 */
+  /** 轨道读取落点：该故事已有 v1 演出文件 → "v1"；否则 "legacy"（故事笔记 `轨道:` 只读回退）。
+   *  写入不再看这个返回值：`writeStoryLanes` 在 v1 开启时会显式登记缺失的演出，再写 `方舆/演出/`。 */
   showLaneTarget(storyPath: string): "v1" | "legacy" {
     if (this.settings.schemaV1 === false || !storyPath) return "legacy";
     return this.showRuntime.byPath.has(normalizeStoryPath(storyPath)) ? "v1" : "legacy";
   }
 
-  /** 把轨道写进演出文件；成功后就地更新内存缓存，地图/谱面下一次 refresh 立即读到。 */
+  /** 把轨道写进演出文件；成功后就地更新内存缓存，地图/谱面下一次 refresh 立即读到。
+   *  这是轨道的**唯一写路径**：v1 开启时，缺失演出映射会先显式登记再写；v1 关闭时只读，不写笔记。 */
   async writeStoryLanes(storyPath: string, lanes: string[][]): Promise<"v1" | "legacy" | "failed"> {
-    if (this.showLaneTarget(storyPath) !== "v1") return "legacy";
-    const index = this.showRuntime.index ?? this.showIndex;
-    if (!index) return "failed";
-    const r = await this.enqueueShowTask(() => writeShowLanes(this.app, index, storyPath, lanes));
+    if (this.settings.schemaV1 === false || !storyPath) return "legacy";
+    const from = normalizeStoryPath(storyPath);
+    const r = await this.enqueueShowTask(async () => {
+      let index = this.showRuntime.index ?? this.showIndex;
+      if (!index) {
+        return {
+          ok: false,
+          issue: {
+            code: "mapping-missing" as const,
+            severity: "warning" as const,
+            message: "演出索引尚未就绪，轨道没有写入（稍后重试）",
+            storyPath: from,
+          },
+        };
+      }
+      // 显式编辑触发登记：新建/复制/旧的孤儿故事也能落到唯一写路径。
+      if (!(index.storyMap ?? {})[from]) {
+        const f = this.app.vault.getAbstractFileByPath(storyPath);
+        const frontmatter = f instanceof TFile ? this.app.metadataCache.getFileCache(f)?.frontmatter ?? {} : {};
+        const a = await adoptStory(this.app, index, {
+          storyPath: from,
+          name: f instanceof TFile ? f.basename : "",
+          frontmatter,
+        });
+        if (!a.ok || !a.index) return { ok: false, issue: a.issue };
+        index = a.index;
+        this.showIndex = index;
+      }
+      this.showIndex = index;
+      return writeShowLanes(this.app, index, storyPath, lanes);
+    });
     if (!r.ok || !r.show) {
       if (r.issue) {
         this.showIssues = [...this.showIssues, r.issue];
@@ -940,7 +968,7 @@ export default class FangyuPlugin extends Plugin {
     }
     this.showRuntime = {
       ...this.showRuntime,
-      index,
+      index: this.showIndex,
       byPath: new Map(this.showRuntime.byPath).set(normalizeStoryPath(storyPath), r.show),
     };
     this.showRuntimeSig = "";
@@ -1103,16 +1131,11 @@ export default class FangyuPlugin extends Plugin {
     this.history.pushShow(op);
   }
 
-  /** 记一笔「拖动演出册顺序」的撤销项：索引顺序与 settings 兜底顺序一起回滚。 */
+  /** 记一笔「拖动演出册顺序」的撤销项：只回滚索引顺序（`index.json` 是唯一权威）。
+   *  `settings.showOrder` 是旧库只读兜底，不再随拖动写入。 */
   pushShowOrderUndo(label: string, before: string[], after: string[]): void {
     if (before.join("\n") === after.join("\n")) return;
     const apply = async (paths: string[]) => {
-      const next: Record<string, number> = {};
-      paths.forEach((p, i) => {
-        if (p) next[p] = i;
-      });
-      this.settings.showOrder = next;
-      await this.saveData(this.settings);
       await this.saveShowOrder(paths);
       this.refreshViews();
     };
@@ -1133,7 +1156,7 @@ export default class FangyuPlugin extends Plugin {
     return [...this.showRuntime.orderPaths];
   }
 
-  /** 关闭 v1 但该故事另有演出文件 = 轨道编辑只读，避免改动写进笔记、重开后又被 v1 覆盖。
+  /** 关闭 v1 = 轨道/顺序一律只读；故事笔记 `轨道:` 仅作只读回退。
    *  不传路径时判断整库（拖动顺序用）。 */
   showEditLocked(storyPath?: string): boolean {
     if (storyPath) {

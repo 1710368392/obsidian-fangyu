@@ -1242,23 +1242,16 @@ export class FangyuMapView extends ItemView {
       saveShowOrder: (paths) => {
         if (this.plugin.showEditLocked()) {
           new Notice(
-            "方舆：演出数据已关闭，另有 v1 演出记录，演出册排序已置为只读。\n" +
-              "可先执行「方舆：把演出数据写回故事笔记」，或重新开启演出数据。",
+            "方舆：演出数据已关闭，演出册顺序只读。\n" +
+              "可重新开启演出数据；需要把 v1 轨道带回故事笔记时，执行一次性命令「迁移：把演出数据写回故事笔记」。",
             8000
           );
           return;
         }
         const before = this.plugin.currentShowOrderPaths();
-        const next: Record<string, number> = {};
-        paths.forEach((p, i) => {
-          if (p) next[p] = i;
-        });
-        // 旧字段照写：关掉 v1 时演出册还能按这份顺序回退。
-        this.plugin.settings.showOrder = next;
-        void this.plugin.saveData(this.plugin.settings);
-        // 权威顺序写进 index.json（v1 开启时）。
+        // 顺序的唯一权威是 `方舆/演出/index.json`；settings.showOrder 只作旧库只读兜底，不再写入。
         void this.plugin.saveShowOrder(paths);
-        // 拖动一次 = 一条撤销项：撤销同时回滚索引顺序与 settings 兜底顺序。
+        // 拖动一次 = 一条撤销项：只回滚索引顺序。
         this.plugin.pushShowOrderUndo("拖动演出顺序", before, paths);
       },
       app: this.app,

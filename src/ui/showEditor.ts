@@ -20,7 +20,7 @@ import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 import { playGlyph, parseYearText, TRANSPORT_TITLE, yearFieldHTML } from "./transport";
 import { bindTermHints, closeTermCard, termHintHTML } from "./termHint";
 // 16 号批 4：镜头帧写回故事笔记的 `镜头:`
-import { newCameraId, newTextId, setSceneLanes, setSceneStoryFields, setStoryLook, setStorySchedule, setStorySound, setStoryTimebase } from "../scene/write";
+import { newCameraId, newTextId, setSceneStoryFields, setStoryLook, setStorySchedule, setStorySound, setStoryTimebase } from "../scene/write";
 import { parseCameraClips, parseTexts } from "../scene/parse";
 import { compactLanes, copyLanes, flattenLanes, lanesEqual, parseLanes } from "../scene/lanes";
 import { fillLanes } from "../show/laneFill";
@@ -1044,8 +1044,8 @@ export class ShowEditor {
   }
 
   private pushStoryUndo(label: string, path: string, before: string | null, after: string | null, lanes?: { before: string[][]; after: string[][] }): void {
-    // v1 落点：撤销项记「哪场 + 改前改后矩阵」（笔记原文只在同一次操作里真变了才带上）。
-    if (lanes && this.host.plugin.showLaneTarget(path) === "v1") {
+    // 轨道只落 v1：撤销项记「哪场 + 改前改后矩阵」（笔记原文只在同一次操作里真变了才带上）。
+    if (lanes) {
       this.host.plugin.pushShowUndo(label, path, lanes.before, lanes.after, { before, after });
       return;
     }
@@ -1053,12 +1053,12 @@ export class ShowEditor {
     this.host.pushOp(label, () => this.host.writeRaw(path, before), () => this.host.writeRaw(path, after));
   }
 
-  /** 关闭 v1 但该故事另有演出文件：改轨只读，并说明解除方式（避免改动写进笔记后又被 v1 覆盖）。 */
+  /** 关闭 v1：改轨只读（故事笔记 `轨道:` 只作只读回退）。 */
   private lanesLocked(path: string): boolean {
     if (!this.host.plugin.showEditLocked(path)) return false;
     new Notice(
-      "方舆：演出数据已关闭，这篇故事另有 v1 演出记录，改轨已置为只读。\n" +
-        "可先在命令面板执行「方舆：把演出数据写回故事笔记」，或重新开启演出数据。",
+      "方舆：演出数据已关闭，轨道/顺序只读。\n" +
+        "可重新开启演出数据；需要把 v1 轨道带回故事笔记时，执行一次性命令「迁移：把演出数据写回故事笔记」。",
       8000
     );
     return true;
@@ -1078,9 +1078,7 @@ export class ShowEditor {
     const path = live.activePath || this.data?.activePath || "";
     if (!path) return false;
     if (this.lanesLocked(path)) return false;
-    const isV1 = this.host.plugin.showLaneTarget(path) === "v1";
     const beforeLanes = copyLanes(opts?.before ?? this.laneMatrix());
-    const before = await this.readStoryRaw(path);
     // 空轨只保留末尾一条作为落点，其余空轨在保存时清掉
     const clean = compactLanes(next.map((lane) => lane.filter(Boolean)));
     const owner = this.data && this.data.activePath === path ? this.data : null;
@@ -1093,11 +1091,8 @@ export class ShowEditor {
     }
     let ok = false;
     try {
-      if (isV1) {
-        ok = (await this.host.plugin.writeStoryLanes(path, clean)) === "v1";
-      } else {
-        ok = await setSceneLanes(this.host.app, path, clean);
-      }
+      // 唯一写路径：`方舆/演出/`。v1 开启时缺失映射会先显式登记；v1 关闭时只读，不写笔记。
+      ok = (await this.host.plugin.writeStoryLanes(path, clean)) === "v1";
     } catch { ok = false; }
     if (!ok) {
       if (owner && prev) {
@@ -1106,13 +1101,10 @@ export class ShowEditor {
         this.invalidateRows();
         this.render();
       }
-      new Notice("方舆：轨道写回失败（故事笔记没有 frontmatter？）");
+      new Notice("方舆：轨道写回失败（演出数据可能已关闭，或演出索引尚未就绪）");
       return false;
     }
-    if (opts?.record !== false) {
-      if (isV1) this.host.plugin.pushShowUndo(label, path, beforeLanes, clean);
-      else this.pushStoryUndo(label, path, before, await this.readStoryRaw(path));
-    }
+    if (opts?.record !== false) this.host.plugin.pushShowUndo(label, path, beforeLanes, clean);
     if (refresh) this.host.refresh();
     return true;
   }
@@ -1125,7 +1117,6 @@ export class ShowEditor {
     const path = live.activePath || this.data?.activePath || "";
     if (!path) return false;
     if (next.lanes && this.lanesLocked(path)) return false;
-    const isV1 = this.host.plugin.showLaneTarget(path) === "v1";
     const beforeLanes = next.lanes ? this.laneMatrix().map((lane) => [...lane]) : null;
     const before = await this.readStoryRaw(path);
     const idx = this.host.plugin.index;
@@ -1160,13 +1151,11 @@ export class ShowEditor {
     let r: Awaited<ReturnType<typeof setSceneStoryFields>>;
     let laneOk = true;
     try {
-      if (clean && isV1) {
-        // 轨道写 `方舆/演出/`；文字/运镜仍写笔记（这次写回不碰 `轨道:`）。
+      if (clean) {
+        // 轨道只写 `方舆/演出/`；文字/运镜仍写笔记（这次写回不碰 `轨道:`）。
         laneOk = (await this.host.plugin.writeStoryLanes(path, clean)) === "v1";
-        r = await setSceneStoryFields(this.host.app, path, { texts: next.texts, cameras: next.cameras });
-      } else {
-        r = await setSceneStoryFields(this.host.app, path, { texts: next.texts, cameras: next.cameras, lanes: clean ?? undefined });
       }
+      r = await setSceneStoryFields(this.host.app, path, { texts: next.texts, cameras: next.cameras });
     } catch {
       r = { ok: false, texts: [] };
       laneOk = false;
@@ -1179,7 +1168,7 @@ export class ShowEditor {
       if (prev.storyCams) idx.storyCameras = prev.storyCams;
       this.invalidateRows();
       this.render();
-      new Notice("方舆：写回失败（故事笔记没有 frontmatter？）");
+      new Notice("方舆：写回失败（演出数据可能已关闭，或故事笔记没有 frontmatter）");
       return false;
     }
     if (next.texts && r.texts.length !== next.texts.length) {
@@ -3209,14 +3198,9 @@ export class ShowEditor {
       await new Promise((r) => setTimeout(r, 80));
     }
     try {
-      // 轨道按落点分派：v1 写 `方舆/演出/`，否则写笔记 `轨道:`；文字/运镜始终写笔记。
+      // 轨道只写 `方舆/演出/`；文字/运镜始终写笔记。
       if (tpl.lanes.length) {
-        if (this.host.plugin.showLaneTarget(path) === "v1") {
-          if ((await this.host.plugin.writeStoryLanes(path, tpl.lanes)) !== "v1") throw new Error("轨道写入失败");
-        } else {
-          const lr = await setSceneStoryFields(app, path, { lanes: tpl.lanes });
-          if (!lr.ok) throw new Error("轨道写入失败");
-        }
+        if ((await this.host.plugin.writeStoryLanes(path, tpl.lanes)) !== "v1") throw new Error("轨道写入失败");
       }
       if (tpl.texts.length || tpl.cameras.length) {
         const r = await setSceneStoryFields(app, path, { texts: tpl.texts, cameras: tpl.cameras });
@@ -3311,21 +3295,17 @@ export class ShowEditor {
     }
     if (laneChanged) {
       const storyPath = this.storyPath();
-      if (this.host.plugin.showLaneTarget(storyPath) === "v1") {
-        const clean = compactLanes(nextLanes.map((lane) => lane.filter(Boolean)));
-        const wrote = await this.writeLanes(nextLanes, false, "改轨道", { before: prevLanes, record: false });
-        const opAfter = history.peekUndo();
-        if (wrote && opAfter && opAfter !== opBefore) {
-          // 同一次拖动改了「区间 + 轨道结构」：附到区间那条撤销上，一次操作仍只占一条
-          history.attachLast(
-            () => this.host.plugin.restoreShowLanes(storyPath, copyLanes(prevLanes)),
-            () => this.host.plugin.restoreShowLanes(storyPath, copyLanes(clean))
-          );
-        } else if (wrote) {
-          this.host.plugin.pushShowUndo("改轨道", storyPath, prevLanes, clean);
-        }
-      } else {
-        await this.writeLanes(nextLanes, false, "改轨道", { before: prevLanes });
+      const clean = compactLanes(nextLanes.map((lane) => lane.filter(Boolean)));
+      const wrote = await this.writeLanes(nextLanes, false, "改轨道", { before: prevLanes, record: false });
+      const opAfter = history.peekUndo();
+      if (wrote && opAfter && opAfter !== opBefore) {
+        // 同一次拖动改了「区间 + 轨道结构」：附到区间那条撤销上，一次操作仍只占一条
+        history.attachLast(
+          () => this.host.plugin.restoreShowLanes(storyPath, copyLanes(prevLanes)),
+          () => this.host.plugin.restoreShowLanes(storyPath, copyLanes(clean))
+        );
+      } else if (wrote) {
+        this.host.plugin.pushShowUndo("改轨道", storyPath, prevLanes, clean);
       }
     }
     this.host.refresh();
