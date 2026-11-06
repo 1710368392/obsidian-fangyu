@@ -31,6 +31,8 @@ export interface PlaceChangeSet {
   color?: OptionalMode;
   shape?: OptionalMode;
   size?: { mode: "set"; value: number } | { mode: "clear" };
+  opacity?: { mode: "set"; value: number } | { mode: "clear" };
+  labelSize?: { mode: "set"; value: number } | { mode: "clear" };
   icon?: OptionalMode;
   /** 允许把多段合并成单段。默认 false：多段行遇到单段新值会逐行跳过。 */
   allowCollapse?: boolean;
@@ -292,6 +294,8 @@ export function patchPlaceRaw(raw: string, row: PlaceRow, change: PlaceChangeSet
   if (change.color) stylePatch.color = styleValue(change.color);
   if (change.shape) stylePatch.shape = styleValue(change.shape);
   if (change.size) stylePatch.size = change.size.mode === "clear" ? null : change.size.value;
+  if (change.opacity) stylePatch.opacity = change.opacity.mode === "clear" ? null : change.opacity.value;
+  if (change.labelSize) stylePatch.labelSize = change.labelSize.mode === "clear" ? null : change.labelSize.value;
   if (change.icon) {
     stylePatch.icon = change.icon.mode === "clear" ? null : String(change.icon.value);
   }
@@ -428,6 +432,14 @@ export function placeDiffs(row: PlaceRow, change: PlaceChangeSet): FieldDiff[] {
     const old = row.style?.size == null ? "" : String(row.style.size);
     pushDiff(diffs, "大小", old, change.size.mode === "clear" ? "（清除）" : String(change.size.value));
   }
+  if (change.opacity) {
+    const old = row.style?.opacity == null ? "" : String(row.style.opacity);
+    pushDiff(diffs, "透明度", old, change.opacity.mode === "clear" ? "（清除）" : String(change.opacity.value));
+  }
+  if (change.labelSize) {
+    const old = row.style?.labelSize == null ? "" : String(row.style.labelSize);
+    pushDiff(diffs, "字号", old, change.labelSize.mode === "clear" ? "（清除）" : String(change.labelSize.value));
+  }
   if (change.icon) {
     const old = effectiveIcon(row);
     pushDiff(diffs, "图标", old, change.icon.mode === "clear" ? "（清除）" : String(change.icon.value));
@@ -480,6 +492,12 @@ export function validatePlaceChange(c: PlaceChangeSet): string[] {
   }
   if (c.size && c.size.mode === "set" && (!Number.isFinite(Number(c.size.value)) || Number(c.size.value) < 1 || Number(c.size.value) > 40)) {
     errs.push("大小：必须是 1–40 的数字");
+  }
+  if (c.opacity && c.opacity.mode === "set" && (!Number.isFinite(Number(c.opacity.value)) || Number(c.opacity.value) < 0 || Number(c.opacity.value) > 1)) {
+    errs.push("透明度：必须是 0–1 的数字");
+  }
+  if (c.labelSize && c.labelSize.mode === "set" && (!Number.isFinite(Number(c.labelSize.value)) || Number(c.labelSize.value) < 8 || Number(c.labelSize.value) > 24)) {
+    errs.push("字号：必须是 8–24 的数字");
   }
   if (c.icon && c.icon.mode === "set" && (!String(c.icon.value).trim() || badLine(String(c.icon.value)))) {
     errs.push("图标：不能为空或含换行（清除请用「清除」）");

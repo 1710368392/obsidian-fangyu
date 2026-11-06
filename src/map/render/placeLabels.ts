@@ -38,6 +38,8 @@ export interface PlaceLabelCtx {
   /** 时间在场度 × 层不透明度，用来筛掉"本来就快看不见"的点 */
   opacityOf(p: Place): number;
   labelOf(p: Place): string;
+  /** 点级/图层默认字号；未给 = 沿用权重公式 */
+  labelSizeOf?(p: Place): number | undefined;
   project(p: { gLng: number; gLat: number }): { x: number; y: number; visible?: boolean };
   /** 与底图注记共享的占位表：本模块往里 push，之后的省名会避开这些框 */
   placed: LabelBox[];
@@ -161,7 +163,7 @@ export function planPlaceLabels(c: PlaceLabelCtx, measure: FontMeasure): PlaceLa
     if (s.visible === false) continue;
     if (s.x < -40 || s.y < -40 || s.x > c.w + 40 || s.y > c.h + 40) continue;
     const weight = p.weight ?? 1;
-    const size = labelSize(weight);
+    const size = labelSize(weight, c.labelSizeOf?.(p));
     const bw = measure.width(text, size);
     const bh = size + 4;
     const hit = tryAnchors(s.x, s.y, footprint(p, c), bw, bh, c);

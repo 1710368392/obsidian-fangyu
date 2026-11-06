@@ -93,7 +93,10 @@ export interface DockLayer {
     shape?: "circle" | "square" | "diamond" | "triangle";
     size?: number;
     stroke?: boolean;
+    /** 聚合气泡组名字号（旧语义，勿动） */
     labelSize?: number;
+    /** 点名字号默认值；未设 = 权重公式（笔记 `样式:字号` 优先） */
+    pointLabelSize?: number;
   };
   alpha: number;
   hidden: boolean;

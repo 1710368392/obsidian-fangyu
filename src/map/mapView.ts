@@ -3916,8 +3916,10 @@ export class FangyuMapView extends ItemView {
 
   private alphaOfPlace(p: Place): number {
     // 接管期间图层不透明度让位：淡入淡出由素材自己的关键帧 opacity 说话（opacityAt）
-    if (this.showHold()) return 1;
-    return this.layerOf(p)?.alpha ?? 1;
+    // 点级透明度与图层 alpha **相乘**，不是覆盖：两者都生效
+    const own = p.style?.opacity ?? 1;
+    if (this.showHold()) return own;
+    return own * (this.layerOf(p)?.alpha ?? 1);
   }
 
   /** 当前可见的点：世界过滤之后再按图层隐藏过滤 + 行级眼睛（16 号栈视图）。
@@ -5140,6 +5142,8 @@ private gridBreath(): number {
       visiblePlaces: () => places,
       opacityOf: (p) => this.opacityAt(p, this.year) * this.alphaOfPlace(p),
       labelOf: (p) => p.label || p.title,
+      // 笔记 `样式:字号` > 图层「点名字号」 > 权重公式（返回 undefined 即走公式）
+      labelSizeOf: (p) => p.style?.labelSize ?? this.layerOf(p)?.style.pointLabelSize,
       // 散开的成员画在摊开位而不是地理位，注记必须跟着画在摊开位
       project: (pt) => {
         const sp = (pt as Place).id ? this.spiderItems.find((it) => it.place.id === (pt as Place).id) : null;

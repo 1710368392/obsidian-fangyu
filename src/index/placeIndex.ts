@@ -445,7 +445,8 @@ export interface PlaceEntry {
 
 /** 标点级样式覆盖（frontmatter `样式:` 块）。层样式是默认，笔记覆盖层——
  *  与「内容永远来自笔记」同原则，打包天然带走。
- *  键名中英双认：颜色/color、形状/shape、大小/size、描边/stroke、图标/icon。 */
+ *  键名中英双认：颜色/color、形状/shape、大小/size、描边/stroke、图标/icon、
+ *  透明度/opacity、字号/labelSize。 */
 export interface PlaceStyle {
   color?: string;
   shape?: "circle" | "square" | "diamond" | "triangle";
@@ -453,6 +454,10 @@ export interface PlaceStyle {
   /** 层样式默认画外圈描边；false = 光板 */
   stroke?: boolean;
   icon?: string;
+  /** 点级透明度 0–1：**与图层 alpha 相乘**，不是覆盖图层 */
+  opacity?: number;
+  /** 点级名字字号 px；未写 = 沿用权重公式（LABEL.sizeBase + sizePerWeight × 权重） */
+  labelSize?: number;
 }
 
 const SHAPE_CN: Record<string, "circle" | "square" | "diamond" | "triangle"> = {
@@ -479,6 +484,11 @@ export function parsePlaceStyle(raw: unknown): PlaceStyle | undefined {
   if (stroke === false || /^(否|false|关)$/i.test(String(stroke))) out.stroke = false;
   const icon = toStr(fm["图标"] ?? fm["icon"]);
   if (icon) out.icon = icon;
+  const opacity = Number(fm["透明度"] ?? fm["opacity"]);
+  if (isFinite(opacity)) out.opacity = Math.max(0, Math.min(1, opacity));
+  // 与 LABEL.sizeMin / sizeMaxPoint 同档；解析端先钳，写端也钳一次
+  const label = Number(fm["字号"] ?? fm["labelSize"]);
+  if (isFinite(label)) out.labelSize = Math.max(8, Math.min(24, label));
   return Object.keys(out).length ? out : undefined;
 }
 

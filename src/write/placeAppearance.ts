@@ -5,7 +5,7 @@
  *  「读 → 补丁 → 写回」事务分散在 mapView / batch / propsPanel 里，行为差异很难对齐。
  *  现在统一从这里出去，调用方只管选语义：
  *
- *  - `replace`：样式条 / 属性面板用。整块重写 `样式:`，只覆盖认识的五个子键；其余子键
+ *  - `replace`：样式条 / 属性面板用。整块重写 `样式:`，只覆盖认识的七个子键；其余子键
  *    与注释行原样保留、跟在新块尾部（见 docs/02-架构.md「标点外观写回」）。
  *  - `patch`：批量表用。只改命中的子键，其余键与未知子键原样保留。
  *  - `icon`：顶层 `图标:` 是独立存储的例外（优先级低于 `样式:图标`，但必须能与样式块
@@ -25,7 +25,7 @@ import { setFieldLine } from "../ai/extract";
 import { patchNote, type PatchOutcome } from "./noteWrite";
 
 export type PlaceStylePatch = Partial<
-  Record<"color" | "shape" | "size" | "stroke" | "icon", string | number | boolean | null>
+  Record<"color" | "shape" | "size" | "stroke" | "icon" | "opacity" | "labelSize", string | number | boolean | null>
 >;
 
 export type PlaceAppearanceOp =

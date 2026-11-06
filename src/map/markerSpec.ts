@@ -131,6 +131,9 @@ export const LABEL = {
   sizeBase: 11,
   sizePerWeight: 0.6,
   sizeMax: 13,
+  /** 点级手写字号的钳位区间（笔记 `样式:字号` / 图层「点名字号」） */
+  sizeMinPoint: 8,
+  sizeMaxPoint: 24,
   /** 名字与点（或图标白盘）外缘的间距 px */
   gap: 3,
   /** 候选锚位（对标 MapLibre `text-variable-anchor`）：右 → 左 → 下 → 上，取第一个不撞的 */
@@ -156,7 +159,9 @@ export function markerRadius(weight: number, size?: number): number {
   return size ?? Math.max(MARKER.radiusMin, Math.min(MARKER.radiusMax, MARKER.radiusBase + MARKER.radiusPerWeight * weight));
 }
 
-/** 权重 → 名字字号 px */export function labelSize(weight: number): number {
+/** 权重 → 名字字号 px；`size` 给了就用它（钳在 [sizeMinPoint, sizeMaxPoint]）。 */
+export function labelSize(weight: number, size?: number): number {
+  if (size != null) return Math.max(LABEL.sizeMinPoint, Math.min(LABEL.sizeMaxPoint, size));
   return Math.min(LABEL.sizeMax, LABEL.sizeBase + LABEL.sizePerWeight * Math.max(1, weight));
 }
 

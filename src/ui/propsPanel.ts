@@ -1685,6 +1685,27 @@ export class PropsPanel {
     };
     font.onchange = () => commit();
 
+    // 点名字号：0 = 自动（权重公式）；否则覆盖本层所有点名字号（笔记 `样式:字号` 更优先）
+    const pointFontRow = row("点名字号");
+    const pointFont = pointFontRow.createEl("input", {
+      type: "range",
+      cls: "fy-props-range",
+      attr: { min: "0", max: "24", step: "1" },
+    });
+    pointFont.value = String(l.style.pointLabelSize ?? 0);
+    const pointFontVal = pointFontRow.createSpan({
+      cls: "fy-props-val",
+      text: l.style.pointLabelSize ? String(l.style.pointLabelSize) : "自动",
+    });
+    pointFont.oninput = () => {
+      const n = Number(pointFont.value);
+      if (n === 0) delete l.style.pointLabelSize;
+      else l.style.pointLabelSize = Math.max(8, Math.min(24, n));
+      pointFontVal.setText(n === 0 ? "自动" : String(n));
+      this.host.invalidate();
+    };
+    pointFont.onchange = () => commit();
+
     // 描边（圈外一道白边，深底图上才分得清）
     const strokeRow = row("描边");
     const sw = strokeRow.createDiv({ cls: "fy-switch" + (l.style.stroke !== false ? " on" : "") });

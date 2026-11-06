@@ -15,6 +15,10 @@ export interface PlaceChangeInput {
   shape: string;
   sizeMode: "" | "set" | "clear";
   size: string;
+  opacityMode: "" | "set" | "clear";
+  opacity: string;
+  labelSizeMode: "" | "set" | "clear";
+  labelSize: string;
   iconMode: "" | "set" | "clear";
   icon: string;
   allowCollapse: boolean;
@@ -38,6 +42,8 @@ export function buildPlaceChange(f: PlaceChangeInput): PlaceChangeSet {
   if (f.colorMode) c.color = f.colorMode === "clear" ? { mode: "clear" } : { mode: "set", value: f.color.trim() };
   if (f.shapeMode) c.shape = f.shapeMode === "clear" ? { mode: "clear" } : { mode: "set", value: f.shape };
   if (f.sizeMode) c.size = f.sizeMode === "clear" ? { mode: "clear" } : { mode: "set", value: Number(f.size) };
+  if (f.opacityMode) c.opacity = f.opacityMode === "clear" ? { mode: "clear" } : { mode: "set", value: Number(f.opacity) };
+  if (f.labelSizeMode) c.labelSize = f.labelSizeMode === "clear" ? { mode: "clear" } : { mode: "set", value: Number(f.labelSize) };
   if (f.iconMode) c.icon = f.iconMode === "clear" ? { mode: "clear" } : { mode: "set", value: f.icon.trim() };
   return c;
 }

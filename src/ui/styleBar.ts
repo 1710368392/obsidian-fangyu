@@ -121,7 +121,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
         }
         menu.showAtMouseEvent(ev);
       };
-      // 纯标点：批量颜色 + 批量大小 + 批量形状（写各自的 样式: 覆盖块）
+      // 纯标点：批量颜色 + 批量大小 + 批量形状 + 批量透明度/字号（写各自的 样式: 覆盖块）
       if (places.length && !hasRoute) {
         el.createSpan({ cls: "fy-style-sep" });
         const cwid = el.createSpan({ cls: "fy-style-ctl" });
@@ -155,6 +155,38 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
             }
           };
         }
+        const opw = el.createSpan({ cls: "fy-style-ctl" });
+        opw.createSpan({ cls: "fy-style-k", text: "透明" });
+        const op = opw.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "0", max: "100", step: "1" } });
+        op.value = String(Math.round((places[0]?.style?.opacity ?? 1) * 100));
+        const opv = opw.createSpan({ cls: "fy-style-val", text: `${op.value}%` });
+        op.title = "批量设置点级透明度（与图层不透明度相乘）";
+        op.onchange = () => {
+          opv.textContent = `${op.value}%`;
+          const v = Number(op.value) / 100;
+          for (const p of places) {
+            const next = { ...(p.style ?? {}) };
+            if (v >= 1) delete next.opacity;
+            else next.opacity = v;
+            host.writePlaceStyle(p, next);
+          }
+        };
+        const lw = el.createSpan({ cls: "fy-style-ctl" });
+        lw.createSpan({ cls: "fy-style-k", text: "字号" });
+        const ls = lw.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "0", max: "24", step: "1" } });
+        ls.value = String(places[0]?.style?.labelSize ?? 0);
+        const lv = lw.createSpan({ cls: "fy-style-val", text: ls.value === "0" ? "自动" : ls.value });
+        ls.title = "批量点名字号；0 = 自动";
+        ls.onchange = () => {
+          const v = Number(ls.value);
+          lv.textContent = v <= 0 ? "自动" : String(v);
+          for (const p of places) {
+            const next = { ...(p.style ?? {}) };
+            if (v <= 0) delete next.labelSize;
+            else next.labelSize = Math.max(8, Math.min(24, v));
+            host.writePlaceStyle(p, next);
+          }
+        };
       }
       return;
     }
@@ -297,6 +329,42 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
       const v = Number(sz.value);
       szv.textContent = String(v);
       host.writePlaceStyle(p, { ...st, size: v });
+    };
+
+    // 透明度（点级 0–1，与图层不透明度相乘；100% = 删覆盖键）
+    const opw = el.createSpan({ cls: "fy-style-ctl" });
+    opw.createSpan({ cls: "fy-style-k", text: "透明" });
+    const op = opw.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "0", max: "100", step: "1" } });
+    op.value = String(Math.round((st.opacity ?? 1) * 100));
+    const opv = opw.createSpan({ cls: "fy-style-val", text: `${op.value}%` });
+    op.title = "点级透明度，与图层不透明度相乘";
+    op.onchange = () => {
+      const v = Number(op.value) / 100;
+      opv.textContent = `${op.value}%`;
+      const next = { ...st };
+      if (v >= 1) delete next.opacity;
+      else next.opacity = v;
+      host.writePlaceStyle(p, next);
+    };
+
+    // 字号（点名字号；0 = 自动 / 走图层默认或权重公式）
+    const lw = el.createSpan({ cls: "fy-style-ctl" });
+    lw.createSpan({ cls: "fy-style-k", text: "字号" });
+    const ls = lw.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "0", max: "24", step: "1" } });
+    ls.value = String(st.labelSize ?? 0);
+    const layerFont = host.layerOf(p)?.style.pointLabelSize;
+    const lv = lw.createSpan({
+      cls: "fy-style-val",
+      text: st.labelSize != null ? String(st.labelSize) : layerFont != null ? `${layerFont}·层` : "自动",
+    });
+    ls.title = "点名字号；0 = 自动（图层默认或按权重）";
+    ls.onchange = () => {
+      const v = Number(ls.value);
+      const next = { ...st };
+      if (v <= 0) delete next.labelSize;
+      else next.labelSize = Math.max(8, Math.min(24, v));
+      lv.textContent = v <= 0 ? (layerFont != null ? `${layerFont}·层` : "自动") : String(next.labelSize);
+      host.writePlaceStyle(p, next);
     };
 
     el.createSpan({ cls: "fy-style-sep" });

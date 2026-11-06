@@ -43,6 +43,17 @@ const eq = (name: string, got: any, want: any) => {
   ok("空对象 → undefined", parsePlaceStyle({}) === undefined);
 }
 
+// 2b) 透明度 / 字号：解析钳制 + 块写读回环
+{
+  const s = parsePlaceStyle({ 透明度: 0.4, 字号: 18 })!;
+  eq("透明度/字号解析", s, { opacity: 0.4, labelSize: 18 });
+  ok("透明度钳到 0", parsePlaceStyle({ opacity: -1 })!.opacity === 0);
+  ok("透明度钳到 1", parsePlaceStyle({ opacity: 2 })!.opacity === 1);
+  ok("字号钳到 8", parsePlaceStyle({ labelSize: 4 })!.labelSize === 8);
+  ok("字号钳到 24", parsePlaceStyle({ labelSize: 30 })!.labelSize === 24);
+  eq("块行包含新键", styleBlockLines({ opacity: 0.5, labelSize: 16 }), ["样式:", "  透明度: 0.5", "  字号: 16"]);
+}
+
 // 3) 拼接：插进有手写多行块的 frontmatter，其余字节原样
 {
   const doc = [
@@ -108,19 +119,19 @@ const eq = (name: string, got: any, want: any) => {
 
 // 7) 整块重写保留未知子键（防将来新增子键被旧路径抹掉）
 {
-  const doc = ["---", "类型: 地点", "样式:", "  颜色: '#5b7fb4'", "  字号: 12", "  大小: 6", "---"];
+  const doc = ["---", "类型: 地点", "样式:", "  颜色: '#5b7fb4'", "  雾化: 3", "  大小: 6", "---"];
   const out = spliceStyleBlock(doc, { color: "#c25b4e", size: 9 })!;
   eq("认识的子键被覆盖、未知子键原样保留", out.slice(2, 7), [
     "样式:",
     '  颜色: "#c25b4e"',
     "  大小: 9",
-    "  字号: 12",
+    "  雾化: 3",
     "---",
   ]);
   ok("未知子键在时仍幂等", spliceStyleBlock(out, { color: "#c25b4e", size: 9 }) === null);
   // 清空认识的子键：未知子键不能跟着块一起被删
   const cleared = spliceStyleBlock(out, null)!;
-  eq("清样式后未知子键仍在", cleared, ["---", "类型: 地点", "样式:", "  字号: 12", "---"]);
+  eq("清样式后未知子键仍在", cleared, ["---", "类型: 地点", "样式:", "  雾化: 3", "---"]);
   ok("清完再清 = null", spliceStyleBlock(cleared, null) === null);
 }
 

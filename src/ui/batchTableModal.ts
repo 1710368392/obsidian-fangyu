@@ -92,6 +92,10 @@ interface PlaceForm {
   shape: string;
   sizeMode: "" | "set" | "clear";
   size: string;
+  opacityMode: "" | "set" | "clear";
+  opacity: string;
+  labelSizeMode: "" | "set" | "clear";
+  labelSize: string;
   iconMode: "" | "set" | "clear";
   icon: string;
   allowCollapse: boolean;
@@ -122,6 +126,10 @@ const DEFAULT_PLACE_FORM: PlaceForm = {
   shape: "",
   sizeMode: "",
   size: "",
+  opacityMode: "",
+  opacity: "",
+  labelSizeMode: "",
+  labelSize: "",
   iconMode: "",
   icon: "",
   allowCollapse: false,
@@ -375,6 +383,10 @@ export class BatchTableModal extends Modal {
         <select data-form="place.shape" ${f.shapeMode === "" ? "disabled" : ""}>${shapes}</select></label>
       <label>大小 ${this.modeSelect("place.sizeMode", f.sizeMode, true)}
         <input data-form="place.size" type="number" min="1" max="40" value="${esc(f.size)}" ${f.sizeMode === "" ? "disabled" : ""}></label>
+      <label>透明度 ${this.modeSelect("place.opacityMode", f.opacityMode, true)}
+        <input data-form="place.opacity" type="number" min="0" max="1" step="0.05" value="${esc(f.opacity)}" placeholder="0–1，乘图层" ${f.opacityMode === "" ? "disabled" : ""}></label>
+      <label>字号 ${this.modeSelect("place.labelSizeMode", f.labelSizeMode, true)}
+        <input data-form="place.labelSize" type="number" min="8" max="24" value="${esc(f.labelSize)}" placeholder="8–24" ${f.labelSizeMode === "" ? "disabled" : ""}></label>
       <label>图标 ${this.modeSelect("place.iconMode", f.iconMode, true)}
         <input data-form="place.icon" value="${esc(f.icon)}" ${f.iconMode === "" ? "disabled" : ""}></label>
       <label class="check"><input type="checkbox" data-form="place.allowCollapse" ${f.allowCollapse ? "checked" : ""}> 允许把多段合并为单段</label>

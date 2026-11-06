@@ -121,6 +121,8 @@ export function setSegStyle(
  *     大小: 7
  *     描边: 开
  *     图标: 都城
+ *     透明度: 0.6
+ *     字号: 15
  */
 
 import type { PlaceStyle } from "./placeIndex";
@@ -136,8 +138,8 @@ function fmRange(lines: string[]): [number, number] | null {
   return null;
 }
 
-/** 整块重写只认这五个子键（中英双写）；其余行一律当「未知」原样保留 */
-const KNOWN_STYLE_KEY_RE = /^(颜色|color|形状|shape|大小|size|描边|stroke|图标|icon)[ \t]*[:：]/;
+/** 整块重写只认这七个子键（中英双写）；其余行一律当「未知」原样保留 */
+const KNOWN_STYLE_KEY_RE = /^(颜色|color|形状|shape|大小|size|描边|stroke|图标|icon|透明度|opacity|字号|labelSize)[ \t]*[:：]/;
 
 /** 块体里不认识的子键 / 注释行：整块重写时必须原样保留，否则将来加新子键会被旧路径抹掉 */
 function preservedBodyLines(body: string[]): string[] {
@@ -171,6 +173,8 @@ export function styleBlockLines(style: PlaceStyle): string[] {
   if (style.size != null) out.push(`  大小: ${style.size}`);
   if (style.stroke != null) out.push(`  描边: ${style.stroke ? "开" : "关"}`);
   if (style.icon) out.push(`  图标: ${style.icon}`);
+  if (style.opacity != null) out.push(`  透明度: ${style.opacity}`);
+  if (style.labelSize != null) out.push(`  字号: ${style.labelSize}`);
   return out;
 }
 
@@ -181,6 +185,8 @@ const STYLE_PATCH_KEYS: { id: string; keys: string[]; fmt: (v: any) => string }[
   { id: "size", keys: ["大小", "size"], fmt: (v) => String(Number(v)) },
   { id: "stroke", keys: ["描边", "stroke"], fmt: (v) => (v === true || v === "开" || v === "true" ? "开" : "关") },
   { id: "icon", keys: ["图标", "icon"], fmt: (v) => yamlPlain(String(v)) },
+  { id: "opacity", keys: ["透明度", "opacity"], fmt: (v) => String(Math.max(0, Math.min(1, Number(v)))) },
+  { id: "labelSize", keys: ["字号", "labelSize"], fmt: (v) => String(Math.max(8, Math.min(24, Number(v)))) },
 ];
 
 function yamlPlain(s: string): string {
@@ -190,12 +196,12 @@ function yamlPlain(s: string): string {
 
 /**
  * 样式块按子键打补丁（对比 `spliceStyleBlock` 的整块重写，这里只改目标子键）。
- * `patch` 的键 = color / shape / size / stroke / icon；值 null = 删该键。
+ * `patch` 的键 = color / shape / size / stroke / icon / opacity / labelSize；值 null = 删该键。
  * 返回新行数组；**无需改动返回 null**。
  */
 export function patchStyleKeys(
   lines: string[],
-  patch: Partial<Record<"color" | "shape" | "size" | "stroke" | "icon", string | number | boolean | null>>
+  patch: Partial<Record<"color" | "shape" | "size" | "stroke" | "icon" | "opacity" | "labelSize", string | number | boolean | null>>
 ): string[] | null {
   const range = fmRange(lines);
   if (!range) return null;
@@ -278,7 +284,7 @@ export function spliceStyleBlock(lines: string[], style: PlaceStyle | null): str
 
   const [ki, after] = existing;
   const old = lines.slice(ki, after);
-  // 只覆盖认识的五个子键；未知子键（含注释行）跟在新块尾部，原样保留
+  // 只覆盖认识的七个子键；未知子键（含注释行）跟在新块尾部，原样保留
   const keep = preservedBodyLines(lines.slice(ki + 1, after));
   const next = want ? [...want, ...keep] : keep.length ? ["样式:", ...keep] : null;
   if (!next) {
