@@ -1475,7 +1475,7 @@ export class PropsPanel {
     const l = this.host.layerOf(p);
     const head = container.createDiv({ cls: "fy-props-head" });
     const dot = head.createDiv({ cls: "fy-fly-dot" });
-    dot.style.background = this.host.colorOfPlace(p);
+    dot.style.background = p.style?.color ?? this.host.colorOfPlace(p);
     head.createSpan({ cls: "fy-props-title", text: p.label || p.title });
     if (p.label && p.title && p.label !== p.title) {
       head.createSpan({ cls: "fy-props-n", text: `《${p.title}》` });

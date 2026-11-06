@@ -106,5 +106,23 @@ const eq = (name: string, got: any, want: any) => {
   );
 }
 
+// 7) 整块重写保留未知子键（防将来新增子键被旧路径抹掉）
+{
+  const doc = ["---", "类型: 地点", "样式:", "  颜色: '#5b7fb4'", "  字号: 12", "  大小: 6", "---"];
+  const out = spliceStyleBlock(doc, { color: "#c25b4e", size: 9 })!;
+  eq("认识的子键被覆盖、未知子键原样保留", out.slice(2, 7), [
+    "样式:",
+    '  颜色: "#c25b4e"',
+    "  大小: 9",
+    "  字号: 12",
+    "---",
+  ]);
+  ok("未知子键在时仍幂等", spliceStyleBlock(out, { color: "#c25b4e", size: 9 }) === null);
+  // 清空认识的子键：未知子键不能跟着块一起被删
+  const cleared = spliceStyleBlock(out, null)!;
+  eq("清样式后未知子键仍在", cleared, ["---", "类型: 地点", "样式:", "  字号: 12", "---"]);
+  ok("清完再清 = null", spliceStyleBlock(cleared, null) === null);
+}
+
 console.log(`标点样式覆盖块：${pass} 项通过，${fail} 项失败`);
 if (fail > 0) process.exit(1);

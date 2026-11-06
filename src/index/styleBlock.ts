@@ -136,6 +136,17 @@ function fmRange(lines: string[]): [number, number] | null {
   return null;
 }
 
+/** 整块重写只认这五个子键（中英双写）；其余行一律当「未知」原样保留 */
+const KNOWN_STYLE_KEY_RE = /^(颜色|color|形状|shape|大小|size|描边|stroke|图标|icon)[ \t]*[:：]/;
+
+/** 块体里不认识的子键 / 注释行：整块重写时必须原样保留，否则将来加新子键会被旧路径抹掉 */
+function preservedBodyLines(body: string[]): string[] {
+  return body.filter((l) => {
+    const t = l.trim();
+    return t !== "" && !KNOWN_STYLE_KEY_RE.test(t);
+  });
+}
+
 /** 样式块占用的行区间 [key, afterBody)。没找到返回 null */
 function blockRange(lines: string[], start: number, end: number): [number, number] | null {
   for (let i = start; i < end; i++) {
@@ -267,15 +278,18 @@ export function spliceStyleBlock(lines: string[], style: PlaceStyle | null): str
 
   const [ki, after] = existing;
   const old = lines.slice(ki, after);
-  if (!want) {
+  // 只覆盖认识的五个子键；未知子键（含注释行）跟在新块尾部，原样保留
+  const keep = preservedBodyLines(lines.slice(ki + 1, after));
+  const next = want ? [...want, ...keep] : keep.length ? ["样式:", ...keep] : null;
+  if (!next) {
     if (!old.length) return null;
     const out = lines.slice();
     out.splice(ki, after - ki);
     return out;
   }
   // 逐行比对新旧：一样就返回 null（幂等）
-  if (old.length === want.length && old.every((l, i) => l === want[i])) return null;
+  if (old.length === next.length && old.every((l, i) => l === next[i])) return null;
   const out = lines.slice();
-  out.splice(ki, after - ki, ...want);
+  out.splice(ki, after - ki, ...next);
   return out;
 }
