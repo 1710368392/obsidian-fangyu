@@ -263,6 +263,10 @@ function byText(a: string, b: string): number {
   return a.localeCompare(b, "zh-CN", { numeric: true });
 }
 
+function byPath(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function byNum(a: number | null, b: number | null): number {
   const av = a == null ? Number.POSITIVE_INFINITY : a;
   const bv = b == null ? Number.POSITIVE_INFINITY : b;
@@ -298,7 +302,7 @@ export function sortPlaceRows(rows: PlaceRow[], s: SortState): PlaceRow[] {
       default:
         r = byText(a.name, b.name);
     }
-    if (r === 0) r = byText(a.path, b.path) || a.sourceIndex - b.sourceIndex;
+    if (r === 0) r = byPath(a.path, b.path) || a.sourceIndex - b.sourceIndex;
     return r * mul;
   };
   return rows.slice().sort(cmp);
@@ -330,7 +334,7 @@ export function sortRouteRows(rows: RouteRow[], s: SortState): RouteRow[] {
       default:
         r = byText(a.name, b.name);
     }
-    if (r === 0) r = byText(a.path, b.path);
+    if (r === 0) r = byPath(a.path, b.path);
     return r * mul;
   };
   return rows.slice().sort(cmp);
