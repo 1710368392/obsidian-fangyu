@@ -108,7 +108,9 @@ function takeFuzzy(raw: string): { text: string; fuzzy: boolean } {
 function findSeparator(s: string): { left: string; right: string } | null {
   for (const sep of ["..", "~", "～", "至", "—", "–", "－"]) {
     const i = s.indexOf(sep);
-    if (i > 0) return { left: s.slice(0, i), right: s.slice(i + sep.length) };
+    // i === 0：`..2024` / `至2024` = 起点不详、只写到止。以前这里要求 i > 0，
+    // 这种写法会落到「解析失败 → start/end 双空 → 一直存在」，静默变成永远存在。
+    if (i >= 0) return { left: s.slice(0, i), right: s.slice(i + sep.length) };
   }
   // 纯整数年的连字符区间：-221-1912 / 1406-1420
   // 注意 1937-08 是月份，不能当区间
@@ -154,9 +156,12 @@ export function parseYearRange(
   const sep = findSeparator(s);
   if (sep) {
     const L = takeFuzzy(sep.left);
-    const a = parseYearToken(L.text, false);
-    if (a == null) return { start: null, end: null };
+    // 左边空 = 只写了止（`..1945` / `至1945`）：起点不详，结束年份照常生效
+    const hasLeft = !!L.text;
+    const a = hasLeft ? parseYearToken(L.text, false) : null;
+    if (hasLeft && a == null) return { start: null, end: null };
     if (!sep.right.trim()) {
+      if (a == null) return { start: null, end: null };
       const out: YearRange = { start: a, end: null };
       if (L.fuzzy) out.fuzzyStart = true;
       return out;
@@ -238,7 +243,8 @@ export function parseExistSpans(v: any, openEndBare = false): ExistParse {
   const segs = raw ? raw.split(/[；;]/).map((x) => x.trim()).filter(Boolean) : [];
   if (segs.length <= 1) {
     const one = parseYearRange(raw, openEndBare);
-    return { spans: one.start == null ? [] : [one], envelope: one, multi: false, issues: [] };
+    const empty = one.start == null && one.end == null;
+    return { spans: empty ? [] : [one], envelope: one, multi: false, issues: [] };
   }
 
   const issues: ExistSegmentIssue[] = [];
@@ -251,15 +257,19 @@ export function parseExistSpans(v: any, openEndBare = false): ExistParse {
       return;
     }
     const one = parseYearRange(seg, false);
-    if (one.start == null) {
+    if (one.start == null && one.end == null) {
       issues.push({ index: i + 1, segment: seg, reason: "这一段读不出年份" });
+      return;
+    }
+    if (one.start == null && i > 0) {
+      issues.push({ index: i + 1, segment: seg, reason: "只有第一段可以写 `..止` 表示起点不详" });
       return;
     }
     if (one.end == null && !last) {
       issues.push({ index: i + 1, segment: seg, reason: "只有最后一段可以写 `起..` 表示仍在延续" });
       return;
     }
-    if (one.end != null && one.end < one.start) {
+    if (one.start != null && one.end != null && one.end < one.start) {
       issues.push({ index: i + 1, segment: seg, reason: "这一段起止颠倒" });
       return;
     }
@@ -300,10 +310,13 @@ export function spanEnvelope(spans: YearSpan[]): YearSpan {
   return { start: a.start, end: b.end, fuzzyStart: a.fuzzyStart, fuzzyEnd: b.fuzzyEnd };
 }
 
-/** 某一年是否落在任一段（端点为闭区间；任一段没有起点 = 一直存在）。 */
+/** 某一年是否落在任一段（端点为闭区间；没有起点但没有止 = 一直存在，只有止则从「有记载之前」算起）。 */
 export function inSpans(spans: YearSpan[], y: number): boolean {
   for (const s of spans) {
-    if (s.start == null) return true;
+    if (s.start == null) {
+      if (s.end == null || y <= s.end) return true;
+      continue;
+    }
     if (y < s.start) continue;
     if (s.end == null || y <= s.end) return true;
   }
@@ -313,7 +326,7 @@ export function inSpans(spans: YearSpan[], y: number): boolean {
 /** 单段 / 多段统一的「这一年是否在场」；单段不额外分配数组。 */
 export function aliveInSpans(p: SpanSource, y: number): boolean {
   if (p.spans && p.spans.length) return inSpans(p.spans, y);
-  if (p.start == null) return true;
+  if (p.start == null) return p.end == null || y <= p.end;
   return y >= p.start && (p.end == null || y <= p.end);
 }
 
@@ -387,7 +400,10 @@ export function formatSpan(start: number | null | YearSpan, end?: number | null)
   const s = typeof start === "object" && start !== null ? start : { start: start as number | null, end: end ?? null };
   const fs = !!(s as YearSpan).fuzzyStart;
   const fe = !!(s as YearSpan).fuzzyEnd;
-  if (s.start == null) return "";
+  if (s.start == null) {
+    if (s.end == null) return "";
+    return `${fe ? "约" : ""}截至 ${formatYear(s.end)}`;
+  }
   if (s.end == null) return `${fs ? "约" : ""}${formatYear(s.start)} 起`;
   let e = s.end;
   if (e > s.start && isMonthBoundary(e) && !isWhole(e)) e -= MONTH;

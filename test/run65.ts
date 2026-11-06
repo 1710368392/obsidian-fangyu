@@ -255,5 +255,25 @@ for (const raw of singleInputs) {
   ok(env.start === 45 && env.end === 534, "spanEnvelope = 首段起点 / 末段终点");
 }
 
+// ── ⑨ 只写「止」（`..1945`）：起点不详，止照常生效，不再静默变成永远存在 ────
+{
+  const one = parseYearRange("..1945", true);
+  ok(one.start == null && one.end === 1945, "`..1945` = 起点不详、止 1945", `${one.start}..${one.end}`);
+  ok(parseYearRange("至1945").end === 1945, "`至1945` 同义");
+
+  const ex = parseExistSpans("..1945", true);
+  ok(ex.spans.length === 1, "单段也认止-only（以前被当成读不出）");
+  ok(inSpans(ex.spans, 1945) && inSpans(ex.spans, 100), "止之前都在场");
+  ok(!inSpans(ex.spans, 1946), "止之后不在场（不再永远存在）");
+  ok(!aliveInSpans({ start: null, end: 1945 }, 1946), "单段 presence 同样截断");
+  ok(aliveInSpans({ start: null, end: null }, 1946), "起止双空仍是「一直存在」");
+  ok(formatSpansField(ex.spans) === "..1945", "写回仍是 `..1945`", formatSpansField(ex.spans));
+  ok(formatSpansDisplay(ex.spans) === "截至 1945", "显示为「截至 1945」", formatSpansDisplay(ex.spans));
+
+  const middle = parseExistSpans("100..200；..300");
+  ok(middle.issues.length === 1 && middle.issues[0].index === 2, "中间段写止-only → 第 2 段报错");
+  ok(/只有第一段/.test(middle.issues[0].reason), "提示只有第一段可写 `..止`", middle.issues[0].reason);
+}
+
 console.log(`run65: ${pass} 通过, ${fail} 失败`);
 if (fail) process.exit(1);

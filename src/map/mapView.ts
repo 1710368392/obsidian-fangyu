@@ -128,7 +128,7 @@ import { FirstRunTour } from "../ui/firstRunTour";
 import type { DockHost } from "../ui/toolDock";
 import { StyleBarCtx, renderStyleBar } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
-import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
+import { PropsPanel, PropsPanelHost, type PlaceFieldEdit } from "../ui/propsPanel";
 import { LAYER_PALETTE, LAYER_PALETTE_BLUEPRINT, LAYER_PALETTE_DARK } from "../ui/palette";
 import {
   RoutesRenderCtx,
@@ -191,7 +191,7 @@ import {
   pulseTrack,
   sampleTrack,
 } from "../anim/track";
-import { aliveInSpans, formatSpan, formatYear, formatYearShort, inSpans, isMultiLife, spanEnvelope, type YearSpan } from "../geo/year";
+import { aliveInSpans, formatSpan, formatYear, formatYearShort, inSpans, isMultiLife, parseExistSpans, spanEnvelope, type YearSpan } from "../geo/year";
 import type FangyuPlugin from "../main";
 
 export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
@@ -2694,7 +2694,8 @@ export class FangyuMapView extends ItemView {
       return spans.length > 0 && inSpans(spans, y);
     }
     const eff = this.effectivePlaceRange(p);
-    if (eff.start == null) return true; // 没写年代 = 视为一直存在
+    // 没写年代（起止都空）= 视为一直存在；只写了止（`..1945`）按时段末尾截断
+    if (eff.start == null) return eff.end == null || y <= eff.end;
     if (y < eff.start) return false;
     if (eff.end != null && y > eff.end) return false;
     return true;
@@ -3081,6 +3082,7 @@ export class FangyuMapView extends ItemView {
       hierarchyLevels: () => v.hierarchyLevels(),
       invalidate: () => v.invalidate(),
       layerOf: (p) => v.layerOf(p),
+      writePlaceField: (p, op) => v.writePlaceField(p, op),
       pushOp: (label, undo, redo) => v.pushOp(label, undo, redo),
       refresh: () => v.refresh(),
       routeColor: (r) => v.routeColor(r),
@@ -3763,6 +3765,100 @@ export class FangyuMapView extends ItemView {
     this.dock!.refreshToolBody("props");
     this.updateStatus(true);
     this.invalidate();
+  }
+
+  /** 标点身份字段的唯一写入口（属性面板 / 状态栏共用）：
+   *  一次改动 = 一次 patchNote + 一条撤销项。返回 false = 没写成（已出 Notice），
+   *  调用方负责把界面上刚改的值退回去。
+   *  分组是特例：笔记 `图层:` 与成员表必须一起改，撤销也一起回滚。 */
+  async writePlaceField(p: Place, op: PlaceFieldEdit): Promise<boolean> {
+    const label = p.label || p.title;
+    const fail = (msg: string) => {
+      new Notice(`方舆：${msg}`, 6000);
+      return false;
+    };
+    const done = async () => {
+      await this.plugin.rebuildIndex();
+      this.panel!.renderLayers();
+      this.dock!.refreshToolBody("props");
+      this.updateStatus(true);
+      this.invalidate();
+    };
+
+    if (op.kind === "layer") {
+      const dst = this.plugin.settings.layers.find((l) => l.name === op.name);
+      if (!dst) return fail("找不到目标分组，未改动");
+      const src = this.layerOf(p);
+      if (src?.id === dst.id) return true;
+      const beforeSnap = this.settingsSnap();
+      const r = await patchNote(this.app, p.path, (raw) =>
+        setTopField(raw, ["图层", "分组", "group", "layer", "类别", "category"], op.name)
+      );
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未改动");
+      // 两边一起改：只写字段不挪成员表，层里就查不到这个点
+      if (src) src.members = (src.members ?? []).filter((m) => m !== p.path);
+      dst.members = [...new Set([...(dst.members ?? []), p.path])];
+      const afterSnap = this.settingsSnap();
+      this.pushOp(
+        `改分组 · ${label}`,
+        async () => {
+          this.restoreSettingsSnap(beforeSnap);
+          if (r.changed) await this.writeRaw(p.path, r.before);
+        },
+        async () => {
+          this.restoreSettingsSnap(afterSnap);
+          if (r.changed) await this.writeRaw(p.path, r.after);
+        }
+      );
+      this.afterLayerMembershipChange();
+      await done();
+      new Notice(`「${label}」已移入「${op.name}」`);
+      return true;
+    }
+
+    if (op.kind === "icon") {
+      const r = await writePlaceAppearance(this.app, p.path, { kind: "icon", icon: op.icon });
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，图标未写入");
+      if (r.changed) {
+        this.pushOp(
+          `改图标 · ${label}`,
+          () => this.writeRaw(p.path, r.before),
+          () => this.writeRaw(p.path, r.after)
+        );
+      }
+      await done();
+      return true;
+    }
+
+    if (op.kind === "exists" && op.value) {
+      const parsed = parseExistSpans(op.value, false);
+      if (parsed.issues.length || !parsed.spans.length) {
+        return fail(`「${op.value}」读不出年份，未写入（可写：1937..1945 / 1937.. / ..1945）`);
+      }
+    }
+
+    let what = "";
+    let fn: (raw: string) => string | null;
+    if (op.kind === "hierarchy") {
+      what = `改层级 · ${label}`;
+      fn = (raw) => setTopField(raw, ["层级", "归属", "hierarchy", "region"], op.value);
+    } else if (op.kind === "exists") {
+      what = `改存在 · ${label}`;
+      fn = (raw) => setTopField(raw, ["存在", "存续", "existed", "period", "年代"], op.value);
+    } else if (op.kind === "coord") {
+      what = `改坐标 · ${label}`;
+      fn = (raw) => rewriteCoord(raw, p, op.lat, op.lng);
+    } else {
+      return false;
+    }
+    const r = await patchNote(this.app, p.path, fn);
+    if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+    if (r.reason === "patch-null") return fail("找不到要改的字段行，未写入");
+    if (r.changed) {
+      this.pushOp(what, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+    }
+    await done();
+    return true;
   }
 
   /** 写标点样式覆盖块（17 号状态栏 / 属性面板共用；null = 删块还原层默认） */

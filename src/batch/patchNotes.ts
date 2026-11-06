@@ -296,17 +296,14 @@ export function patchPlaceRaw(raw: string, row: PlaceRow, change: PlaceChangeSet
   if (change.size) stylePatch.size = change.size.mode === "clear" ? null : change.size.value;
   if (change.opacity) stylePatch.opacity = change.opacity.mode === "clear" ? null : change.opacity.value;
   if (change.labelSize) stylePatch.labelSize = change.labelSize.mode === "clear" ? null : change.labelSize.value;
-  if (change.icon) {
-    stylePatch.icon = change.icon.mode === "clear" ? null : String(change.icon.value);
+  // 外观子键（颜色/形状/大小/透明度/标签字号）走样式块；图标统一走 `icon` 模式，
+  // 写到顶层 `图标:` 并摘掉 `样式:图标` 旧写法（读取端仍两处都认）
+  if (Object.keys(stylePatch).length) {
+    out = applyPlaceAppearance(out, { kind: "patch", patch: stylePatch }) ?? out;
   }
-  // 外观（样式子键 + 顶层图标清理）统一走唯一入口；清图标时两处必须在同一次落盘里一起清
-  if (Object.keys(stylePatch).length || change.icon?.mode === "clear") {
-    out =
-      applyPlaceAppearance(out, {
-        kind: "patch",
-        patch: stylePatch,
-        clearTopIcon: change.icon?.mode === "clear",
-      }) ?? out;
+  if (change.icon) {
+    const v = change.icon.mode === "clear" ? null : String(change.icon.value);
+    out = applyPlaceAppearance(out, { kind: "icon", icon: v }) ?? out;
   }
   return { raw: out };
 }

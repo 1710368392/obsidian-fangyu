@@ -9,7 +9,6 @@ import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
-import { writePlaceAppearance } from "../write/placeAppearance";
 import { LAYER_PALETTE } from "./palette";
 import {
   appendRouteBookItem,
@@ -54,7 +53,8 @@ import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
 import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, resolveIconKey, setCustomIcons } from "../map/icons";
-import { formatSpan, formatSpansDisplay, formatYear, spansOf } from "../geo/year";
+import { formatSpan, formatSpansDisplay, formatSpansField, formatYear, spansOf } from "../geo/year";
+import { parseCoord } from "../geo/coord";
 import { fmtInterval } from "./timeTracks";
 import { effectiveRange, type MaterialRange } from "../show/effectiveRange";
 import { insertIntoLanes, type SpanOf } from "../show/laneFill";
@@ -65,6 +65,14 @@ import type { ToolDock } from "./toolDock";
 import type { LayerPanel } from "./layerPanel";
 
 const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/** 属性面板能改的标点身份字段（写入实现只有一份，在视图里；状态栏走同一通道） */
+export type PlaceFieldEdit =
+  | { kind: "layer"; name: string }
+  | { kind: "hierarchy"; value: string | null }
+  | { kind: "exists"; value: string | null }
+  | { kind: "coord"; lat: number; lng: number }
+  | { kind: "icon"; icon: string | null };
 
 /** 属性面板 / 图标库 / 新建层与标点菜单：只通过 host 反查视图与另外两个 UI 模块。 */
 export interface PropsPanelHost {
@@ -86,6 +94,8 @@ export interface PropsPanelHost {
   hierarchyLevels(): [string[], string[], string[]];
   invalidate(): void;
   layerOf(p: Place): DockLayer | null;
+  /** 标点身份字段写回（即时落盘 + 撤销项；false = 没写成，调用方把界面值退回） */
+  writePlaceField(p: Place, op: PlaceFieldEdit): Promise<boolean>;
   mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null;
   mapPickBarEl: HTMLElement | null;
   mapWrap: HTMLElement;
@@ -1494,30 +1504,114 @@ export class PropsPanel {
       el.createSpan({ cls: "fy-props-value" + (mono ? " is-mono" : ""), text });
 
     const layerRow = row("分组");
-    value(layerRow, l ? l.name : `${p.layer || "未分类"} · 未建层`);
-    if (l) {
-      const go = layerRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "图层样式 →" });
-      go.title = "属性面板切到这一层的样式（形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度）";
-      go.onclick = () => this.host.panel.focusLayerRow(l.id);
+    {
+      const layers = [...this.host.plugin.settings.layers].sort((a, b) => b.order - a.order);
+      const names = layers.map((x) => x.name);
+      const cur = l?.name ?? "";
+      const stray = !cur && p.layer && !names.includes(p.layer) ? p.layer : "";
+      const sel = layerRow.createEl("select", { cls: "fy-props-edit" });
+      if (stray) sel.createEl("option", { value: p.layer!, text: `${p.layer} · 未建层` });
+      else if (!cur) sel.createEl("option", { value: "", text: "未收纳" });
+      if (cur && !names.includes(cur)) sel.createEl("option", { value: cur, text: `${cur} · 未建层` });
+      for (const n of names) sel.createEl("option", { value: n, text: n });
+      sel.value = cur || stray;
+      sel.title = "改归属：笔记「图层:」与成员表一起改（两边同进同退）";
+      sel.onchange = async () => {
+        const next = sel.value;
+        if (!next || next === (cur || stray)) {
+          sel.value = cur || stray;
+          return;
+        }
+        const ok = await this.host.writePlaceField(p, { kind: "layer", name: next });
+        if (!ok) sel.value = cur || stray;
+      };
+      if (l) {
+        const go = layerRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "图层样式 →" });
+        go.title = "属性面板切到这一层的样式（形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度）";
+        go.onclick = () => this.host.panel.focusLayerRow(l.id);
+      }
     }
 
-    if (p.hierarchy) value(row("所属地"), p.hierarchy);
+    const commitOnEnter = (el: HTMLInputElement) => {
+      el.spellcheck = false;
+      el.onkeydown = (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          el.blur();
+        } else if (ev.key === "Escape") {
+          el.blur();
+        }
+      };
+    };
+    // 多地点笔记的 `地点:` 列表项：层级/存在 是条目内字段，顶层改写会误伤同篇其它点
+    const topLevel = p.source.field === "coord";
+    const hierRow = row("层级");
+    if (topLevel) {
+      const inp = hierRow.createEl("input", { cls: "fy-props-edit", type: "text" });
+      commitOnEnter(inp);
+      inp.value = p.hierarchy ?? "";
+      inp.placeholder = "所属地 / 层级";
+      inp.onchange = async () => {
+        const v = inp.value.trim();
+        if (v === (p.hierarchy ?? "")) return;
+        const ok = await this.host.writePlaceField(p, { kind: "hierarchy", value: v || null });
+        if (!ok) inp.value = p.hierarchy ?? "";
+      };
+    } else {
+      value(hierRow, p.hierarchy || "（列表项，请在批量表里改）");
+    }
     if (p.world) value(row("世界"), p.world);
-    {
+    const existsRow = row("存在");
+    if (topLevel) {
       const spans = spansOf(p);
-      value(row("存在"), p.start != null ? (spans.length > 1 ? formatSpansDisplay(spans) : formatSpan(p)) : "一直存在");
+      const curText = spans.some((s) => s.start != null || s.end != null) ? formatSpansField(spans) : "";
+      const inp = existsRow.createEl("input", { cls: "fy-props-edit", type: "text" });
+      commitOnEnter(inp);
+      inp.value = curText;
+      inp.placeholder = "一直存在（可写 1937..1945 / 1937.. / ..1945）";
+      inp.onchange = async () => {
+        const v = inp.value.trim();
+        if (v === curText) return;
+        const ok = await this.host.writePlaceField(p, { kind: "exists", value: v || null });
+        if (!ok) inp.value = curText;
+      };
+    } else {
+      value(existsRow, p.start != null ? (spansOf(p).length > 1 ? formatSpansDisplay(spansOf(p)) : formatSpan(p)) : "一直存在");
     }
 
     const coordRow = row("坐标");
-    value(coordRow, `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`, true);
+    const curCoord = `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
+    if (p.world) {
+      // 图片世界的坐标是 0..1 归一化值，改它要连带底图/世界键，不在这一轮
+      value(coordRow, p.px != null && p.py != null ? `${(p.px * 100).toFixed(1)}%, ${(p.py * 100).toFixed(1)}%` : "未标位置", true);
+    } else {
+      const inp = coordRow.createEl("input", { cls: "fy-props-edit is-mono", type: "text" });
+      commitOnEnter(inp);
+      inp.value = curCoord;
+      inp.placeholder = "纬度, 经度";
+      inp.onchange = async () => {
+        const v = inp.value.trim();
+        if (v === curCoord) return;
+        const c = parseCoord(v);
+        if (!c || Math.abs(c[0]) > 90 || Math.abs(c[1]) > 180) {
+          new Notice(`方舆：坐标「${v}」读不出来，未写入（示例：33.11730, 112.21628）`, 6000);
+          inp.value = curCoord;
+          return;
+        }
+        const ok = await this.host.writePlaceField(p, { kind: "coord", lat: c[0], lng: c[1] });
+        if (!ok) inp.value = curCoord;
+      };
+    }
     const copy = coordRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "复制" });
     copy.onclick = () => {
-      void navigator.clipboard.writeText(`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`);
+      void navigator.clipboard.writeText(curCoord);
       new Notice("坐标已复制");
     };
 
     value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
-    value(row("图标"), p.icon ? iconLabel(p.icon) : "按分组推导");
+    const iconRow = row("图标");
+    value(iconRow, p.icon ? iconLabel(p.icon) : "按分组推导");
+    iconRow.title = "用下方「选图标…」改（写顶层 图标:，可 Ctrl+Z 撤回）";
     this.renderShowContext(container, "p:" + p.id, p);
 
     if (!l) {
@@ -2109,15 +2203,9 @@ export class PropsPanel {
   }
 
   async setPlaceIcon(p: Place, iconId: string) {
-    // 顶层 `图标:` 是独立存储的例外，统一从标点外观入口出去（与样式块同一事务模型）
-    const r = await writePlaceAppearance(this.host.app, p.path, {
-      kind: "icon",
-      icon: iconId || null,
-    });
-    if (!r.ok) return;
-    await this.host.plugin.rebuildIndex();
-    this.host.refresh();
-    this.host.invalidate();
+    // 和其余身份字段同一条写入 + 撤销通道（图标统一写顶层 `图标:`，样式块旧写法同事务摘掉）
+    const ok = await this.host.writePlaceField(p, { kind: "icon", icon: iconId || null });
+    if (!ok) return;
     new Notice(iconId ? `图标已设为「${iconLabel(iconId)}」` : "已改回按分组推导图标");
   }
 

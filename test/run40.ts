@@ -5,6 +5,7 @@
 // 撤销栈什么时候进、索引什么时候重建。这些以前只能靠真机点出来。
 import { TFile } from "obsidian";
 import { PropsPanel } from "../src/ui/propsPanel";
+import { writePlaceAppearance } from "../src/write/placeAppearance";
 
 let pass = 0;
 let fail = 0;
@@ -73,6 +74,19 @@ function makePanel(initial: Record<string, string> = {}) {
     updateStatus: () => { calls.status++; },
     invalidate: () => { calls.invalidate++; },
     focusRouteByPath: () => { calls.refresh++; },
+    // 身份字段现在统一走视图里的唯一写入口：这里按同一流程模拟「有没有写盘 / 重建」
+    writePlaceField: async (p: any, op: any) => {
+      if (op.kind !== "icon") return true;
+      const r = await writePlaceAppearance(app as any, p.path, { kind: "icon", icon: op.icon });
+      if (r.reason === "no-file") return false;
+      if (r.changed) calls.push.push("改图标");
+      await raw.plugin.rebuildIndex();
+      raw.panel.renderLayers();
+      raw.dock.refreshToolBody();
+      raw.updateStatus();
+      raw.invalidate();
+      return true;
+    },
   };
   // 没列进来的宿主方法一律当空操作：这组测的是「写不写盘」，不是宿主细节
   const host = new Proxy(raw, {
@@ -180,6 +194,32 @@ async function main() {
     const before = m.calls.rebuild;
     await m.panel.setPlaceIcon({ path: "没有这篇.md" } as any, "city");
     ok(m.calls.rebuild === before, "文件不在 → 直接返回，不重建");
+  }
+
+  /* ── 图标写回：只认顶层；样式块旧写法同事务摘掉；列表项里的缩进同名键不碰 ── */
+  {
+    const note = [
+      "---",
+      "类型: 地点",
+      "坐标: 34.1, 108.9",
+      "样式:",
+      '  颜色: "#aa0000"',
+      "  图标: city",
+      "地点:",
+      "  - 名称: 甲",
+      "    坐标: 34.2, 108.8",
+      "    图标: school",
+      "---",
+      "",
+    ].join("\n");
+    const m = makePanel({ "x.md": note });
+    const r = await writePlaceAppearance(m.app, "x.md", { kind: "icon", icon: "ferry" });
+    ok(r.changed, "样式块只有旧图标时也能改到顶层 → changed");
+    const out = m.store["x.md"];
+    ok(/^图标: ferry$/m.test(out), "新图标写在顶层 `图标:`", out);
+    ok(!/^\s+图标: city$/m.test(out), "样式块里的旧图标已摘掉");
+    ok(/^\s+图标: school$/m.test(out), "列表项里的缩进同名键原样保留");
+    ok(out.includes('  颜色: "#aa0000"'), "样式块其它子键未受影响");
   }
 
   console.log(`属性面板写回契约：${pass} 项通过，${fail} 项失败`);

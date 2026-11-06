@@ -3018,6 +3018,33 @@ body.theme-dark .fy-chip-tint {
   font-variant-numeric: tabular-nums;
 }
 
+/* 标点模式的可编辑字段（分组下拉 / 层级 / 存在 / 坐标）：默认可编辑，改完即落盘 */
+.fy-props-edit {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 10.5px;
+  color: var(--text-normal);
+  font-family: inherit;
+}
+.fy-props-edit:hover {
+  border-color: var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+.fy-props-edit:focus {
+  outline: none;
+  border-color: var(--interactive-accent);
+  background: var(--background-primary);
+}
+.fy-props-edit.is-mono {
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 标点模式底部的动作按钮排 */
 .fy-props-actions {
   display: flex;
