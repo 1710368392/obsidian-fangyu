@@ -3071,6 +3071,7 @@ export class FangyuMapView extends ItemView {
       colorOf: (name) => v.colorOf(name),
       createPlace: (lat, lng, d) => v.createPlace(lat, lng, d),
       ensureLayerNamed: (name) => v.ensureLayerNamed(name),
+      newPlaceLayerChoices: () => v.newPlaceLayerChoices(),
       hierarchyLevels: () => v.hierarchyLevels(),
       invalidate: () => v.invalidate(),
       layerOf: (p) => v.layerOf(p),
@@ -6489,7 +6490,7 @@ private gridBreath(): number {
   // ---------- 编辑 ----------
 
   private openNewPlaceModal(lat: number, lng: number) {
-    const layers = this.plugin.index.stats.layers.map((l) => l.name);
+    const { names, pick } = this.newPlaceLayerChoices();
     const coordText = this.currentWorld
       ? `${((lngToWorldX(lng, 0) / TILE) * 100).toFixed(1)}%, ${((latToWorldY(lat, 0) / TILE) * 100).toFixed(1)}%`
       : undefined;
@@ -6497,15 +6498,23 @@ private gridBreath(): number {
       lat,
       lng,
       coordText,
-      layers,
-      defaultLayer: this.plugin.settings.defaultLayer || layers[0] || "未分类",
+      layers: names,
+      defaultLayer: pick,
       hierarchyLevels: this.hierarchyLevels(),
       ...this.propsPanel!.iconOptsForModal(),
       onSubmit: (d) => {
-        if (d.newLayerName) this.ensureLayerNamed(d.newLayerName);
         void this.createPlace(lat, lng, d);
       },
     }).open();
+  }
+
+  /** 新建标点弹窗的「分组」选项与预选值：两者只从设置里的层栈取，没有层栈才回落
+   *  旧的分组名。预选值保证在这份列表里——否则用户会看到一个下拉里选不到的当前值。 */
+  newPlaceLayerChoices(): { names: string[]; pick: string } {
+    const named = this.plugin.settings.layers.map((l) => l.name.trim()).filter(Boolean);
+    const names = named.length ? named : this.plugin.index.stats.layers.map((l) => l.name);
+    const want = (this.plugin.settings.defaultLayer || "").trim();
+    return { names, pick: want && names.includes(want) ? want : names[0] || want || "未分类" };
   }
 
   /** 库里已有的所属地分段（国/省/市），给弹窗做候选。按位置分桶，别串了级 */
@@ -6543,10 +6552,11 @@ private gridBreath(): number {
   }
 
   private async createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string> {
-    const folder = (this.plugin.settings.newNoteFolder || "地图场景").replace(/\/$/, "");
-    await ensureFolder(this.app, folder);
+    // 落盘目录跟随当前图志范围（browseScope / 故事自带的 `范围:`，都落在 index.scope.folder）。
+    // 否则在图志「地图场景/三国」里新建会写到「地图场景」根下，重建时被范围前缀直接滤掉。
+    const scopeFolder = this.plugin.index.scope?.folder || "";
+    const folder = (scopeFolder || this.plugin.settings.newNoteFolder || "地图场景").replace(/\/$/, "");
     const safe = safeNoteName(d.name, { max: 60, fallback: "未命名地点" });
-    const path = await uniqueNotePath((p) => this.app.vault.adapter.exists(p), folder, safe);
 
     const coord = this.currentWorld
       ? `${((lngToWorldX(lng, 0) / TILE) * 100).toFixed(1)}%, ${((latToWorldY(lat, 0) / TILE) * 100).toFixed(1)}%`
@@ -6562,17 +6572,53 @@ private gridBreath(): number {
       previewTier: d.previewTier,
       content: d.content,
     });
-    await createNote(this.app, path, lines.join("\n"));
 
-    await new Promise((r) => window.setTimeout(r, 260));
-    await this.plugin.rebuildIndex();
+    // 写盘失败必须出声：createNote 同名不覆盖会返回 false；两轮之间可能有并发抢名。
+    let path = "";
+    try {
+      await ensureFolder(this.app, folder);
+      for (let attempt = 0; attempt < 2 && !path; attempt++) {
+        const candidate = await uniqueNotePath((p) => this.app.vault.adapter.exists(p), folder, safe);
+        if (await createNote(this.app, candidate, lines.join("\n"))) path = candidate;
+      }
+    } catch (e) {
+      new Notice(`方舆：新建失败——${(e as Error)?.message || String(e)}`, 6000);
+      return "";
+    }
+    if (!path) {
+      new Notice(`方舆：新建失败——「${folder}」下的同名笔记已存在，未覆盖`, 6000);
+      return "";
+    }
+
+    // 新笔记收进目标层：只有 members 制的层需要补（规则型层由规则自己收）。
+    // 含「弹窗里当场新建」的层——空规则层不补成员就谁也不收，新点会掉进未分类。
+    const layer = this.ensureLayerNamed(d.layer);
+    const f = (layer?.filter ?? {}) as { type?: string; tag?: string; dir?: string };
+    const membersBased = !!layer && !f.type && !f.tag && !f.dir;
+    const membershipChanged = !!layer && membersBased && !(layer.members ?? []).includes(path);
+    if (membershipChanged) {
+      layer!.members = [...(layer!.members ?? []), path];
+      // 先落盘：即使后面的重建失败，成员表也已经保住，下次重建就能归层。
+      void this.plugin.saveSettings();
+    }
+
+    try {
+      await new Promise((r) => window.setTimeout(r, 260));
+      await this.plugin.rebuildIndex();
+      if (membershipChanged) this.afterLayerMembershipChange();
+    } catch (e) {
+      new Notice(`方舆：笔记已创建，但地图刷新失败——${(e as Error)?.message || String(e)}`, 6000);
+      return path;
+    }
 
     const created = this.plugin.index.places.find((p) => p.path === path);
     if (created) {
       this.select(created);
       this.animateTo({ lng: created.gLng, lat: created.gLat }, Math.max(this.zoom, 12), 320);
+      new Notice("已创建：" + path);
+    } else {
+      new Notice(`方舆：笔记已创建，但索引暂未收录——${path}（稍后会自动重建）`, 6000);
     }
-    new Notice("已创建：" + path);
     return path;
   }
 

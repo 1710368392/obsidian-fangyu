@@ -79,6 +79,8 @@ export interface PropsPanelHost {
   createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string>;
   dock: ToolDock;
   ensureLayerNamed(name: string): DockLayer | null;
+  /** 新建标点弹窗的层选项与预选值（与地图右键同一份来源） */
+  newPlaceLayerChoices(): { names: string[]; pick: string };
   hierarchyLevels(): [string[], string[], string[]];
   invalidate(): void;
   layerOf(p: Place): DockLayer | null;
@@ -2260,14 +2262,16 @@ export class PropsPanel {
     }).open();
   }
 
-  /** 在选中层创建标点：先点地图选位置（顶部提示条），再弹新建表单（预填层名），
-   *  落盘后把笔记收进 members——新层无规则也立刻能看到这个点。 */
+  /** 在选中层创建标点：先点地图选位置（顶部提示条），再弹新建表单（预填层名）。
+   *  成员表 / 新层落盘的收尾统一在 createPlace 里做，别在这里再补一份。 */
   createPlaceInLayer(id: string) {
     const l = this.host.plugin.settings.layers.find((x) => x.id === id);
     if (!l) return;
     new Notice("点地图选一个位置（Esc 取消）");
     this.enterMapPick("点选新标点位置", (lng, lat) => {
-      const layers = [...new Set([l.name, ...this.host.plugin.index.stats.layers.map((x) => x.name)])];
+      // 选项与预选值同源：都来自设置里的层栈，再保证当前层一定在列表里。
+      const { names } = this.host.newPlaceLayerChoices();
+      const layers = [...new Set([l.name, ...names])];
       new NewPlaceModal(this.host.app, {
         lat,
         lng,
@@ -2275,14 +2279,7 @@ export class PropsPanel {
         defaultLayer: l.name,
         hierarchyLevels: this.host.hierarchyLevels(),
         ...this.iconOptsForModal(),
-        onSubmit: (d) =>
-          void this.host.createPlace(lat, lng, d).then((path) => {
-            // 弹窗里现场新建的层，落盘后再把这篇收进成员表
-            const ll = this.host.ensureLayerNamed(d.layer);
-            if (!ll) return;
-            ll.members = [...new Set([...(ll.members ?? []), path])];
-            this.host.afterLayerMembershipChange();
-          }),
+        onSubmit: (d) => void this.host.createPlace(lat, lng, d),
       }).open();
     });
   }
