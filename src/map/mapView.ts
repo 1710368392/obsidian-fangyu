@@ -3148,7 +3148,7 @@ export class FangyuMapView extends ItemView {
   /** 锁定提示统一走这里；返回 true 表示调用方应当放弃本次操作。 */
   private warnRouteLocked(r: FangyuRoute): boolean {
     if (!this.routeLocked(r)) return false;
-    new Notice(`分组「${this.dockLayerOfRoute(r)?.name ?? r.layer}」已锁定：在图层面板点锁后再改这条路线`);
+    new Notice(`挂靠图层「${this.dockLayerOfRoute(r)?.name ?? r.layer}」已锁定：在图层面板点锁后再改这条路线`);
     return true;
   }
 
@@ -3787,7 +3787,7 @@ export class FangyuMapView extends ItemView {
 
     if (op.kind === "layer") {
       const dst = this.plugin.settings.layers.find((l) => l.name === op.name);
-      if (!dst) return fail("找不到目标分组，未改动");
+      if (!dst) return fail("找不到目标图层，未改动");
       const src = this.layerOf(p);
       if (src?.id === dst.id) return true;
       const beforeSnap = this.settingsSnap();
@@ -3800,7 +3800,7 @@ export class FangyuMapView extends ItemView {
       dst.members = [...new Set([...(dst.members ?? []), p.path])];
       const afterSnap = this.settingsSnap();
       this.pushOp(
-        `改分组 · ${label}`,
+        `改图层 · ${label}`,
         async () => {
           this.restoreSettingsSnap(beforeSnap);
           if (r.changed) await this.writeRaw(p.path, r.before);
@@ -6137,7 +6137,7 @@ private gridBreath(): number {
     const bar = this.mapWrap.createDiv({ cls: "fy-route-editbar is-hidden" });
     this.routeEditBar = bar;
     this.routeEditNameEl = bar.createSpan({ cls: "n" });
-    const lock = bar.createEl("button", { cls: "fy-route-edit-lock is-hidden", text: "🔒 分组已锁定 · 解锁" });
+    const lock = bar.createEl("button", { cls: "fy-route-edit-lock is-hidden", text: "🔒 挂靠图层已锁定 · 解锁" });
     this.routeEditLockEl = lock;
     lock.onclick = () => {
       lock.blur();
@@ -6151,7 +6151,7 @@ private gridBreath(): number {
       this.dock?.refreshToolBody("props");
       this.syncRouteEditBar();
       this.invalidate();
-      new Notice(`分组「${l.name}」已解锁`);
+      new Notice(`图层「${l.name}」已解锁`);
     };
     this.routeEditAddEl = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 加站" });
     this.routeEditAddEl.onclick = () => {

@@ -514,7 +514,7 @@ export class FangyuSettingTab extends PluginSettingTab {
     containerEl.createEl("h3", { text: "标记" });
 
     new Setting(containerEl)
-      .setName("按分组显示图标")
+      .setName("按图层显示图标")
       .setDesc("院校画校舍、古迹画柱廊、餐馆画餐具……太小的地方仍用圆点。想强制某个地点用图标，在笔记里写「图标: school」。")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.markerIcons).onChange(async (v) => {
@@ -572,7 +572,7 @@ export class FangyuSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("显示图例")
-      .setDesc("图版下方列出分组的颜色与名称。")
+      .setDesc("图版下方列出图层的颜色与名称。")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.plateLegend).onChange(async (v) => {
           this.plugin.settings.plateLegend = v;
@@ -608,8 +608,8 @@ export class FangyuSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("默认分组")
-      .setDesc("新建地点时预选的分组，可填任意名字（不存在会自动成为新分组）。")
+      .setName("默认图层")
+      .setDesc("新建地点时预选的图层，可填任意名字（不存在会自动成为新图层）。")
       .addText((t) =>
         t
           .setPlaceholder("场景参考")
@@ -781,7 +781,7 @@ export class FangyuSettingTab extends PluginSettingTab {
     const st = this.plugin.index?.stats;
     info.setText(
       st
-        ? `当前索引：${st.total} 个地点 · ${st.layers.length} 个分组 · 耗时 ${st.lastBuildMs}ms`
+        ? `当前索引：${st.total} 个地点 · ${st.layers.length} 个图层 · 耗时 ${st.lastBuildMs}ms`
         : "索引尚未建立"
     );
   }

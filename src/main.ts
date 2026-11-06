@@ -411,7 +411,7 @@ export default class FangyuPlugin extends Plugin {
       name: "重建地点索引",
       callback: async () => {
         const st = await this.rebuildIndex();
-        new Notice(`方舆：${st.total} 个地点，${st.layers.length} 个分组，${st.lastBuildMs}ms`);
+        new Notice(`方舆：${st.total} 个地点，${st.layers.length} 个图层，${st.lastBuildMs}ms`);
       },
     });
 

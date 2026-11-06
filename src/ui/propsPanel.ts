@@ -606,7 +606,7 @@ export class PropsPanel {
 
     if (this.host.routeLocked(route)) {
       const ban = body.createDiv({ cls: "fy-rs-locked" });
-      ban.createSpan({ cls: "fy-rs-locked-t", text: `🔒 分组「${route.layer}」已锁定：地图上选不中这条线，站点也拖不动` });
+      ban.createSpan({ cls: "fy-rs-locked-t", text: `🔒 挂靠图层「${route.layer}」已锁定：地图上选不中这条线，站点也拖不动` });
       const unlock = ban.createEl("button", { cls: "fy-btn fy-btn-mini", text: "解锁" });
       unlock.onclick = () => {
         const l = routeLayerOf(this.host.plugin.settings.layers, route.layer);
@@ -1503,7 +1503,7 @@ export class PropsPanel {
     const value = (el: HTMLElement, text: string, mono = false) =>
       el.createSpan({ cls: "fy-props-value" + (mono ? " is-mono" : ""), text });
 
-    const layerRow = row("分组");
+    const layerRow = row("图层");
     {
       const layers = [...this.host.plugin.settings.layers].sort((a, b) => b.order - a.order);
       const names = layers.map((x) => x.name);
@@ -1610,14 +1610,14 @@ export class PropsPanel {
 
     value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
     const iconRow = row("图标");
-    value(iconRow, p.icon ? iconLabel(p.icon) : "按分组推导");
+    value(iconRow, p.icon ? iconLabel(p.icon) : "按图层推导");
     iconRow.title = "用下方「选图标…」改（写顶层 图标:，可 Ctrl+Z 撤回）";
     this.renderShowContext(container, "p:" + p.id, p);
 
     if (!l) {
       container.createDiv({
         cls: "fy-muted",
-        text: "这个点没有归属分组，现在列在图层页的「未收纳标点」里；拖进一个分组即可收编。",
+        text: "这个点没有归属图层，现在列在图层页的「未收纳标点」里；拖进一个图层即可收编。",
       });
     }
 
@@ -1702,7 +1702,7 @@ export class PropsPanel {
     if (!l) {
       container.createDiv({
         cls: "fy-muted",
-        text: "在「分组」里选中一层，这里改它的样式：形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度",
+        text: "在「图层」里选中一层，这里改它的样式：形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度",
       });
       return;
     }
@@ -1813,10 +1813,10 @@ export class PropsPanel {
       commit();
     };
 
-    // 路线随播放头生长（本组挂靠的线，配合轨道拖播放头就是“演变动画”）
+    // 路线随播放头生长（本图层挂靠的线，配合轨道拖播放头就是“演变动画”）
     const traceRow = row("路线");
     const traceSw = traceRow.createDiv({ cls: "fy-switch" + (l.routeTrace ? " on" : "") });
-    traceSw.title = "本组挂靠的路线随播放头生长（拖轨道或播放时线一点点画出来）";
+    traceSw.title = "本图层挂靠的路线随播放头生长（拖轨道或播放时线一点点画出来）";
     traceSw.onclick = () => {
       l.routeTrace = !l.routeTrace;
       commit();
@@ -2080,18 +2080,18 @@ export class PropsPanel {
     if (cur?.members?.includes(p.path)) {
       menu.addItem((i) =>
         i
-          .setTitle(`从此分组移出（${cur.name}）`)
+          .setTitle(`从此图层移出（${cur.name}）`)
           .setIcon("corner-up-left")
           .onClick(() => this.removeFromLayer(p, cur))
       );
     }
     menu.addItem((i) =>
       i
-        .setTitle("新建分组（含此标点）")
+        .setTitle("新建图层（含此标点）")
         .setIcon("folder-plus")
         .onClick(() => {
           this.addLayerWithMembers([p.path]);
-          new Notice(`已新建分组，放入「${p.label || p.title}」`);
+          new Notice(`已新建图层，放入「${p.label || p.title}」`);
         })
     );
     menu.addSeparator();
@@ -2192,7 +2192,7 @@ export class PropsPanel {
         };
         this.host.pushOp(`删除图标「${iconLabel(id)}」`, () => restore(before), () => restore(after));
         this.host.invalidate();
-        new Notice(`已删除图标「${iconLabel(id)}」；Ctrl+Z 可撤销，用到它的标点会退回分组推导的图标`);
+        new Notice(`已删除图标「${iconLabel(id)}」；Ctrl+Z 可撤销，用到它的标点会退回图层推导的图标`);
       },
       onCreate: () =>
         new Promise<{ id: string; name: string } | null>((resolve) => {
@@ -2206,7 +2206,7 @@ export class PropsPanel {
     // 和其余身份字段同一条写入 + 撤销通道（图标统一写顶层 `图标:`，样式块旧写法同事务摘掉）
     const ok = await this.host.writePlaceField(p, { kind: "icon", icon: iconId || null });
     if (!ok) return;
-    new Notice(iconId ? `图标已设为「${iconLabel(iconId)}」` : "已改回按分组推导图标");
+    new Notice(iconId ? `图标已设为「${iconLabel(iconId)}」` : "已改回按图层推导图标");
   }
 
   /** 摘进正文用的一行：名称 · 年代 · 所属地 · 坐标 · 链接 */
@@ -2305,7 +2305,7 @@ export class PropsPanel {
       ev.stopPropagation();
       onDone();
       this.addLayerWithMembers([p.path]);
-      new Notice(`已新建分组，放入「${p.label || p.title}」`);
+      new Notice(`已新建图层，放入「${p.label || p.title}」`);
     };
     el.appendChild(mk);
     return el;
@@ -2329,7 +2329,7 @@ export class PropsPanel {
     if (now && now.id !== layerId) {
       new Notice(`已记入「${target.name}」，但上层「${now.name}」的规则优先，画面上仍归它`);
     } else {
-      new Notice(`已加入分组「${target.name}」`);
+      new Notice(`已加入图层「${target.name}」`);
     }
   }
 

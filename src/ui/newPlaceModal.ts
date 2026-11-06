@@ -87,7 +87,7 @@ export class NewPlaceModal extends Modal {
     }
 
     // ---------- 图层：自定义选择器，顶部常驻「新建图层」 ----------
-    const layerRow = this.formRow("分组", "点顶部「新建分组」当场建：名字会全选，直接打字；点到别处就用当前内容定下来");
+    const layerRow = this.formRow("图层", "点顶部「新建图层」当场建：名字会全选，直接打字；点到别处就用当前内容定下来");
     const lsel = layerRow.ctrl.createDiv({ cls: "fy-lsel" });
     const lbtn = lsel.createEl("button", { cls: "fy-lsel-btn", attr: { type: "button" } });
     const cur = lbtn.createSpan({ cls: "fy-lsel-cur", text: this.layer });
@@ -95,7 +95,7 @@ export class NewPlaceModal extends Modal {
     const pop = lsel.createDiv({ cls: "fy-lsel-pop is-hidden" });
     const newItem = pop.createEl("button", { cls: "fy-lsel-new", attr: { type: "button" } });
     newItem.createSpan({ cls: "fy-lsel-plus", text: "＋" });
-    newItem.createSpan({ text: "新建分组" });
+    newItem.createSpan({ text: "新建图层" });
     const list = pop.createDiv({ cls: "fy-lsel-list" });
 
     const closePop = () => pop.addClass("is-hidden");
@@ -133,7 +133,7 @@ export class NewPlaceModal extends Modal {
       if (editing) return;
       editing = true;
       lbtn.addClass("is-hidden");
-      const input = lsel.createEl("input", { cls: "fy-lsel-input", attr: { type: "text", placeholder: "新分组名" } });
+      const input = lsel.createEl("input", { cls: "fy-lsel-input", attr: { type: "text", placeholder: "新图层名" } });
       requestAnimationFrame(() => {
         input.focus();
         input.select();
@@ -147,7 +147,7 @@ export class NewPlaceModal extends Modal {
         input.remove();
         lbtn.removeClass("is-hidden");
         if (!apply) return;
-        const nm = v || "新建分组";
+        const nm = v || "新建图层";
         const existed = this.opts.layers.includes(nm);
         if (!existed) this.opts.layers.push(nm);
         this.layer = nm;

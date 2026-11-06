@@ -34,7 +34,7 @@ export class IconPickerModal extends Modal {
     contentEl.empty();
     contentEl.addClass("fy-iconpick");
     this.titleEl.setText("设置图标");
-    contentEl.createDiv({ cls: "fy-form-desc", text: "「无」= 不覆盖，按分组名自动推导" });
+    contentEl.createDiv({ cls: "fy-form-desc", text: "「无」= 不覆盖，按图层名自动推导" });
 
     let query = "";
     let pos = 0;

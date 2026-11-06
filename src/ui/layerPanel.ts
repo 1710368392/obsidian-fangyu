@@ -155,7 +155,7 @@ export class LayerPanel {
     const unowned = this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).length;
 
     if (layers.length === 0 && unowned === 0) {
-      this.host.layersEl.createDiv({ cls: "fy-muted", text: "还没有分组——点左下 ＋ 新建一个（像 PS 一样自建，类型不再自动成层）" });
+      this.host.layersEl.createDiv({ cls: "fy-muted", text: "还没有图层——点左下 ＋ 新建一个（像 PS 一样自建，类型不再自动成层）" });
     }
 
     for (const l of layers) {
@@ -310,7 +310,7 @@ export class LayerPanel {
         }, 0);
       } else {
         const name = body.createSpan({ cls: "fy-layer-name", text: l.name });
-        name.title = "单击选中本层；双击名字改名；双击行空白取景到组内容；右键更多操作";
+        name.title = "单击选中本层；双击名字改名；双击行空白取景到图层内容；右键更多操作";
         // 双击名字 = 直接进入改名（PS 式：双击名字改的是名字，不是打开属性）
         name.ondblclick = (ev) => {
           ev.stopPropagation();
@@ -332,7 +332,7 @@ export class LayerPanel {
         cls: "fy-icon-btn fy-layer-lockbtn" + (l.locked ? " is-on" : ""),
       });
       setIcon(lockBtn, l.locked ? "lock" : "unlock");
-      lockBtn.title = l.locked ? "已锁定：不可选中、不可拖动（点击解锁）" : "锁定此分组（锁定后不参与拾取/拖动）";
+      lockBtn.title = l.locked ? "已锁定：不可选中、不可拖动（点击解锁）" : "锁定此图层（锁定后不参与拾取/拖动）";
       lockBtn.onclick = (ev) => {
         ev.stopPropagation();
         this.toggleLayerLock(l);
@@ -430,7 +430,7 @@ export class LayerPanel {
           )
           .addSeparator()
           .addItem((mi) =>
-            mi.setTitle("删除分组").setIcon("trash-2").onClick(() => this.deleteLayer(l.id))
+            mi.setTitle("删除图层").setIcon("trash-2").onClick(() => this.deleteLayer(l.id))
           )
           .showAtMouseEvent(ev);
       });
@@ -499,7 +499,7 @@ export class LayerPanel {
           r.createSpan({ cls: "fy-nowhere-dot", text: "·" });
           r.createSpan({ cls: "fy-layer-item-name", text: nm });
           r.createSpan({ cls: "fy-n", text: where });
-          r.title = `${path}\n是本组成员，但按「栈位高者优先」显示在「${ownerName ?? "未收纳"}」里；点一下打开笔记`;
+          r.title = `${path}\n是本图层成员，但按「栈位高者优先」显示在「${ownerName ?? "未收纳"}」里；点一下打开笔记`;
           r.onclick = () => void this.host.plugin.app.workspace.openLinkText(path, "", false);
         }
         if (hiddenMembers) {
@@ -546,7 +546,7 @@ export class LayerPanel {
       const main = row.createDiv({ cls: "fy-layer-main" });
       // 和「未挂靠路线」同构：左边一个展开箭头，展开就是这批标点的真实行
       // （原来只能「建层收编」，看不见里面有什么 —— 2026-10-27 用户反馈）
-      this.makeCaret(main, open, "展开未收纳的标点（拖进某个分组 = 收进去）", () => {
+      this.makeCaret(main, open, "展开未收纳的标点（拖进某个图层 = 收进去）", () => {
         if (open) this.openLayerIds.delete("__loosePts");
         else this.openLayerIds.add("__loosePts");
       });
@@ -555,12 +555,12 @@ export class LayerPanel {
       main.createSpan({ cls: "fy-layer-count", text: String(unowned) });
       const unownedTail = main.createDiv({ cls: "fy-layer-tail" });
       const btn = unownedTail.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
-      btn.title = "新建一个分组，把这批点全部收进去";
+      btn.title = "新建一个图层，把这批点全部收进去";
       btn.onclick = () => {
         const paths = [...new Set(this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).map((p) => p.path))];
         this.host.addLayerWithMembers(paths);
       };
-      row.title = "不属于任何分组的标点（新建 / 未匹配规则的笔记会落在这里）；路线那一摊在上面那行「未挂靠路线」";
+      row.title = "不属于任何图层的标点（新建 / 未匹配规则的笔记会落在这里）；路线那一摊在上面那行「未挂靠路线」";
       if (open) {
         const content = this.host.layersEl.createDiv({ cls: "fy-layer-content" });
         const pts = this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id));
@@ -580,7 +580,7 @@ export class LayerPanel {
     // 搜索过滤为空时的提示（默认隐藏）
     this.layersNoMatchEl = this.host.layersEl.createDiv({
       cls: "fy-muted fy-layers-nomatch",
-      text: "没有匹配的分组",
+      text: "没有匹配的图层",
     });
     this.layersNoMatchEl.style.display = "none";
     this.applyLayerFilter();
@@ -1088,7 +1088,7 @@ export class LayerPanel {
     pr.draggable = true;
     const eye = pr.createEl("button", { cls: "fy-eye fy-icon-btn" });
     setIcon(eye, rowHidden ? "eye-off" : "eye");
-    eye.title = rowHidden ? "显示此行" : "隐藏此行（只藏这一个，组显隐不受影响）";
+    eye.title = rowHidden ? "显示此行" : "隐藏此行（只藏这一个，图层显隐不受影响）";
     eye.onclick = (ev) => {
       ev.stopPropagation();
       const label = route ? route.name : place!.label || place!.title;
@@ -1582,7 +1582,7 @@ export class LayerPanel {
     // ① 搜索行（刻度尺式共用组件）：按名字过滤列表。
     //    不重建 DOM——只切行的 display，输入框才不会每敲一个字就失焦
     const sf = makeSearchField(el, {
-      placeholder: "搜索分组",
+      placeholder: "搜索图层",
       cls: "fy-layers-search",
       onChange: (q) => {
         this.layerFilter = q;
@@ -1604,7 +1604,7 @@ export class LayerPanel {
     slider.value = String(Math.round((sel?.alpha ?? 1) * 100));
     slider.disabled = !sel;
     const val = blend.createSpan({ cls: "fy-layers-opval", text: `${Math.round((sel?.alpha ?? 1) * 100)}%` });
-    slider.title = sel ? "不透明度（双击恢复 100%）" : "先选中一个分组";
+    slider.title = sel ? "不透明度（双击恢复 100%）" : "先选中一个图层";
     slider.oninput = () => {
       if (!sel) return;
       sel.alpha = Number(slider.value) / 100;
@@ -1636,7 +1636,7 @@ export class LayerPanel {
       setIcon(b, icon);
       if (needSel && !sel) {
         b.addClass("is-disabled");
-        b.title = `${title}（先选中一个分组）`;
+        b.title = `${title}（先选中一个图层）`;
       } else {
         b.title = title;
         b.onclick = () => fn();
@@ -1675,11 +1675,11 @@ export class LayerPanel {
     const after = this.host.settingsSnap();
     this.host.afterLayerMembershipChange();
     this.host.pushOp(
-      `删除分组「${l.name}」`,
+      `删除图层「${l.name}」`,
       () => this.host.restoreSettingsSnap(before),
       () => this.host.restoreSettingsSnap(after)
     );
-    new Notice(`已删除分组「${l.name}」（Ctrl+Z 可撤销；标点笔记不受影响）`);
+    new Notice(`已删除图层「${l.name}」（Ctrl+Z 可撤销；标点笔记不受影响）`);
   }
 
   /** 打开某个工具面板（不存在就补一个槽位）——双击图层行 = 打开「属性」 */

@@ -192,7 +192,7 @@ export function loadPresetCatalog(plugin: FangyuPlugin): PresetCatalog | null {
         subtitle: [str(fm["分组"] ?? fm["图层"]), str(fm["层级"]), str(fm["存在"])].filter(Boolean).join(" · "),
         body,
         order: places.length,
-        group: str(fm["分组"] ?? fm["图层"]) || "未分组",
+        group: str(fm["分组"] ?? fm["图层"]) || "未归属图层",
       });
       continue;
     }
