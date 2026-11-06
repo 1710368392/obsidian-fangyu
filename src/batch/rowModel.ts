@@ -14,6 +14,7 @@ export const PLACE_TYPE_KEYS = ["类型", "type"];
 /** 读取时两套键名都认；写入新键时取第一个（`图层:`），老笔记已有的 `分组:` 原地保留 */
 export const PLACE_LAYER_KEYS = ["图层", "分组", "group", "类别", "layer", "category"];
 export const PLACE_EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
+export const PLACE_HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
 export const PLACE_ICON_KEYS = ["图标", "icon"];
 export const ROUTE_LAYER_KEYS = ["挂靠", "分组", "group", "图层", "layer", "category"];
 export const ROUTE_STYLE_KEYS = ["风格", "style"];

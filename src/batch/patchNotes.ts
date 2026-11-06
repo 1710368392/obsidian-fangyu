@@ -12,6 +12,7 @@ import type { PlaceStylePatch } from "../write/placeAppearance";
 import { applyPlaceAppearance } from "../write/placeAppearance";
 import {
   PLACE_EXIST_KEYS,
+  PLACE_HIERARCHY_KEYS,
   PLACE_LAYER_KEYS,
   PLACE_TYPE_KEYS,
   ROUTE_BRUSH_KEYS,
@@ -198,54 +199,89 @@ function replaceOrInsertField(
   return out;
 }
 
-function patchScalarItemExists(lines: string[], item: ListItemRange, value: string | null): string[] | null {
+function patchScalarItemField(
+  lines: string[],
+  item: ListItemRange,
+  field: "exists" | "hierarchy",
+  value: string | null
+): string[] | null {
   const line = lines[item.start];
   const m = /^(\s*-\s*)(.*)$/.exec(line);
   if (!m) return null;
   const segs = m[2].split("|");
+  // 只有 `名称 | 坐标` 两段；「甲 30.1, 111.2」这种无管道写法没有年代/层级槽位
   if (segs.length < 2) return null;
+  const idx = field === "exists" ? 2 : 3;
+  const hasLater = segs.slice(idx + 1).some((s) => s.trim());
   if (value == null) {
-    if (segs.length < 3) return lines.slice();
-    segs.splice(2, 1);
-  } else if (segs.length >= 3) {
-    segs[2] = ` ${value} `;
+    if (idx >= segs.length) return lines.slice();
+    if (hasLater) segs[idx] = " ";
+    else {
+      segs.splice(idx, 1);
+      while (segs.length > 2 && !segs[segs.length - 1].trim()) segs.pop();
+    }
   } else {
-    segs.push(` ${value}`);
+    while (segs.length <= idx) segs.push(" ");
+    segs[idx] = ` ${value} `;
   }
   const out = lines.slice();
-  out[item.start] = `${m[1]}${segs.join("|")}`;
+  out[item.start] = `${m[1]}${segs.join("|").replace(/\s+$/, "")}`;
   return out;
 }
 
-/** 多地点笔记：只改第 `sourceIndex` 项的图层 / 存在。 */
-function patchListItem(
+/** 多地点笔记：只改第 `sourceIndex` 项的图层 / 存在 / 层级。
+ *  纯函数；定位不到或写法不支持时返回 `blocked` 原因，调用方原样提示。 */
+export function patchListItemField(
   raw: string,
-  row: PlaceRow,
-  field: "layer" | "exists",
+  sourceKey: string,
+  sourceIndex: number,
+  field: "layer" | "exists" | "hierarchy",
   value: string | null
 ): PatchResult {
   const { lines, eol } = splitDocument(raw);
   const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
   if (!fm) return { raw, blocked: "笔记没有 frontmatter，无法定位列表项" };
   const fmEnd = fm[1].split(/\r?\n/).length + 1;
-  const block = findListBlock(lines, row.sourceKey, fmEnd);
-  if (!block) return { raw, blocked: `找不到 \`${row.sourceKey}:\` 列表` };
-  const item = block.items[row.sourceIndex];
-  if (!item) return { raw, blocked: `\`${row.sourceKey}:\` 第 ${row.sourceIndex + 1} 项已不存在（笔记可能被改过）` };
+  // `地点: [{...}]` 整段行内数组：列表块找不到项，单独给出可行动的提示
+  for (let i = 1; i < fmEnd; i++) {
+    if (!new RegExp(`^${escapeRe(sourceKey)}\\s*[:：]`).test(lines[i])) continue;
+    const rest = lines[i].replace(/^[^:：]*[:：]/, "").trim();
+    if (rest.startsWith("[")) {
+      return { raw, blocked: `\`${sourceKey}:\` 整段是行内数组写法，暂不支持逐条改；请改成多行块写法（\`- 名称:\` 换行后写坐标等）` };
+    }
+    break;
+  }
+  const block = findListBlock(lines, sourceKey, fmEnd);
+  if (!block) return { raw, blocked: `找不到 \`${sourceKey}:\` 列表` };
+  const item = block.items[sourceIndex];
+  if (!item) return { raw, blocked: `\`${sourceKey}:\` 第 ${sourceIndex + 1} 项已不存在（笔记可能被改过）` };
   const startText = itemInnerText(lines[item.start]);
-  if (/^[[{]/.test(startText)) return { raw, blocked: "地点为行内对象写法，暂不支持逐条改字段（请改成块写法）" };
+  if (/^[[{]/.test(startText)) {
+    return { raw, blocked: "这条是行内对象写法（`- {…}`），面板与批量表都不支持逐条改；请改成块写法（`- 名称:` 换行后写坐标等）" };
+  }
   const objectItem = isObjectItem(lines, item);
   let next: string[] | null = null;
-  if (field === "exists" && !objectItem) {
-    next = patchScalarItemExists(lines, item, value);
-    if (!next) return { raw, blocked: "地点是单行写法且缺少坐标段，无法定位存在区间" };
-  } else if (!objectItem) {
-    return { raw, blocked: "地点是单行写法，没有可写的图层槽位（请改成对象写法）" };
+  if (!objectItem) {
+    if (field === "layer") {
+      return { raw, blocked: "这条是单行管道写法，没有图层槽位；图层请改成对象写法（`- 名称:` + 缩进的 `图层:`）" };
+    }
+    next = patchScalarItemField(lines, item, field, value);
+    if (!next) return { raw, blocked: "这条是单行写法且缺少管道，无法定位年代/层级" };
   } else {
-    const keys = field === "layer" ? PLACE_LAYER_KEYS : PLACE_EXIST_KEYS;
+    const keys = field === "layer" ? PLACE_LAYER_KEYS : field === "exists" ? PLACE_EXIST_KEYS : PLACE_HIERARCHY_KEYS;
     next = replaceOrInsertField(lines, item, keys, value);
   }
   return { raw: joinDocument(next, eol) };
+}
+
+/** 批量写回入口（保留旧签名）：转调 `patchListItemField`。 */
+function patchListItem(
+  raw: string,
+  row: PlaceRow,
+  field: "layer" | "exists" | "hierarchy",
+  value: string | null
+): PatchResult {
+  return patchListItemField(raw, row.sourceKey, row.sourceIndex, field, value);
 }
 
 // ── 标点补丁 ───────────────────────────────────────────────────────────────

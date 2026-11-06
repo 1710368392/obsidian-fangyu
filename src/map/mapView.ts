@@ -17,7 +17,7 @@ import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
 import { NewPlaceData } from "../ui/newPlaceModal";
 import { PickPlacesModal } from "../ui/pickPlacesModal";
 import { startNewPlaceFlow, type NewPlaceFlowHost } from "../ui/newPlaceFlow";
-import { setTopField } from "../batch/patchNotes";
+import { patchListItemField, setTopField } from "../batch/patchNotes";
 import { NewIconModal } from "../ui/newIconModal";
 import { IconPickerModal } from "../ui/iconPickerModal";
 import { moveListBlockItem, setFieldBlock, setFieldLine } from "../ai/extract";
@@ -3788,6 +3788,30 @@ export class FangyuMapView extends ItemView {
     if (op.kind === "layer") {
       const dst = this.plugin.settings.layers.find((l) => l.name === op.name);
       if (!dst) return fail("找不到目标图层，未改动");
+      if (p.source.field === "list") {
+        // 多地点条目：成员表按路径存，整篇归属一层；只有不在任何成员表时才能逐条写 `图层:`
+        const owner = this.plugin.settings.layers.find((l) => (l.members ?? []).includes(p.path));
+        if (owner) {
+          return fail(`整篇笔记已在「${owner.name}」成员表里，图层按整篇归属；请在图层面板移动整篇笔记`);
+        }
+        let blocked = "";
+        const r = await patchNote(this.app, p.path, (raw) => {
+          const res = patchListItemField(raw, p.source.key, p.source.index, "layer", op.name);
+          if (res.blocked) {
+            blocked = res.blocked;
+            return null;
+          }
+          return res.raw;
+        });
+        if (blocked) return fail(blocked);
+        if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未改动");
+        if (r.changed) {
+          this.pushOp(`改图层 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+        }
+        await done();
+        new Notice(`「${label}」的图层已改为「${op.name}」（只这一条）`);
+        return true;
+      }
       const src = this.layerOf(p);
       if (src?.id === dst.id) return true;
       const beforeSnap = this.settingsSnap();
@@ -3835,6 +3859,26 @@ export class FangyuMapView extends ItemView {
       if (parsed.issues.length || !parsed.spans.length) {
         return fail(`「${op.value}」读不出年份，未写入（可写：1937..1945 / 1937.. / ..1945）`);
       }
+    }
+
+    if ((op.kind === "hierarchy" || op.kind === "exists") && p.source.field === "list") {
+      const what = op.kind === "hierarchy" ? `改层级 · ${label}` : `改存在 · ${label}`;
+      let blocked = "";
+      const r = await patchNote(this.app, p.path, (raw) => {
+        const res = patchListItemField(raw, p.source.key, p.source.index, op.kind as "hierarchy" | "exists", op.value);
+        if (res.blocked) {
+          blocked = res.blocked;
+          return null;
+        }
+        return res.raw;
+      });
+      if (blocked) return fail(blocked);
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+      if (r.changed) {
+        this.pushOp(what, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+      }
+      await done();
+      return true;
     }
 
     let what = "";

@@ -1510,22 +1510,37 @@ export class PropsPanel {
       const names = layers.map((x) => x.name);
       const cur = l?.name ?? "";
       const stray = !cur && p.layer && !names.includes(p.layer) ? p.layer : "";
-      const sel = layerRow.createEl("select", { cls: "fy-props-edit" });
-      if (stray) sel.createEl("option", { value: p.layer!, text: `${p.layer} · 未建层` });
-      else if (!cur) sel.createEl("option", { value: "", text: "未收纳" });
-      if (cur && !names.includes(cur)) sel.createEl("option", { value: cur, text: `${cur} · 未建层` });
-      for (const n of names) sel.createEl("option", { value: n, text: n });
-      sel.value = cur || stray;
-      sel.title = "改归属：笔记「图层:」与成员表一起改（两边同进同退）";
-      sel.onchange = async () => {
-        const next = sel.value;
-        if (!next || next === (cur || stray)) {
-          sel.value = cur || stray;
-          return;
-        }
-        const ok = await this.host.writePlaceField(p, { kind: "layer", name: next });
-        if (!ok) sel.value = cur || stray;
-      };
+      // 多地点条目：成员表按路径存、整篇归属一层，逐条改会被成员表覆盖 → 只读并指路图层面板
+      const listMember =
+        p.source.field === "list"
+          ? this.host.plugin.settings.layers.find((x) => (x.members ?? []).includes(p.path)) ?? null
+          : null;
+      if (listMember) {
+        const v = layerRow.createEl("span", { cls: "fy-props-value", text: listMember.name });
+        v.title = `整篇笔记在「${listMember.name}」成员表里，图层按整篇归属（同一篇的其它条目一起变）；要改请在图层面板移动整篇笔记`;
+        const hint = layerRow.createEl("span", { cls: "fy-props-n", text: "· 整篇归属，到图层页移动" });
+        hint.title = v.title;
+      } else {
+        const sel = layerRow.createEl("select", { cls: "fy-props-edit" });
+        if (stray) sel.createEl("option", { value: p.layer!, text: `${p.layer} · 未建层` });
+        else if (!cur) sel.createEl("option", { value: "", text: "未收纳" });
+        if (cur && !names.includes(cur)) sel.createEl("option", { value: cur, text: `${cur} · 未建层` });
+        for (const n of names) sel.createEl("option", { value: n, text: n });
+        sel.value = cur || stray;
+        sel.title =
+          p.source.field === "list"
+            ? "只改这一条；行内对象 / 无管道单行写法不支持时会提示"
+            : "改归属：笔记「图层:」与成员表一起改（两边同进同退）";
+        sel.onchange = async () => {
+          const next = sel.value;
+          if (!next || next === (cur || stray)) {
+            sel.value = cur || stray;
+            return;
+          }
+          const ok = await this.host.writePlaceField(p, { kind: "layer", name: next });
+          if (!ok) sel.value = cur || stray;
+        };
+      }
       if (l) {
         const go = layerRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "图层样式 →" });
         go.title = "属性面板切到这一层的样式（形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度）";
@@ -1565,29 +1580,29 @@ export class PropsPanel {
       nameRow.title = "多地点条目：名字在所属笔记的「地点:」列表里改";
     }
     const hierRow = row("层级");
-    if (topLevel) {
+    {
       const inp = hierRow.createEl("input", { cls: "fy-props-edit", type: "text" });
       commitOnEnter(inp);
       inp.value = p.hierarchy ?? "";
       inp.placeholder = "所属地 / 层级";
+      inp.title = topLevel ? "" : "只改这一条；行内对象 / 无管道单行写法不支持时会提示";
       inp.onchange = async () => {
         const v = inp.value.trim();
         if (v === (p.hierarchy ?? "")) return;
         const ok = await this.host.writePlaceField(p, { kind: "hierarchy", value: v || null });
         if (!ok) inp.value = p.hierarchy ?? "";
       };
-    } else {
-      value(hierRow, p.hierarchy || "（列表项，请在批量表里改）");
     }
     if (p.world) value(row("世界"), p.world);
     const existsRow = row("存在");
-    if (topLevel) {
+    if (topLevel || p.source.field === "list") {
       const spans = spansOf(p);
       const curText = spans.some((s) => s.start != null || s.end != null) ? formatSpansField(spans) : "";
       const inp = existsRow.createEl("input", { cls: "fy-props-edit", type: "text" });
       commitOnEnter(inp);
       inp.value = curText;
       inp.placeholder = "一直存在（可写 1937..1945 / 1937.. / ..1945）";
+      inp.title = topLevel ? "" : "只改这一条；行内对象 / 无管道单行写法不支持时会提示";
       inp.onchange = async () => {
         const v = inp.value.trim();
         if (v === curText) return;
