@@ -226,6 +226,33 @@ type LifeTimeV1 =
 
 索引不存演出内容、不存单场文件的快照。
 
+### 4.11 路线分叉 `RouteBranchV1`（只留位，未消费）
+
+形状固定为：**从主线路线的第 `fromStopIndex` 站分出去，接 `branchKey` 这条支线**。主线与支线都用路线引用（`MaterialKey`），不复制站点。
+
+| 字段 | 必填 | 类型 | 说明 |
+|---|---|---|---|
+| `id` | 是 | `string` | 分支标识；同一演出 / 同一路线内唯一 |
+| `routeKey` | 是 | `MaterialKey` | 主线路线引用，通常 `r:...` |
+| `fromStopIndex` | 是 | `number` | 从主线第几站分出去；0 基，与路线 `stops` 数组下标一致（数组顺序就是停靠顺序，不另建第二套站点模型） |
+| `branchKey` | 是 | `MaterialKey` | 支线路线引用，通常 `b:...`（或 `r:...`，由后续消费端约定） |
+| `label` | 否 | `string` | 展示名 |
+| `extensions` | 否 | `Record<string, unknown>` | 未消化实验字段，读取原样保留 |
+
+同一形状在两处声明，**都未消费**：
+
+- 演出数据：`ShowV1.routeBranches?: RouteBranchV1[]`（`parseShowV1` 校验并保形，`toUnifiedShow` 原样带进 `UnifiedShow.routeBranches`，但没有渲染 / 采样 / 打包代码读取它）。
+- 路线数据：`FangyuRoute.routeBranches?: RouteBranchV1[]`（`src/index/placeIndex.ts`）。当前 frontmatter 没有对应写法，索引不解析、不校验，字段恒为 `undefined`。
+
+**未消费的证据**：全仓只有 `core/schema`（类型、解析、归一）和上面这一处类型声明引用 `routeBranches`；地图渲染、路线几何、演出采样、打包导出均不读该字段。含字段与不含字段的路线，几何与采样结果逐值相同。
+
+非法口径：
+
+- `routeBranches` 存在但不是数组 → `SchemaDataError`（`routeBranches: 必须是数组`）。
+- 分支缺 `id` / `routeKey` / `branchKey`，或 `fromStopIndex` 不是非负整数 → `SchemaDataError`，带具体下标路径。
+- 分支对象上的未知字段忽略，不复制进结果；要跨版本保留必须放 `extensions`。
+- 不含 `routeBranches` 的旧数据完全不受影响，归一时为 `[]`。
+
 ## 5. 归一内存模型
 
 `readShow()` 把两种来源都变成 `UnifiedShow`：
@@ -267,7 +294,7 @@ type LifeTimeV1 =
 | 留位 | 位置 | 语义 | 本轮行为 |
 |---|---|---|---|
 | 面的几何 | `ShowV1.faces` | 环（外环 / 洞），坐标为 `{lng,lat}` | 只保形；不渲染、不命中、不参与打包 |
-| 路线分支 | `ShowV1.routeBranches` | 从 `routeKey` 的第 `fromStopIndex` 站分出去，走 `branchKey` | 只保形；不改路线数据、不画分支 |
+| 路线分支 | `ShowV1.routeBranches` / `FangyuRoute.routeBranches` | 从主线 `routeKey` 的第 `fromStopIndex` 站分出去，走 `branchKey` 这条支线（路线引用，不复制站点） | 只保形；不画分支、不做 UI、不校验、不采样、不改打包格式 |
 | 嵌套轨 | `LaneV1.nested` | 轨中轨，用于以后分组/折叠 | 只保形；不递归渲染、不参与排序 |
 | 片段级关键帧 | `ClipV1.keyframes` | `at` 为片段内 0..1；值可含透明度/缩放/位移/缓动 | 只保形；不采样、不插值 |
 | 片段区间 | `ClipV1.range` | 片段自己的起止；`null` = 继承素材 | 只保形；不改现有区间写入 |
@@ -281,6 +308,7 @@ type LifeTimeV1 =
 4. 未知素材前缀保留，不丢弃、不猜测。
 5. 留位字段只保证「能存、能读回」，不保证当前版本有行为。
 6. 顺序只有 `index.json` 一份权威；单场文件不存 `order`，避免双源。id 只有 `storyMap` 一份权威，单场文件里的 `id` 是同一份事实的副本。
+7. 含未消费留位字段的数据必须与不含时行为一致：解析结果多出该字段，渲染 / 采样 / 导出结果不变。
 
 ## 9. 最大风险
 

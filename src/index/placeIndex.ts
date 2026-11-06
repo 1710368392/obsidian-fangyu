@@ -3,6 +3,7 @@ import { wgs84ToGcj02 } from "../geo/gcj02";
 import { worldXToLng, worldYToLat } from "../geo/mercator";
 import { EaseName } from "../anim/ease";
 import type { AnimProps } from "../anim/track";
+import type { RouteBranchV1 } from "../core/schema/types";
 import { parseYearRange, parseYearToken, parseExistSpans, YearSpan, type ExistSegmentIssue } from "../geo/year";
 import { parseCoord, parsePercentPair } from "../geo/coord";
 import { toStr } from "../util/str";
@@ -426,6 +427,10 @@ export interface FangyuRoute {
   layer?: string;
   /** 线段级样式覆盖（`线段样式:` 列表，第 i 项 = 站 i → 站 i+1 那一段） */
   segStyles?: RouteSegStyle[];
+  /** 留位：路线分叉。与 `ShowV1.routeBranches` 同形（`RouteBranchV1[]`）。
+   *  形状 = 「从主线第 `fromStopIndex` 站分出去，走 `branchKey` 这条支线」；
+   *  当前 frontmatter 没有对应写法，索引不解析、不校验、任何渲染与采样都不读它。 */
+  routeBranches?: RouteBranchV1[];
 }
 
 export interface PlaceEntry {
