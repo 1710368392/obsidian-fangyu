@@ -4,7 +4,8 @@
 //  这里盯两件事：
 //   ① 命中：输入一字不变时必须复用（只算一次）；
 //   ② 失效矩阵：任何一个能改变可见性的状态动一下都必须重算，尤其是「就地改写」的
-//      图层 hidden / 行级眼睛 / 时间区间 / 演出接管集合 —— 它们引用不变、内容变了。
+//      图层 hidden / 行级眼睛 / 时间区间 / 演出接管集合 —— 它们引用不变、内容变了；
+//      以及图层规则/成员变化（layers 引用与 hidden 位都没变，只换点→层归属）。
 //  再加一条等价断言：缓存返回的结果必须与「按同一状态现算」逐项相同。
 import { VisibleCache, sameVisibleKey, type VisibleKey } from "../src/map/render/visibleCache";
 
@@ -41,6 +42,7 @@ function makeKey(over: Partial<VisibleKey> = {}): VisibleKey {
     exit: "",
     layersRef: layersA,
     layerHidden: "00",
+    layerEpoch: 0,
     rowHiddenRef: rowA,
     rowKeys: "p:1",
     ...over,
@@ -75,6 +77,7 @@ const cases: Array<[string, Partial<VisibleKey>]> = [
   ["出场淡出窗口开关", { exit: "1700000000000|l1" }],
   ["图层对象换数组", { layersRef: layersB }],
   ["图层显隐就地切换", { layerHidden: "10" }],
+  ["图层规则/成员重算（归属版本 +1）", { layerEpoch: 1 }],
   ["行级眼睛对象换引用", { rowHiddenRef: rowB }],
   ["行级眼睛就地增删", { rowKeys: "p:1\u0001p:2" }],
 ];
@@ -88,6 +91,7 @@ ok(c.misses === 1 + cases.length, "失效矩阵每个字段都记一次未命中
 // ── 同一个键原样比较 ─────────────────────────────────────────────────────
 ok(sameVisibleKey(makeKey(), makeKey()), "同值键判定相等");
 ok(!sameVisibleKey(makeKey(), makeKey({ solo: "p:9" })), "不同值键判定不等");
+ok(!sameVisibleKey(makeKey(), makeKey({ layerEpoch: 1 })), "归属版本变化 → 键判定不等");
 
 // ── 等价：缓存结果 == 按同一状态现算 ─────────────────────────────────────
 // 用一个简化但同构的可见性模型：图层隐藏 + 行级眼睛 + 单独查看 + 区间 + 演出接管

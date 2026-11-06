@@ -325,6 +325,9 @@ export class FangyuMapView extends ItemView {
   private layerById = new Map<string, DockLayer>();
   /** 可见点集合的按键缓存：每帧至少三处调用，输入不变就复用（键见 visibleCache.ts） */
   private visCache = new VisibleCache<Place[]>();
+  /** 点→层归属的版本号：改图层规则/成员/顺序会重算 placeLayer，但 settings.layers
+   *  的引用和 hidden 位可能都没变——单独记一个计数，避免缓存漏失效 */
+  private layerEpoch = 0;
   /** 本次会话自动补的层（面板「新」角标；不落盘——重载后层已存在，不会再补） */
   /** 地图点选模式（点一个位置回调）：选位置（建标点）/ 选站（连线）共用 */
   private mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null = null;
@@ -3853,6 +3856,7 @@ export class FangyuMapView extends ItemView {
   private refreshLayerIndex() {
     this.layerById.clear();
     for (const l of this.plugin.settings.layers) this.layerById.set(l.id, l);
+    this.layerEpoch++;
   }
 
   /** 点 → 图层：B1 上层优先（order 大的先），一个点只归一层、只画一次 */
@@ -3862,6 +3866,7 @@ export class FangyuMapView extends ItemView {
       const l = resolveLayerOf(this.plugin.settings.layers, p);
       if (l) this.placeLayer.set(p.id, l.id);
     }
+    this.layerEpoch++;
   }
 
   /** 隐藏的图层名（序列化/截图 JSON 用；兼容老格式的「类型名」） */
@@ -3930,6 +3935,7 @@ export class FangyuMapView extends ItemView {
       exit: exit ? exit.at + "|" + [...exit.layers].sort().join("\u0001") : "",
       layersRef: s.layers,
       layerHidden: s.layers.map((l) => (l.hidden ? "1" : "0")).join(""),
+      layerEpoch: this.layerEpoch,
       rowHiddenRef: hidden,
       rowKeys: hidden ? Object.keys(hidden).join("\u0001") : "",
     };

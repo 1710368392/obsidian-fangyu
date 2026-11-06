@@ -30,6 +30,8 @@ export interface VisibleKey {
   exit: string;
   layersRef: readonly unknown[];
   layerHidden: string;
+  /** 点→层归属重算的次数：改图层规则/成员/顺序（引用与 hidden 位可能都没变） */
+  layerEpoch: number;
   rowHiddenRef: unknown;
   rowKeys: string;
 }
@@ -49,6 +51,7 @@ export function sameVisibleKey(a: VisibleKey, b: VisibleKey): boolean {
     a.exit === b.exit &&
     a.layersRef === b.layersRef &&
     a.layerHidden === b.layerHidden &&
+    a.layerEpoch === b.layerEpoch &&
     a.rowHiddenRef === b.rowHiddenRef &&
     a.rowKeys === b.rowKeys
   );
