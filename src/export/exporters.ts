@@ -186,7 +186,7 @@ export class Exporters {
         const eff = this.host.placeRange(p);
         const span = formatSpan(eff.start, eff.end) || "—";
         const link = p.path.replace(/\.md$/, "");
-        lines.push(`| ${p.label || p.title} | ${p.hierarchy || "—"} | ${span} | [[${link}\\|${p.title}]] |`);
+        lines.push(`| ${p.label || p.title} | ${p.hierarchy || "—"} | ${span} | [[${link}\\|${p.label || p.title}]] |`);
       }
     }
     lines.push("", "> 由方舆按时间轴导出，可直接改动。", "");

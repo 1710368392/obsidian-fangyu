@@ -69,6 +69,7 @@ const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random()
 /** 属性面板能改的标点身份字段（写入实现只有一份，在视图里；状态栏走同一通道） */
 export type PlaceFieldEdit =
   | { kind: "layer"; name: string }
+  | { kind: "name"; value: string | null }
   | { kind: "hierarchy"; value: string | null }
   | { kind: "exists"; value: string | null }
   | { kind: "coord"; lat: number; lng: number }
@@ -1545,6 +1546,24 @@ export class PropsPanel {
     };
     // 多地点笔记的 `地点:` 列表项：层级/存在 是条目内字段，顶层改写会误伤同篇其它点
     const topLevel = p.source.field === "coord";
+    // 名称：单点的顶层 `名称:`，与文件名无关；留空 = 删字段、显示回落文件名
+    const nameRow = row("名称");
+    if (topLevel) {
+      const inp = nameRow.createEl("input", { cls: "fy-props-edit", type: "text" });
+      commitOnEnter(inp);
+      inp.value = p.name ?? "";
+      inp.placeholder = p.title;
+      inp.title = "点的显示名；留空回落到文件名（只改显示，不改文件名）";
+      inp.onchange = async () => {
+        const v = inp.value.trim();
+        if (v === (p.name ?? "")) return;
+        const ok = await this.host.writePlaceField(p, { kind: "name", value: v || null });
+        if (!ok) inp.value = p.name ?? "";
+      };
+    } else {
+      value(nameRow, p.label || p.title);
+      nameRow.title = "多地点条目：名字在所属笔记的「地点:」列表里改";
+    }
     const hierRow = row("层级");
     if (topLevel) {
       const inp = hierRow.createEl("input", { cls: "fy-props-edit", type: "text" });
@@ -2216,7 +2235,7 @@ export class PropsPanel {
     if (span) parts.push(span);
     if (p.hierarchy) parts.push(p.hierarchy);
     parts.push(`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`);
-    parts.push(`[[${p.path}|${p.title}]]`);
+    parts.push(`[[${p.path}|${p.label || p.title}]]`);
     void navigator.clipboard.writeText(parts.join(" · "));
     new Notice("已复制 Markdown 行");
   }

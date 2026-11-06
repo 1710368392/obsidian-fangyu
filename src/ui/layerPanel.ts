@@ -1270,36 +1270,11 @@ export class LayerPanel {
       const glyph = pr.createSpan({ cls: "fy-thumb" });
       const dot = glyph.createSpan({ cls: "fy-row-pin" });
       dot.style.background = pp.style?.color ?? this.host.colorOfPlace(pp);
-      if (this.editingRowId === id) {
-        this.renderRowNameInput(pr, pp.label || pp.title, (nv) => {
-          const file = this.host.app.vault.getAbstractFileByPath(pp.path);
-          if (!(file instanceof TFile)) return;
-          const clean = nv.replace(/[\\/#^|\[\]]/g, "").trim();
-          if (!clean || clean === pp.title) return;
-          const dir = file.parent?.path ?? "";
-          const target = dir ? `${dir}/${clean}.md` : `${clean}.md`;
-          if (this.host.app.vault.getAbstractFileByPath(target)) {
-            new Notice("同名笔记已存在");
-            return;
-          }
-          void this.host.app.fileManager.renameFile(file, target).then(() => this.host.plugin.rebuildIndex());
-        });
-      } else {
-        const nameEl = pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
-        nameEl.title = pp.label && pp.title && pp.label !== pp.title
-          ? "多地点条目：改名请到所属笔记的「地点:」列表"
-          : "双击改名";
-        nameEl.ondblclick = (ev) => {
-          ev.stopPropagation();
-          if (pp.label && pp.title && pp.label !== pp.title) {
-            new Notice("多地点条目的名字在所属笔记的「地点:」列表里，请到笔记里改");
-            return;
-          }
-          this.editingRowId = id;
-          this.selectLite(pp);
-          this.renderLayers();
-        };
-      }
+      const multi = this.host.plugin.index.places.filter((x) => x.path === pp.path).length > 1;
+      const nameEl = pr.createSpan({ cls: "fy-layer-item-name", text: pp.label || pp.title });
+      nameEl.title = multi
+        ? "多地点条目：名字在所属笔记的「地点:」列表里改（不改文件名）"
+        : "显示名在属性面板「名称」里改；文件名不动";
       if (pp.start != null) {
         const spans = pp.spans && pp.spans.length > 1 ? pp.spans : null;
         const spanTxt = spans

@@ -3839,7 +3839,10 @@ export class FangyuMapView extends ItemView {
 
     let what = "";
     let fn: (raw: string) => string | null;
-    if (op.kind === "hierarchy") {
+    if (op.kind === "name") {
+      what = op.value ? `改名称 · ${label}` : `清空名称 · ${label}`;
+      fn = (raw) => setTopField(raw, ["名称", "name"], op.value);
+    } else if (op.kind === "hierarchy") {
       what = `改层级 · ${label}`;
       fn = (raw) => setTopField(raw, ["层级", "归属", "hierarchy", "region"], op.value);
     } else if (op.kind === "exists") {

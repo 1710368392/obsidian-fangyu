@@ -69,8 +69,11 @@ export interface Place {
   legacyIds?: string[];
   path: string;
   title: string;
-  /** 多地点时，这条地点自己的名字 */
+  /** 显示名：列表项自己的名字 / 单点的顶层 `名称:`，都没有则回落文件名 */
   label: string;
+  /** 顶层 `名称:` 原文（只有单地点才有；空 = 未写，显示回落文件名）。
+   *  这是「点的名字」，与文件名无关——2026-11-07 名称与笔记名分开。 */
+  name?: string;
   /** WGS-84 真值 */
   lat: number;
   lng: number;
@@ -136,6 +139,8 @@ const WORLD_KEYS = ["世界", "world"];
 const POS_KEYS = ["位置", "position", "pos"];
 const PLACES_KEYS = ["地点", "多处", "places", "locations", "sites"];
 const LAYER_KEYS = ["分组", "group", "图层", "类别", "layer", "category"];
+/** 单点的显示名；只作用于单地点，多地点仍以 `地点:` 列表项名为准 */
+const NAME_KEYS = ["名称", "name"];
 const HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
 const EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
 const PLATE_KEYS = ["图版", "plates", "plateYears"];
@@ -836,6 +841,8 @@ export class PlaceIndex {
       const crsRaw = String(pick(fm, ["坐标系", "crs", "coord_system"]) || "wgs84").toLowerCase();
       const isGcj = /gcj|火星|高德|腾讯|amap|tencent/.test(crsRaw);
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
+      // 单点显示名：顶层 `名称:`（多地点只在列表项里认名字，这里不掺和）
+      const baseName = toStr(pick(fm, NAME_KEYS));
       const baseExist = parseExistSpans(pick(fm, EXIST_KEYS), true);
       const baseIv = baseExist.envelope;
       const baseSpans: YearSpan[] = baseExist.spans.length
@@ -1084,6 +1091,8 @@ export class PlaceIndex {
           path: file.path,
           title: file.basename,
           label: label || file.basename,
+          // 顶层 `名称:` 只给单地点（列表项的 src.field === "list"）
+          name: src?.field === "coord" && baseName ? baseName : undefined,
           lat,
           lng,
           gLat,
@@ -1123,7 +1132,8 @@ export class PlaceIndex {
             id: `${file.path}#w`,
             path: file.path,
             title: file.basename,
-            label: file.basename,
+            label: baseName || file.basename,
+            name: baseName || undefined,
             lat: worldYToLat(py * 256, 0),
             lng: worldXToLng(px * 256, 0),
             gLat: worldYToLat(py * 256, 0),
@@ -1160,7 +1170,7 @@ export class PlaceIndex {
       if (coordHit) {
         const coord = parseCoord(coordHit.value);
         if (coord) {
-          push(coord, "", undefined, undefined, { key: coordHit.key, field: "coord", index: -1 });
+          push(coord, baseName, undefined, undefined, { key: coordHit.key, field: "coord", index: -1 });
           any = true;
         } else skipped++;
       }

@@ -47,8 +47,8 @@ export class PickPlacesModal extends Modal {
     const render = () => {
       const q = sf.value().trim().toLowerCase();
       const entries = [...byPath.entries()]
-        .filter(([path, p]) => !q || p.title.toLowerCase().includes(q) || path.toLowerCase().includes(q))
-        .sort((a, b) => a[1].title.localeCompare(b[1].title, "zh"));
+        .filter(([path, p]) => !q || (p.label || p.title).toLowerCase().includes(q) || p.title.toLowerCase().includes(q) || path.toLowerCase().includes(q))
+        .sort((a, b) => (a[1].label || a[1].title).localeCompare(b[1].label || b[1].title, "zh"));
       const el = this.listEl!;
       el.empty();
       if (!entries.length) {
@@ -58,7 +58,7 @@ export class PickPlacesModal extends Modal {
         const row = el.createDiv({ cls: "fy-pick-row" });
         const cb = row.createEl("input", { type: "checkbox" });
         cb.checked = this.sel.has(path);
-        row.createSpan({ cls: "fy-pick-name", text: p.title });
+        row.createSpan({ cls: "fy-pick-name", text: p.label || p.title });
         row.createSpan({ cls: "fy-pick-path", text: path });
         const toggle = (on: boolean) => {
           if (on) this.sel.add(path);

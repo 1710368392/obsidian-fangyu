@@ -821,7 +821,7 @@ export class Interaction {
     const p = places[this.cursor];
     this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(11.5, this.host.zoom), 460);
     this.select(p);
-    return p.title;
+    return p.label || p.title;
   }
 
   /** 预览面板的空态（面板没打开时 previewEl 未挂载，直接跳过） */
