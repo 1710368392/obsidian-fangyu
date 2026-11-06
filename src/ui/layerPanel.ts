@@ -1,5 +1,6 @@
 import { Menu, Notice, setIcon, TFile } from "obsidian";
 import type { App } from "obsidian";
+import { patchNote, stripOnePlace } from "../write/noteWrite";
 import { FangyuRoute, Place, PlaceStyle, routeStopSlots } from "../index/placeIndex";
 import { DockLayer } from "../settings";
 import { layerMatches } from "../map/layers";
@@ -11,6 +12,9 @@ import { ensureScrollRail, syncScrollRail } from "./scrollRail";
 import type { SketchStop } from "./newRouteModal";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
+
+/** 城市级缩放：与「视角：市」命令同一档（main.ts L519）。单击行成员至少拉到这一档。 */
+const CITY_ZOOM = 10.4;
 
 /** 图层面板：栈行、多选、拖拽排序/改归属、行内改名、层过滤、底部图标条。
  *  选区与编辑落盘仍由视图的 StyleBarCtx / 撤销栈承担，本类只管面板 DOM 与交互编排。 */
@@ -75,6 +79,9 @@ export class LayerPanel {
   private openRouteIds = new Set<string>();
   /** 多选锚点：Shift 范围选的起点 */
   private panelAnchorId: string | null = null;
+
+  /** 上一次「单击行成员飞到地图」的 id 与时间：双击的两次 click 只飞一次，dblclick 不再叠飞 */
+  private placeFocus = { id: "", at: 0 };
   /** 只看此层：当前 solo 的图层 id（P1 面板用） */
   private soloLayer: string | null = null;
 
@@ -791,6 +798,15 @@ export class LayerPanel {
     this.host.dock!.refreshToolBody("props");
   }
 
+  /** 分组页单击一个标点：镜头平移过去；低于城市级才拉近，已经更近就只平移。
+   *  双击 = 两次 click + dblclick：500ms 内同一行只飞一次，避免重复触发。 */
+  private flyToPlace(p: Place) {
+    const now = Date.now();
+    if (this.placeFocus.id === p.id && now - this.placeFocus.at < 500) return;
+    this.placeFocus = { id: p.id, at: now };
+    this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.host.zoom, CITY_ZOOM), 420);
+  }
+
   /** 行内改名输入（双击项/组进入）：Enter 提交、Esc 取消、失焦提交 */
   renderRowNameInput(container: HTMLElement, current: string, commit: (nv: string) => void) {
     const input = container.createEl("input", { cls: "fy-layer-name-input", attr: { type: "text" } });
@@ -848,19 +864,37 @@ export class LayerPanel {
     this.renderLayers();
   }
 
-  /** 删除标点笔记（系统回收站，可恢复）。多地点条目回笔记里删 */
-  async trashPlace(p: Place) {
-    if (p.label && p.title && p.label !== p.title) {
-      new Notice("多地点条目请在所属笔记的「地点:」列表里删除");
+  /** 删除标点：只摘插件字段（坐标 / 图层 / 层级 / 存在 / 图标 / 类型…），
+   *  不删文件、不动正文；多地点只摘对应那一项。整次操作可一次撤销。 */
+  async unmarkPlace(p: Place) {
+    const label = p.label || p.title;
+    const f = this.host.app.vault.getAbstractFileByPath(p.path);
+    if (!(f instanceof TFile)) {
+      new Notice("方舆：笔记文件不存在，未删除");
       return;
     }
-    const f = this.host.app.vault.getAbstractFileByPath(p.path);
-    if (!(f instanceof TFile)) return;
+    const r = await patchNote(this.host.app, p.path, (raw) => stripOnePlace(raw, p.source));
+    if (r.reason === "no-file") {
+      new Notice("方舆：笔记文件不存在，未删除");
+      return;
+    }
+    if (r.reason === "patch-null") {
+      new Notice("方舆：找不到要摘除的坐标行，未删除", 6000);
+      return;
+    }
+    if (!r.changed) {
+      new Notice("方舆：这篇笔记已经没有标点字段了");
+      return;
+    }
     if (this.host.soloItemId === p.id) this.host.soloItemId = null;
     if (this.host.selected?.id === p.id) this.host.select(null);
     this.host.panelSelIds.delete(p.id);
-    await this.host.app.vault.trash(f, true);
-    new Notice(`「${p.label || p.title}」已移入系统回收站`);
+    this.host.pushOp(
+      `删除标点「${label}」`,
+      () => this.host.writeRaw(p.path, r.before),
+      () => this.host.writeRaw(p.path, r.after)
+    );
+    new Notice(`「${label}」已从笔记摘除标点字段（文件与正文未动，Ctrl+Z 可撤销）`);
     await this.host.plugin.rebuildIndex();
     this.renderLayers();
     this.host.updateStatus(true);
@@ -1274,11 +1308,14 @@ export class LayerPanel {
         const span = pr.createSpan({ cls: "fy-n", text: spanTxt });
         span.title = `存在区间：${spanTxt}（笔记的「存在:」字段${spans ? "，多段生命" : ""}）`;
       }
-      // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
+      // 单击 = 单独查看 + 选中 + 镜头飞过去（再点一次取消）；双击 = 改名
       // 原地高亮不重建 DOM——重建会吃掉第二次点击的 dblclick
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
-        this.panelItemClick(pr, id, () => this.selectLite(pp));
+        this.panelItemClick(pr, id, () => {
+          this.selectLite(pp);
+          this.flyToPlace(pp);
+        });
       };
       pr.oncontextmenu = (ev) => {
         ev.preventDefault();
@@ -1303,16 +1340,20 @@ export class LayerPanel {
         });
         menu.addSeparator();
         menu.addItem((mi) =>
-          mi.setTitle("删除（移入系统回收站）").setIcon("trash-2").onClick(() => void this.trashPlace(pp))
+          mi
+            .setTitle("删除标点（只摘插件字段，文件保留）")
+            .setIcon("eraser")
+            .onClick(() => void this.unmarkPlace(pp))
         );
         menu.showAtMouseEvent(ev);
       };
       // 双击行空白 = 定位到点；双击**名字** = 改名（名字自己的 ondblclick）
+      // 两次 click 已经飞过去了，这里再调一次会被 flyToPlace 的 500ms 闸挡住
       pr.ondblclick = (ev) => {
         const t = ev.target as HTMLElement | null;
         if (t?.closest(".fy-layer-item-name, .fy-layer-name-input")) return;
         this.selectLite(pp);
-        this.host.animateTo({ lng: pp.gLng, lat: pp.gLat }, Math.max(this.host.zoom, 8), 420);
+        this.flyToPlace(pp);
       };
     }
     // 拖行（批③b）：落下取邻行 z 中点写 stackOrder；跨组落点顺带改归属。

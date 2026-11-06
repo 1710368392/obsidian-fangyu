@@ -324,7 +324,7 @@ const NOTE_B = `---
   );
   const r0 = patchPlaceRaw(NOTE_B, rows[0], { layer: { value: "都邑" }, exists: { mode: "set", value: "100..200；310..330" } });
   ok(!r0.blocked, "对象列表项可写图层与多段存在");
-  ok(r0.raw.includes("    分组: 都邑"), "图层插在条目内（沿用已有键名 分组）");
+  ok(r0.raw.includes("    图层: 都邑"), "图层插在条目内（新键统一写 图层）");
   ok(r0.raw.includes("    存在: 100..200；310..330"), "多段存在写在条目内");
   const r1 = patchPlaceRaw(r0.raw, rows[1], { exists: { mode: "set", value: "160..260" } });
   ok(r1.raw.includes("  - 名称: 乙") && r1.raw.includes("    坐标: 34.3, 109.1"), "另一条目的名称/坐标原样");

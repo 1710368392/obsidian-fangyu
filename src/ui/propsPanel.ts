@@ -45,7 +45,7 @@ import {
   ROUTE_BRUSH_DEFAULTS,
   setCustomRouteBrushes,
 } from "../index/routeBrushes";
-import { NewPlaceModal, NewPlaceData } from "./newPlaceModal";
+import { NewPlaceData } from "./newPlaceModal";
 import { drawRouteBrushPreview } from "./routeBrushPreview";
 import { RouteBookMigrateModal } from "./routeBookMigrateModal";
 import { MergeRouteModal } from "./mergeRouteModal";
@@ -79,6 +79,8 @@ export interface PropsPanelHost {
   createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string>;
   dock: ToolDock;
   ensureLayerNamed(name: string): DockLayer | null;
+  /** 新建标点的三步流程（来源 → 地图候选点 → 确认）；地图右键/分组页图标/行右键共用 */
+  startNewPlaceFlow(opts?: { defaultLayer?: string; seed?: { lng: number; lat: number } }): void;
   /** 新建标点弹窗的层选项与预选值（与地图右键同一份来源） */
   newPlaceLayerChoices(): { names: string[]; pick: string };
   hierarchyLevels(): [string[], string[], string[]];
@@ -2037,16 +2039,14 @@ export class PropsPanel {
         .onClick(() => this.copyPlaceLine(p))
     );
 
-    // 删除（系统回收站，可恢复）——与图层面板行右键同一条路
-    if (!(p.label && p.title && p.label !== p.title)) {
-      menu.addSeparator();
-      menu.addItem((i) =>
-        i
-          .setTitle("删除（移入系统回收站）")
-          .setIcon("trash-2")
-          .onClick(() => void this.host.panel!.trashPlace(p))
-      );
-    }
+    // 删除标点：只摘插件字段（多地点只摘对应那一项），文件与正文都保留
+    menu.addSeparator();
+    menu.addItem((i) =>
+      i
+        .setTitle("删除标点（只摘插件字段，文件保留）")
+        .setIcon("eraser")
+        .onClick(() => void this.host.panel!.unmarkPlace(p))
+    );
 
     menu.showAtPosition({ x: ev.clientX, y: ev.clientY });
     this.wireLayerFlyout(p, menu);
@@ -2262,26 +2262,11 @@ export class PropsPanel {
     }).open();
   }
 
-  /** 在选中层创建标点：先点地图选位置（顶部提示条），再弹新建表单（预填层名）。
-   *  成员表 / 新层落盘的收尾统一在 createPlace 里做，别在这里再补一份。 */
+  /** 在选中层创建标点：与地图右键走同一套三步流程（来源 → 地图位置 → 确认）。 */
   createPlaceInLayer(id: string) {
     const l = this.host.plugin.settings.layers.find((x) => x.id === id);
     if (!l) return;
-    new Notice("点地图选一个位置（Esc 取消）");
-    this.enterMapPick("点选新标点位置", (lng, lat) => {
-      // 选项与预选值同源：都来自设置里的层栈，再保证当前层一定在列表里。
-      const { names } = this.host.newPlaceLayerChoices();
-      const layers = [...new Set([l.name, ...names])];
-      new NewPlaceModal(this.host.app, {
-        lat,
-        lng,
-        layers,
-        defaultLayer: l.name,
-        hierarchyLevels: this.host.hierarchyLevels(),
-        ...this.iconOptsForModal(),
-        onSubmit: (d) => void this.host.createPlace(lat, lng, d),
-      }).open();
-    });
+    this.host.startNewPlaceFlow({ defaultLayer: l.name });
   }
 
   /** 成员/层集合变化后的统一收尾 */

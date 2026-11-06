@@ -18,6 +18,8 @@ import {
   placeNoteLines,
   safeNoteName,
   showNoteLines,
+  stripAllPlaceMarkers,
+  stripOnePlace,
   uniqueNotePath,
   writeNoteRaw,
   yamlQuote,
@@ -161,13 +163,14 @@ async function main() {
     ok(yamlQuote("a\\b") === '"a\\\\b"', "反斜杠被逃");
   }
 
-  /* ── 新建标点笔记：字段契约 ── */
+  /* ── 新建标点笔记：字段契约（只写标记，不写正文、不写预览） ── */
   {
     const t = placeNoteLines({ layer: "关隘", coord: "34.30000, 108.20000" }).join("\n");
-    ok(t.startsWith("---\n类型: 地点\n坐标: 34.30000, 108.20000\n分组: 关隘\n---"), "真实地理：类型/坐标/分组 顺序", JSON.stringify(t.slice(0, 60)));
+    ok(t.startsWith("---\n类型: 地点\n坐标: 34.30000, 108.20000\n图层: 关隘\n---"), "真实地理：类型/坐标/图层 顺序", JSON.stringify(t.slice(0, 60)));
     ok(!t.includes("位置:") && !t.includes("世界:"), "真实地理不写世界系字段");
-    ok(!t.includes("层级:") && !t.includes("存在:") && !t.includes("图标:") && !t.includes("预览:"), "缺省键整行不出现（不写空值）");
-    ok(!t.endsWith("\n\n"), "无正文时不追加空行");
+    ok(!t.includes("层级:") && !t.includes("存在:") && !t.includes("图标:"), "缺省键整行不出现（不写空值）");
+    ok(!t.includes("预览:") && !t.includes("预览层级:"), "不再写预览字段");
+    ok(t.endsWith("---") && !t.endsWith("\n\n"), "正文归用户：只有 frontmatter");
   }
   {
     const t = placeNoteLines({ layer: "郡县", coord: "12.5%, 40.0%", world: "三国图" }).join("\n");
@@ -181,15 +184,73 @@ async function main() {
       hierarchy: "冀州/清河",
       exists: "约200..250",
       icon: "ferry",
-      preview: "always",
-      previewTier: 3,
-      content: "正文  \n\n  ",
     }).join("\n");
     ok(t.includes("层级: 冀州/清河") && t.includes("存在: 约200..250") && t.includes("图标: ferry"), "可选键按给到的写");
-    ok(t.includes("预览: 常显") && t.includes("预览层级: 3"), "preview=always → 常显");
-    ok(t.endsWith("正文"), "正文去掉尾部空白");
-    const hover = placeNoteLines({ layer: "x", coord: "1, 2", preview: "hover" }).join("\n");
-    ok(hover.includes("预览: 悬停"), "非 always → 悬停");
+  }
+
+  /* ── 删除标点：只摘插件字段，正文与文件不动 ── */
+  {
+    const raw = [
+      "---",
+      "类型: 地点",
+      "坐标: 34.3, 108.2",
+      "图层: 关隘",
+      "层级: 中国/河南",
+      "存在: 184..280",
+      "图标: castle",
+      "权重: 2",
+      "预览: 悬停",
+      "预览层级: 省",
+      "标签:",
+      "  - 三国",
+      "---",
+      "",
+      "正文第一行",
+      "",
+      "正文第二行",
+    ].join("\n");
+    const out = stripOnePlace(raw, { key: "坐标", field: "coord", index: -1 })!;
+    ok(out != null, "顶层坐标可摘");
+    ok(!out.includes("坐标:") && !out.includes("图层:") && !out.includes("层级:"), "坐标与共享标记摘掉");
+    ok(!out.includes("存在:") && !out.includes("图标:") && !out.includes("权重:"), "时间/图标/权重摘掉");
+    ok(!out.includes("预览:"), "不再保留预览字段");
+    ok(!out.includes("类型: 地点"), "类型: 地点 摘掉");
+    ok(out.includes("标签:\n  - 三国"), "用户标签保留");
+    ok(out.includes("正文第一行") && out.includes("正文第二行"), "正文原样保留");
+  }
+  {
+    const raw = [
+      "---",
+      "图层: 文化场馆",
+      "地点:",
+      "  - 敦煌莫高窟 | 40.0420, 94.8090 | 300.. | 中国/甘肃",
+      "  - 云冈石窟 | 40.1090, 113.1220 | 400.. | 中国/山西",
+      "  - 龙门石窟 | 34.5550, 112.4700",
+      "标签:",
+      "  - 石窟",
+      "---",
+      "",
+      "正文",
+    ].join("\n");
+    const out = stripOnePlace(raw, { key: "地点", field: "list", index: 1 })!;
+    ok(out.includes("敦煌莫高窟") && !out.includes("云冈石窟") && out.includes("龙门石窟"), "只摘对应那一项", out);
+    ok(out.includes("图层: 文化场馆"), "还有别的点时保留共享标记（图层）");
+    const last = stripOnePlace(raw, { key: "地点", field: "list", index: 2 })!;
+    ok(last.includes("敦煌莫高窟") && last.includes("云冈石窟") && !last.includes("龙门石窟"), "摘最后一项不影响前两项");
+    ok(!stripOnePlace(raw, { key: "地点", field: "list", index: 9 }), "越界返回 null（不写盘）");
+  }
+  {
+    const raw = ["---", "类型: 地点", "地点:", "  - 甲 | 1, 2", "---", "正文"].join("\n");
+    const out = stripAllPlaceMarkers(raw)!;
+    ok(!out.includes("地点:") && !out.includes("  - 甲") && !out.includes("类型:"), "整篇剥标记：列表块与类型一起摘");
+    ok(!out.startsWith("---"), "摘空后不留一对空 frontmatter", JSON.stringify(out));
+    ok(out.includes("正文"), "整篇剥标记：正文保留");
+  }
+  {
+    const raw = ["---", "类型: 故事", "名称: X", "---", ""].join("\n");
+    const out = stripAllPlaceMarkers(raw)!;
+    ok(out.includes("类型: 故事") && out.includes("名称: X"), "故事笔记的类型不被误摘");
+    ok(stripOnePlace("没有 frontmatter", { key: "坐标", field: "coord", index: -1 }) === null, "无 frontmatter 返回 null");
   }
 
   /* ── 新建演出笔记 ── */

@@ -71,16 +71,17 @@ for (const rel of mdFiles) {
     places.set(name, { rel, fm, body });
     const coord = String(fm["坐标"] ?? "").match(/^(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
     check(`坐标合法：${name}`, !!coord, String(fm["坐标"]));
-    check(`分组在都邑/战役/关隘：${name}`, ["都邑", "战役", "关隘"].includes(String(fm["分组"] ?? "")), String(fm["分组"]));
+    check(`分组在都邑/战役/关隘：${name}`, ["都邑", "战役", "关隘"].includes(String(fm["图层"] ?? fm["分组"] ?? "")), String(fm["图层"] ?? fm["分组"]));
     check(`层级非空：${name}`, String(fm["层级"] ?? "").trim().length > 0, String(fm["层级"]));
     check(`存在非空：${name}`, String(fm["存在"] ?? "").trim().length > 0, String(fm["存在"]));
     check(`图标能解析：${name}`, !!iconDef(String(fm["图标"] ?? "")), String(fm["图标"]));
   }
 }
 check("地点总数 48", places.size === 48, String(places.size));
-check("都邑 12", [...places.values()].filter((p) => p.fm["分组"] === "都邑").length === 12);
-check("战役 26", [...places.values()].filter((p) => p.fm["分组"] === "战役").length === 26);
-check("关隘 10", [...places.values()].filter((p) => p.fm["分组"] === "关隘").length === 10);
+const layerOf = (p: { fm: Record<string, unknown> }) => String(p.fm["图层"] ?? p.fm["分组"] ?? "");
+check("都邑 12", [...places.values()].filter((p) => layerOf(p) === "都邑").length === 12);
+check("战役 26", [...places.values()].filter((p) => layerOf(p) === "战役").length === 26);
+check("关隘 10", [...places.values()].filter((p) => layerOf(p) === "关隘").length === 10);
 
 // 3) 路线册：每条 >=2 站，站名/内联坐标都能解析，交战 DSL 能读
 const routeBookRel = mdFiles.find((f) => {

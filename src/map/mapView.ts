@@ -8,14 +8,16 @@ import { writePlaceAppearance } from "../write/placeAppearance";
 import type { Act, CameraClip, Engagement, EngagementSide, PlaceFx, PlaceKeyframe } from "../scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, wrapLng } from "../geo/wrap";
-import { gcj02ToWgs84 } from "../geo/gcj02";
+import { gcj02ToWgs84, wgs84ToGcj02 } from "../geo/gcj02";
 import { gcAngleDeg, gcPointAt } from "../geo/greatcircle";
 import { slicePolyline } from "../geo/polyline";
 // 16 号批 3：播放控件与年份框的共用组件（时间条与演出台头部同源）
 import { buildYearField, type YearField } from "../ui/transport";
 import { AMAP_PROVIDER, TileLayer } from "./tileLayer";
-import { NewPlaceData, NewPlaceModal } from "../ui/newPlaceModal";
+import { NewPlaceData } from "../ui/newPlaceModal";
 import { PickPlacesModal } from "../ui/pickPlacesModal";
+import { startNewPlaceFlow, type NewPlaceFlowHost } from "../ui/newPlaceFlow";
+import { setTopField } from "../batch/patchNotes";
 import { NewIconModal } from "../ui/newIconModal";
 import { IconPickerModal } from "../ui/iconPickerModal";
 import { moveListBlockItem, setFieldBlock, setFieldLine } from "../ai/extract";
@@ -30,6 +32,7 @@ import {
   uniqueNotePath,
   writeNoteRaw,
   yamlQuote,
+  type PatchOutcome,
 } from "../write/noteWrite";
 import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { fmtInterval } from "../ui/timeTracks";
@@ -318,6 +321,8 @@ export class FangyuMapView extends ItemView {
   /** 索引/层结构指纹：变了才重算归属 */
   private layersStamp = "";
   private selected: Place | null = null;
+  /** 新建标点流程的候选坐标（WGS-84 真值）：只在内存里画，确认前零落盘 */
+  private pendingSpot: { lng: number; lat: number } | null = null;
 
   private w = 0;
   private h = 0;
@@ -3072,6 +3077,7 @@ export class FangyuMapView extends ItemView {
       createPlace: (lat, lng, d) => v.createPlace(lat, lng, d),
       ensureLayerNamed: (name) => v.ensureLayerNamed(name),
       newPlaceLayerChoices: () => v.newPlaceLayerChoices(),
+      startNewPlaceFlow: (o) => v.startNewPlaceFlow(o),
       hierarchyLevels: () => v.hierarchyLevels(),
       invalidate: () => v.invalidate(),
       layerOf: (p) => v.layerOf(p),
@@ -4890,6 +4896,7 @@ private gridBreath(): number {
       this.drawStack(ctx);
       // 名字跟着标点一起裁进球盘：贴着球缘的点，名字不该伸到纸面上去
       this.drawPlaceLabels(ctx);
+      this.drawPendingSpot(ctx);
       ctx.restore();
       this.drawEngagements(ctx);
       this.drawMood(ctx);
@@ -4906,6 +4913,7 @@ private gridBreath(): number {
 
     this.drawStack(ctx);
     this.drawPlaceLabels(ctx);
+    this.drawPendingSpot(ctx);
     this.drawEngagements(ctx);
     this.drawMood(ctx);
     this.drawRouteEditOverlay(ctx);
@@ -6490,22 +6498,8 @@ private gridBreath(): number {
   // ---------- 编辑 ----------
 
   private openNewPlaceModal(lat: number, lng: number) {
-    const { names, pick } = this.newPlaceLayerChoices();
-    const coordText = this.currentWorld
-      ? `${((lngToWorldX(lng, 0) / TILE) * 100).toFixed(1)}%, ${((latToWorldY(lat, 0) / TILE) * 100).toFixed(1)}%`
-      : undefined;
-    new NewPlaceModal(this.app, {
-      lat,
-      lng,
-      coordText,
-      layers: names,
-      defaultLayer: pick,
-      hierarchyLevels: this.hierarchyLevels(),
-      ...this.propsPanel!.iconOptsForModal(),
-      onSubmit: (d) => {
-        void this.createPlace(lat, lng, d);
-      },
-    }).open();
+    // 右键已经带了位置：进同一套三步流程，位置作为候选（仍然零写入，确认才落盘）
+    this.startNewPlaceFlow({ seed: { lng, lat } });
   }
 
   /** 新建标点弹窗的「分组」选项与预选值：两者只从设置里的层栈取，没有层栈才回落
@@ -6568,9 +6562,6 @@ private gridBreath(): number {
       hierarchy: d.hierarchy,
       exists: d.exists,
       icon: d.icon,
-      preview: d.preview,
-      previewTier: d.previewTier,
-      content: d.content,
     });
 
     // 写盘失败必须出声：createNote 同名不覆盖会返回 false；两轮之间可能有并发抢名。
@@ -6590,9 +6581,14 @@ private gridBreath(): number {
       return "";
     }
 
-    // 新笔记收进目标层：只有 members 制的层需要补（规则型层由规则自己收）。
-    // 含「弹窗里当场新建」的层——空规则层不补成员就谁也不收，新点会掉进未分类。
-    const layer = this.ensureLayerNamed(d.layer);
+    // 新笔记收进目标层 + 重建 + 选中：与「已有笔记注入」共用同一段收尾
+    return this.finishPlace(path, d.layer, true);
+  }
+
+  /** 新标点 / 已有笔记注入的共用收尾：补成员表 → 重建索引 → 选中并飞过去。
+   *  只有 members 制的层需要补（规则型层由规则自己收）；含「弹窗里当场新建」的层。 */
+  private async finishPlace(path: string, layerName: string, created: boolean): Promise<string> {
+    const layer = this.ensureLayerNamed(layerName);
     const f = (layer?.filter ?? {}) as { type?: string; tag?: string; dir?: string };
     const membersBased = !!layer && !f.type && !f.tag && !f.dir;
     const membershipChanged = !!layer && membersBased && !(layer.members ?? []).includes(path);
@@ -6607,20 +6603,217 @@ private gridBreath(): number {
       await this.plugin.rebuildIndex();
       if (membershipChanged) this.afterLayerMembershipChange();
     } catch (e) {
-      new Notice(`方舆：笔记已创建，但地图刷新失败——${(e as Error)?.message || String(e)}`, 6000);
+      new Notice(`方舆：${created ? "笔记已创建" : "笔记已写入"}，但地图刷新失败——${(e as Error)?.message || String(e)}`, 6000);
+      this.clearPendingSpot();
       return path;
     }
 
-    const created = this.plugin.index.places.find((p) => p.path === path);
-    if (created) {
-      this.select(created);
-      this.animateTo({ lng: created.gLng, lat: created.gLat }, Math.max(this.zoom, 12), 320);
-      new Notice("已创建：" + path);
+    this.clearPendingSpot();
+    const places = this.plugin.index.places.filter((p) => p.path === path);
+    const hit = created ? places[0] : places[places.length - 1];
+    if (hit) {
+      this.select(hit);
+      this.animateTo({ lng: hit.gLng, lat: hit.gLat }, Math.max(this.zoom, 12), 320);
+      new Notice((created ? "已创建：" : "已收录：") + path);
     } else {
-      new Notice(`方舆：笔记已创建，但索引暂未收录——${path}（稍后会自动重建）`, 6000);
+      new Notice(
+        created
+          ? `方舆：笔记已创建，但索引暂未收录——${path}（稍后会自动重建）`
+          : `方舆：笔记已写入，但它不在当前图志范围内，地图暂时收不进来——${path}`,
+        6000
+      );
     }
     return path;
   }
+
+  /* ── 新建标点三步流程（来源 → 地图候选点 → 确认落盘） ───────────────── */
+
+  /** 三个入口（地图右键、分组页 file-plus、分组行右键）都走这里。
+   *  右键已经带了位置时用 seed：跳过点选，但候选点仍画出来、确认前零写入。 */
+  startNewPlaceFlow(opts: { defaultLayer?: string; seed?: { lng: number; lat: number } } = {}) {
+    // 右键/工具坞已经带了位置：先画候选点（仍未落盘），再走「选来源 → 确认」
+    if (opts.seed) {
+      this.pendingSpot = { lng: opts.seed.lng, lat: opts.seed.lat };
+      this.invalidate();
+    }
+    startNewPlaceFlow(this.newPlaceFlowHost(), opts);
+  }
+
+  private newPlaceFlowHost(): NewPlaceFlowHost {
+    const v = this;
+    return {
+      app: v.app,
+      layerNames: () => v.newPlaceLayerChoices().names,
+      defaultLayer: () => v.newPlaceLayerChoices().pick,
+      hierarchyLevels: () => v.hierarchyLevels(),
+      iconOpts: () => v.propsPanel!.iconOptsForModal(),
+      noteInfo: (file) => {
+        const scope = (v.plugin.index.scope?.folder || "").replace(/\/$/, "");
+        const scoped = !scope || file.path.startsWith(scope + "/");
+        const places = v.plugin.index.places.filter((p) => p.path === file.path);
+        const fm = (v.app.metadataCache.getFileCache(file)?.frontmatter ?? {}) as Record<string, unknown>;
+        return {
+          title: file.basename,
+          scoped,
+          placeCount: places.length,
+          hasTopCoord: places.some((p) => p.source.field === "coord"),
+          layer: String(fm["图层"] ?? fm["分组"] ?? "").trim(),
+        };
+      },
+      pickMapPoint: (hint, onPoint) => v.pickMapPoint(hint, onPoint),
+      clearPending: () => v.clearPendingSpot(),
+      createPlace: (lat, lng, d) => v.createPlace(lat, lng, d),
+      injectPlace: (file, lat, lng, d, replace) => v.injectPlaceIntoNote(file, lat, lng, d, replace),
+    };
+  }
+
+  /** 进入地图点选：选中的一瞬间只把坐标记成候选（并画出来），不写任何东西。
+   *  点选模式的公共退出（Esc）仍由 propsPanel.exitMapPick 处理。 */
+  private pickMapPoint(hint: string, onPoint: (lng: number, lat: number) => void) {
+    this.clearPendingSpot();
+    this.propsPanel!.exitMapPick();
+    this.mapPick = {
+      hint,
+      cb: (lng, lat) => {
+        this.pendingSpot = { lng, lat };
+        this.invalidate();
+        onPoint(lng, lat);
+      },
+    };
+    this.mapPickBarEl?.remove();
+    const bar = this.dock!.dockOverlayEl.createDiv({ cls: "fy-pickbar" });
+    bar.createSpan({ text: `${hint} · 点击地图 · Esc 取消` });
+    const cancel = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "取消" });
+    cancel.onclick = () => {
+      this.propsPanel!.exitMapPick();
+      this.clearPendingSpot();
+    };
+    this.mapPickBarEl = bar;
+    this.canvas.addClass("is-picking");
+    this.updateStatus(true);
+  }
+
+  private clearPendingSpot() {
+    if (!this.pendingSpot) return;
+    this.pendingSpot = null;
+    this.invalidate();
+  }
+
+  /** 候选点：一颗空心环 + 十字，画在点层之上；不进索引、不写盘 */
+  private drawPendingSpot(ctx: CanvasRenderingContext2D) {
+    if (!this.pendingSpot || this.stillExport) return;
+    const { lng, lat } = this.pendingSpot;
+    const s = this.currentWorld
+      ? this.project({ gLng: lng, gLat: lat })
+      : this.project({ gLng: wgs84ToGcj02(lng, lat)[0], gLat: wgs84ToGcj02(lng, lat)[1] });
+    if (s.visible === false) return;
+    const r = 9 * this.unit;
+    ctx.save();
+    ctx.strokeStyle = "#e0574c";
+    ctx.lineWidth = 2 * this.unit;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(s.x - r * 1.6, s.y);
+    ctx.lineTo(s.x - r * 0.5, s.y);
+    ctx.moveTo(s.x + r * 0.5, s.y);
+    ctx.lineTo(s.x + r * 1.6, s.y);
+    ctx.moveTo(s.x, s.y - r * 1.6);
+    ctx.lineTo(s.x, s.y - r * 0.5);
+    ctx.moveTo(s.x, s.y + r * 0.5);
+    ctx.lineTo(s.x, s.y + r * 1.6);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** 把坐标/图层等缺字段注入一篇已有笔记，再走共用收尾 */
+  private async injectPlaceIntoNote(
+    file: TFile,
+    lat: number,
+    lng: number,
+    d: NewPlaceData,
+    replace: boolean
+  ): Promise<boolean> {
+    const places = this.plugin.index.places.filter((p) => p.path === file.path);
+    const target = places.find((p) => p.source.field === "coord") ?? places[places.length - 1];
+    if (target?.world) {
+      new Notice("方舆：这篇笔记在图片世界里，暂不支持从地图注入坐标", 6000);
+      return false;
+    }
+    if (replace && !target) {
+      new Notice("方舆：找不到可覆盖的坐标行，未写入", 6000);
+      return false;
+    }
+
+    const pct = { x: lngToWorldX(lng, 0) / TILE, y: latToWorldY(lat, 0) / TILE };
+    const coord = this.currentWorld
+      ? `${(pct.x * 100).toFixed(1)}%, ${(pct.y * 100).toFixed(1)}%`
+      : `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    const fm = (this.app.metadataCache.getFileCache(file)?.frontmatter ?? {}) as Record<string, unknown>;
+    // 按原文判断键在不在：metadataCache 可能是旧值，靠它决定「缺不缺」会写出重复键
+    const topHas = (text: string, keys: string[]) =>
+      keys.some((k) => new RegExp(`^${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[:：]`, "m").test(text));
+    let coordWritten = false;
+    let rewriteFailed = false;
+    let outcome: PatchOutcome | null = null;
+
+    try {
+      outcome = await patchNote(this.app, file.path, (raw) => {
+        let next = raw;
+        if (replace && target) {
+          const r = rewriteCoord(next, target, lat, lng, this.currentWorld ? pct : undefined);
+          if (r == null) {
+            rewriteFailed = true;
+            return raw;
+          }
+          next = r;
+          coordWritten = true;
+        } else if (this.currentWorld) {
+          // 图片世界：坐标键必须是「世界 + 位置」，单写 `坐标:` 会变成非法经纬度
+          if (!topHas(next, ["世界", "world"])) next = setTopField(next, ["世界"], this.currentWorld);
+          if (!topHas(next, ["位置", "pos", "position"])) {
+            next = setTopField(next, ["位置"], coord);
+            coordWritten = true;
+          }
+        } else if (!topHas(next, ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"])) {
+          next = setTopField(next, ["坐标"], coord);
+          coordWritten = true;
+        }
+        if (!topHas(next, ["图层", "分组", "group", "类别", "layer", "category"])) {
+          next = setTopField(next, ["图层"], d.layer);
+        }
+        if (!topHas(next, ["层级"]) && d.hierarchy) next = setTopField(next, ["层级"], d.hierarchy);
+        if (!topHas(next, ["存在"]) && d.exists) next = setTopField(next, ["存在"], d.exists);
+        if (!topHas(next, ["图标"]) && d.icon) next = setTopField(next, ["图标"], d.icon);
+        // `预览:` 不再写（老笔记里的照旧能读，不做迁移）
+        return next;
+      });
+    } catch (e) {
+      new Notice(`方舆：写入失败——${(e as Error)?.message || String(e)}`, 6000);
+      return false;
+    }
+
+    // 写盘事务自己报的失败原因比「没有可写字段」准确得多
+    if (!outcome.ok) {
+      new Notice("方舆：写入失败——笔记文件不存在或已被删除", 6000);
+      return false;
+    }
+    if (rewriteFailed) {
+      new Notice("方舆：找不到可覆盖的坐标行，未写入", 6000);
+      this.clearPendingSpot();
+      return false;
+    }
+    if (!coordWritten) {
+      new Notice("方舆：这篇笔记已有坐标与图层，没有可写入的新字段", 6000);
+      this.clearPendingSpot();
+      return false;
+    }
+    const layer = String(fm["图层"] ?? fm["分组"] ?? d.layer).trim() || d.layer;
+    await this.finishPlace(file.path, layer, false);
+    return true;
+  }
+
 
   /** 命令面板用：在真实地理与自定义世界之间轮换 */
   cycleWorld() {

@@ -39,16 +39,12 @@ function placeNote(p) {
   const fm = {
     类型: "地点",
     坐标: `${p.lat}, ${p.lng}`,
-    分组: p.dir,
+    图层: p.dir,
     层级: p.hierarchy,
     存在: p.exists,
     图标: p.icon,
     权重: p.weight,
   };
-  if (p.preview) {
-    fm.预览 = "悬停";
-    fm.预览层级 = "省";
-  }
   fm.标签 = ["三国"];
   const meta = [
     p.summary,
@@ -483,6 +479,7 @@ for (const s of stories) {
   const fm = {
     类型: "故事",
     名称: s.name,
+    作者: "方舆 · 内置示例",
     存在: s.span,
     时基: s.timebase,
     文字: s.texts,
@@ -544,6 +541,9 @@ const manifest = {
   scene: "00-三国·总览.md",
   created: new Date().toISOString(),
   source: "fangyu-preset",
+  author: "方舆 · 内置示例",
+  license: null,
+  rights: null,
   files: written.slice().sort((a, b) => a.localeCompare(b, "zh")),
   skipped: 0,
   description: `${allPlaces.length} 个标点 · ${routeDefs.length} 条路线 · ${stories.length} 场演出。从 184 黄巾起事到 280 三国归晋，全部是普通笔记，导入后可以直接改。`,

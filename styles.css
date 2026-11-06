@@ -1871,6 +1871,82 @@ body.theme-dark .fy-chip-tint {
   margin-top: 16px;
 }
 
+/* ---------- 新建标点三步流程：来源选择 / 二选一 ---------- */
+.fy-newplace-source,
+.fy-newplace-choice {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 已有笔记模糊搜索：输入框占满整行，命中列表固定高度滚动 */
+.fy-nps-search {
+  width: 100%;
+}
+
+.fy-nps-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  margin: 2px 0 10px;
+  background: var(--background-primary);
+}
+
+.fy-nps-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fy-nps-item:hover,
+.fy-nps-item:focus {
+  background: var(--background-modifier-hover);
+}
+
+.fy-nps-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.fy-nps-dir {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.fy-nps-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+/* 已有笔记模式：名称只读展示（不新建文件、也不改标题） */
+.fy-form-locked {
+  padding: 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+
 /* ---------- P2：时间轴 ---------- */
 .fy-timebar {
   position: absolute;

@@ -11,7 +11,8 @@ import type { FangyuRoute, Place, PlaceStyle, RouteStopSlot } from "../index/pla
 import { formatSpansField, formatYearShort, isMultiLife, spansOf, type YearSpan } from "../core/geo/year";
 
 export const PLACE_TYPE_KEYS = ["类型", "type"];
-export const PLACE_LAYER_KEYS = ["分组", "group", "图层", "类别", "layer", "category"];
+/** 读取时两套键名都认；写入新键时取第一个（`图层:`），老笔记已有的 `分组:` 原地保留 */
+export const PLACE_LAYER_KEYS = ["图层", "分组", "group", "类别", "layer", "category"];
 export const PLACE_EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
 export const PLACE_ICON_KEYS = ["图标", "icon"];
 export const ROUTE_LAYER_KEYS = ["挂靠", "分组", "group", "图层", "layer", "category"];

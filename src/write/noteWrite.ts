@@ -119,14 +119,10 @@ export interface PlaceNoteInput {
   hierarchy?: string;
   exists?: string;
   icon?: string;
-  /** always = 常显，其余 = 悬停 */
-  preview?: string;
-  previewTier?: string | number;
-  /** 正文（弹窗里写的描述 + [[引用]]） */
-  content?: string;
 }
 
-/** 新建标点笔记：类型/世界/坐标/分组/层级/存在/图标/预览 —— 缺的键不写空行 */
+/** 新建标点的标记行：类型/世界/坐标/图层/层级/存在/图标 —— 缺的键不写空行。
+ *  **只写 frontmatter**：笔记是用户自己的内容笔记，正文归用户，插件不写。 */
 export function placeNoteLines(o: PlaceNoteInput): string[] {
   const lines: string[] = ["---", "类型: 地点"];
   if (o.world) {
@@ -134,19 +130,153 @@ export function placeNoteLines(o: PlaceNoteInput): string[] {
   } else {
     lines.push(`坐标: ${o.coord}`);
   }
-  lines.push(`分组: ${o.layer}`);
+  // 新笔记统一写 `图层:`；读取端仍同时认 `分组:`（老笔记不迁移）
+  lines.push(`图层: ${o.layer}`);
   if (o.hierarchy) lines.push(`层级: ${o.hierarchy}`);
   if (o.exists) lines.push(`存在: ${o.exists}`);
   if (o.icon) lines.push(`图标: ${o.icon}`);
-  if (o.preview) {
-    lines.push(`预览: ${o.preview === "always" ? "常显" : "悬停"}`);
-    lines.push(`预览层级: ${o.previewTier}`);
-  }
   lines.push("---");
-  const body = (o.content ?? "").replace(/\s+$/, "");
-  if (body) lines.push("", body);
   return lines;
 }
+
+/* ───────────────────── 删除标点：只摘插件字段，正文与文件不动 ───────────────────── */
+
+const P_COORD_KEYS = ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"];
+const P_WORLD_KEYS = ["世界", "world"];
+const P_POS_KEYS = ["位置", "pos", "position"];
+const P_LIST_KEYS = ["地点", "多处", "places", "locations", "sites"];
+const P_STYLE_KEYS = [
+  "图层", "分组", "group", "类别", "layer", "category",
+  "层级", "归属", "hierarchy", "region",
+  "存在", "存续", "existed", "period", "年代",
+  "图标", "icon",
+  "权重", "weight",
+  "预览", "preview", "预览层级", "previewTier",
+  "坐标系", "crs", "coord_system",
+];
+
+const escKey = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const topKeyRe = (keys: string[]) => new RegExp(`^(?:${keys.map(escKey).join("|")})\\s*[:：]`);
+
+/** frontmatter 边界；没有 frontmatter 返回 -1 */
+function frontmatterEnd(lines: string[]): number {
+  if (!/^---\s*$/.test(lines[0] ?? "")) return -1;
+  for (let i = 1; i < lines.length; i++) if (/^---\s*$/.test(lines[i])) return i;
+  return -1;
+}
+
+/** 列表块：从 key 行到下一个顶层键之前。itemStart = 以 `- ` 开头的行 */
+function listItemRanges(lines: string[], keyIdx: number, end: number): Array<[number, number]> {
+  const items: Array<[number, number]> = [];
+  for (let i = keyIdx + 1; i < end; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    if (/^\s*-\s/.test(line) || /^-\s/.test(line)) {
+      items.push([i, i]);
+    } else if (!/^\s/.test(line)) {
+      break; // 下一个顶层键
+    }
+  }
+  for (let k = 0; k < items.length; k++) {
+    const next = items[k + 1]?.[0] ?? end;
+    items[k][1] = next - 1;
+  }
+  // 去掉尾部的空行（留给下一个键）
+  for (let k = 0; k < items.length; k++) {
+    while (items[k][1] > items[k][0] && !lines[items[k][1]].trim()) items[k][1]--;
+  }
+  return items;
+}
+
+/** frontmatter 被摘空 → 整块去掉（不留一对空 `---`，让笔记回到普通笔记） */
+function collapseEmptyFrontmatter(out: string[]): string[] {
+  if (!/^---\s*$/.test(out[0] ?? "")) return out;
+  let end = -1;
+  for (let i = 1; i < out.length; i++) if (/^---\s*$/.test(out[i])) { end = i; break; }
+  if (end < 0) return out;
+  if (out.slice(1, end).some((l) => l.trim())) return out;
+  const rest = out.slice(end + 1);
+  while (rest.length && !rest[0].trim()) rest.shift();
+  return rest;
+}
+
+/** 摘掉一篇笔记的全部标点标记（行级，不碰正文、不删文件、不碰其它用户字段）。
+ *  返回 null = 没有 frontmatter（无从摘除）。 */
+export function stripAllPlaceMarkers(raw: string): string | null {
+  const lines = raw.split(/\r?\n/);
+  const end = frontmatterEnd(lines);
+  if (end < 0) return null;
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (i === 0 || i >= end) {
+      out.push(lines[i]);
+      continue;
+    }
+    const line = lines[i];
+    // 列表型坐标：整块摘（这里没有「留一项」的问题，因为不再有点了）
+    if (topKeyRe(P_LIST_KEYS).test(line)) {
+      const ranges = listItemRanges(lines, i, end);
+      i = ranges.length ? ranges[ranges.length - 1][1] : i;
+      continue;
+    }
+    if (topKeyRe([...P_COORD_KEYS, ...P_WORLD_KEYS, ...P_POS_KEYS, ...P_STYLE_KEYS]).test(line)) {
+      continue;
+    }
+    // 类型：只摘「地点 / 事件」，故事/路线/路线册 的 类型 是别的身份
+    if (/^(?:类型|type|kind)\s*[:：]\s*(地点|事件)\s*$/.test(line)) continue;
+    out.push(line);
+  }
+  return collapseEmptyFrontmatter(out).join("\n");
+}
+
+/** 删除单个标点：坐标键摘一行；多地点只摘对应那一项。
+ *  若这篇笔记还有别的点（例如同时有 `坐标` 与 `地点`），只摘这一项，不动共享标记；
+ *  摘完不再是点，就整篇剥标记。返回 null = 找不到对应行（不写盘）。 */
+export function stripOnePlace(
+  raw: string,
+  place: { key: string; field: "coord" | "list"; index: number }
+): string | null {
+  const lines = raw.split(/\r?\n/);
+  const end = frontmatterEnd(lines);
+  if (end < 0) return null;
+
+  if (place.field === "list") {
+    const keyIdx = lines.findIndex((l, i) => i > 0 && i < end && new RegExp(`^${escKey(place.key)}\\s*[:：]`).test(l));
+    if (keyIdx < 0) return null;
+    const ranges = listItemRanges(lines, keyIdx, end);
+    if (place.index < 0 || place.index >= ranges.length) return null;
+    const [from, to] = ranges[place.index];
+    lines.splice(from, to - from + 1);
+    // 块空了：连键行一起摘
+    const newEnd = frontmatterEnd(lines);
+    if (!listItemRanges(lines, keyIdx, newEnd).length) lines.splice(keyIdx, 1);
+    const stillPlace = hasOtherPlaceSource(lines);
+    return stillPlace ? lines.join("\n") : stripAllPlaceMarkers(lines.join("\n"));
+  }
+
+  const keyRe = new RegExp(`^${escKey(place.key)}\\s*[:：]`);
+  const idx = lines.findIndex((l, i) => i > 0 && i < end && keyRe.test(l));
+  if (idx < 0) return null;
+  lines.splice(idx, 1);
+  // 图片世界点位：连带 `世界:` 一起摘
+  if (P_POS_KEYS.includes(place.key) || P_WORLD_KEYS.includes(place.key)) {
+    const wi = lines.findIndex((l, i) => i > 0 && i < end && topKeyRe(P_WORLD_KEYS).test(l));
+    if (wi >= 0) lines.splice(wi, 1);
+  }
+  const stillPlace = hasOtherPlaceSource(lines);
+  return stillPlace ? lines.join("\n") : stripAllPlaceMarkers(lines.join("\n"));
+}
+
+function hasOtherPlaceSource(lines: string[]): boolean {
+  const end = frontmatterEnd(lines);
+  if (end < 0) return false;
+  for (let i = 1; i < end; i++) {
+    if (topKeyRe(P_COORD_KEYS).test(lines[i]) || topKeyRe(P_WORLD_KEYS).test(lines[i])) return true;
+    if (topKeyRe(P_LIST_KEYS).test(lines[i]) && listItemRanges(lines, i, end).length > 0) return true;
+  }
+  return false;
+}
+
 
 /** 新建演出（故事）笔记：`存在` 由调用方格式化好，模块不依赖 ui/ 的年份函数 */
 export function showNoteLines(o: { name: string; folder: string; existed: string; timebase?: string }): string[] {
