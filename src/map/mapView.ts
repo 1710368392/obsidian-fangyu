@@ -2,7 +2,9 @@ import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, Worksp
 import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf, routeStopSlots } from "../index/placeIndex";
 import { routeBrushById } from "../index/routeBrushes";
 import type { PlaceStyle } from "../index/placeIndex";
-import { setSegStyle, spliceStyleBlock } from "../index/styleBlock";
+import { setSegStyle } from "../index/styleBlock";
+import type { PlaceAppearanceOp } from "../write/placeAppearance";
+import { writePlaceAppearance } from "../write/placeAppearance";
 import type { Act, CameraClip, Engagement, EngagementSide, PlaceFx, PlaceKeyframe } from "../scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, wrapLng } from "../geo/wrap";
@@ -22,7 +24,6 @@ import {
   ensureFolder,
   joinNotePath,
   patchNote,
-  patchNoteLines,
   placeNoteLines,
   safeNoteName,
   showNoteLines,
@@ -3743,9 +3744,9 @@ export class FangyuMapView extends ItemView {
     this.invalidate();
   }
 
-  /** 标点笔记行级补丁：fn 返回 null = 无需改动。label 给了就入撤销栈 */
-  private async patchPlaceNote(path: string, fn: (lines: string[]) => string[] | null, label?: string) {
-    const r = await patchNoteLines(this.app, path, fn);
+  /** 标点外观补丁：走唯一入口 write/placeAppearance.ts。label 给了就入撤销栈 */
+  private async patchPlaceAppearance(path: string, op: PlaceAppearanceOp, label?: string) {
+    const r = await writePlaceAppearance(this.app, path, op);
     if (!r.ok || r.reason === "patch-null") return;
     if (r.changed && label) {
       this.pushOp(label, () => this.writeRaw(path, r.before), () => this.writeRaw(path, r.after));
@@ -3760,7 +3761,7 @@ export class FangyuMapView extends ItemView {
   /** 写标点样式覆盖块（17 号状态栏 / 属性面板共用；null = 删块还原层默认） */
   private writePlaceStyle(p: Place, style: PlaceStyle | null) {
     const what = style ? `改样式 · ${p.label || p.title}` : `还原样式 · ${p.label || p.title}`;
-    void this.patchPlaceNote(p.path, (lines) => spliceStyleBlock(lines, style), what);
+    void this.patchPlaceAppearance(p.path, { kind: "replace", style }, what);
   }
 
   /** 状态栏右侧（17 号）：随选中物变身的情境样式条。左状态右样式，互不侵犯。

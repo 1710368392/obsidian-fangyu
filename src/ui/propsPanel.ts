@@ -9,6 +9,7 @@ import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
+import { writePlaceAppearance } from "../write/placeAppearance";
 import { LAYER_PALETTE } from "./palette";
 import {
   appendRouteBookItem,
@@ -2085,9 +2086,11 @@ export class PropsPanel {
   }
 
   async setPlaceIcon(p: Place, iconId: string) {
-    const r = await patchNote(this.host.app, p.path, (raw) =>
-      setFieldLine(raw, ["图标", "icon"], iconId ? iconId : null)
-    );
+    // 顶层 `图标:` 是独立存储的例外，统一从标点外观入口出去（与样式块同一事务模型）
+    const r = await writePlaceAppearance(this.host.app, p.path, {
+      kind: "icon",
+      icon: iconId || null,
+    });
     if (!r.ok) return;
     await this.host.plugin.rebuildIndex();
     this.host.refresh();

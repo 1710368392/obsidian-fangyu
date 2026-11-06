@@ -83,6 +83,9 @@ const KF_FIELD: Record<string, keyof Omit<AnimProps, "trail">> = {
   saturate: "saturate",
 };
 
+/** `动效:` 只读解析：插件**有意不提供写入口**，现有界面不改动效，用户直接手写笔记。
+ *  将来要加写入：在 `write/placeAppearance.ts` 增 `fx` 模式并接入 UI；解析仍走这里，
+ *  运行时消费在 `map/mapView.ts` 的 `fxOf` / `presenceOpts`。不要在各视图里散写。 */
 export function parseFx(v: any): PlaceFx | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   const out: PlaceFx = {};

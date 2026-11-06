@@ -8,10 +8,10 @@
  */
 
 import { parseExistSpans, type YearSpan } from "../core/geo/year";
-import { patchStyleKeys } from "../index/styleBlock";
+import type { PlaceStylePatch } from "../write/placeAppearance";
+import { applyPlaceAppearance } from "../write/placeAppearance";
 import {
   PLACE_EXIST_KEYS,
-  PLACE_ICON_KEYS,
   PLACE_LAYER_KEYS,
   PLACE_TYPE_KEYS,
   ROUTE_BRUSH_KEYS,
@@ -288,19 +288,21 @@ export function patchPlaceRaw(raw: string, row: PlaceRow, change: PlaceChangeSet
       out = setTopField(out, PLACE_EXIST_KEYS, v);
     }
   }
-  const stylePatch: Partial<Record<"color" | "shape" | "size" | "stroke" | "icon", string | number | null>> = {};
+  const stylePatch: PlaceStylePatch = {};
   if (change.color) stylePatch.color = styleValue(change.color);
   if (change.shape) stylePatch.shape = styleValue(change.shape);
   if (change.size) stylePatch.size = change.size.mode === "clear" ? null : change.size.value;
   if (change.icon) {
     stylePatch.icon = change.icon.mode === "clear" ? null : String(change.icon.value);
-    // 清图标时必须把顶层 `图标:` 也去掉，否则样式块的图标删了、顶层又顶上来了
-    if (change.icon.mode === "clear") out = setTopField(out, PLACE_ICON_KEYS, null);
   }
-  if (Object.keys(stylePatch).length) {
-    const { lines, eol } = splitDocument(out);
-    const next = patchStyleKeys(lines, stylePatch);
-    if (next) out = joinDocument(next, eol);
+  // 外观（样式子键 + 顶层图标清理）统一走唯一入口；清图标时两处必须在同一次落盘里一起清
+  if (Object.keys(stylePatch).length || change.icon?.mode === "clear") {
+    out =
+      applyPlaceAppearance(out, {
+        kind: "patch",
+        patch: stylePatch,
+        clearTopIcon: change.icon?.mode === "clear",
+      }) ?? out;
   }
   return { raw: out };
 }
