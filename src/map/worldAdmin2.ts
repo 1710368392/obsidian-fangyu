@@ -42,10 +42,31 @@ function pluginDir(app: App): string {
   return `${app.vault.configDir}/plugins/fangyu/${DIR}`;
 }
 
+/** 索引文件允许两种形状：`{"France":"FRA"}`（构建脚本默认）或 `[{"France":"FRA"}]`（历史打包/工具误包）。
+ *  读端统一拍平成「国名 → ISO」。不要只靠改文件：别的索引也可能被包成数组。 */
+export function normalizeAdmin2Index(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  const put = (key: unknown, value: unknown) => {
+    if (typeof key === "string" && key && typeof value === "string" && value) out[key] = value;
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (Array.isArray(item)) {
+        if (item.length >= 2) put(item[0], item[1]);
+      } else if (item && typeof item === "object") {
+        for (const [key, value] of Object.entries(item)) put(key, value);
+      }
+    }
+  } else if (raw && typeof raw === "object") {
+    for (const [key, value] of Object.entries(raw)) put(key, value);
+  }
+  return out;
+}
+
 async function readIndex(app: App): Promise<Record<string, string>> {
   if (index) return index;
   try {
-    index = JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/index.json`)) as Record<string, string>;
+    index = normalizeAdmin2Index(JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/index.json`)));
   } catch {
     index = {};
   }
