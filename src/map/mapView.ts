@@ -134,6 +134,7 @@ import {
   renderRoute,
   renderRoutes,
 } from "./render/routes";
+import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../scene/lanes";
@@ -322,6 +323,8 @@ export class FangyuMapView extends ItemView {
   private placeLayer = new Map<string, string>();
   /** 图层 id → 图层对象（settings.layers 快查） */
   private layerById = new Map<string, DockLayer>();
+  /** 可见点集合的按键缓存：每帧至少三处调用，输入不变就复用（键见 visibleCache.ts） */
+  private visCache = new VisibleCache<Place[]>();
   /** 本次会话自动补的层（面板「新」角标；不落盘——重载后层已存在，不会再补） */
   /** 地图点选模式（点一个位置回调）：选位置（建标点）/ 选站（连线）共用 */
   private mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null = null;
@@ -3905,42 +3908,62 @@ export class FangyuMapView extends ItemView {
    *  出场窗口内（④）刚被收掉的层豁免——那些点还要在画上淡出下沉；
    *  导出（图版）不豁免，幕的显隐在导出里是瞬时的 */
   private visiblePlaces(): Place[] {
-    const base = this.plugin.index.visible(NO_HIDDEN);
+    const idx = this.plugin.index;
+    const s = this.plugin.settings;
     const fxLive = !this.stillExport;
     const exit = fxLive && this.actExit && performance.now() - this.actExit.at < EXIT_TOTAL ? this.actExit : null;
     const hold = this.showHold();
-    if (hold) {
-      // 演出独占画面：只画这份谱面里的点；调度说了层就再按上场层过滤。
-      // 逐素材眼睛（rowHidden）与单独查看（solo）在接管期间不生效。
-      return base.filter((p) => {
-        if (!hold.keys.has("p:" + p.id)) return false;
-        if (!hold.layers) return true;
-        const id = this.layerOf(p)?.id ?? "";
-        return hold.layers.has(id) || !!exit?.layers.has(id);
-      });
-    }
-    const hidden = this.plugin.settings.rowHidden;
     const range = this.activeRange();
-    // 单独查看是屏幕态：图版导出不受影响（导出永远按层显隐来）
+    const hidden = s.rowHidden;
     const solo = this.soloItemId && fxLive ? this.soloItemId : null;
-    if (exit) {
-      return base.filter((p) => {
-        const l = this.layerOf(p);
-        return (
-          (!l?.hidden || exit.layers.has(l.id)) &&
+    // 键覆盖所有能改变可见性的状态；就地改写的输入压成内容串（见 visibleCache.ts）
+    const key: VisibleKey = {
+      places: idx.places,
+      world: idx.activeWorld,
+      exportMode: this.stillExport,
+      solo,
+      rangeStart: range ? range.start : null,
+      rangeEnd: range ? range.end : null,
+      scene: s.activeScene || "",
+      holdKeys: hold ? [...hold.keys].sort().join("\u0001") : "",
+      holdLayers: hold && hold.layers ? [...hold.layers].sort().join("\u0001") : "",
+      exit: exit ? exit.at + "|" + [...exit.layers].sort().join("\u0001") : "",
+      layersRef: s.layers,
+      layerHidden: s.layers.map((l) => (l.hidden ? "1" : "0")).join(""),
+      rowHiddenRef: hidden,
+      rowKeys: hidden ? Object.keys(hidden).join("\u0001") : "",
+    };
+    return this.visCache.get(key, () => {
+      const base = idx.visible(NO_HIDDEN);
+      if (hold) {
+        // 演出独占画面：只画这份谱面里的点；调度说了层就再按上场层过滤。
+        // 逐素材眼睛（rowHidden）与单独查看（solo）在接管期间不生效。
+        return base.filter((p) => {
+          if (!hold.keys.has("p:" + p.id)) return false;
+          if (!hold.layers) return true;
+          const id = this.layerOf(p)?.id ?? "";
+          return hold.layers.has(id) || !!exit?.layers.has(id);
+        });
+      }
+      if (exit) {
+        return base.filter((p) => {
+          const l = this.layerOf(p);
+          return (
+            (!l?.hidden || exit.layers.has(l.id)) &&
+            !hidden?.[p.id] &&
+            (!solo || p.id === solo) &&
+            (!range || this.itemInRange(p, range))
+          );
+        });
+      }
+      return base.filter(
+        (p) =>
+          !this.layerOf(p)?.hidden &&
           !hidden?.[p.id] &&
           (!solo || p.id === solo) &&
           (!range || this.itemInRange(p, range))
-        );
-      });
-    }
-    return base.filter(
-      (p) =>
-        !this.layerOf(p)?.hidden &&
-        !hidden?.[p.id] &&
-        (!solo || p.id === solo) &&
-        (!range || this.itemInRange(p, range))
-    );
+      );
+    });
   }
 
   /** 陆地环档位：z≥WORLD_LOD_MAX_ZOOM 用全量 10m，以下用屏幕档（landLod）。
