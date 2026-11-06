@@ -14,7 +14,7 @@ import type { CameraClip, PlaceKeyframe, StoryLook, StorySchedule, StorySound, T
 import type { AnimProps } from "../anim/track";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
 import { easeOf } from "../anim/ease";
-import { formatYearShort, parseYearToken } from "../geo/year";
+import { formatSpansDisplay, formatYearShort, inSpans, isMultiLife, parseYearToken, spanEnvelope, spansOf, type YearSpan } from "../geo/year";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { playGlyph, parseYearText, TRANSPORT_TITLE, yearFieldHTML } from "./transport";
@@ -28,7 +28,7 @@ import { overlappingCameras, overlapsRange, spanGeometry, storyboardOrder, story
 import { buildShowTemplate, type TemplateOutput } from "../show/templates";
 import { buildAutoCameras, type AutoCamMode, type AutoCamPoint } from "../show/autoCamera";
 import { NewShowWizard } from "./newShowWizard";
-import { effectiveRange, clipRangeOf, withClipRange } from "../show/effectiveRange";
+import { effectiveRange, effectiveSpans, clipRangeOf, withClipRange } from "../show/effectiveRange";
 import { type RangeV1 } from "../core/schema/types";
 import { FillPreviewModal, type FillCandidateView } from "./fillModal";
 import { DragClickGuard } from "./dragClickGuard";
@@ -231,6 +231,10 @@ interface TrackRow {
   overridden?: boolean;
   /** 覆盖时的片段区间；null / 未设 = 跟随素材 */
   clipRange?: { start: number | null; end: number | null } | null;
+  /** 多段生命的段表（已按本场片段裁过）；单段时长度 1。只给点用。 */
+  spans?: YearSpan[];
+  /** 片段整段落在多段生命的空档里：本场不会出现，但条目不删 */
+  clipEmpty?: boolean;
   keys: PlaceKeyframe[];
   order: number;
 }
@@ -806,6 +810,7 @@ export class ShowEditor {
         hidden: !!d.rowHidden[p.id] || !!l?.hidden,
         start: p.start,
         end: p.end,
+        spans: spansOf(p),
         fuzzyS: !!p.fuzzyStart,
         fuzzyE: !!p.fuzzyEnd,
         keys: p.keys ?? [],
@@ -833,6 +838,23 @@ export class ShowEditor {
     for (const row of pool.values()) {
       const range = d.clipRanges[row.key];
       if (!range) continue;
+      // 多段生命：片段只裁段，不能把点拉到空档里（单段仍走上限整段替换的老口径）
+      if (row.kind === "place" && row.spans && row.spans.length > 1) {
+        row.overridden = true;
+        row.clipRange = { start: range.start, end: range.end };
+        const effSpans = effectiveSpans(row.spans, range);
+        if (!effSpans.length) {
+          row.clipEmpty = true;   // 条目不删：体检里另有提示，谱面标成空档
+          continue;
+        }
+        const env = spanEnvelope(effSpans);
+        row.spans = effSpans;
+        row.start = env.start;
+        row.end = env.end;
+        row.fuzzyS = !!env.fuzzyStart;
+        row.fuzzyE = !!env.fuzzyEnd;
+        continue;
+      }
       const eff = effectiveRange(
         { start: row.start, end: row.end, fuzzyStart: row.fuzzyS, fuzzyEnd: row.fuzzyE },
         range
@@ -1573,13 +1595,51 @@ export class ShowEditor {
     return out;
   }
 
+  /** 多段生命：在条目内部把空档期挖成断口（硬停靠渐变遮罩，位置按窗口可见段折算）。
+   *  单段 / 无空档 / 片段落在空档（整条都空）时返回空串，条目样式一字节不变。 */
+  private spanMaskStyle(
+    r: TrackRow,
+    w: { start: number; end: number },
+    _span: number,
+    _leftPct: number,
+    _widthPct: number
+  ): string {
+    const spans = r.spans;
+    if (!spans || spans.length < 2 || r.start == null) return "";
+    const end = r.end ?? r.start + 0.5;
+    // 条目可能被窗口裁过：断口百分比必须相对「真正露出来的那一截」算，
+    // 否则窗口外的空档会把断口位置整体带偏。
+    const visA = Math.max(r.start, w.start);
+    const visB = Math.min(end, w.end);
+    const bw = Math.max(1e-6, visB - visA);
+    const stops: string[] = [];
+    let cur = 0;
+    for (let i = 0; i + 1 < spans.length; i++) {
+      const g0 = spans[i].end;
+      const g1 = spans[i + 1].start;
+      if (g0 == null || g1 == null || !(g1 > g0)) continue;
+      const p0 = clamp(((g0 - visA) / bw) * 100, 0, 100);
+      const p1 = clamp(((g1 - visA) / bw) * 100, 0, 100);
+      if (p1 <= 0 || p0 >= 100 || p1 <= p0) continue;
+      if (p0 > cur) stops.push(`#000 ${cur}%`, `#000 ${p0}%`);
+      stops.push(`transparent ${p0}%`, `transparent ${p1}%`);
+      cur = p1;
+    }
+    if (!stops.length) return "";
+    if (cur < 100) stops.push(`#000 ${cur}%`, `#000 100%`);
+    const g = `linear-gradient(90deg, ${stops.join(",")})`;
+    return `;-webkit-mask-image:${g};mask-image:${g}`;
+  }
+
   private rowsHTML(d: ShowData, w: { start: number; end: number }): string {
     const span = Math.max(1e-6, w.end - w.start);
     const lanes = this.laneRows();
     const y = this.host.getYear();
     const clipHTML = (r: TrackRow): string => {
       const sel = this.sel && ((this.sel.kind === "place" && r.place?.id === (this.sel as any).id) || (this.sel.kind === "route" && r.route?.path === (this.sel as any).path) || (this.sel.kind === "text" && r.text?.id === (this.sel as any).id) || (this.sel.kind === "camera" && r.cam?.id === (this.sel as any).id));
-      const live = y != null && r.start != null && y >= r.start && (r.end == null || y <= r.end);
+      const live = y != null && (r.spans?.length
+        ? inSpans(r.spans, y)
+        : r.start != null && y >= r.start && (r.end == null || y <= r.end));
       const locked = this.isLocked(r.key);
       const primary = this.sel && this.sel.kind === "place" && r.place?.id === (this.sel as any).id ? (this.sel as any).prop : "opacity";
       const kfs = r.place ? keysFor(r.keys, primary).filter((k) => k.t >= w.start - 1e-6 && k.t <= w.end + 1e-6) : [];
@@ -1593,14 +1653,17 @@ export class ShowEditor {
       const l = Math.max(0, ((r.start - w.start) / span) * 100);
       const right = Math.min(100, (((r.end ?? r.start + 0.5) - w.start) / span) * 100);
       const widthPct = Math.max(0.3, right - l);
-      const spanTxt = fmtRange(r.start, r.end, r.fuzzyS, r.fuzzyE);
+      const spanTxt = r.spans && r.spans.length > 1 ? formatSpansDisplay(r.spans) : fmtRange(r.start, r.end, r.fuzzyS, r.fuzzyE);
+      const mask = this.spanMaskStyle(r, w, span, l, widthPct);
       const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${spanTxt}</em>` : "";
       const kindCls = r.kind === "route" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
       const icon = r.kind === "route" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
       const kindName = r.kind === "route" ? "路线" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点";
       const fzCls = (r.fuzzyS ? " fz-s" : "") + (r.fuzzyE ? " fz-e" : "");
-      const cov = r.overridden ? `<span class="cov" title="本场片段区间覆盖素材笔记（右键可恢复跟随）">覆</span>` : "";
-      return `<div class="bar ${kindCls}${fzCls} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.overridden ? "（片段覆盖）" : ""}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
+      const cov = r.overridden
+        ? `<span class="cov" title="${r.clipEmpty ? "本场片段整段落在空档期，这个点不会出现（打包不折算）" : "本场片段区间覆盖素材笔记（右键可恢复跟随）"}">${r.clipEmpty ? "空" : "覆"}</span>`
+        : "";
+      return `<div class="bar ${kindCls}${fzCls} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}${mask}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.overridden ? "（片段覆盖）" : ""}${r.spans && r.spans.length > 1 ? "（多段生命）" : ""}${r.clipEmpty ? "（片段落在空档）" : ""}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
         <button class="clip-eye" data-eye="${esc(r.key)}" data-ico="${r.hidden ? "eye-off" : "eye"}" title="${r.hidden ? "显示这条素材" : "隐藏这条素材"}"></button>
         <span class="clip-thumb" data-ico="${icon}"></span>${cov}<span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
       </div>${kfHTML}`;
@@ -3187,6 +3250,13 @@ export class ShowEditor {
 
   private async applyIntervalNow(row: TrackRow, start: number, end: number, drop?: DropHint) {
     if (this.isLocked(row.key)) { new Notice("轨道已锁定：先解锁再改区间"); this.host.refresh(); return; }
+    // 多段生命只做读取链路：拖动改区间会把这串段压成单段，必须拒绝并说清去哪改。
+    if (row.place && isMultiLife(row.place)) {
+      new Notice("这个点有多段生命，请到笔记里改");
+      this.render();
+      this.host.refresh();
+      return;
+    }
     const s = this.quantEdge(Math.min(start, end), row.key);
     const e = this.quantEdge(Math.max(start, end), row.key);
     if (e - s < 1 / 12) { this.render(); return; }

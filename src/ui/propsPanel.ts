@@ -52,7 +52,7 @@ import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
 import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, resolveIconKey, setCustomIcons } from "../map/icons";
-import { formatSpan, formatYear } from "../geo/year";
+import { formatSpan, formatSpansDisplay, formatYear, spansOf } from "../geo/year";
 import { fmtInterval } from "./timeTracks";
 import { effectiveRange, type MaterialRange } from "../show/effectiveRange";
 import { insertIntoLanes, type SpanOf } from "../show/laneFill";
@@ -1498,7 +1498,10 @@ export class PropsPanel {
 
     if (p.hierarchy) value(row("所属地"), p.hierarchy);
     if (p.world) value(row("世界"), p.world);
-    value(row("存在"), p.start != null ? formatSpan(p) : "一直存在");
+    {
+      const spans = spansOf(p);
+      value(row("存在"), p.start != null ? (spans.length > 1 ? formatSpansDisplay(spans) : formatSpan(p)) : "一直存在");
+    }
 
     const coordRow = row("坐标");
     value(coordRow, `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`, true);

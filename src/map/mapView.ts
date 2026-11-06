@@ -139,7 +139,7 @@ import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../scene/lanes";
 import { showClipRanges } from "../store/showStore";
-import { clipRangeOf, effectiveRange, effectiveRangeAt } from "../show/effectiveRange";
+import { clipRangeOf, effectiveRange, effectiveRangeAt, effectiveSpans } from "../show/effectiveRange";
 import type { RangeV1 } from "../core/schema/types";
 import { Exporters, ExportHost } from "../export/exporters";
 import { ShowAudio, SOUND_KIND_PRIORITY, type AmbienceKind, type SoundCue, type SoundCueKind } from "../audio/showAudio";
@@ -182,10 +182,11 @@ import {
   blend,
   compileTrack,
   presenceTrack,
+  presenceTrackSpans,
   pulseTrack,
   sampleTrack,
 } from "../anim/track";
-import { formatSpan, formatYear, formatYearShort } from "../geo/year";
+import { aliveInSpans, formatSpan, formatYear, formatYearShort, inSpans, isMultiLife, spanEnvelope, type YearSpan } from "../geo/year";
 import type FangyuPlugin from "../main";
 
 export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
@@ -1335,6 +1336,7 @@ export class FangyuMapView extends ItemView {
       scenes,
       layers: this.plugin.settings.layers.map((l) => ({ name: l.name, members: l.members })),
       memberExists: (p) => !!this.app.vault.getAbstractFileByPath(p),
+      existIssues: idx.existIssues,
     });
   }
 
@@ -2575,7 +2577,10 @@ export class FangyuMapView extends ItemView {
     if (y == null) return 1;
     const tr = this.trackFor(p);
     if (!tr) return 1;
-    return sampleTrack(tr, y, this.propsC).opacity;
+    const v = sampleTrack(tr, y, this.propsC).opacity;
+    // 关键帧「完全接管」presence：多段生命时仍只在段内生效，空档期强制 0（不保持最后一帧）
+    if (isMultiLife(p) && p.keys?.length && !inSpans(this.effectivePlaceSpans(p), y)) return 0;
+    return v;
   }
 
   /** presence 轨道：
@@ -2598,10 +2603,26 @@ export class FangyuMapView extends ItemView {
     return effectiveRangeAt(`p:${p.id}`, p, this.storyClipRanges);
   }
 
+  /** 点的有效窗口列表（多段生命的规范形态）。
+   *  单段仍走老口径（片段整段替换）；多段才取「片段 ∩ 生命期并集」。 */
+  private effectivePlaceSpans(p: Place): YearSpan[] {
+    const eff = this.effectivePlaceRange(p);
+    if (!isMultiLife(p)) return [eff];
+    if (!eff.overridden) return p.spans!;
+    return effectiveSpans(p.spans!, {
+      start: eff.start,
+      end: eff.end,
+      fuzzyStart: eff.fuzzyStart,
+      fuzzyEnd: eff.fuzzyEnd,
+    });
+  }
+
   private trackFor(p: Place): CompiledTrack | null {
     if (!this.timeMap) return null;
-    const eff = this.effectivePlaceRange(p);
-    if (eff.start == null && !p.keys?.length) return null;
+    const multi = isMultiLife(p);
+    const effSpans = multi ? this.effectivePlaceSpans(p) : null;
+    const eff = multi ? spanEnvelope(effSpans!) : this.effectivePlaceRange(p);
+    if (!multi && eff.start == null && !p.keys?.length) return null;
     let tr = this.trackCache.get(p.id);
     if (tr) return tr;
 
@@ -2617,38 +2638,55 @@ export class FangyuMapView extends ItemView {
           props: k.props,
         })),
       });
+    } else if (multi) {
+      if (!effSpans!.length) {
+        // 片段整段落在空档里：这一段演出里这个点从不出现
+        tr = compileTrack({
+          id: `${p.id}#gap`,
+          kind: "presence",
+          range: [this.timeMap.min, this.timeMap.max],
+          keys: [{ t: this.timeMap.min, props: { opacity: 0, scale: 1 } }],
+        });
+      } else {
+        tr = presenceTrackSpans(p.id, this.timeMap, effSpans!, this.presenceOpts(p));
+      }
     } else if (eff.start != null) {
-      const zero = !!this.player?.reduced;
-      const fx = this.fxOf(p);
-      const prim = (fx?.prim || "").toLowerCase();
-      const isPulse = prim === "pulse" || prim === "flash";
-      // 错峰：同批出现时按 id 散开，降级时关掉
-      const stagger = fx?.stagger && !this.player?.degraded ? hashId(p.id) % fx.stagger : 0;
-      const delay = (fx?.delay ?? 0) + stagger;
-      const appearDur = isPulse ? undefined : zero ? 0 : fx?.dur;
-      tr = presenceTrack(p.id, this.timeMap, eff.start, eff.end, {
-        appear: {
-          dur: appearDur,
-          delay,
-          ease: (fx?.ease as EaseName) || undefined,
-          fromScale: prim === "vanish" ? undefined : fx?.scale,
-          aura: prim === "appear" ? fx?.aura : undefined,
-          lift: fx?.lift,
-        },
-        vanish: {
-          dur: zero ? 0 : undefined,
-          toScale: prim === "vanish" ? fx?.scale : undefined,
-          saturate: 0.1,
-          ghost: zero ? 0.16 : GHOST_ALPHA,
-          lift: fx?.lift,
-        },
-      });
+      tr = presenceTrack(p.id, this.timeMap, eff.start, eff.end, this.presenceOpts(p));
     } else {
       return null;
     }
 
     this.trackCache.set(p.id, tr);
     return tr;
+  }
+
+  /** 出现 / 消失的动效参数（单段与多段共用；多段只在轨道生成方式上不同）。 */
+  private presenceOpts(p: Place) {
+    const zero = !!this.player?.reduced;
+    const fx = this.fxOf(p);
+    const prim = (fx?.prim || "").toLowerCase();
+    const isPulse = prim === "pulse" || prim === "flash";
+    // 错峰：同批出现时按 id 散开，降级时关掉
+    const stagger = fx?.stagger && !this.player?.degraded ? hashId(p.id) % fx.stagger : 0;
+    const delay = (fx?.delay ?? 0) + stagger;
+    const appearDur = isPulse ? undefined : zero ? 0 : fx?.dur;
+    return {
+      appear: {
+        dur: appearDur,
+        delay,
+        ease: (fx?.ease as EaseName) || undefined,
+        fromScale: prim === "vanish" ? undefined : fx?.scale,
+        aura: prim === "appear" ? fx?.aura : undefined,
+        lift: fx?.lift,
+      },
+      vanish: {
+        dur: zero ? 0 : undefined,
+        toScale: prim === "vanish" ? fx?.scale : undefined,
+        saturate: 0.1,
+        ghost: zero ? 0.16 : GHOST_ALPHA,
+        lift: fx?.lift,
+      },
+    };
   }
 
   /** emphasis 轨道：`动效: 原语: pulse / flash` 的光环爆点。
@@ -2677,6 +2715,10 @@ export class FangyuMapView extends ItemView {
   }
 
   private aliveAt(p: Place, y: number): boolean {
+    if (isMultiLife(p)) {
+      const spans = this.effectivePlaceSpans(p);
+      return spans.length > 0 && inSpans(spans, y);
+    }
     const eff = this.effectivePlaceRange(p);
     if (eff.start == null) return true; // 没写年代 = 视为一直存在
     if (y < eff.start) return false;
@@ -5305,8 +5347,11 @@ private gridBreath(): number {
     if (!tr && !em) return withPose(blend(out), pose);
 
     const pres = this.propsB;
-    if (tr) sampleTrack(tr, y, pres);
-    else Object.assign(pres, NEUTRAL);
+    if (tr) {
+      sampleTrack(tr, y, pres);
+      // 关键帧接管 presence 时，多段生命仍只在段内生效：空档期不保持关键帧的最后一帧
+      if (isMultiLife(p) && p.keys?.length && !inSpans(this.effectivePlaceSpans(p), y)) pres.opacity = 0;
+    } else Object.assign(pres, NEUTRAL);
 
     const emph = this.propsC;
     if (em) sampleTrack(em, y, emph);

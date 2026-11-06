@@ -298,6 +298,66 @@ export function presenceTrack(
   return compileTrack({ id, kind: "presence", range, keys });
 }
 
+/** 多段生命的 presence 轨道：每段各自出现 / 消失，空档期完全不在场。
+ *
+ *  单段（`spans.length <= 1`）直接转给 `presenceTrack`，输出与旧版逐字节一致。
+ *  多段时：
+ *   - 非末段消失到透明度 0（不留灰影，空档里不能有残留）；
+ *   - 消失窗口压缩到下一段起点之前，避免和下一段的淡入重叠；
+ *   - 下一段的淡入从上一段消失结束之后起跑，空档本体保持 0。 */
+export function presenceTrackSpans(
+  id: string,
+  map: TimeMap,
+  spans: Array<{ start: number | null; end: number | null }>,
+  o: { appear?: AppearOpts; vanish?: VanishOpts } = {}
+): CompiledTrack {
+  const live = spans.filter((s) => s.start != null) as Array<{ start: number; end: number | null }>;
+  if (!live.length) {
+    return compileTrack({
+      id,
+      kind: "presence",
+      range: [map.min, map.max],
+      keys: [{ t: map.min, props: { opacity: 1, scale: 1 } }],
+    });
+  }
+  if (live.length === 1) return presenceTrack(id, map, live[0].start, live[0].end, o);
+
+  const keys: Keyframe[] = [];
+  let prevVanishEnd: number | null = null;
+  for (let i = 0; i < live.length; i++) {
+    const s = live[i];
+    const last = i === live.length - 1;
+    const appearDur = map.yearsForMs(o.appear?.dur ?? DEF.appear.dur, s.start);
+    let appearFrom = Math.max(map.min, s.start - appearDur);
+    if (prevVanishEnd != null) appearFrom = Math.max(appearFrom, prevVanishEnd);
+    if (i === 0 && appearFrom > map.min) {
+      keys.push({
+        t: map.min,
+        props: { opacity: 0, scale: o.appear?.fromScale ?? DEF.appear.fromScale, aura: 0, auraAlpha: 0 },
+      });
+    }
+    keys.push(...appearKeys(appearFrom, map, o.appear));
+
+    let vanishEnd: number | null = null;
+    if (s.end != null) {
+      const from = Math.max(s.end, s.start);
+      const vo: VanishOpts = { ...(o.vanish ?? {}) };
+      if (!last) vo.ghost = 0;
+      const delayY = map.yearsForMs(vo.delay ?? 0, from);
+      const vStart = from + delayY;
+      let durY = map.yearsForMs(vo.dur ?? DEF.vanish.dur, vStart);
+      const nextStart = last ? null : live[i + 1].start;
+      if (nextStart != null) durY = Math.min(durY, Math.max(0, nextStart - vStart));
+      const rate = map.yearsForMs(1000, vStart);
+      vo.dur = rate > 0 ? (durY / rate) * 1000 : 0;
+      keys.push(...vanishKeys(from, map, vo));
+      vanishEnd = vStart + durY;
+    }
+    prevVanishEnd = vanishEnd;
+  }
+  return compileTrack({ id, kind: "presence", range: [map.min, map.max], keys });
+}
+
 /** emphasis 轨道：在某一年来一次脉冲 */
 export function pulseTrack(id: string, map: TimeMap, year: number, o: PulseOpts = {}): CompiledTrack {
   const keys = pulseKeys(year, map, o);

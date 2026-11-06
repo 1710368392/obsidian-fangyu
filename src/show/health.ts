@@ -5,9 +5,10 @@
  */
 
 import type { CameraClip, TextMaterial } from "../scene/types";
-import type { FangyuRoute, Place } from "../index/placeIndex";
+import type { ExistIssue, FangyuRoute, Place } from "../index/placeIndex";
 import type { RangeV1 } from "../core/schema/types";
-import { effectiveRangeAt } from "./effectiveRange";
+import { effectiveRangeAt, effectiveSpans } from "./effectiveRange";
+import { formatSpansDisplay, isMultiLife, spansOf } from "../geo/year";
 
 export type HealthSeverity = "error" | "warn" | "info";
 
@@ -44,6 +45,8 @@ export interface HealthInput {
   scenes: HealthScene[];
   layers: Array<{ name: string; members?: string[] }>;
   memberExists: (path: string) => boolean;
+  /** 索引里记下的非法 `存在:` 段（多段写法里某段读不出来） */
+  existIssues?: ExistIssue[];
 }
 
 export interface HealthReport {
@@ -81,6 +84,20 @@ export function checkHealth(input: HealthInput): HealthReport {
         ref: r.path,
       });
     }
+  }
+
+  // 非法 `存在:` 段：解析时已丢弃并记录「路径 + 段号 + 原文 + 原因」，这里原样报出来，
+  // 不猜用户本来想写什么。
+  for (const it of input.existIssues ?? []) {
+    add({
+      severity: "error",
+      category: "存在",
+      title: `存在: 第 ${it.index} 段读不出来：${clip(it.segment, 24)}`,
+      detail: `${it.reason}。这一段已忽略，其余段照常生效；请到笔记的这一行改。`,
+      path: it.path,
+      kind: "place",
+      ref: it.path,
+    });
   }
 
   for (const scene of input.scenes) {
@@ -157,6 +174,27 @@ export function checkHealth(input: HealthInput): HealthReport {
           kind: "scene",
           ref: scene.path,
         });
+      }
+      // 多段生命 + 片段覆盖：交集为空时打包不折算（保留原笔记），这里给可定位提示。
+      const cut = key.indexOf(":");
+      const prefix = cut >= 0 ? key.slice(0, cut) : "";
+      const rest = cut >= 0 ? key.slice(cut + 1) : key;
+      const mat = prefix === "p" ? placeOfPath(rest) : null;
+      const rangesOk =
+        !badNumber && !(range.start != null && range.end != null && range.end <= range.start + EPS);
+      if (mat && isMultiLife(mat) && rangesOk && range.start != null) {
+        const spans = spansOf(mat);
+        if (!effectiveSpans(spans, range).length) {
+          add({
+            severity: "warn",
+            category: "片段",
+            title: `片段整段落在多段生命的空档里：${clip(key, 30)}`,
+            detail: `片段 ${range.start}${range.end != null ? "–" + range.end : ".."}，素材生命期 ${formatSpansDisplay(spans)}；本场这个点不会出现，打包保留原笔记。`,
+            path: scene.path,
+            kind: "scene",
+            ref: scene.path,
+          });
+        }
       }
     }
 

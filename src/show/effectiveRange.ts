@@ -7,6 +7,7 @@
  *  不要在别处再写一遍 `range ?? note.start`。
  */
 import type { RangeV1 } from "../core/schema/types";
+import type { YearSpan } from "../core/geo/year";
 
 export interface MaterialRange {
   start: number | null;
@@ -44,6 +45,33 @@ export function effectiveRange(material: MaterialRange, range: RangeV1 | null | 
     fuzzyEnd: !!material.fuzzyEnd,
     overridden: false,
   };
+}
+
+/** 多段生命的有效窗口：片段区间与生命期各段取交集。
+ *  - 没有覆盖：原样返回段表；
+ *  - 单段素材：完全沿用 `effectiveRange` 的老语义（片段整段替换），保证旧演出一个字节不变；
+ *  - 多段素材：只保留落在片段里的部分；全落在空档里返回空数组（打包不折算、播放不出现）。 */
+export function effectiveSpans(spans: YearSpan[], range: RangeV1 | null | undefined): YearSpan[] {
+  if (!rangeOverrides(range)) return spans;
+  if (spans.length <= 1) {
+    const r = range as RangeV1;
+    return [{ start: r.start, end: r.end, fuzzyStart: !!r.fuzzyStart, fuzzyEnd: !!r.fuzzyEnd }];
+  }
+  const out: YearSpan[] = [];
+  for (const s of spans) {
+    const a = s.start ?? -Infinity;
+    const ae = s.end ?? Infinity;
+    const lo = Math.max(a, range!.start ?? -Infinity);
+    const hi = Math.min(ae, range!.end ?? Infinity);
+    if (lo > hi) continue;
+    out.push({
+      start: lo === -Infinity ? null : lo,
+      end: hi === Infinity ? null : hi,
+      fuzzyStart: lo === a ? s.fuzzyStart : undefined,
+      fuzzyEnd: hi === ae ? s.fuzzyEnd : undefined,
+    });
+  }
+  return out;
 }
 
 /** 按素材 key 查本场覆盖（Map / 普通对象都收）。 */

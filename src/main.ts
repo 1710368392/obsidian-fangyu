@@ -38,7 +38,8 @@ import { offModeStatusText, shouldLockShowEdits, writeBackRows, type WriteBackRo
 import type { IndexIssue } from "./core/schema/indexFile";
 import { normalizeStoryPath } from "./core/schema/id";
 import { showFileRelPath, type RangeV1, type ShowIndexV1, type ShowV1 } from "./core/schema/types";
-import { clipRangeOf } from "./show/effectiveRange";
+import { clipRangeOf, effectiveSpans } from "./show/effectiveRange";
+import { formatSpansField, isMultiLife, spansOf } from "./geo/year";
 import { fmtInterval } from "./ui/timeTracks";
 import {
   DEFAULT_SETTINGS,
@@ -1003,6 +1004,13 @@ export default class FangyuPlugin extends Plugin {
     const key = place ? `p:${place.id}` : route ? `r:${route.path}` : `r:${notePath}`;
     const range = ranges.get(key);
     if (!range || range.start == null) return null;
+    // 多段生命：片段与生命期各段取交集；交集为空就不折算——返回 null 让打包保留原笔记，
+    // 由体检另报「片段整段落在空档」。
+    if (place && isMultiLife(place)) {
+      const eff = effectiveSpans(spansOf(place), range);
+      if (!eff.length) return null;
+      return formatSpansField(eff);
+    }
     const end = range.end == null ? range.start : range.end;
     return fmtInterval(range.start, end);
   }

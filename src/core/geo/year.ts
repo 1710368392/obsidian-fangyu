@@ -181,6 +181,168 @@ export function parseYearRange(
   return out;
 }
 
+/** 多段生命：`存在:` 用 `；`（或半角 `;`）分段。
+ *  没有分号时完全沿用 `parseYearRange`，单段笔记的行为一个字节都不变；
+ *  多段里每段必须写全起止，只有最后一段允许 `起..` 表示仍在延续。 */
+export interface ExistSegmentIssue {
+  /** 1 基段号（原文顺序） */
+  index: number;
+  /** 该段原文（已 trim） */
+  segment: string;
+  reason: string;
+}
+
+export interface ExistParse {
+  /** 规范化段表（按起点升序，重叠 / 相接按并集合并） */
+  spans: YearSpan[];
+  /** 包络：首段起点 / 末段终点；单段时与 parseYearRange 同值 */
+  envelope: YearSpan;
+  /** true = 原文按多段语法处理（≥2 个非空段） */
+  multi: boolean;
+  issues: ExistSegmentIssue[];
+}
+
+function hasRangeSeparator(s: string): boolean {
+  if (/(?:至今|迄今|present|now)\s*$/i.test(s)) return true;
+  return !!findSeparator(s);
+}
+
+function mergeExistSpans(arr: YearSpan[]): YearSpan[] {
+  if (arr.length <= 1) return arr.slice();
+  const sorted = arr.slice().sort((a, b) => (a.start ?? -Infinity) - (b.start ?? -Infinity));
+  const out: YearSpan[] = [];
+  for (const s of sorted) {
+    const cur = out[out.length - 1];
+    if (cur && cur.start != null && s.start != null) {
+      const curOpen = cur.end == null;
+      if (curOpen || s.start <= cur.end! + 1e-9) {
+        if (!curOpen) {
+          if (s.end == null) {
+            cur.end = null;
+            cur.fuzzyEnd = undefined;
+          } else if (s.end > cur.end!) {
+            cur.end = s.end;
+            cur.fuzzyEnd = s.fuzzyEnd;
+          }
+        }
+        continue;
+      }
+    }
+    out.push({ ...s });
+  }
+  return out;
+}
+
+export function parseExistSpans(v: any, openEndBare = false): ExistParse {
+  const raw = v == null ? "" : String(v).trim();
+  const segs = raw ? raw.split(/[；;]/).map((x) => x.trim()).filter(Boolean) : [];
+  if (segs.length <= 1) {
+    const one = parseYearRange(raw, openEndBare);
+    return { spans: one.start == null ? [] : [one], envelope: one, multi: false, issues: [] };
+  }
+
+  const issues: ExistSegmentIssue[] = [];
+  const ok: YearSpan[] = [];
+  const n = segs.length;
+  segs.forEach((seg, i) => {
+    const last = i === n - 1;
+    if (!hasRangeSeparator(seg)) {
+      issues.push({ index: i + 1, segment: seg, reason: "多段里每段都要写全起止；单年请写成 `年..年`" });
+      return;
+    }
+    const one = parseYearRange(seg, false);
+    if (one.start == null) {
+      issues.push({ index: i + 1, segment: seg, reason: "这一段读不出年份" });
+      return;
+    }
+    if (one.end == null && !last) {
+      issues.push({ index: i + 1, segment: seg, reason: "只有最后一段可以写 `起..` 表示仍在延续" });
+      return;
+    }
+    if (one.end != null && one.end < one.start) {
+      issues.push({ index: i + 1, segment: seg, reason: "这一段起止颠倒" });
+      return;
+    }
+    ok.push(one);
+  });
+
+  const spans = mergeExistSpans(ok);
+  const first = spans[0];
+  const lastSpan = spans[spans.length - 1];
+  const envelope: YearSpan = first
+    ? { start: first.start, end: lastSpan.end, fuzzyStart: first.fuzzyStart, fuzzyEnd: lastSpan.fuzzyEnd }
+    : { start: null, end: null };
+  return { spans, envelope, multi: true, issues };
+}
+
+/** 单段 / 多段统一取段表；老 Place 没有 `spans` 时按 start/end 兜底。 */
+export interface SpanSource {
+  start: number | null;
+  end: number | null;
+  fuzzyStart?: boolean;
+  fuzzyEnd?: boolean;
+  spans?: YearSpan[];
+}
+
+export function spansOf(p: SpanSource): YearSpan[] {
+  if (p.spans && p.spans.length) return p.spans;
+  return [{ start: p.start, end: p.end, fuzzyStart: p.fuzzyStart, fuzzyEnd: p.fuzzyEnd }];
+}
+
+export function isMultiLife(p: { spans?: YearSpan[] }): boolean {
+  return !!p.spans && p.spans.length > 1;
+}
+
+export function spanEnvelope(spans: YearSpan[]): YearSpan {
+  if (!spans.length) return { start: null, end: null };
+  const a = spans[0];
+  const b = spans[spans.length - 1];
+  return { start: a.start, end: b.end, fuzzyStart: a.fuzzyStart, fuzzyEnd: b.fuzzyEnd };
+}
+
+/** 某一年是否落在任一段（端点为闭区间；任一段没有起点 = 一直存在）。 */
+export function inSpans(spans: YearSpan[], y: number): boolean {
+  for (const s of spans) {
+    if (s.start == null) return true;
+    if (y < s.start) continue;
+    if (s.end == null || y <= s.end) return true;
+  }
+  return false;
+}
+
+/** 单段 / 多段统一的「这一年是否在场」；单段不额外分配数组。 */
+export function aliveInSpans(p: SpanSource, y: number): boolean {
+  if (p.spans && p.spans.length) return inSpans(p.spans, y);
+  if (p.start == null) return true;
+  return y >= p.start && (p.end == null || y <= p.end);
+}
+
+/** 这一年所在段的起点（涟漪等「刚刚出现」判定用）；不在任何段返回 null。 */
+export function segmentStartAt(p: SpanSource, y: number): number | null {
+  const spans = p.spans && p.spans.length ? p.spans : [{ start: p.start, end: p.end }];
+  for (const s of spans) {
+    if (s.start == null) return null;
+    if (y >= s.start - 1e-9 && (s.end == null || y <= s.end + 1e-9)) return s.start;
+  }
+  return null;
+}
+
+/** 界面显示：`45–190；220–534`（段之间用中文分号，和笔记写法一致）。 */
+export function formatSpansDisplay(spans: YearSpan[]): string {
+  return spans.map((s) => formatSpan(s)).join("；");
+}
+
+/** 写回 / 打包用的规范写法：每段都写 `起..止`，开放段写 `起..`。 */
+export function formatSpansField(spans: YearSpan[]): string {
+  return spans
+    .map((s) => {
+      const a = s.start == null ? "" : formatYearShort(s.start);
+      if (s.end == null) return `${a}..`;
+      return `${a}..${formatYearShort(s.end)}`;
+    })
+    .join("；");
+}
+
 /** 显示一个年份：整数年 / 月份 / 小数年。 */
 export function formatYear(y: number): string {
   if (!isFinite(y)) return "?";

@@ -3,7 +3,7 @@ import { wgs84ToGcj02 } from "../geo/gcj02";
 import { worldXToLng, worldYToLat } from "../geo/mercator";
 import { EaseName } from "../anim/ease";
 import type { AnimProps } from "../anim/track";
-import { parseYearRange, parseYearToken, YearSpan } from "../geo/year";
+import { parseYearRange, parseYearToken, parseExistSpans, YearSpan, type ExistSegmentIssue } from "../geo/year";
 import { parseCoord, parsePercentPair } from "../geo/coord";
 import { toStr } from "../util/str";
 import {
@@ -80,9 +80,13 @@ export interface Place {
   hierarchy: string;
   /** 原始坐标的坐标系：wgs84（默认）或 gcj02（直接抄自高德/腾讯地图） */
   crs: string;
-  /** 存在区间（年，可为负=公元前；null 表示未填） */
+  /** 存在区间包络（首段起点 / 末段终点；年，可为负=公元前；null 表示未填）。
+   *  多段生命时真正的窗口在 `spans`，这里只作路线、时间轴等「要一个总区间」的地方用。 */
   start: number | null;
   end: number | null;
+  /** 多段生命（`存在: 45..190；220..534`）：规范化后的段表，已排序并做并集合并。
+   *  单段笔记同样是长度 1 的数组；没有 `spans` 的老对象按 start/end 兜底。 */
+  spans?: YearSpan[];
   /** `存在:` 这一端带「约 / 前后 / c.」——年代本身不确定，绘制与统计仍按数值走，只是别再当精确边界（2026-11-01 模糊年代） */
   fuzzyStart?: boolean;
   /** 同上，落在终点 */
@@ -113,6 +117,17 @@ export interface Place {
   fx?: PlaceFx;
   /** 动画 L3：显式关键帧（关键帧:）。写了就完全接管 */
   keys?: PlaceKeyframe[];
+}
+
+/** 一条多段 `存在:` 的非法段记录（体检页定位用）。 */
+export interface ExistIssue {
+  /** 笔记路径 */
+  path: string;
+  /** 1 基段号（原文顺序） */
+  index: number;
+  /** 该段原文 */
+  segment: string;
+  reason: string;
 }
 
 const COORD_KEYS = ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"];
@@ -418,7 +433,9 @@ export interface PlaceEntry {
   coord: [number, number];
   layer?: string;
   hierarchy?: string;
-  interval: { start: number | null; end: number | null };
+  interval: YearSpan;
+  /** 多段生命时该条目自己的段表（`地点:` 里也可以写 `名称 | 坐标 | 45..190；220..534`） */
+  spans?: YearSpan[];
 }
 
 /** 标点级样式覆盖（frontmatter `样式:` 块）。层样式是默认，笔记覆盖层——
@@ -472,14 +489,19 @@ function parsePlaceList(v: any): PlaceEntry[] {
       const s = raw.trim();
       let name = "";
       let coordRaw = s;
-      let interval: { start: number | null; end: number | null } = { start: null, end: null };
+      let interval: YearSpan = { start: null, end: null };
+      let spans: YearSpan[] | undefined;
       let hierarchy = "";
       if (s.includes("|")) {
         const parts = s.split("|").map((x) => x.trim());
         name = parts[0];
         coordRaw = parts[1] || "";
         // 第三段可选：存在区间；第四段可选：层级
-        if (parts[2]) interval = parseInterval(parts[2], true);
+        if (parts[2]) {
+          const ex = parseExistSpans(parts[2], true);
+          interval = ex.envelope;
+          spans = ex.spans;
+        }
         if (parts[3]) hierarchy = parts[3];
       } else {
         const m = s.match(/^(.*?)[\s：:]+(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
@@ -489,7 +511,7 @@ function parsePlaceList(v: any): PlaceEntry[] {
         }
       }
       const c = parseCoord(coordRaw);
-      if (c) out.push({ name, coord: c, interval, hierarchy: hierarchy || undefined });
+      if (c) out.push({ name, coord: c, interval, spans, hierarchy: hierarchy || undefined });
       continue;
     }
 
@@ -497,12 +519,14 @@ function parsePlaceList(v: any): PlaceEntry[] {
       const c = parseCoord(raw.坐标 ?? raw.coord ?? raw.location ?? raw.coordinates);
       if (!c) continue;
       const layer = raw.图层 ?? raw.layer;
+      const ex = parseExistSpans(raw.存在 ?? raw.existed, true);
       out.push({
         name: toStr(raw.名称 ?? raw.name),
         coord: c,
         layer: layer ? toStr(layer) : undefined,
         hierarchy: raw.层级 ? toStr(raw.层级) : undefined,
-        interval: parseInterval(raw.存在 ?? raw.existed, true),
+        interval: ex.envelope,
+        spans: ex.spans,
       });
     }
   }
@@ -595,6 +619,9 @@ const ROUTE_LAYER_KEYS = ["挂靠", "分组", "group", "图层", "layer"];
 export class PlaceIndex {
   places: Place[] = [];
   routes: FangyuRoute[] = [];
+  /** 多段 `存在:` 里读不懂的段（裸年 / 中间段缺端 / 起止颠倒…）。
+   *  只用于体检页定位提示；解析仍按「非法段丢弃、其余照常生效」处理。 */
+  existIssues: ExistIssue[] = [];
   /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
   tempo: TempoData | null = null;
   tempoSource = "";
@@ -721,6 +748,8 @@ export class PlaceIndex {
       engagements?: EngagementDraft[];
     }> = [];
     let skipped = 0;
+    /** 多段 `存在:` 的非法段：路径 + 段号 + 原文，rebuild 完交给体检页。 */
+    const existIssues: ExistIssue[] = [];
     const tempoCandidates: Array<{ tempo: TempoData; source: string; mtime: number; scene: boolean }> = [];
     const cameraCandidates: Array<{ keys: RawCameraKey[]; source: string; mtime: number; scene: boolean }> = [];
     const sceneCandidates: Array<{ start: number; end: number; source: string; mtime: number }> = [];
@@ -792,7 +821,16 @@ export class PlaceIndex {
       const crsRaw = String(pick(fm, ["坐标系", "crs", "coord_system"]) || "wgs84").toLowerCase();
       const isGcj = /gcj|火星|高德|腾讯|amap|tencent/.test(crsRaw);
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
-      const baseIv = parseInterval(pick(fm, EXIST_KEYS), true);
+      const baseExist = parseExistSpans(pick(fm, EXIST_KEYS), true);
+      const baseIv = baseExist.envelope;
+      const baseSpans: YearSpan[] = baseExist.spans.length
+        ? baseExist.spans
+        : [{ start: baseIv.start, end: baseIv.end }];
+      if (baseExist.issues.length) {
+        for (const it of baseExist.issues) {
+          existIssues.push({ path: file.path, index: it.index, segment: it.segment, reason: it.reason });
+        }
+      }
       const baseHierarchy = toStr(pick(fm, HIERARCHY_KEYS));
 
       // 节奏 / 镜头：只认「场景主控」笔记（类型: 场景）。
@@ -1017,7 +1055,8 @@ export class PlaceIndex {
         layer?: string,
         iv?: YearSpan,
         src?: { key: string; field: "coord" | "list"; index: number },
-        hierarchy?: string
+        hierarchy?: string,
+        ivSpans?: YearSpan[]
       ) => {
         const [lat, lng] = coord;
         const [gLng, gLat] = isGcj ? [lng, lat] : wgs84ToGcj02(lng, lat);
@@ -1039,6 +1078,7 @@ export class PlaceIndex {
           crs: isGcj ? "gcj02" : "wgs84",
           start: iv ? iv.start : baseIv.start,
           end: iv ? iv.end : baseIv.end,
+          spans: ivSpans && ivSpans.length ? ivSpans : iv ? [iv] : baseSpans,
           fuzzyStart: (iv ? iv.fuzzyStart : baseIv.fuzzyStart) || undefined,
           fuzzyEnd: (iv ? iv.fuzzyEnd : baseIv.fuzzyEnd) || undefined,
           tags,
@@ -1078,6 +1118,7 @@ export class PlaceIndex {
             crs: "wgs84",
             start: baseIv.start,
             end: baseIv.end,
+            spans: baseSpans,
             fuzzyStart: baseIv.fuzzyStart || undefined,
             fuzzyEnd: baseIv.fuzzyEnd || undefined,
             tags,
@@ -1117,7 +1158,7 @@ export class PlaceIndex {
             key: listHit.key,
             field: "list",
             index: i,
-          }, item.hierarchy);
+          }, item.hierarchy, item.spans);
           any = true;
         });
       }
@@ -1148,6 +1189,7 @@ export class PlaceIndex {
     out.sort((a, b) => a.ctime - b.ctime || (a.path + a.id).localeCompare(b.path + b.id));
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
+    this.existIssues = existIssues;
 
     // 场景配置的选举规则在 scene/elect.ts：带 `类型: 场景` 的优先 → 最近修改 → 路径定序
     const onlyActive = <T extends { source: string }>(arr: T[]): T[] =>

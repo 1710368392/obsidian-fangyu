@@ -1267,9 +1267,12 @@ export class LayerPanel {
         };
       }
       if (pp.start != null) {
-        const spanTxt = this.fmtSpanSlash(pp.start, pp.end);
+        const spans = pp.spans && pp.spans.length > 1 ? pp.spans : null;
+        const spanTxt = spans
+          ? spans.map((s) => this.fmtSpanSlash(s.start, s.end)).join("；")
+          : this.fmtSpanSlash(pp.start, pp.end);
         const span = pr.createSpan({ cls: "fy-n", text: spanTxt });
-        span.title = `存在区间：${spanTxt}（笔记的「存在:」字段）`;
+        span.title = `存在区间：${spanTxt}（笔记的「存在:」字段${spans ? "，多段生命" : ""}）`;
       }
       // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
       // 原地高亮不重建 DOM——重建会吃掉第二次点击的 dblclick

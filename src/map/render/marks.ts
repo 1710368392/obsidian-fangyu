@@ -10,6 +10,7 @@ import type { FeedbackLevel } from "../markerSpec";
 import type { FeedbackTrack } from "../feedback";
 import { iconDef, iconForLayer, iconPath } from "../icons";
 import { drawSpiderLegs, spiderSlots } from "./spider";
+import { isMultiLife, segmentStartAt } from "../../geo/year";
 
 export interface MarksScreenPoint {
   x: number;
@@ -145,25 +146,30 @@ export function renderPoint(
 
   // 涟漪：刚「发生」的点往外扩三圈，6 个世界年内衰减干净。
   // 图版导出是静态渲染，不要这东西（同一个年份出图必须一样）。
-  if (!p.stillExport && p.year != null && place.start != null) {
-    const age = p.year - place.start;
-    if (age >= 0 && age <= RIPPLE.ageYears) {
-      const fresh = 1 - age / RIPPLE.ageYears;
-      // ⚠ 这里的基准半径不吃权重（见 markerSpec.RIPPLE.baseFallback 的注释）
-      const base = st?.size ?? layer?.style.size ?? RIPPLE.baseFallback;
-      const col = baseColor;
-      ctx.save();
-      for (let k = 0; k < RIPPLE.rings; k++) {
-        const t = Math.min(1, (age + k * RIPPLE.spacingYears) / RIPPLE.spanYears);
-        if (t >= 1) continue;
-        const rr = base + RIPPLE.gapPx + t * (RIPPLE.growPx + base * RIPPLE.growPerBase);
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, rr, 0, Math.PI * 2);
-        ctx.strokeStyle = withAlpha(col, RIPPLE.alpha * (1 - t) * (RIPPLE.floorFresh + fresh * RIPPLE.freshGain));
-        ctx.lineWidth = RIPPLE.width;
-        ctx.stroke();
+  if (!p.stillExport && p.year != null) {
+    // 单段完全沿用旧口径（含「段尾之后仍在淡出」时的涟漪）；多段才按所在段起点算，
+    // 空档期不补涟漪。
+    const segStart = isMultiLife(place) ? segmentStartAt(place, p.year) : place.start;
+    if (segStart != null) {
+      const age = p.year - segStart;
+      if (age >= 0 && age <= RIPPLE.ageYears) {
+        const fresh = 1 - age / RIPPLE.ageYears;
+        // ⚠ 这里的基准半径不吃权重（见 markerSpec.RIPPLE.baseFallback 的注释）
+        const base = st?.size ?? layer?.style.size ?? RIPPLE.baseFallback;
+        const col = baseColor;
+        ctx.save();
+        for (let k = 0; k < RIPPLE.rings; k++) {
+          const t = Math.min(1, (age + k * RIPPLE.spacingYears) / RIPPLE.spanYears);
+          if (t >= 1) continue;
+          const rr = base + RIPPLE.gapPx + t * (RIPPLE.growPx + base * RIPPLE.growPerBase);
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, rr, 0, Math.PI * 2);
+          ctx.strokeStyle = withAlpha(col, RIPPLE.alpha * (1 - t) * (RIPPLE.floorFresh + fresh * RIPPLE.freshGain));
+          ctx.lineWidth = RIPPLE.width;
+          ctx.stroke();
+        }
+        ctx.restore();
       }
-      ctx.restore();
     }
   }
 
