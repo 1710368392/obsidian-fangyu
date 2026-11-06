@@ -125,7 +125,15 @@ import type { DockHost } from "../ui/toolDock";
 import { StyleBarCtx, renderStyleBar } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
 import { PropsPanel, PropsPanelHost } from "../ui/propsPanel";
-import { RoutesRenderCtx, buildRouteScreenPoints, renderEngagements, renderRoute, renderRoutes } from "./render/routes";
+import {
+  RoutesRenderCtx,
+  RoutesScreenPoint,
+  buildRouteGeometry,
+  buildRouteScreenPoints,
+  renderEngagements,
+  renderRoute,
+  renderRoutes,
+} from "./render/routes";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../scene/lanes";
@@ -3126,6 +3134,16 @@ export class FangyuMapView extends ItemView {
    *  2. 图版（静态出图）不画：那是某一年的快照，不该有正在发生的战斗。
    */
   /** 路线渲染上下文：状态留在视图，几何与画笔在 render/routes.ts。 */
+  private routeGeometry(r: FangyuRoute, anchors: RoutesScreenPoint[]) {
+    const cam = `${this.center.lng}|${this.center.lat}|${this.zoom}|${this.w}|${this.h}|${this.globeActive ? 1 : 0}`;
+    const hit = this.routeGeomCache.get(r.path);
+    if (hit && hit.r === r && hit.cam === cam && hit.n === anchors.length) return hit;
+    const geom = buildRouteGeometry(r.stops, r.curve, anchors, (pt) => this.project(pt));
+    const entry = { r, cam, n: anchors.length, pts: geom.pts, stopAt: geom.stopAt };
+    this.routeGeomCache.set(r.path, entry);
+    return entry;
+  }
+
   private routesCtx(): RoutesRenderCtx {
     const v = this;
     return {
@@ -3141,6 +3159,7 @@ export class FangyuMapView extends ItemView {
       get flowPhase() { return v.flowPhase; },
       get hiddenRoutes() { return v.hiddenRoutes; },
       project: (pt) => v.project(pt as any),
+      routeGeometry: (r, anchors) => v.routeGeometry(r, anchors),
       routeColor: (r) => v.routeColor(r),
       routeHidden: (r) => v.routeHidden(r),
       dockLayerOfRoute: (r) => v.dockLayerOfRoute(r),
@@ -4236,6 +4255,12 @@ export class FangyuMapView extends ItemView {
   private flowPhase = 0;
   /** 被隐藏的路线（按 path） */
   private hiddenRoutes = new Set<string>();
+  /** 路线屏幕几何缓存：同一机位（含画布尺寸与球面）下复用。
+   *  索引重建会换新路线对象，键里的引用比较自然失配；流动动画不动相机，命中率最高。 */
+  private routeGeomCache = new Map<
+    string,
+    { r: FangyuRoute; cam: string; n: number; pts: RoutesScreenPoint[]; stopAt: number[] }
+  >();
 
   /** 播放一条路线：有日期就并入统一播放头，没日期才退回独立行进时钟 */
   playRoute(path: string) {

@@ -6,6 +6,17 @@ import { slicePolyline } from "../../geo/polyline";
 import { clipPolylineToDisk, globeRadius } from "../globe";
 import { HALO_TEXT, ROUTE_CASING } from "../palette";
 import type FangyuPlugin from "../../main";
+import {
+  bboxIntersectsRect,
+  clipPolyline,
+  pointInRect,
+  polylineBBox,
+  rectOf,
+  subsOf,
+  walkSamples,
+  type ClipRect,
+  type ClipSub,
+} from "./routeClip";
 
 export interface RoutesScreenPoint {
   x: number;
@@ -28,24 +39,6 @@ interface RouteDrawStyle {
   arrowShape?: string;
   arrowSpacing?: number;
   texture?: string;
-}
-
-function walkPath(pts: Array<{ x: number; y: number }>, step: number, cb: (x: number, y: number, angle: number, i: number) => void): void {
-  let carry = 0;
-  let index = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1];
-    const b = pts[i];
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len < 0.001) continue;
-    let d = carry;
-    while (d < len) {
-      const t = d / len;
-      cb(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, Math.atan2(b.y - a.y, b.x - a.x), index++);
-      d += step;
-    }
-    carry = d - len;
-  }
 }
 
 function pointAtRatio(pts: Array<{ x: number; y: number }>, ratio: number): { x: number; y: number; angle: number } | null {
@@ -98,16 +91,26 @@ function curveRoutePoints(pts: RoutesScreenPoint[], curve: number): RoutesScreen
   return out;
 }
 
+export interface RouteGeometry {
+  pts: RoutesScreenPoint[];
+  /** pts 下标 → 第 i 站。站数对不上 fallback 时为空数组（退回整条折线，不分段）。 */
+  stopAt: number[];
+}
+
 /** 路线站 → 屏幕折线（长距离段走大圆，短段走曲线预设）。
- *  fallback 是已投影的站（球模式可能已滤掉背面），长度不一致时退回它。 */
-export function buildRouteScreenPoints(
+ *  fallback 是已投影的站（球模式可能已滤掉背面），长度不一致时退回它。
+ *  同时返回每站落在 pts 的哪个下标，逐段样式直接切片，不再逐段重投影。 */
+export function buildRouteGeometry(
   stops: Array<{ gLat: number; gLng: number }>,
   curve: number,
   fallback: RoutesScreenPoint[],
   project: (pt: { gLng: number; gLat: number }) => RoutesScreenPoint
-): RoutesScreenPoint[] {
-  if (stops.length < 2 || fallback.length !== stops.length) return curveRoutePoints(fallback, curve);
-  const out: RoutesScreenPoint[] = [project(stops[0])];
+): RouteGeometry {
+  if (stops.length < 2 || fallback.length !== stops.length) {
+    return { pts: curveRoutePoints(fallback, curve), stopAt: [] };
+  }
+  const out: RoutesScreenPoint[] = [fallback[0]];
+  const stopAt: number[] = [0];
   for (let i = 1; i < stops.length; i++) {
     const a = stops[i - 1];
     const b = stops[i];
@@ -119,11 +122,22 @@ export function buildRouteScreenPoints(
         out.push(project({ gLng: q.lng, gLat: q.lat }));
       }
     } else {
-      const seg = curveRoutePoints([project(a), project(b)], curve);
+      const seg = curveRoutePoints([fallback[i - 1], fallback[i]], curve);
       for (let k = 1; k < seg.length; k++) out.push(seg[k]);
     }
+    stopAt.push(out.length - 1);
   }
-  return out;
+  return { pts: out, stopAt };
+}
+
+/** 路线站 → 屏幕折线（长距离段走大圆，短段走曲线预设）。 */
+export function buildRouteScreenPoints(
+  stops: Array<{ gLat: number; gLng: number }>,
+  curve: number,
+  fallback: RoutesScreenPoint[],
+  project: (pt: { gLng: number; gLat: number }) => RoutesScreenPoint
+): RoutesScreenPoint[] {
+  return buildRouteGeometry(stops, curve, fallback, project).pts;
 }
 
 /** 路线 / 交战渲染的只读入口：播放头与路线状态留在视图，几何与画笔在这里。 */
@@ -140,6 +154,8 @@ export interface RoutesRenderCtx {
   flowPhase: number;
   hiddenRoutes: Set<string>;
   project(pt: { gLng: number; gLat: number }): RoutesScreenPoint;
+  /** 整条路线的屏幕几何 + 每站下标；视图实现可做同机位缓存。 */
+  routeGeometry?(r: FangyuRoute, anchors: RoutesScreenPoint[]): RouteGeometry;
   routeColor(r: FangyuRoute): string;
   routeHidden(r: FangyuRoute): boolean;
   dockLayerOfRoute(r: FangyuRoute): DockLayer | null;
@@ -161,6 +177,13 @@ function stopMarkRadius(zoom: number, width: number): number {
   const z = Math.min(1, Math.max(0, (zoom - 2) / 12));
   return Math.min(5.6, Math.max(1.6, (1.15 + width * 0.75) * (0.72 + 0.6 * z)));
 }
+
+/** 绘制裁剪余量：线宽+衬底+光晕+箭头+站点标记的最大外沿，都在这一圈之外。
+ *  裁剪接缝因此落在画面外，虚线相位重启、渐细线宽插值的误差都看不见。 */
+export const ROUTE_DRAW_MARGIN = 96;
+/** 整条路线的粗筛余量：只判锚点包围盒，留足大圆弧/贝塞尔的鼓出量，
+ *  避免「两端都在远方、弧线鼓进视口」的路线被误杀。 */
+export const ROUTE_CULL_MARGIN = 512;
 
 class RoutesRenderer {
   constructor(private host: RoutesRenderCtx) {}
@@ -488,7 +511,54 @@ class RoutesRenderer {
     };
   }
 
-  private strokePath(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, width: number, color: string) {
+  /** 球面模式下，只有当矩形四角都在球盘内时，才允许直接用矩形裁剪：
+   *  此时「矩形 ∩ 球面可见盘」≡ 矩形，裁掉的只是画面外/背面不可见的部分。
+   *  矩形超出球盘（低缩放、盘比画布小）时退回整盘裁剪，保持旧行为。 */
+  private rectWithinDisk(rect: ClipRect | null): boolean {
+    if (!rect) return false;
+    if (!this.host.globeActive) return true;
+    const R = globeRadius(this.host.zoom);
+    const cx = this.host.w / 2;
+    const cy = this.host.h / 2;
+    for (const [x, y] of [
+      [rect.l, rect.t],
+      [rect.r, rect.t],
+      [rect.l, rect.b],
+      [rect.r, rect.b],
+    ] as Array<[number, number]>) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 > R * R + 1) return false;
+    }
+    return true;
+  }
+
+  /** 这条折线真正要提交给 canvas 的子折线：平面（或球盘覆盖整块视口时）按矩形裁，
+   *  否则按球盘裁。两者都保留原弧长起点，虚线相位/箭头/流动才能接着整条路线算。 */
+  private clipSubsFor(pts: Array<{ x: number; y: number }>, rect: ClipRect | null): ClipSub[] {
+    if (rect && this.rectWithinDisk(rect)) return clipPolyline(pts, rect);
+    if (this.host.globeActive) {
+      const R = globeRadius(this.host.zoom);
+      return clipPolylineToDisk(pts, this.host.w / 2, this.host.h / 2, R).map((sub) => ({ pts: sub, start: 0, i0: 0 }));
+    }
+    return rect ? clipPolyline(pts, rect) : subsOf(pts);
+  }
+
+  /** 应用线型并补偿裁剪起点：子折线从原弧长 s0 处开始，`lineDashOffset` 是「从图案里
+   *  先走掉多少」——加 s0 后，图案相位等于从整条路线/整段起点累计的 s0，视口内间隔不变。 */
+  private applyDashFor(ctx: CanvasRenderingContext2D, style: RouteDrawStyle, subStart: number, withFlow = false) {
+    this.applyDash(ctx, style);
+    if (withFlow && style.flow > 0 && style.flowMode !== "none" && style.dash !== "solid") {
+      ctx.lineDashOffset = -this.host.flowPhase * style.flow * 0.9 + subStart;
+    } else if (subStart) {
+      ctx.lineDashOffset = subStart;
+    }
+  }
+
+  private strokeSub(
+    ctx: CanvasRenderingContext2D,
+    pts: Array<{ x: number; y: number }>,
+    width: number,
+    color: string | CanvasGradient
+  ) {
     if (pts.length < 2) return;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
@@ -498,29 +568,45 @@ class RoutesRenderer {
     ctx.stroke();
   }
 
-  private drawTapered(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, style: RouteDrawStyle, alpha: number) {
+  private drawTapered(
+    ctx: CanvasRenderingContext2D,
+    pts: Array<{ x: number; y: number }>,
+    subs: ClipSub[],
+    style: RouteDrawStyle,
+    alpha: number
+  ) {
     if (pts.length < 2) return;
+    const total = Math.max(1, pts.length - 1);
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = style.color;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    for (let i = 1; i < pts.length; i++) {
-      const t = i / (pts.length - 1);
-      ctx.lineWidth = Math.max(0.55, style.width * (1 - (style.taper || 0) * t));
-      ctx.beginPath();
-      ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
-      ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.stroke();
+    for (const sub of subs) {
+      for (let j = 1; j < sub.pts.length; j++) {
+        const t = Math.min(1, Math.max(0, (sub.i0 + j) / total));
+        ctx.lineWidth = Math.max(0.55, style.width * (1 - (style.taper || 0) * t));
+        ctx.beginPath();
+        ctx.moveTo(sub.pts[j - 1].x, sub.pts[j - 1].y);
+        ctx.lineTo(sub.pts[j].x, sub.pts[j].y);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
 
-  private drawFlow(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, style: RouteDrawStyle, alpha: number) {
+  private drawFlow(
+    ctx: CanvasRenderingContext2D,
+    pts: Array<{ x: number; y: number }>,
+    subs: ClipSub[],
+    style: RouteDrawStyle,
+    alpha: number,
+    rect: ClipRect | null
+  ) {
     if (!style.flow || style.flow <= 0 || style.flowMode === "none") return;
     if (style.flowMode === "pulse") {
       const at = pointAtRatio(pts, (this.host.flowPhase * 0.006) % 1);
-      if (!at || !this.inDisk(at)) return;
+      if (!at || !this.inDisk(at) || (rect && !pointInRect(at, rect))) return;
       const r = 8 + style.width * 2.2;
       const grad = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
       grad.addColorStop(0, this.host.hexA(style.color, 0.55 * alpha));
@@ -538,20 +624,25 @@ class RoutesRenderer {
     ctx.save();
     ctx.fillStyle = style.color;
     const step = style.flowMode === "particles" ? 15 : 25;
-    walkPath(pts, step, (x, y, angle, i) => {
-      if (!this.inDisk({ x, y })) return;
-      const offset = ((this.host.flowPhase * style.flow * 0.22 + i * 7) % 13) - 6.5;
-      const nx = Math.cos(angle + Math.PI / 2) * offset * (style.flowMode === "particles" ? 1 : 0.45);
-      const ny = Math.sin(angle + Math.PI / 2) * offset * (style.flowMode === "particles" ? 1 : 0.45);
+    for (const s of walkSamples(subs, step)) {
+      if (!this.inDisk({ x: s.x, y: s.y })) continue;
+      const offset = ((this.host.flowPhase * style.flow * 0.22 + s.index * 7) % 13) - 6.5;
+      const nx = Math.cos(s.angle + Math.PI / 2) * offset * (style.flowMode === "particles" ? 1 : 0.45);
+      const ny = Math.sin(s.angle + Math.PI / 2) * offset * (style.flowMode === "particles" ? 1 : 0.45);
       ctx.globalAlpha = 0.58 * alpha;
       ctx.beginPath();
-      ctx.arc(x + nx, y + ny, style.flowMode === "particles" ? 1.0 : 1.35, 0, Math.PI * 2);
+      ctx.arc(s.x + nx, s.y + ny, style.flowMode === "particles" ? 1.0 : 1.35, 0, Math.PI * 2);
       ctx.fill();
-    });
+    }
     ctx.restore();
   }
 
-  private drawTexture(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, style: RouteDrawStyle, alpha: number) {
+  private drawTexture(
+    ctx: CanvasRenderingContext2D,
+    subs: ClipSub[],
+    style: RouteDrawStyle,
+    alpha: number
+  ) {
     if (!style.texture || style.texture === "none") return;
     ctx.save();
     ctx.strokeStyle = style.color;
@@ -559,63 +650,71 @@ class RoutesRenderer {
     if (style.texture === "rail") {
       ctx.globalAlpha = 0.46 * alpha;
       ctx.lineWidth = 0.85;
-      walkPath(pts, 9, (x, y, angle) => {
-        if (!this.inDisk({ x, y })) return;
-        const nx = Math.cos(angle + Math.PI / 2) * 3.2;
-        const ny = Math.sin(angle + Math.PI / 2) * 3.2;
+      for (const s of walkSamples(subs, 9)) {
+        if (!this.inDisk({ x: s.x, y: s.y })) continue;
+        const nx = Math.cos(s.angle + Math.PI / 2) * 3.2;
+        const ny = Math.sin(s.angle + Math.PI / 2) * 3.2;
         ctx.beginPath();
-        ctx.moveTo(x - nx, y - ny);
-        ctx.lineTo(x + nx, y + ny);
+        ctx.moveTo(s.x - nx, s.y - ny);
+        ctx.lineTo(s.x + nx, s.y + ny);
         ctx.stroke();
-      });
+      }
     } else if (style.texture === "wake") {
       ctx.globalAlpha = 0.25 * alpha;
       ctx.lineWidth = 0.9;
       ctx.setLineDash([3, 7]);
       ctx.lineDashOffset = -this.host.flowPhase * 0.8;
-      walkPath(pts, 7, (x, y, angle) => {
-        if (!this.inDisk({ x, y })) return;
-        const nx = Math.cos(angle + Math.PI / 2) * 5;
-        const ny = Math.sin(angle + Math.PI / 2) * 5;
+      for (const s of walkSamples(subs, 7)) {
+        if (!this.inDisk({ x: s.x, y: s.y })) continue;
+        const nx = Math.cos(s.angle + Math.PI / 2) * 5;
+        const ny = Math.sin(s.angle + Math.PI / 2) * 5;
         ctx.beginPath();
-        ctx.moveTo(x + nx, y + ny);
-        ctx.lineTo(x + nx + Math.cos(angle) * 1.4, y + ny + Math.sin(angle) * 1.4);
+        ctx.moveTo(s.x + nx, s.y + ny);
+        ctx.lineTo(s.x + nx + Math.cos(s.angle) * 1.4, s.y + ny + Math.sin(s.angle) * 1.4);
         ctx.stroke();
-      });
+      }
     } else if (style.texture === "foot") {
       ctx.globalAlpha = 0.33 * alpha;
-      walkPath(pts, 13, (x, y, angle, i) => {
-        if (!this.inDisk({ x, y })) return;
-        const side = i % 2 ? 1 : -1;
-        const nx = Math.cos(angle + Math.PI / 2) * side * 2.4;
-        const ny = Math.sin(angle + Math.PI / 2) * side * 2.4;
+      for (const s of walkSamples(subs, 13)) {
+        if (!this.inDisk({ x: s.x, y: s.y })) continue;
+        const side = s.index % 2 ? 1 : -1;
+        const nx = Math.cos(s.angle + Math.PI / 2) * side * 2.4;
+        const ny = Math.sin(s.angle + Math.PI / 2) * side * 2.4;
         ctx.save();
-        ctx.translate(x + nx, y + ny);
-        ctx.rotate(angle);
+        ctx.translate(s.x + nx, s.y + ny);
+        ctx.rotate(s.angle);
         ctx.beginPath();
         ctx.ellipse(0, 0, 1.05, 2.2, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-      });
+      }
     } else if (style.texture === "ember") {
-      walkPath(pts, 11, (x, y, angle, i) => {
-        if (!this.inDisk({ x, y })) return;
-        const seed = Math.sin(i * 127.1) * 43758.5453;
+      for (const s of walkSamples(subs, 11)) {
+        if (!this.inDisk({ x: s.x, y: s.y })) continue;
+        const seed = Math.sin(s.index * 127.1) * 43758.5453;
         const rnd = seed - Math.floor(seed);
-        const nx = Math.cos(angle + Math.PI / 2) * (rnd - 0.5) * 9;
-        const ny = Math.sin(angle + Math.PI / 2) * (rnd - 0.5) * 9;
+        const nx = Math.cos(s.angle + Math.PI / 2) * (rnd - 0.5) * 9;
+        const ny = Math.sin(s.angle + Math.PI / 2) * (rnd - 0.5) * 9;
         ctx.globalAlpha = (0.28 + rnd * 0.38) * alpha;
         ctx.fillStyle = rnd > 0.55 ? "#e3a06c" : style.color;
         ctx.beginPath();
-        ctx.arc(x + nx, y + ny, 0.7 + rnd * 1.2, 0, Math.PI * 2);
+        ctx.arc(s.x + nx, s.y + ny, 0.7 + rnd * 1.2, 0, Math.PI * 2);
         ctx.fill();
-      });
+      }
     }
     ctx.restore();
   }
 
-  private drawStyledPath(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, style: RouteDrawStyle, alpha: number) {
+  private drawStyledPath(
+    ctx: CanvasRenderingContext2D,
+    pts: Array<{ x: number; y: number }>,
+    style: RouteDrawStyle,
+    alpha: number,
+    rect: ClipRect | null
+  ) {
     if (pts.length < 2) return;
+    const subs = this.clipSubsFor(pts, rect);
+    if (!subs.length) return;
     const a = alpha * (style.opacity ?? 1);
     const width = Math.max(0.7, style.width);
     ctx.save();
@@ -625,34 +724,37 @@ class RoutesRenderer {
     if (style.glow && style.glow > 0) {
       ctx.save();
       ctx.globalAlpha = a * 0.17;
-      this.applyDash(ctx, style);
-      this.strokePath(ctx, pts, width + style.glow * 2.1, style.color);
+      for (const sub of subs) {
+        this.applyDashFor(ctx, style, sub.start);
+        this.strokeSub(ctx, sub.pts, width + style.glow * 2.1, style.color);
+      }
       ctx.restore();
     }
 
     if (style.casing !== false) {
       ctx.save();
       ctx.globalAlpha = a * 0.9;
-      this.applyDash(ctx, style);
-      this.strokePath(ctx, pts, width + 2.4, ROUTE_CASING);
+      for (const sub of subs) {
+        this.applyDashFor(ctx, style, sub.start);
+        this.strokeSub(ctx, sub.pts, width + 2.4, ROUTE_CASING);
+      }
       ctx.restore();
     }
 
     if ((style.taper || 0) > 0 && style.dash === "solid") {
-      this.drawTapered(ctx, pts, style, a);
+      this.drawTapered(ctx, pts, subs, style, a);
     } else {
       ctx.save();
       ctx.globalAlpha = a;
-      this.applyDash(ctx, style);
-      if (style.flow > 0 && style.flowMode !== "none" && style.dash !== "solid") {
-        ctx.lineDashOffset = -this.host.flowPhase * style.flow * 0.9;
+      for (const sub of subs) {
+        this.applyDashFor(ctx, style, sub.start, true);
+        this.strokeSub(ctx, sub.pts, width, style.color);
       }
-      this.strokePath(ctx, pts, width, style.color);
       ctx.restore();
     }
 
-    this.drawFlow(ctx, pts, style, a);
-    this.drawTexture(ctx, pts, style, a);
+    this.drawFlow(ctx, pts, subs, style, a, rect);
+    this.drawTexture(ctx, subs, style, a);
     ctx.restore();
   }
 
@@ -661,7 +763,8 @@ class RoutesRenderer {
     pts: Array<{ x: number; y: number }>,
     style: RouteDrawStyle,
     alpha: number,
-    allowEnd = true
+    allowEnd = true,
+    rect: ClipRect | null = null
   ) {
     if (pts.length < 2 || style.arrow === "none") return;
     const color = this.host.hexA(style.color, alpha);
@@ -669,28 +772,36 @@ class RoutesRenderer {
     const shape = style.arrowShape === "repeat" ? "tri" : style.arrowShape || "tri";
     if ((style.arrowSpacing || 0) > 0 || style.arrowShape === "repeat") {
       const gap = Math.max(28, style.arrowSpacing || 54);
-      walkPath(pts, gap, (x, y, angle, i) => {
-        if (i === 0 || !this.inDisk({ x, y })) return;
-        this.drawArrowHead(ctx, x, y, angle, color, size * 0.72, "tri");
-      });
+      const subs = this.clipSubsFor(pts, rect);
+      for (const s of walkSamples(subs, gap)) {
+        if (s.index === 0 || !this.inDisk({ x: s.x, y: s.y })) continue;
+        this.drawArrowHead(ctx, s.x, s.y, s.angle, color, size * 0.72, "tri");
+      }
     }
+    const endsVisible = (p: { x: number; y: number }) => this.inDisk(p) && (!rect || pointInRect(p, rect));
     if ((style.arrow === "end" || style.arrow === "both") && allowEnd) {
       const tail = pts[pts.length - 1];
       const before = pts[pts.length - 2] || pts[0];
-      if (this.inDisk(tail)) {
+      if (endsVisible(tail)) {
         this.drawArrowHead(ctx, tail.x, tail.y, Math.atan2(tail.y - before.y, tail.x - before.x), color, size, shape);
       }
     }
     if (style.arrow === "start" || style.arrow === "both") {
       const head = pts[0];
       const second = pts[1] || pts[pts.length - 1];
-      if (this.inDisk(head)) {
+      if (endsVisible(head)) {
         this.drawArrowHead(ctx, head.x, head.y, Math.atan2(head.y - second.y, head.x - second.x), color, size, shape);
       }
     }
   }
 
-  private drawRouteLabel(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>, r: FangyuRoute, color: string) {
+  private drawRouteLabel(
+    ctx: CanvasRenderingContext2D,
+    pts: Array<{ x: number; y: number }>,
+    r: FangyuRoute,
+    color: string,
+    flat: boolean
+  ) {
     if (!r.label || pts.length < 2) return;
     const at = pointAtRatio(pts, 0.5);
     if (!at || !this.inDisk(at)) return;
@@ -700,6 +811,16 @@ class RoutesRenderer {
     ctx.translate(at.x, at.y);
     ctx.rotate(angle);
     ctx.font = '600 10.5px "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif';
+    // 只按「锚点 + 文字外接圆」判可见：文字再长、角度再斜，只要外接圆碰到画布就照画，
+    // 不会出现半截字被裁掉。外接圆完全在画布外才整条跳过。
+    if (flat) {
+      const halfW = ctx.measureText(r.name).width / 2 + 4;
+      const rad = Math.hypot(halfW, 14);
+      if (at.x + rad < 0 || at.x - rad > this.host.w || at.y + rad < 0 || at.y - rad > this.host.h) {
+        ctx.restore();
+        return;
+      }
+    }
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
     ctx.lineWidth = 3;
@@ -721,12 +842,15 @@ class RoutesRenderer {
     anchors: RoutesScreenPoint[],
     r: FangyuRoute,
     showProgress: boolean,
-    growOnly: boolean
+    growOnly: boolean,
+    rect: ClipRect | null = null
   ) {
     if (r.stopMarks === false) return;
     for (let i = 0; i < r.stops.length && i < anchors.length; i++) {
       const a = anchors[i];
       if (!a || a.visible === false || !this.inDisk(a)) continue;
+      // 视口外的站不提交绘制；半径按最大值放宽，边界站的圆点不会被切掉
+      if (rect && !pointInRect(a, rect, 12)) continue;
       // 这一站已经有可见标点：标记让位，别压在标点底盘上
       if (this.host.stopMarkerVisible(r.stops[i])) continue;
       // 故事态行进中只给已经抵达的站画标记，别把未来的停靠点提前剧透
@@ -762,7 +886,23 @@ class RoutesRenderer {
     let anchors = allAnchors;
     if (this.host.globeActive) anchors = anchors.filter((a) => a.visible !== false);
     if (anchors.length < 2) return;
-    const pts = this.routePolyline(r.stops, r.curve, anchors);
+
+    // 整条路线粗筛：锚点包围盒离视口太远就整条不参与，连几何都不生成。
+    // 余量 512px 覆盖大圆弧/贝塞尔在两站之间的鼓出量。
+    const cullRectRaw = rectOf(this.host.w, this.host.h, ROUTE_CULL_MARGIN);
+    const cullRect = this.rectWithinDisk(cullRectRaw) ? cullRectRaw : null;
+    if (cullRect) {
+      const box = polylineBBox(allAnchors);
+      if (!box || !bboxIntersectsRect(box, cullRect)) return;
+    }
+    const drawRectRaw = rectOf(this.host.w, this.host.h, ROUTE_DRAW_MARGIN);
+    const drawRect = this.rectWithinDisk(drawRectRaw) ? drawRectRaw : null;
+    const flat = !this.host.globeActive || !!drawRect;
+
+    const geom = this.host.routeGeometry
+      ? this.host.routeGeometry(r, anchors)
+      : buildRouteGeometry(r.stops, r.curve, anchors, (pt) => this.host.project(pt));
+    const pts = geom.pts;
     const rl = this.host.dockLayerOfRoute(r);
     const traceActive = this.host.year != null && !!(rl?.routeTrace ?? rl?.role === "trace");
     const isActive = this.host.activeRoute === r.path || traceActive;
@@ -792,20 +932,10 @@ class RoutesRenderer {
     const showProgress = inSpan || isLegacy;
     const style = this.routeStyle(r, null);
     const baseAlpha = (showProgress ? 0.22 : r.flow ? 0.62 : 0.68) * (style.opacity ?? 1);
+    const pathAlpha = showProgress ? 0.22 : r.flow ? 0.62 : 0.68;
 
-    const R = globeRadius(this.host.zoom);
-    const clipPaths = (list: Array<{ x: number; y: number }>) =>
-      this.host.globeActive ? clipPolylineToDisk(list, this.host.w / 2, this.host.h / 2, R) : [list];
     const inDisk = (p: { x: number; y: number }) =>
-      !this.host.globeActive || (p.x - this.host.w / 2) ** 2 + (p.y - this.host.h / 2) ** 2 <= R * R + 1;
-    const strokePaths = (list: Array<Array<{ x: number; y: number }>>) => {
-      ctx.beginPath();
-      for (const sub of list) {
-        if (sub.length < 2) continue;
-        ctx.moveTo(sub[0].x, sub[0].y);
-        for (let i = 1; i < sub.length; i++) ctx.lineTo(sub[i].x, sub[i].y);
-      }
-    };
+      !this.host.globeActive || (p.x - this.host.w / 2) ** 2 + (p.y - this.host.h / 2) ** 2 <= globeRadius(this.host.zoom) ** 2 + 1;
 
     const perSeg = !showProgress && (r.segStyles?.some((x) => x && Object.keys(x).length > 0) ?? false);
     // 故事态行进中：只画走过的段，不先铺整条「未来路线」。
@@ -814,13 +944,17 @@ class RoutesRenderer {
 
     if (!growOnly) {
       if (!perSeg) {
-        for (const sub of clipPaths(pts)) this.drawStyledPath(ctx, sub, style, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
+        this.drawStyledPath(ctx, pts, style, pathAlpha, drawRect);
       } else {
         for (let i = 0; i + 1 < r.stops.length; i++) {
           if (this.host.globeActive && (allAnchors[i].visible === false || allAnchors[i + 1].visible === false)) continue;
           const segStyle = this.routeStyle(r, i);
-          const segPts = this.routePolyline([r.stops[i], r.stops[i + 1]], r.curve, [allAnchors[i], allAnchors[i + 1]]);
-          for (const sub of clipPaths(segPts)) this.drawStyledPath(ctx, sub, segStyle, showProgress ? 0.22 : r.flow ? 0.62 : 0.68);
+          // 几何只生成一次：逐段样式直接按 stopAt 切片，不再每段重投影一遍。
+          const segPts =
+            geom.stopAt.length === r.stops.length
+              ? pts.slice(geom.stopAt[i], geom.stopAt[i + 1] + 1)
+              : this.routePolyline([r.stops[i], r.stops[i + 1]], r.curve, [allAnchors[i], allAnchors[i + 1]]);
+          this.drawStyledPath(ctx, segPts, segStyle, pathAlpha, drawRect);
         }
       }
     }
@@ -829,10 +963,9 @@ class RoutesRenderer {
       ctx.setLineDash([]);
       const walked = slicePolyline(pts, 0, playing);
       if (walked.length > 1) {
-        strokePaths(clipPaths(walked));
-        ctx.strokeStyle = this.host.hexA(rc, growOnly ? 0.9 : 0.62);
-        ctx.lineWidth = style.width + (growOnly ? 0.9 : 0.4);
-        ctx.stroke();
+        for (const sub of this.clipSubsFor(walked, drawRect)) {
+          this.strokeSub(ctx, sub.pts, style.width + (growOnly ? 0.9 : 0.4), this.host.hexA(rc, growOnly ? 0.9 : 0.62));
+        }
       }
       const tail = slicePolyline(walked.length > 1 ? walked : pts, 0.82, 1);
       if (tail.length > 1) {
@@ -841,13 +974,12 @@ class RoutesRenderer {
         const g = ctx.createLinearGradient(a0.x, a0.y, a1.x, a1.y);
         g.addColorStop(0, this.host.hexA(rc, 0));
         g.addColorStop(1, this.host.hexA(rc, 1));
-        strokePaths(clipPaths(tail));
-        ctx.strokeStyle = g;
-        ctx.lineWidth = style.width + 1.1;
-        ctx.stroke();
+        for (const sub of this.clipSubsFor(tail, drawRect)) {
+          this.strokeSub(ctx, sub.pts, style.width + 1.1, g);
+        }
       }
       const head = walked[walked.length - 1];
-      if (head && inDisk(head) && playing < 0.999) {
+      if (head && inDisk(head) && (!drawRect || pointInRect(head, drawRect)) && playing < 0.999) {
         const R0 = 10 + style.width * 2.4;
         const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, R0);
         glow.addColorStop(0, this.host.hexA(rc, 0.75));
@@ -868,10 +1000,10 @@ class RoutesRenderer {
     }
 
     ctx.setLineDash([]);
-    this.drawStopMarks(ctx, allAnchors, r, showProgress, growOnly);
+    this.drawStopMarks(ctx, allAnchors, r, showProgress, growOnly, drawRect);
     if (!growOnly) {
-      this.drawArrowheads(ctx, pts, style, baseAlpha, !(showProgress && playing < 0.999));
-      this.drawRouteLabel(ctx, pts, r, rc);
+      this.drawArrowheads(ctx, pts, style, baseAlpha, !(showProgress && playing < 0.999), drawRect);
+      this.drawRouteLabel(ctx, pts, r, rc, flat);
     }
   }
 

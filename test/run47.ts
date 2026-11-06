@@ -103,8 +103,10 @@ function makeRoute(over: Record<string, unknown> = {}) {
 function makeRouteHost(route: any, zoom = 6) {
   return {
     plugin: { index: { routes: [route] }, settings: { activeScene: "", layers: [] } },
-    w: 800,
-    h: 600,
+    // 画布放宽到 1600×1200：本组只验绘制语义，不验视口裁剪；
+    // 三站投影在 x=1100..1120，须落在视口 + 余量内才会被提交绘制。
+    w: 1600,
+    h: 1200,
     zoom,
     globeActive: false,
     year: null,
