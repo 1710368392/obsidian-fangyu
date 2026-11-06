@@ -7,12 +7,12 @@
 //  ④ 迁移按版本号顺序跑，失败中止并保留原文。
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { isSchemaV1Enabled, readShow } from "../src/schema/adapter";
-import { legacySnapshotFromFrontmatter, readLegacyShow } from "../src/schema/legacy";
-import { runMigrations, type MigrationStep } from "../src/schema/migrate";
-import { SHOW_DATA_DIR, showFileRelPath } from "../src/schema/types";
-import { parseShowIndexV1, parseShowV1 } from "../src/schema/v1";
-import { CURRENT_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION, detectSchemaVersion } from "../src/schema/version";
+import { isSchemaV1Enabled, readShow } from "../src/core/schema/adapter";
+import { legacySnapshotFromFrontmatter, readLegacyShow } from "../src/core/schema/legacy";
+import { runMigrations, type MigrationStep } from "../src/core/schema/migrate";
+import { SHOW_DATA_DIR, showFileRelPath } from "../src/core/schema/types";
+import { parseShowIndexV1, parseShowV1 } from "../src/core/schema/v1";
+import { CURRENT_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION, detectSchemaVersion } from "../src/core/schema/version";
 
 let pass = 0;
 let fail = 0;

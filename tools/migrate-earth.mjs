@@ -2,7 +2,7 @@
 //
 // 数据源是**正在运行的插件索引**（CDP dump），不是拿脚本再解析一遍笔记——
 // 再解析就会有两套解析器，而"两套各自理解同一份数据"正是这次要消灭的东西。
-// 默认只预览（写 verify/earth.preview.yaml）；加 --apply 才写库根。
+// 默认只预览（写 verify/earth.preview.yaml，目录不在时自动重建；该目录已归档、gitignore）；加 --apply 才写库根。
 // 笔记侧那一行 `方舆: <id>` 是第 6 步，本脚本不碰笔记。
 import { dump as yamlDump, load as yamlLoad } from "js-yaml";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -122,7 +122,7 @@ const yaml = "# 方舆 · 地球图数据（由 tools/migrate-earth.mjs 生成�
 
 // ---- 4. 落盘或预览 ----------------------------------------------------------
 const outPath = APPLY ? DATA_DIR + "/earth.yaml" : "verify/earth.preview.yaml";
-if (APPLY) mkdirSync(DATA_DIR + "/snapshots", { recursive: true });
+mkdirSync(APPLY ? DATA_DIR + "/snapshots" : "verify", { recursive: true });
 writeFileSync(outPath, yaml);
 if (APPLY) writeFileSync(DATA_DIR + "/snapshots/earth-" + TODAY + ".yaml", yaml);
 console.log(`${APPLY ? "已写" : "预览写到"} ${outPath}：points ${points.length} · groups ${groups.length} · ${(yaml.length / 1024).toFixed(1)} KB`);

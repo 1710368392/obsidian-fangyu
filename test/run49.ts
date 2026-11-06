@@ -5,10 +5,10 @@
 //  ③ 冲突样本能被识别成结构化告警，且不静默丢任何顺序条目。
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { resolveShowId, showIdForStoryPath } from "../src/schema/id";
-import { diagnoseShowIndex, moveStoryPath, type IndexIssue } from "../src/schema/indexFile";
-import type { ShowIndexV1 } from "../src/schema/types";
-import { parseShowIndexV1 } from "../src/schema/v1";
+import { resolveShowId, showIdForStoryPath } from "../src/core/schema/id";
+import { diagnoseShowIndex, moveStoryPath, type IndexIssue } from "../src/core/schema/indexFile";
+import type { ShowIndexV1 } from "../src/core/schema/types";
+import { parseShowIndexV1 } from "../src/core/schema/v1";
 
 let pass = 0;
 let fail = 0;

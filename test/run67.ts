@@ -8,7 +8,7 @@
 //   ⑤ 路线数据的 `FangyuRoute.routeBranches` 只是同形声明，索引不解析。
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { parseShowV1, toUnifiedShow } from "../src/schema/v1";
+import { parseShowV1, toUnifiedShow } from "../src/core/schema/v1";
 import { presenceTrackSpans, sampleTrack } from "../src/core/anim/track";
 import { TimeMap } from "../src/core/anim/timeMap";
 import { buildRouteGeometry, type RoutesScreenPoint } from "../src/map/render/routes";
