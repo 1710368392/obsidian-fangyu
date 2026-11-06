@@ -173,8 +173,8 @@ export function renderPoint(
     }
   }
 
-  // 图标：显式指定的不受设置里的「图标总开关」管，但**仍受尺寸闸 MARKER.iconMinR 拦**——
-  // 权重 1 的点（r=6.6）连显式写了图标也不画。要豁免得改 marker.ts 那道闸，不是改这里。
+  // 图标：显式指定的不受设置里的「图标总开关」管；也没有尺寸闸——低权重点一样画。
+  // 白盘随半径自适应，但剪影字号有下限（markerSpec.iconMinGlyph），最小也看得见。
   const layerIcon = layer?.icon;
   const iconName = place.icon && iconPath(place.icon)
     ? place.icon

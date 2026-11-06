@@ -82,10 +82,10 @@ async function main() {
   ok(MARKER.radiusMin === MARKER.radiusBase, "权重 0 的基础半径就是下限", `${MARKER.radiusBase} vs ${MARKER.radiusMin}`);
   const rAt = (w: number) => clamp(MARKER.radiusBase + MARKER.radiusPerWeight * w, MARKER.radiusMin, MARKER.radiusMax);
   ok(rAt(3) <= MARKER.radiusMax, "最大权重不能顶破半径上限", String(rAt(3)));
-  // 这条是**已知现状**而不是理想：权重 1 的点过不了图标尺寸闸，
-  // 连笔记里显式写了 图标: 也不画。改这个数的人必须先知道自己在动它。
-  ok(rAt(1) < MARKER.iconMinR, "权重 1 的点应当落在图标闸之下（现状：写了图标也不画）", `r=${rAt(1)} gate=${MARKER.iconMinR}`);
-  ok(rAt(2) >= MARKER.iconMinR, "权重 2 起必须能画图标", `r=${rAt(2)} gate=${MARKER.iconMinR}`);
+  // 图标闸已放开：所有半径都能画图标；白盘有下限，保证剪影 ≥ iconMinGlyph
+  const iconDiscR = (r: number) => Math.max(r * MARKER.discRatio, MARKER.iconMinGlyph / MARKER.glyphRatio);
+  ok(iconDiscR(rAt(1)) * MARKER.glyphRatio >= MARKER.iconMinGlyph, "权重 1 的点也能画图标且剪影不小于下限", `r=${rAt(1)} glyph=${iconDiscR(rAt(1)) * MARKER.glyphRatio}`);
+  ok(iconDiscR(rAt(1)) > rAt(1), "图标白盘仍比光点大", `${iconDiscR(rAt(1))} vs ${rAt(1)}`);
   ok(MARKER.discRatio > 1 && MARKER.glyphRatio > 1, "白盘比光点大、字形比白盘小但仍大于半径", `${MARKER.discRatio}/${MARKER.glyphRatio}`);
   ok(MARKER.degradeRatio < 1, "降级实心圆必须小于原半径", String(MARKER.degradeRatio));
   ok(MARKER.stateGrow > 0, "选中/拖拽必须真的变大", String(MARKER.stateGrow));

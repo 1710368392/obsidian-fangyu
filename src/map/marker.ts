@@ -113,11 +113,12 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
   ctx.save();
   ctx.globalAlpha = m.alpha;
 
-  const icon = r >= MARKER.iconMinR && m.icon ? m.icon : null;
+  const icon = m.icon ?? null;
 
   if (icon) {
-    // 白底盘 + 细彩环 + 实心剪影：图标坐在白底上才清晰，也不会被地图吃掉
-    const discR = r * MARKER.discRatio;
+    // 白底盘 + 细彩环 + 实心剪影：图标坐在白底上才清晰，也不会被地图吃掉。
+    // 低权重点不再被闸掉；盘随 r 自适应，但剪影字号有下限，最小的点也看得见。
+    const discR = Math.max(r * MARKER.discRatio, MARKER.iconMinGlyph / MARKER.glyphRatio);
     ctx.save();
     ctx.shadowColor = MARKER.discShadow;
     ctx.shadowBlur = MARKER.discShadowBlur;

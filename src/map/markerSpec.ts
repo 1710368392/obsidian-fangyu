@@ -8,7 +8,7 @@
  *  `marks.ts`（装配与聚合）；灰影系数 `GHOST_ALPHA` 属于时间轨，留在 `mapView.ts`。
  */
 
-/** 单个标记：半径、状态增幅、降级闸、图标闸、白盘、状态环 */
+/** 单个标记：半径、状态增幅、降级闸、图标尺寸下限、白盘、状态环 */
 export const MARKER = {
   /** 半径 = radiusBase + radiusPerWeight × 权重，钳在 [radiusMin, radiusMax]。
    *  权重 ≥ 3.45 就顶到上限 12px——所以"权重"实际只有约 3.5 档有效。 */
@@ -32,11 +32,11 @@ export const MARKER = {
   auraLineRatio: 0.2,
   auraLineMin: 0.9,
 
-  /** 图标尺寸闸：r < iconMinR 不画图标。
-   *  ⚠ 连笔记里**显式指定**的图标也被这道闸拦掉——marks.ts 那句注释说的"永远生效"
-   *  只对"不受设置里的图标总开关管"成立。权重 1 的点（r=6.6）因此永远没有图标。 */
-  iconMinR: 7,
-  /** 白底盘：半径 = r × discRatio，实心剪影 = 盘半径 × glyphRatio（剪影会略微压出盘外） */
+  /** 图标不再按半径设闸：低权重点也能有图标。白盘半径按 discRatio 自适应，
+   *  但剪影字号有下限 iconMinGlyph，保证最小的点也看得见。 */
+  iconMinGlyph: 10,
+  /** 白底盘：半径 = max(r × discRatio, iconMinGlyph / glyphRatio)，
+   *  实心剪影 = 盘半径 × glyphRatio（剪影会略微压出盘外） */
   discRatio: 1.42,
   discAlpha: 0.97,
   discShadow: "rgba(60,52,40,0.16)",
