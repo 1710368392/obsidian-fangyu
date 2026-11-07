@@ -9,7 +9,8 @@ import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
-import { LAYER_PALETTE } from "./palette";
+import { LAYER_PALETTE, PLACE_PALETTE } from "./palette";
+import { noteRefsOf, type NoteRefs } from "../index/backrefs";
 import {
   appendRouteBookItem,
   emptyRouteBook,
@@ -74,7 +75,8 @@ export type PlaceFieldEdit =
   | { kind: "hierarchy"; value: string | null }
   | { kind: "exists"; value: string | null }
   | { kind: "coord"; lat: number; lng: number }
-  | { kind: "icon"; icon: string | null };
+  | { kind: "icon"; icon: string | null }
+  | { kind: "weight"; value: number };
 
 /** 属性面板 / 图标库 / 新建层与标点菜单：只通过 host 反查视图与另外两个 UI 模块。 */
 export interface PropsPanelHost {
@@ -98,6 +100,12 @@ export interface PropsPanelHost {
   layerOf(p: Place): DockLayer | null;
   /** 标点身份字段写回（即时落盘 + 撤销项；false = 没写成，调用方把界面值退回） */
   writePlaceField(p: Place, op: PlaceFieldEdit): Promise<boolean>;
+  /** 标点外观覆盖（样式: 块）：与状态栏快捷条同一份写入；null = 还原图层默认 */
+  writePlaceStyle(p: Place, style: PlaceStyle | null): void;
+  /** 行政反查：点落在哪个省 / 国家；没有边界数据时返回空串（界面整行不显示） */
+  adminAreaOf(p: Place): string;
+  /** 跳到某场演出（切场 + 打开演出台；对应轨道由演出台自己按素材 key 定位） */
+  openShowRef(storyPath: string): void;
   mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null;
   mapPickBarEl: HTMLElement | null;
   mapWrap: HTMLElement;
@@ -1560,7 +1568,7 @@ export class PropsPanel {
       };
     };
 
-    // ── ① 身份：名称 / 归属图层 / 坐标 ──
+    // ── ① 身份：名称 / 文件 · 路径 / 归属图层 ──
     sec("身份");
     // 多地点笔记的 `地点:` 列表项：层级/存在/名称 都是条目内字段，顶层改写会误伤同篇其它点
     const topLevel = p.source.field === "coord";
@@ -1602,6 +1610,11 @@ export class PropsPanel {
         text: ` · 改名会牵动按名字匹配的路线站点（写链接的不受影响）`,
       });
     }
+    {
+      const meta = container.createDiv({ cls: "fy-props-path" });
+      meta.setText(`《${p.title}》${p.path ? ` · ${p.path}` : ""}`);
+      meta.title = p.path;
+    }
 
     const layerRow = row("归属图层");
     {
@@ -1642,6 +1655,8 @@ export class PropsPanel {
       }
     }
 
+    // ── ② 位置：坐标 / 层级 / 所属地 ──
+    sec("位置");
     const coordRow = row("坐标");
     const curCoord = `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
     if (p.world) {
@@ -1670,10 +1685,14 @@ export class PropsPanel {
       void navigator.clipboard.writeText(curCoord);
       new Notice("坐标已复制");
     };
+    if (!p.world) {
+      const center = coordRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "居中" });
+      center.title = "把地图移到这个点";
+      center.onclick = () =>
+        this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.host.zoom, 11), 320);
+    }
     if (p.world) value(row("世界"), p.world);
 
-    // ── ② 存在：层级 / 存在（单点与列表项同一位置、同一类控件）──
-    sec("存在");
     const hierRow = row("层级");
     {
       const inp = hierRow.createEl("input", { cls: "fy-props-edit", type: "text" });
@@ -1688,6 +1707,17 @@ export class PropsPanel {
         if (!ok) inp.value = p.hierarchy ?? "";
       };
     }
+    {
+      const area = this.host.adminAreaOf(p);
+      if (area) {
+        const r = row("所属地");
+        r.createSpan({ cls: "fy-props-n", text: area });
+        r.title = "按坐标落在哪一级行政区（只读；来自已加载的行政边界）";
+      }
+    }
+
+    // ── ③ 时间：存在（清空 = 一直存在）──
+    sec("时间");
     const existsRow = row("存在");
     if (topLevel || p.source.field === "list") {
       const spans = spansOf(p);
@@ -1707,7 +1737,7 @@ export class PropsPanel {
       value(existsRow, p.start != null ? (spansOf(p).length > 1 ? formatSpansDisplay(spansOf(p)) : formatSpan(p)) : "一直存在");
     }
 
-    // ── ③ 外观：图标 / 样式入口（多地点整篇共享的提示放段首）──
+    // ── ④ 外观：图标 / 样式入口（多地点整篇共享的提示放段首）──
     sec("外观");
     if (sameNote > 1) {
       const warn = container.createDiv({
@@ -1716,7 +1746,6 @@ export class PropsPanel {
       });
       warn.style.color = "var(--text-warning)";
     }
-    value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
     const iconRow = row("图标");
     {
       const eff = this.iconSourceOf(p, l);
@@ -1772,24 +1801,161 @@ export class PropsPanel {
         }
       };
     }
-    const styleRow = row("样式");
-    if (l) {
-      styleRow.createSpan({ cls: "fy-props-n", text: `图层「${l.name}」` });
-      const go = styleRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "图层样式 →" });
-      go.title = "属性面板切到这一层的样式（形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度）";
-      go.onclick = () => this.host.panel.focusLayerRow(l.id);
-    } else {
-      styleRow.createSpan({ cls: "fy-props-n", text: "无归属图层：先拖进一个图层，形状 / 颜色 / 大小再跟着层样式走" });
-      container.createDiv({
-        cls: "fy-muted",
-        text: "这个点没有归属图层，现在列在图层页的「未收纳标点」里；拖进一个图层即可收编。",
-      });
+    const st = p.style ?? {};
+
+    const colorRow = row("颜色");
+    {
+      const sw = colorRow.createDiv({ cls: "fy-props-swatches" });
+      const layerColor = l?.style.color;
+      const cur = st.color ?? layerColor ?? "";
+      for (const c of PLACE_PALETTE) {
+        const i = sw.createEl("i", { attr: { style: `background:${c}` } });
+        i.toggleClass("on", c.toLowerCase() === cur.toLowerCase());
+        i.title = c === layerColor ? `${c}（层默认）` : c;
+        i.onclick = () => this.host.writePlaceStyle(p, { ...st, color: c });
+      }
     }
 
-    // ── ④ 本场与动作：本场状态 → 加入本场 → 打开笔记 / 居中 / 复制 / 删除 ──
-    sec("本场与动作");
+    const shapeRow = row("形状");
+    {
+      const seg = shapeRow.createDiv({ cls: "fy-props-seg" });
+      const opts: Array<[string, string]> = [
+        ["落点", ""],
+        ["圆", "circle"],
+        ["方", "square"],
+        ["菱", "diamond"],
+        ["三角", "triangle"],
+      ];
+      for (const [label, val] of opts) {
+        const b = seg.createEl("button", { cls: "fy-lvbtn", text: label });
+        b.toggleClass("on", (st.shape ?? "") === val);
+        b.onclick = () => {
+          const next = { ...st };
+          if (val) next.shape = val as PlaceStyle["shape"];
+          else delete next.shape;
+          this.host.writePlaceStyle(p, next);
+        };
+      }
+    }
+
+    const sizeRow = row("大小");
+    {
+      const baseSize = l?.style.size ?? 6;
+      const inp = sizeRow.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "4", max: "14", step: "1" } });
+      inp.value = String(st.size ?? baseSize);
+      const val = sizeRow.createSpan({ cls: "fy-props-n", text: String(st.size ?? baseSize) });
+      inp.onchange = () => {
+        val.setText(String(inp.value));
+        this.host.writePlaceStyle(p, { ...st, size: Number(inp.value) });
+      };
+    }
+
+    const opacityRow = row("透明度");
+    {
+      const inp = opacityRow.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "0", max: "100", step: "1" } });
+      inp.value = String(Math.round((st.opacity ?? 1) * 100));
+      const val = opacityRow.createSpan({ cls: "fy-props-n", text: `${inp.value}%` });
+      inp.title = "点级透明度，与图层不透明度相乘；100% = 不覆盖";
+      inp.onchange = () => {
+        const next = { ...st };
+        const pct = Number(inp.value);
+        if (pct >= 100) delete next.opacity;
+        else next.opacity = pct / 100;
+        val.setText(`${inp.value}%`);
+        this.host.writePlaceStyle(p, next);
+      };
+    }
+
+    const fontRow = row("字号");
+    {
+      const layerFont = l?.style.pointLabelSize;
+      const inp = fontRow.createEl("input", { type: "range", cls: "fy-style-range", attr: { min: "0", max: "24", step: "1" } });
+      inp.value = String(st.labelSize ?? 0);
+      const val = fontRow.createSpan({
+        cls: "fy-props-n",
+        text: st.labelSize != null ? String(st.labelSize) : layerFont != null ? `${layerFont}·层` : "自动",
+      });
+      inp.title = "点名字号；0 = 自动（图层默认或按权重）";
+      inp.onchange = () => {
+        const v = Number(inp.value);
+        const next = { ...st };
+        if (v <= 0) delete next.labelSize;
+        else next.labelSize = Math.max(8, Math.min(24, v));
+        val.setText(v <= 0 ? (layerFont != null ? `${layerFont}·层` : "自动") : String(next.labelSize));
+        this.host.writePlaceStyle(p, next);
+      };
+    }
+
+    value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
+
+    const weightRow = row("权重");
+    {
+      const cur = p.manualWeight != null ? String(p.manualWeight) : "";
+      const inp = weightRow.createEl("input", {
+        cls: "fy-props-edit is-mono",
+        type: "number",
+        attr: { min: "1", max: "3", step: "1" },
+      });
+      inp.value = cur;
+      inp.placeholder = "2（默认）";
+      inp.title = "1–3 的整数，2 是默认；写顶层「权重:」或条目内权重，可撤销";
+      inp.onchange = async () => {
+        const text = inp.value.trim();
+        if (!text) {
+          new Notice("方舆：权重不能为空（默认 2，不会写入空值）", 6000);
+          inp.value = cur;
+          return;
+        }
+        const n = Number(text);
+        if (!Number.isInteger(n) || n < 1 || n > 3) {
+          new Notice("方舆：权重只收 1–3 的整数，未写入", 6000);
+          inp.value = cur;
+          return;
+        }
+        if (cur && Number(cur) === n) return;
+        const ok = await this.host.writePlaceField(p, { kind: "weight", value: n });
+        if (!ok) inp.value = cur;
+      };
+    }
+    container.createDiv({ cls: "fy-props-hint", text: "越高越优先出名称、标记越大；2 是默认，4 以上无额外效果" });
+
+    // ── ⑤ 关系：本场 / 引用（只读反向表，点开可跳）──
+    sec("关系");
     this.renderShowContext(container, "p:" + p.id, p, true);
 
+    const refRow = row("引用");
+    if (!p.path) {
+      value(refRow, "—", true);
+    } else {
+      const refs = noteRefsOf(this.host.plugin, p.path);
+      const total = refs.routes.length + refs.shows.length;
+      if (!total) {
+        value(refRow, "未被引用");
+      } else {
+        const v = refRow.createSpan({
+          cls: "fy-props-value fy-props-ref",
+          text: `路线 ${refs.routes.length} 条 · 演出 ${refs.shows.length} 场`,
+        });
+        v.tabIndex = 0;
+        v.setAttribute("role", "button");
+        v.title = "只读：点开看逐条引用，可跳到路线或演出";
+        const openRefs = () =>
+          new NoteRefsModal(this.host.app, p, refs, {
+            route: (path) => this.host.focusRouteByPath(path),
+            show: (storyPath) => this.host.openShowRef(storyPath),
+          }).open();
+        v.onclick = openRefs;
+        v.onkeydown = (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            openRefs();
+          }
+        };
+      }
+    }
+
+    // ── 底部动作区（与上面用分隔线隔开；居中只留在坐标行）──
+    container.createDiv({ cls: "fy-props-divider" });
     const actions = container.createDiv({ cls: "fy-props-actions" });
     const act = (text: string, title: string, fn: () => void) => {
       const b = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text });
@@ -1797,11 +1963,8 @@ export class PropsPanel {
       b.onclick = fn;
     };
     act("打开笔记", "在右侧标签打开这篇地点笔记", () => this.openPlaceNote(p));
-    act("居中", "把地图移到这个点", () =>
-      this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.host.zoom, 11), 320)
-    );
     act("复制行", "复制「名称 · 年代 · 所属地 · 坐标 · 链接」", () => this.copyPlaceLine(p));
-    act("删除", "只摘插件字段（坐标 / 图层 / 层级 / 存在 / 图标），文件与正文保留，Ctrl+Z 可撤销", () =>
+    act("删除标点", "只摘插件字段（坐标 / 图层 / 层级 / 存在 / 图标），文件与正文保留，Ctrl+Z 可撤销", () =>
       void this.host.panel.unmarkPlace(p)
     );
 
@@ -2611,5 +2774,57 @@ class SharedIconConfirmModal extends Modal {
   onClose() {
     this.contentEl.empty();
     this.finish(false);
+  }
+}
+
+/** 引用的逐条清单：只读展示，点一条就跳过去（路线选中聚焦 / 演出切场开台）。 */
+class NoteRefsModal extends Modal {
+  constructor(
+    app: App,
+    private place: Place,
+    private refs: NoteRefs,
+    private go: { route: (path: string) => void; show: (storyPath: string) => void }
+  ) {
+    super(app);
+  }
+
+  onOpen() {
+    styleFangyuModal(this);
+    this.titleEl.setText(`引用 · ${this.place.label || this.place.title}`);
+    const box = this.contentEl.createDiv({ cls: "fy-ref-list" });
+    const section = (title: string) => box.createDiv({ cls: "fy-ref-sec", text: title });
+    const rowOf = (name: string, sub: string, run: () => void) => {
+      const b = box.createDiv({ cls: "fy-ref-row" });
+      b.tabIndex = 0;
+      b.setAttribute("role", "button");
+      b.createSpan({ cls: "fy-ref-name", text: name });
+      b.createSpan({ cls: "fy-ref-path", text: sub });
+      const act = () => {
+        this.close();
+        run();
+      };
+      b.onclick = act;
+      b.onkeydown = (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          act();
+        }
+      };
+    };
+    if (this.refs.routes.length) {
+      section(`路线 · ${this.refs.routes.length} 条`);
+      for (const r of this.refs.routes) rowOf(r.name || r.path, r.path, () => this.go.route(r.path));
+    }
+    if (this.refs.shows.length) {
+      section(`演出 · ${this.refs.shows.length} 场`);
+      for (const s of this.refs.shows) rowOf(s.name || s.storyPath, s.storyPath, () => this.go.show(s.storyPath));
+    }
+    if (!this.refs.routes.length && !this.refs.shows.length) {
+      box.createDiv({ cls: "fy-muted", text: "未被引用" });
+    }
+  }
+
+  onClose() {
+    this.contentEl.empty();
   }
 }

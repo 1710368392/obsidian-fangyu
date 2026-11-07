@@ -16,6 +16,7 @@ import {
   PLACE_ICON_KEYS,
   PLACE_LAYER_KEYS,
   PLACE_TYPE_KEYS,
+  PLACE_WEIGHT_KEYS,
   ROUTE_BRUSH_KEYS,
   ROUTE_LAYER_KEYS,
   ROUTE_STYLE_KEYS,
@@ -254,7 +255,7 @@ export function patchListItemField(
   raw: string,
   sourceKey: string,
   sourceIndex: number,
-  field: "layer" | "exists" | "hierarchy" | "icon" | "name",
+  field: "layer" | "exists" | "hierarchy" | "icon" | "name" | "weight",
   value: string | null
 ): PatchResult {
   const { lines, eol } = splitDocument(raw);
@@ -284,8 +285,8 @@ export function patchListItemField(
   const objectItem = isObjectItem(lines, item);
   let next: string[] | null = null;
   if (!objectItem) {
-    if (field === "layer" || field === "icon") {
-      const slot = field === "layer" ? "图层" : "图标";
+    if (field === "layer" || field === "icon" || field === "weight") {
+      const slot = field === "layer" ? "图层" : field === "icon" ? "图标" : "权重";
       return { raw, blocked: `这条是单行管道写法，没有${slot}槽位；${slot}请改成对象写法（\`- 名称:\` + 缩进的 \`${slot}:\`）` };
     }
     if (field === "name") {
@@ -307,7 +308,9 @@ export function patchListItemField(
             ? PLACE_EXIST_KEYS
             : field === "icon"
               ? PLACE_ICON_KEYS
-              : PLACE_HIERARCHY_KEYS;
+              : field === "weight"
+                ? PLACE_WEIGHT_KEYS
+                : PLACE_HIERARCHY_KEYS;
     next = replaceOrInsertField(lines, item, keys, value);
   }
   return { raw: joinDocument(next, eol) };

@@ -3063,6 +3063,102 @@ body.theme-dark .fy-chip-tint {
   padding: 6px 2px 2px;
 }
 
+/* 底部动作区与上面内容的分隔线（居中只留在坐标行，不再重复） */
+.fy-props-divider {
+  height: 1px;
+  margin: 8px 2px 0;
+  background: var(--background-modifier-border);
+}
+
+/* 名称下的小字：《文件名》· 路径（路径过长省略，完整值在 title） */
+.fy-props-path {
+  padding: 0 2px 4px;
+  font-size: 10px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 字段下的一行小字提示（年代语法 / 权重说明） */
+.fy-props-hint {
+  padding: 0 2px 4px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+/* 行内说明小字（坐标只读原因、整篇归属提示等） */
+.fy-props-n {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+/* 外观段：颜色色块排 */
+.fy-props-swatches {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.fy-props-swatches i {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1px solid var(--background-modifier-border);
+  cursor: pointer;
+}
+.fy-props-swatches i.on {
+  outline: 1px solid var(--text-normal);
+  outline-offset: 1px;
+}
+
+/* 关系段：引用计数一行（点开清单） */
+.fy-props-ref {
+  cursor: pointer;
+  color: var(--text-normal);
+}
+.fy-props-ref:hover,
+.fy-props-ref:focus-visible {
+  color: var(--text-accent);
+}
+
+/* 引用清单弹窗：路线 / 演出分组，逐条可点跳转 */
+.fy-ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fy-ref-sec {
+  margin: 8px 0 2px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.fy-ref-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.fy-ref-row:hover,
+.fy-ref-row:focus-visible {
+  background: var(--background-modifier-hover);
+}
+.fy-ref-name {
+  font-size: 12px;
+  color: var(--text-normal);
+}
+.fy-ref-path {
+  font-size: 10px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 外观段图标卡（2026-11-07 方案 C）：27px 图标块 + 两行（生效图标名 / 来源），整卡可点。
    来源三种（本笔记 / 来自图层「X」/ 自动推导）靠第二行区分；多地点加锁标记并写
    「整篇共享 · N 个点」，边框与来源文字转暖色提醒。 */

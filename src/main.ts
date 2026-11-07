@@ -964,6 +964,12 @@ export default class FangyuPlugin extends Plugin {
     return this.showRuntime.byPath.has(normalizeStoryPath(storyPath)) ? "v1" : "legacy";
   }
 
+  /** 只读：v1 演出全表（属性面板的引用反查用；v1 关闭时为空，不回退旧格式）。 */
+  allShows(): ShowV1[] {
+    if (this.settings.schemaV1 === false) return [];
+    return Array.from(this.showRuntime.byPath.values());
+  }
+
   /** 把轨道写进演出文件；成功后就地更新内存缓存，地图/谱面下一次 refresh 立即读到。
    *  这是轨道的**唯一写路径**：v1 开启时，缺失演出映射会先显式登记再写；v1 关闭时只读，不写笔记。 */
   async writeStoryLanes(storyPath: string, lanes: string[][]): Promise<"v1" | "legacy" | "failed"> {

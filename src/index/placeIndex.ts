@@ -115,6 +115,9 @@ export interface Place {
   previewTier?: "国" | "省" | "市";
   /** 重要度：手动 权重 > 内链数 + 体量 */
   weight: number;
+  /** 原文显式写的权重（顶层 `权重:` 或条目内）；没写 = undefined。
+   *  只用于属性面板回显，避免把算出来的重要度当成用户手写的值。 */
+  manualWeight?: number;
   /** 记下坐标来自哪个字段，便于拖拽后精确回写 */
   source: { key: string; field: "coord" | "list"; index: number };
   /** 动画 L2：单条覆盖（动效:） */
@@ -802,6 +805,8 @@ export class PlaceIndex {
       }
     }
     let curWeight = 1;
+    /** 顶层显式 `权重:`；没写时保持 undefined（与算出来的 curWeight 区分） */
+    let curManualWeight: number | undefined;
     let curIcon = "";
     let curPreview: "hover" | "always" | undefined;
     let curPreviewTier: "国" | "省" | "市" | undefined;
@@ -1048,7 +1053,9 @@ export class PlaceIndex {
       const manual = Number(pick(fm, ["权重", "weight"]));
       if (isFinite(manual) && manual > 0) {
         curWeight = manual;
+        curManualWeight = manual;
       } else {
+        curManualWeight = undefined;
         const inl = backlinks.get(file.path) || 0;
         const kb = file.stat.size / 1024;
         curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
@@ -1188,6 +1195,7 @@ export class PlaceIndex {
           mtime: file.stat.mtime,
           ctime: file.stat.ctime,
           weight: item?.weight ?? curWeight,
+          manualWeight: item?.weight ?? curManualWeight,
           icon,
           style,
           preview: item?.preview ?? curPreview,
@@ -1233,6 +1241,7 @@ export class PlaceIndex {
             px,
             py,
             weight: curWeight,
+            manualWeight: curManualWeight,
             icon: curStyle?.icon ?? (curIcon || undefined),
             style: curStyle,
             preview: curPreview,

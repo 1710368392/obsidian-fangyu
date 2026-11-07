@@ -1123,53 +1123,7 @@ export class FangyuMapView extends ItemView {
       writeRaw: (path, raw) => this.writeRaw(path, raw),
       clearMapSelection: () => this.clearMapSelection(),
       syncStatus: () => this.updateStatus(),
-      switchShow: async (path, name) => {
-        // 演出台的切场不走 plugin.switchScope 的全局 refreshViews（那条链在当前球体视图里
-        // 会卡在取景/刷新中间态，导致列表切了、谱面没刷新）。这里只做演出台需要的四步：
-        // 设置 activeScene → 重建索引 → 重建时间域 → 刷新本视图；其它地图视图下次切到时自会重建。
-        try {
-          const prev = this.plugin.settings.activeScene;
-          if (path) this.clearTimeFilter();
-          this.plugin.settings.activeScene = path;
-          // 熄灭 = 留在原图志范围内浏览全部素材；点「全库一图」才真正跳出范围
-          if (path) {
-            this.plugin.settings.browseScope = "";
-            this.plugin.settings.browseScopeName = "";
-          } else if (prev) {
-            const folder = prev.split("/").slice(0, -1).join("/");
-            this.plugin.settings.browseScope = folder;
-            this.plugin.settings.browseScopeName =
-              folder.split("/").pop()?.replace(/\.fangyu$/i, "") || "图志";
-            // 演出调度只在内存里覆盖聚焦；熄灭时收回覆盖，settings.focus 原样还用户
-            this.plugin.setActFocus(null);
-          }
-          // 切场 / 熄灭：上一场的上场层覆盖立刻作废，画面交还图层管理
-          this.showLayers = null;
-          // 直接写盘：saveSettings 会顺带触发全局 refreshViews，那条链在当前球体视图会卡住
-          await this.plugin.saveData(this.plugin.settings);
-          await this.plugin.index.rebuild({
-            activeScene: path,
-            browseScope: this.plugin.settings.browseScope,
-          });
-          this.updateTimeBounds();
-          this.refresh();
-          // 熄灭 = 浏览全部素材，不该停在演出的最后一年；年份归 null 才会显示全部存世态。
-          if (!path) this.setYear(null);
-          this.invalidate();
-          if (this.plugin.index.places.length) this.fitToPlaces(this.plugin.index.places, false);
-          else this.fitAll(false);
-          this.updateStatus(true);
-          new Notice(
-            path
-              ? `方舆：演出 → ${name || path.split("/").pop()}`
-              : `方舆：演出已熄灭 · 浏览「${this.plugin.settings.browseScopeName || "全部"}」`
-          );
-        } catch (e) {
-          console.error("[fangyu] 演出台切场失败", e);
-          this.refresh();
-          this.invalidate();
-        }
-      },
+      switchShow: async (path, name) => this.switchShowTo(path, name),
       createShow: (opts) => this.createShowNote(opts),
       duplicateShow: () => this.duplicateShowNote(),
       toggleRowHidden: (id) => this.toggleShowRow(id),
@@ -1246,6 +1200,87 @@ export class FangyuMapView extends ItemView {
   }
 
   private _trkRebuild = 0;
+
+  /** 切场 / 熄灭（演出台与属性面板「引用 → 跳到演出」共用）。
+   *  不走 plugin.switchScope 的全局 refreshViews：那条链在当前球体视图里会卡在取景/刷新中间态。 */
+  async switchShowTo(path: string, name?: string): Promise<void> {
+    try {
+      const prev = this.plugin.settings.activeScene;
+      if (path) this.clearTimeFilter();
+      this.plugin.settings.activeScene = path;
+      // 熄灭 = 留在原图志范围内浏览全部素材；点「全库一图」才真正跳出范围
+      if (path) {
+        this.plugin.settings.browseScope = "";
+        this.plugin.settings.browseScopeName = "";
+      } else if (prev) {
+        const folder = prev.split("/").slice(0, -1).join("/");
+        this.plugin.settings.browseScope = folder;
+        this.plugin.settings.browseScopeName = folder.split("/").pop()?.replace(/\.fangyu$/i, "") || "图志";
+        // 演出调度只在内存里覆盖聚焦；熄灭时收回覆盖，settings.focus 原样还用户
+        this.plugin.setActFocus(null);
+      }
+      // 切场 / 熄灭：上一场的上场层覆盖立刻作废，画面交还图层管理
+      this.showLayers = null;
+      // 直接写盘：saveSettings 会顺带触发全局 refreshViews，那条链在当前球体视图会卡住
+      await this.plugin.saveData(this.plugin.settings);
+      await this.plugin.index.rebuild({
+        activeScene: path,
+        browseScope: this.plugin.settings.browseScope,
+      });
+      this.updateTimeBounds();
+      this.refresh();
+      // 熄灭 = 浏览全部素材，不该停在演出的最后一年；年份归 null 才会显示全部存世态。
+      if (!path) this.setYear(null);
+      this.invalidate();
+      if (this.plugin.index.places.length) this.fitToPlaces(this.plugin.index.places, false);
+      else this.fitAll(false);
+      this.updateStatus(true);
+      new Notice(
+        path
+          ? `方舆：演出 → ${name || path.split("/").pop()}`
+          : `方舆：演出已熄灭 · 浏览「${this.plugin.settings.browseScopeName || "全部"}」`
+      );
+    } catch (e) {
+      console.error("[fangyu] 演出台切场失败", e);
+      this.refresh();
+      this.invalidate();
+    }
+  }
+
+  /** 属性面板引用列表 → 跳到某一场演出：切场后打开演出台（轨道由演出台按素材 key 定位）。 */
+  async openShowRef(storyPath: string): Promise<void> {
+    await this.switchShowTo(storyPath);
+    this.openShowEditor();
+  }
+
+  /** 行政反查（只读）：坐标落在哪个省 / 哪个国家；边界没加载或落海 → 空串，界面整行不显示。 */
+  adminAreaOf(p: Place): string {
+    if (p.world) return "";
+    const inRing = (rings: number[][], lng: number, lat: number): boolean => {
+      let inside = false;
+      for (const ring of rings || []) {
+        if (!Array.isArray(ring) || ring.length < 6) continue;
+        let hit = false;
+        for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+          const xi = ring[i], yi = ring[i + 1], xj = ring[j], yj = ring[j + 1];
+          if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) hit = !hit;
+        }
+        if (hit) inside = !inside;
+      }
+      return inside;
+    };
+    for (const q of this.outline?.provinces ?? []) {
+      const [a, b, c, d] = q.box;
+      if (p.gLng < a || p.gLng > c || p.gLat < b || p.gLat > d) continue;
+      if (inRing(q.rings, p.gLng, p.gLat)) return q.name;
+    }
+    for (const k of this.world?.countries ?? []) {
+      const [a, b, c, d] = k.box;
+      if (p.gLng < a || p.gLng > c || p.gLat < b || p.gLat > d) continue;
+      if (inRing(k.rings, p.gLng, p.gLat)) return countryZh(k.name);
+    }
+    return "";
+  }
 
   openRouteStudio() {
     this.dock?.revealTool("routes");
@@ -3116,6 +3151,9 @@ export class FangyuMapView extends ItemView {
       invalidate: () => v.invalidate(),
       layerOf: (p) => v.layerOf(p),
       writePlaceField: (p, op) => v.writePlaceField(p, op),
+      writePlaceStyle: (p, st) => v.writePlaceStyle(p, st),
+      adminAreaOf: (p) => v.adminAreaOf(p),
+      openShowRef: (storyPath) => void v.openShowRef(storyPath),
       pushOp: (label, undo, redo) => v.pushOp(label, undo, redo),
       refresh: () => v.refresh(),
       routeColor: (r) => v.routeColor(r),
@@ -3951,6 +3989,36 @@ export class FangyuMapView extends ItemView {
       this.pushOp(`改名称 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
       await done();
       new Notice(`「${label}」已改名为「${v}」（只这一条）`);
+      return true;
+    }
+
+    // 权重：顶层 `权重:` / 列表项条目内权重（1–3 的整数，属性面板已拦非法值）
+    if (op.kind === "weight") {
+      const text = String(op.value);
+      if (p.source.field === "list") {
+        let blocked = "";
+        const r = await patchNote(this.app, p.path, (raw) => {
+          const res = patchListItemField(raw, p.source.key, p.source.index, "weight", text);
+          if (res.blocked) {
+            blocked = res.blocked;
+            return null;
+          }
+          return res.raw;
+        });
+        if (blocked) return fail(blocked);
+        if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+        if (r.changed) {
+          this.pushOp(`改权重 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+        }
+        await done();
+        return true;
+      }
+      const r = await patchNote(this.app, p.path, (raw) => setTopField(raw, ["权重", "weight"], text));
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+      if (r.changed) {
+        this.pushOp(`改权重 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+      }
+      await done();
       return true;
     }
 
