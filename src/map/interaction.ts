@@ -71,7 +71,9 @@ export interface InteractionHost {
   dragging: boolean;
   moved: boolean;
   lastPointer: ScreenPoint;
-  dragMode: "none" | "pan" | "place";
+  dragMode: "none" | "pan" | "place" | "box";
+  /** 左键框选：框内的标点进入多选（沿用图层页的多选集合与状态栏/样式条） */
+  boxSelect(ids: string[]): void;
   draggingPlace: Place | null;
   dragCoord: { lat: number; lng: number } | null;
   rotating: boolean;
@@ -140,6 +142,14 @@ export class Interaction {
   private markerStartScreen: ScreenPoint | null = null;
   /** 本次拖拽已锁定的射线角度（弧度，8 向之一）；松手或松开 Shift 即清空 */
   private dragAngle: RayAngle = null;
+  /** 左键框选起点（画布内坐标）；非空 = 这次拖动在拉选框，不平移地图 */
+  private boxStart: ScreenPoint | null = null;
+  /** 选框元素（挂在 mapWrap 上，pointer-events:none） */
+  private boxEl: HTMLElement | null = null;
+  /** 右键按下拖动：moved 为真才算平移；松手据此决定要不要压掉 contextmenu */
+  private rightPan: { moved: boolean } | null = null;
+  /** 一次右键拖动结束后紧随其后的那次 contextmenu 要吞掉 */
+  private suppressContext = false;
 
   constructor(private host: InteractionHost) {}
 
@@ -147,10 +157,28 @@ export class Interaction {
     const c = this.host.canvas;
 
     c.addEventListener("pointerdown", (ev: PointerEvent) => {
-      if (ev.button !== 0) return;
       const rect = c.getBoundingClientRect();
       const mx = ev.clientX - rect.left;
       const my = ev.clientY - rect.top;
+      // 右键按住 = 拖动平移（超过阈值才算拖动）；没移动就抬起由 contextmenu 照旧弹菜单
+      if (ev.button === 2) {
+        if (this.host.routeAddMode || this.host.stopsPick || this.host.mapPick || this.host.routeSketch) return;
+        this.rightPan = { moved: false };
+        this.host.dragging = true;
+        this.host.moved = false;
+        this.host.lastPointer = { x: ev.clientX, y: ev.clientY };
+        this.host.dragMode = "pan";
+        this.host.draggingPlace = null;
+        this.host.dragCoord = null;
+        this.host.markerPress(null);
+        this.pressScreen = { x: mx, y: my };
+        this.markerStartScreen = null;
+        this.dragAngle = null;
+        try { c.setPointerCapture(ev.pointerId); } catch (e) { /* 合成指针/窗口切换时没有活动 pointer */ }
+        return;
+      }
+      if (ev.button !== 0) return;
+      this.suppressContext = false; // 新的一次左键交互，清掉上回右键拖动留下的吞菜单标记
       // 加站模式：这一下只等 pointerup 落站，不拖地图/标点
       if (this.host.routeAddMode) {
         ev.preventDefault();
@@ -185,7 +213,11 @@ export class Interaction {
       this.host.dragging = true;
       this.host.moved = false;
       this.host.lastPointer = { x: ev.clientX, y: ev.clientY };
-      this.host.dragMode = hit ? "place" : "pan";
+      // 鼠标左键：压在标点上 = 拖标记；空白 = 框选（不再平移）。
+      // 触屏 / 手写笔保持原样：单指拖动 = 平移（它们没有右键可用，不能把平移抢走）
+      const mouse = ev.pointerType === "mouse";
+      this.host.dragMode = hit ? "place" : mouse ? "box" : "pan";
+      this.boxStart = !hit && mouse ? { x: mx, y: my } : null;
       this.host.draggingPlace = hit;
       this.host.markerPress(hit);
       this.host.dragCoord = hit ? { lat: hit.gLat, lng: hit.gLng } : null;
@@ -237,6 +269,13 @@ export class Interaction {
       if (Math.abs(dx) + Math.abs(dy) > 2) this.host.moved = true;
       if (this.host.moved) this.host.interactions++;
       this.host.lastPointer = { x: ev.clientX, y: ev.clientY };
+      if (this.rightPan) this.rightPan.moved = this.host.moved;
+
+      // 左键框选：只画选框，地图不动
+      if (this.host.dragMode === "box") {
+        if (this.host.moved) this.paintBox(mx, my);
+        return;
+      }
 
       if (this.host.dragMode === "place" && this.host.draggingPlace) {
         // 拖标记：只改临时坐标，松手才写库。
@@ -307,6 +346,24 @@ export class Interaction {
     c.addEventListener("pointerleave", () => this.setHover(null));
 
     const end = (ev: PointerEvent) => {
+      // 右键平移收尾：真拖动过就压掉紧随其后的 contextmenu，没移动则照旧弹菜单
+      if (this.rightPan) {
+        const panned = this.rightPan.moved;
+        this.rightPan = null;
+        this.host.dragging = false;
+        this.host.moved = false;
+        this.host.dragMode = "none";
+        this.host.markerPress(null);
+        this.host.rotating = false; // 松手那一帧就把一级区/省界/省名补回来
+        c.removeClass("is-dragging");
+        try {
+          c.releasePointerCapture(ev.pointerId);
+        } catch (e) {
+          /* ignore */
+        }
+        this.suppressContext = panned && ev.type === "pointerup";
+        return;
+      }
       if (this.host.routeAddMode) {
         const rect = c.getBoundingClientRect();
         const mx = ev.clientX - rect.left;
@@ -381,6 +438,17 @@ export class Interaction {
         return;
       }
       if (!this.host.dragging) return;
+      // 左键框选：松手才定选；空框不动现有选区（松手不顺手退选）
+      if (this.host.dragMode === "box") {
+        const start = this.boxStart;
+        this.boxStart = null;
+        this.clearBox();
+        if (ev.type === "pointerup" && start && this.host.moved) {
+          const rect = c.getBoundingClientRect();
+          const ids = this.boxIds(start, { x: ev.clientX - rect.left, y: ev.clientY - rect.top });
+          if (ids.length) this.host.boxSelect(ids);
+        }
+      }
       this.host.dragging = false;
       this.host.markerPress(null);
       this.host.rotating = false; // R5.2：松手那一帧就把一级区/省界/省名补回来
@@ -413,6 +481,11 @@ export class Interaction {
 
     c.addEventListener("contextmenu", (ev: MouseEvent) => {
       ev.preventDefault();
+      // 右键拖动平移后系统补发的那一次菜单：吞掉，别在松手处弹出来
+      if (this.suppressContext) {
+        this.suppressContext = false;
+        return;
+      }
       const rect = c.getBoundingClientRect();
       // 右键落在标点上 = 标点菜单（换层 / 建一个含它的新层）；
       // 落在空白处才是地图菜单（在此新建地点 / 复制坐标）
@@ -544,6 +617,43 @@ export class Interaction {
       }
     }
     return best;
+  }
+
+  /** 框选矩形：画在 mapWrap 上（坐标要算画布在容器里的偏移） */
+  private paintBox(x: number, y: number) {
+    const s = this.boxStart;
+    if (!s) return;
+    if (!this.boxEl) this.boxEl = this.host.mapWrap.createDiv({ cls: "fy-boxselect" });
+    const cr = this.host.canvas.getBoundingClientRect();
+    const wr = this.host.mapWrap.getBoundingClientRect();
+    const ox = cr.left - wr.left;
+    const oy = cr.top - wr.top;
+    this.boxEl.style.left = `${ox + Math.min(s.x, x)}px`;
+    this.boxEl.style.top = `${oy + Math.min(s.y, y)}px`;
+    this.boxEl.style.width = `${Math.abs(x - s.x)}px`;
+    this.boxEl.style.height = `${Math.abs(y - s.y)}px`;
+  }
+
+  private clearBox() {
+    this.boxEl?.remove();
+    this.boxEl = null;
+  }
+
+  /** 框内标点：与单击同一套可见性门槛——聚合/散开态不选、锁定层与球背面点跳过 */
+  private boxIds(a: ScreenPoint, b: ScreenPoint): string[] {
+    if (this.host.bubbles.length > 0 || this.host.effectiveTier(this.host.visiblePlaces()) > 0) return [];
+    const x0 = Math.min(a.x, b.x);
+    const x1 = Math.max(a.x, b.x);
+    const y0 = Math.min(a.y, b.y);
+    const y1 = Math.max(a.y, b.y);
+    const out: string[] = [];
+    for (const p of this.host.visiblePlaces()) {
+      if (this.host.layerOf(p)?.locked) continue;
+      const s = this.host.project(p);
+      if (s.visible === false) continue;
+      if (s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) out.push(p.id);
+    }
+    return out;
   }
 
   private handleClick(ev: PointerEvent) {
@@ -755,7 +865,7 @@ export class Interaction {
     return null;
   }
 
-  select(p: Place | null) {
+  select(p: Place | null, opts?: { fromPanel?: boolean }) {
     this.host.selected = p;
     this.host.invalidate();
     this.host.updateStatus();
@@ -767,12 +877,17 @@ export class Interaction {
       this.host.selectedRoutePath = null;
       this.host.updateStatus(true);
       this.host.selectedLayerId = l?.id ?? null;
-      this.host.panel.revealPlaceRow(p, l?.id ?? null);
+      // 面板里单击 = 只选中：行高亮由面板原地更新，不重建 DOM
+      // （重建会吃掉同一行的双击改名 / 双击聚焦）。
+      if (!opts?.fromPanel) this.host.panel.revealPlaceRow(p, l?.id ?? null);
       this.host.refreshTracks();
       // 先让演出台跟上，再刷属性面板：面板里那段演出检视要按新选中画
       this.host.onMapPlaceSelect(p);
     } else {
       this.host.panel.clearItemSelection();
+      // 退选只换属性面板内容，不替用户换工具坞页签（refreshToolBody 不动 slot.active）
+      this.host.dock.refreshToolBody("props");
+      return;
     }
     this.host.dock.refreshToolBody("props");
   }
@@ -795,8 +910,9 @@ export class Interaction {
     this.host.refreshTracks();
   }
 
-  /** 选中一条路线：顺带选中它挂靠的组 */
-  focusRoutePath(r: FangyuRoute) {
+  /** 选中一条路线：顺带选中它挂靠的组。
+   *  opts.fromPanel=true：面板里单击行，不重建面板 DOM（保留行内双击）。 */
+  focusRoutePath(r: FangyuRoute, opts?: { fromPanel?: boolean }) {
     if (this.host.selected) {
       this.host.selected = null;
       this.updateCard(null);
@@ -808,7 +924,7 @@ export class Interaction {
     this.host.selectedLayerId = gl?.id ?? null;
     this.host.focusLayerScroll = true;
     this.host.updateStatus(true);
-    this.host.panel.renderLayers();
+    if (!opts?.fromPanel) this.host.panel.renderLayers();
     this.host.dock.refreshToolBody("props");
     this.host.refreshTracks();
   }

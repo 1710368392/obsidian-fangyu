@@ -2738,12 +2738,12 @@ export class ShowEditor {
     if (edit) this.host.enterTextTarget();
   }
 
-  /** 画布点了空白：退出选中，编辑框随之收起 */
+  /** 画布点了空白：退出选中，编辑框随之收起。
+   *  只换属性面板内容，**不替用户翻页签**——在「图层」页点空白退选，页签该留在图层。 */
   clearSelectionFromCanvas(): void {
     if (!this.sel) return;
     this.sel = null;
     this.render();
-    this.host.revealProps();
     this.host.refreshProps();
     this.host.syncStatus();
   }

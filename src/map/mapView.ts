@@ -379,7 +379,7 @@ export class FangyuMapView extends ItemView {
   private moved = false;
   private lastPointer: ScreenPoint = { x: 0, y: 0 };
 
-  private dragMode: "none" | "pan" | "place" = "none";
+  private dragMode: "none" | "pan" | "place" | "box" = "none";
   private draggingPlace: Place | null = null;
   private dragCoord: { lat: number; lng: number } | null = null;
 
@@ -3311,7 +3311,8 @@ export class FangyuMapView extends ItemView {
       routeColor: (r) => v.routeColor(r),
       routesForDraw: (list) => v.routesForDraw(list),
       routesInGroup: (name) => v.routesInGroup(name),
-      select: (p) => v.select(p),
+      select: (p, opts) => v.select(p, opts),
+      selectRouteFromMap: (r, opts) => v.selectRouteFromMap(r, opts),
       onMapPlaceSelect: (p) => v.tracks?.pickPlaceFromMap(p),
       settingsSnap: () => v.settingsSnap(),
       stopLegacyPlay: () => v.stopLegacyPlay(),
@@ -3394,11 +3395,12 @@ export class FangyuMapView extends ItemView {
       get lastPointer() { return v.lastPointer; },
       set lastPointer(x: ScreenPoint) { v.lastPointer = x; },
       get dragMode() { return v.dragMode; },
-      set dragMode(x: "none" | "pan" | "place") { v.dragMode = x; },
+      set dragMode(x: "none" | "pan" | "place" | "box") { v.dragMode = x; },
       get draggingPlace() { return v.draggingPlace; },
       set draggingPlace(x: Place | null) { v.draggingPlace = x; },
       get dragCoord() { return v.dragCoord; },
       set dragCoord(x: { lat: number; lng: number } | null) { v.dragCoord = x; },
+      boxSelect: (ids: string[]) => v.boxSelectPlaces(ids),
       get rotating() { return v.rotating; },
       set rotating(x: boolean) { v.rotating = x; },
       get interactions() { return v.interactions; },
@@ -5977,8 +5979,8 @@ private gridBreath(): number {
     this.interaction!.bindEvents();
   }
 
-  select(p: Place | null) {
-    this.interaction!.select(p);
+  select(p: Place | null, opts?: { fromPanel?: boolean }) {
+    this.interaction!.select(p, opts);
   }
 
   /** 快速跳转：选中标点并飞到一个可读缩放；已经在更近处就不拉远。 */
@@ -6017,13 +6019,13 @@ private gridBreath(): number {
     this.interaction!.focusLayerId(id);
   }
 
-  private focusRoutePath(r: FangyuRoute) {
+  private focusRoutePath(r: FangyuRoute, opts?: { fromPanel?: boolean }) {
     this.selectedRouteStop = null;
     this.routeAddMode = false;
     this.selected = null;
     this.updateCard(null);
     this.canvas.removeClass("is-route-adding");
-    this.interaction!.focusRoutePath(r);
+    this.interaction!.focusRoutePath(r, opts);
     this.syncRouteEditBar();
   }
 
@@ -6096,10 +6098,46 @@ private gridBreath(): number {
     return out;
   }
 
-  private selectRouteFromMap(r: FangyuRoute) {
-    this.focusRoutePath(r);
+  private selectRouteFromMap(r: FangyuRoute, opts?: { fromPanel?: boolean }) {
+    this.focusRoutePath(r, opts);
     this.updateStatus(true);
     this.invalidate();
+  }
+
+  /** 左键框选：框内标点进多选（集合就是图层页那一份 panelSelIds，
+   *  状态栏与样式条照旧按多选走）。单选通道仍指向最后框住的那个，属性页不空。 */
+  private boxSelectPlaces(ids: string[]) {
+    const places = ids
+      .map((id) => this.plugin.index.places.find((p) => p.id === id))
+      .filter((p): p is Place => !!p);
+    if (!places.length) return;
+    // fromPanel：跳过 revealPlaceRow，否则它会把刚填好的多选集合清成一个
+    this.select(places[places.length - 1], { fromPanel: true });
+    this.panelSelIds.clear();
+    for (const p of places) this.panelSelIds.add(p.id);
+    this.panel?.renderLayers();
+    this.updateStatus(true);
+    this.invalidate();
+  }
+
+  /** 属性面板多选批量块：与状态栏样式条共用 ui/styleBar.ts 的同一份实现。 */
+  private renderMultiActionsIn(el: HTMLElement, ids: string[]) {
+    const v = this;
+    renderMultiActions(
+      el,
+      {
+        plugin: v.plugin,
+        settingsSnap: () => v.settingsSnap(),
+        restoreSettingsSnap: (snap) => v.restoreSettingsSnap(snap),
+        pushOp: (label, undo, redo) => v.pushOp(label, undo, redo),
+        movePlaceToLayer: (place, name) => v.panel!.movePlaceToLayer(place, name),
+        writeRouteField: (path, keys, value, label) => v.writeRouteField(path, keys, value, label),
+        fitToPlaces: (pts) => v.fitToPlaces(pts as any),
+        renderLayers: () => v.panel!.renderLayers(),
+        invalidate: () => v.invalidate(),
+      },
+      ids
+    );
   }
 
   private clearRouteSelection() {

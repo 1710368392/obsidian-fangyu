@@ -54,7 +54,9 @@ export interface LayerPanelHost {
   routesForDraw(list: FangyuRoute[]): FangyuRoute[];
   routesInGroup(name: string): FangyuRoute[];
   segSel: { path: string; idx: number } | null;
-  select(p: Place | null): void;
+  select(p: Place | null, opts?: { fromPanel?: boolean }): void;
+  /** 地图点线 / 图层点行共用的路线选中路径 */
+  selectRouteFromMap(r: FangyuRoute, opts?: { fromPanel?: boolean }): void;
   /** 图层页选中了一个标点：演出台那份选中跟着走（全局只有一份，最后点到的那个） */
   onMapPlaceSelect(p: Place): void;
   selected: Place | null;
@@ -80,8 +82,8 @@ export class LayerPanel {
   /** 多选锚点：Shift 范围选的起点 */
   private panelAnchorId: string | null = null;
 
-  /** 上一次「单击行成员飞到地图」的 id 与时间：双击的两次 click 只飞一次，dblclick 不再叠飞 */
-  private placeFocus = { id: "", at: 0 };
+  /** 底部图标条上的「聚焦」按钮（选中才有焦可聚） */
+  private focusBtn: HTMLButtonElement | null = null;
   /** 只看此层：当前 solo 的图层 id（P1 面板用） */
   private soloLayer: string | null = null;
 
@@ -755,26 +757,14 @@ export class LayerPanel {
     return a === b ? a : `${a}~${b}`;
   }
 
-  /** 面板行单击的统一语义（用户 2026-10-25，PS 式）：
-   *  点项 = 单独看它 + 选中；点别的项 = 换目标；再点被选项 = 取消选中并退出单独查看。
-   *  点空白不清选中——取消只有这三条路 + Esc。
-   *  高亮原地更新、**不重建面板 DOM**——重建会吃掉第二次点击的 dblclick（行内改名入口）。 */
+  /** 面板行单击 = 只选中（与地图点标记同一条共享路径）：
+   *  不飞镜头、不聚焦、不隐藏其它标点/路线；再点同一行只是重新选中。
+   *  高亮原地更新、**不重建面板 DOM**——重建会吃掉同一行的双击（改名 / 聚焦入口）。 */
   panelItemClick(pr: HTMLElement, id: string, selectFn: () => void) {
-    const again = this.host.panelSelIds.has(id) && this.host.panelSelIds.size === 1;
     this.host.panelSelIds.clear();
     this.panelAnchorId = id;
-    if (again) {
-      if (this.host.soloItemId === id) this.host.soloItemId = null;
-      if (this.host.selectedRoutePath === id) {
-        this.host.selectedRoutePath = null;
-        this.host.updateStatus(true);
-      } else this.host.select(null);
-      this.host.layersEl?.querySelectorAll(".fy-layer-item.is-sel").forEach((n) => n.removeClass("is-sel"));
-      this.host.updateStatus(true);
-      return;
-    }
     this.host.panelSelIds.add(id);
-    this.host.soloItemId = id; // 点项 = 单独看它
+    if (this.host.soloItemId) this.host.soloItemId = null; // 单击只选中，不单独查看
     selectFn();
     this.host.layersEl?.querySelectorAll(".fy-layer-item.is-sel, .fy-layer-row.is-sel").forEach((n) => n.removeClass("is-sel"));
     pr.addClass("is-sel");
@@ -782,6 +772,7 @@ export class LayerPanel {
     const head = pr.closest(".fy-layer-content")?.previousElementSibling as HTMLElement | null;
     if (head?.classList.contains("fy-layer-row")) head.addClass("is-sel");
     this.host.updateStatus(true);
+    this.updateFocusBtn();
   }
 
   /** 地图上选中标点 → 面板展开到它所在的那一行（真实层 / 未收纳），并高亮。
@@ -811,30 +802,33 @@ export class LayerPanel {
   clearItemSelection() {
     this.host.panelSelIds.clear();
     this.host.layersEl?.querySelectorAll(".fy-layer-item.is-sel").forEach((n) => n.removeClass("is-sel"));
+    this.updateFocusBtn();
   }
 
-  /** 轻选中：不重建面板 DOM（栈视图单击专用，select() 的共享选中会重建） */
-  selectLite(p: Place) {
-    this.host.selected = p;
-    this.host.selectedRoutePath = null;
-    this.host.segSel = null;
-    const l = this.host.layerOf(p);
-    if (l) this.host.selectedLayerId = l.id;
-    this.host.invalidate();
-    this.host.updateStatus(true);
-    this.host.updateCard(null);
-    this.host.onMapPlaceSelect(p);
-    // 属性页跟着换成这个点（面板里点条目与地图上点标记语义一致）
-    this.host.dock!.refreshToolBody("props");
+  /** 底部「聚焦」按钮与行双击共用的一条规则：
+   *  标点 → 至少城市级（当前更近就只平移）；路线 → 框住整条。
+   *  只有这一个入口决定缩放，按钮和双击不会出现两套倍数。 */
+  focusSelected() {
+    const p = this.host.selected;
+    if (p) {
+      this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.host.zoom, CITY_ZOOM), 420);
+      return;
+    }
+    const path = this.host.selectedRoutePath;
+    if (!path) return;
+    const route = this.host.plugin.index.routes.find((r) => r.path === path);
+    if (route?.stops.length) this.host.fitToPlaces(route.stops as unknown as Place[]);
   }
 
-  /** 分组页单击一个标点：镜头平移过去；低于城市级才拉近，已经更近就只平移。
-   *  双击 = 两次 click + dblclick：500ms 内同一行只飞一次，避免重复触发。 */
-  private flyToPlace(p: Place) {
-    const now = Date.now();
-    if (this.placeFocus.id === p.id && now - this.placeFocus.at < 500) return;
-    this.placeFocus = { id: p.id, at: now };
-    this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.host.zoom, CITY_ZOOM), 420);
+  /** 聚焦按钮的可用态：选中了标点或路线才亮，否则置灰 */
+  private updateFocusBtn() {
+    const b = this.focusBtn;
+    if (!b) return;
+    const ok = !!(this.host.selected || this.host.selectedRoutePath);
+    b.toggleClass("is-disabled", !ok);
+    b.title = ok
+      ? "聚焦：标点至少飞到城市级（已经更近就只平移），路线框住整条"
+      : "聚焦（先选中一个标点或路线）";
   }
 
   /** 行内改名输入（双击项/组进入）：Enter 提交、Esc 取消、失焦提交 */
@@ -1158,24 +1152,16 @@ export class LayerPanel {
           else this.openRouteIds.add(route.path);
         });
       const rmeta = pr.createSpan({ cls: "fy-n", text: route.start != null ? this.fmtSpanSlash(route.start, route.end) : "" });
-      // 单击 = 单独查看 + 选中（再点一次取消）；双击 = 改名；Shift/Ctrl = 多选/减选
+      // 单击 = 只选中（与地图点线共用同一条选中路径；不飞镜头、不聚焦）；双击 = 改名
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
-        this.panelItemClick(pr, id, () => {
-          if (this.host.segSel && this.host.segSel.path !== route.path) this.host.segSel = null;
-          this.host.selectedRoutePath = route.path;
-          const gl = this.host.plugin.settings.layers.find((l) => l.name === route.layer);
-          if (gl) this.host.selectedLayerId = gl.id;
-          this.host.updateStatus(true);
-          this.host.dock!.refreshToolBody("routes");
-          this.host.dock!.refreshToolBody("props");
-        });
+        this.panelItemClick(pr, id, () => this.host.selectRouteFromMap(route, { fromPanel: true }));
       };
-      // 双击行空白 = 取景全线；双击**名字** = 改名
+      // 双击行空白 = 聚焦全线；规则与底部「聚焦」按钮同一份
       pr.ondblclick = (ev) => {
         const t = ev.target as HTMLElement | null;
         if (t?.closest(".fy-layer-item-name, .fy-layer-name-input")) return;
-        if (route.stops.length) this.host.fitToPlaces(route.stops as any);
+        this.focusSelected();
       };
       pr.oncontextmenu = (ev) => {
         ev.preventDefault();
@@ -1313,14 +1299,10 @@ export class LayerPanel {
         const span = pr.createSpan({ cls: "fy-n", text: spanTxt });
         span.title = `存在区间：${spanTxt}（笔记的「存在:」字段${spans ? "，多段生命" : ""}）`;
       }
-      // 单击 = 单独查看 + 选中 + 镜头飞过去（再点一次取消）；双击 = 改名
-      // 原地高亮不重建 DOM——重建会吃掉第二次点击的 dblclick
+      // 单击 = 只选中（与地图点标记同一条路径）；双击行空白才飞过去（与「聚焦」同一规则）
       pr.onclick = (ev) => {
         if (this.panelMultiMaybe(ev, id)) return;
-        this.panelItemClick(pr, id, () => {
-          this.selectLite(pp);
-          this.flyToPlace(pp);
-        });
+        this.panelItemClick(pr, id, () => this.host.select(pp, { fromPanel: true }));
       };
       pr.oncontextmenu = (ev) => {
         ev.preventDefault();
@@ -1352,13 +1334,13 @@ export class LayerPanel {
         );
         menu.showAtMouseEvent(ev);
       };
-      // 双击行空白 = 定位到点；双击**名字** = 改名（名字自己的 ondblclick）
-      // 两次 click 已经飞过去了，这里再调一次会被 flyToPlace 的 500ms 闸挡住
+      // 双击行空白 = 聚焦到点；双击**名字** = 改名（名字自己的 ondblclick）
+      // 单击已经只选中，这里补一次选中再走与「聚焦」按钮同一份规则
       pr.ondblclick = (ev) => {
         const t = ev.target as HTMLElement | null;
         if (t?.closest(".fy-layer-item-name, .fy-layer-name-input")) return;
-        this.selectLite(pp);
-        this.flyToPlace(pp);
+        this.host.select(pp, { fromPanel: true });
+        this.focusSelected();
       };
     }
     // 拖行（批③b）：落下取邻行 z 中点写 stackOrder；跨组落点顺带改归属。
@@ -1653,6 +1635,9 @@ export class LayerPanel {
     mk("map-pin", "引入标点：把库里已有的标点笔记收进这层", () => this.host.importPlacesToLayer(this.host.selectedLayerId!), true);
     mk("file-plus", "在此层新建标点：点地图定位 → 起名，写一篇普通地点笔记", () => this.host.createPlaceInLayer(this.host.selectedLayerId!), true);
     bar.createSpan({ cls: "fy-layer-bar-sp" });
+    // 聚焦：选中了标点/路线才亮；规则与行双击共用 focusSelected()
+    this.focusBtn = mk("crosshair", "聚焦", () => this.focusSelected());
+    this.updateFocusBtn();
     mk("trash-2", "删除图层（只删层，笔记不动）", () => this.deleteLayer(this.host.selectedLayerId!), true);
   }
 
