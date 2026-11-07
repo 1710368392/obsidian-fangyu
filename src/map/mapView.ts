@@ -3668,7 +3668,23 @@ export class FangyuMapView extends ItemView {
     this.syncTimeBar();
     this.renderHistory();
     this.syncEmptyCta();
+    this.rebindSelection();
     this.invalidate();
+  }
+
+  /** 索引重建后 Place 对象全部换新：按 id 重新绑定当前选中。
+   *  写盘 / 撤销 / 重做都会重建索引，不重绑的话属性面板和状态栏会一直拿旧值；
+   *  外部改名或删除后 id 找不回来 → 退选，避免继续按旧路径写盘。 */
+  private rebindSelection() {
+    const cur = this.selected;
+    if (!cur) return;
+    const next = this.plugin.index.places.find((p) => p.id === cur.id) ?? null;
+    if (next === cur) return;
+    this.selected = next;
+    this.interaction?.updateCard(null);
+    if (!next) this.panel?.clearItemSelection();
+    this.dock?.refreshToolBody("props");
+    this.updateStatus(true);
   }
 
   /**

@@ -65,7 +65,7 @@ async function main() {
   plan = planPlaceLabels(ctxOf(agg, { tier: 2 }), measure);
   ok(plan.length === 1 && plan[0].place.id === "a", "聚合态只有权重 3 破格出名", plan.map((L) => L.place.id).join());
   plan = planPlaceLabels(ctxOf(agg, { tier: 2, selectedId: "b" }), measure);
-  ok(!plan.some((L) => L.place.id === "b"), "聚合态里被选中的普通成员不挂悬空名字");
+  ok(plan.some((L) => L.place.id === "b"), "聚合态里被选中的成员也挂名字（标记会单独拎出气泡）");
 
   // breaksOut 与档位表必须一致（marks.ts 分组用的是同一个函数）
   ok(breaksOut(3) && !breaksOut(2), "破格阈值就是 mustWeight", `${LABEL.mustWeight}`);

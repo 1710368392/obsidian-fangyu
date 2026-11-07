@@ -67,9 +67,10 @@ export interface PlaceLabel {
 function wantsLabel(p: Place, c: PlaceLabelCtx): boolean {
   const w = p.weight ?? 1;
   const id = p.id;
-  const isState = id === c.selectedId || id === c.hoverId;
   const spider = c.spiderIds?.has(id) ?? false;
-  if (isState) {
+  // 选中：聚合态也把标记单独拎出来画（见 marks.drawGroups），所以名字必须跟着出
+  if (id === c.selectedId) return true;
+  if (id === c.hoverId) {
     // 聚合态里成员没被单独画出来，给它挂个悬空名字不如不挂
     return c.tier === 0 || breaksOut(w) || spider;
   }

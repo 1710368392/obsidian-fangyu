@@ -234,7 +234,8 @@ function drawGroups(
     // B 档破格（2026-11-02 拍：只给权重 3）：洛阳、赤壁这种知识原点被吞进气泡里的
     // 数字，全国尺度那张图就没法读了。判据在 markerSpec.breaksOut()，
     // 注记计划的候选集调同一个函数——别在这里再写一遍 >= 3。
-    if (breaksOut(place.weight ?? 1)) {
+    // 选中的点同样破格：用户点名的那个点必须看得见（注释里的名字跟着它出）。
+    if (breaksOut(place.weight ?? 1) || (p.selectedId && p.selectedId === place.id)) {
       rest.push(place);
       continue;
     }
