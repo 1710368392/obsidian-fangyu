@@ -411,7 +411,11 @@ export default class FangyuPlugin extends Plugin {
       name: "重建地点索引",
       callback: async () => {
         const st = await this.rebuildIndex();
-        new Notice(`方舆：${st.total} 个地点，${st.layers.length} 个图层，${st.lastBuildMs}ms`);
+        const failed = this.index.placeIssues.length;
+        new Notice(
+          `方舆：${st.total} 个地点，${st.layers.length} 个图层，${st.lastBuildMs}ms` +
+            (failed ? `\n坐标解析失败 ${failed} 条（不会上图；打开「检查数据健康」看明细）` : "")
+        );
       },
     });
 
@@ -803,6 +807,9 @@ export default class FangyuPlugin extends Plugin {
     );
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
+        // 插件不改文件名，只是跟着 Obsidian 的 rename 走：成员表存的是路径，
+        // 不重映射的话，笔记一改名就立刻跳出原图层、变成「未收纳」。
+        this.remapLayerMembers(oldPath, file.path);
         // 演出 id 不重算：rename/move 显式走索引映射（只认 markdown，且开关开启）。
         if (
           this.settings.schemaV1 !== false &&
@@ -828,6 +835,38 @@ export default class FangyuPlugin extends Plugin {
       const v = leaf.view;
       if (v instanceof FangyuMapView) v.applyBasemapMode();
     }
+  }
+
+  /** 跟随 Obsidian 的 rename：把 `layers[].members` 里的旧路径换成新路径。
+   *  文件与文件夹改名都走这里（文件夹按前缀整体替换）。只改 settings，不改笔记正文，
+   *  也不动演出 `p:` / `clip.id`——那两处如果对不上，由健康页报出来。 */
+  private remapLayerMembers(oldPath: string, newPath: string): void {
+    if (!oldPath || oldPath === newPath) return;
+    const prefix = oldPath + "/";
+    let changed = false;
+    for (const l of this.settings.layers) {
+      const members = l.members;
+      if (!members?.length) continue;
+      let hit = false;
+      const next = members.map((m) => {
+        if (m === oldPath) {
+          hit = true;
+          return newPath;
+        }
+        if (m.startsWith(prefix)) {
+          hit = true;
+          return newPath + "/" + m.slice(prefix.length);
+        }
+        return m;
+      });
+      if (hit) {
+        l.members = Array.from(new Set(next));
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    void this.saveSettings();
+    this.refreshViews();
   }
 
   async rebuildIndex() {

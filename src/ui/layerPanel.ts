@@ -321,6 +321,12 @@ export class LayerPanel {
       const memberN = layerCount.get(l.id) || 0;
       // B 方案：数字做成「贴」跟在名字后面（卡头一行），不再放到第二行
       main.createSpan({ cls: "fy-layer-count", text: String(memberN) });
+      const staleN = (l.members ?? []).filter((m) => !this.host.plugin.app.vault.getAbstractFileByPath(m)).length;
+      if (staleN) {
+        const badge = main.createSpan({ cls: "fy-layer-count", text: `失效 ${staleN}` });
+        badge.style.color = "var(--text-error)";
+        badge.title = "成员表里有路径对应的文件已改名或删除；展开本层可逐条清理";
+      }
       // 尾部按钮槽：定宽，这样「条 + 数」的右端在每一行都落在同一条竖线上
       // （不包的话，有展开按钮的行比没有的窄 20px，一眼就看出不齐）
       const tail = main.createDiv({ cls: "fy-layer-tail" });
@@ -504,6 +510,30 @@ export class LayerPanel {
         }
         if (hiddenMembers) {
           content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${hiddenMembers} 条成员笔记未列出` });
+        }
+        // 失效成员：文件被外部改名或删除后，members 里会留下永远对不上的旧路径。
+        // 以前只能「清空成员表」；这里逐条显示，× 只摘这一条（不改笔记、不碰演出）。
+        const staleMembers = Array.from(new Set(l.members ?? [])).filter(
+          (path) => !this.host.plugin.app.vault.getAbstractFileByPath(path)
+        );
+        for (const path of staleMembers) {
+          const nm = path.split("/").pop()!.replace(/\.md$/, "");
+          const r = content.createDiv({ cls: "fy-layer-item is-nowhere" });
+          r.createSpan({ cls: "fy-nowhere-dot", text: "!" });
+          const nameEl = r.createSpan({ cls: "fy-layer-item-name", text: nm });
+          nameEl.style.color = "var(--text-error)";
+          r.createSpan({ cls: "fy-n", text: "路径失效" });
+          r.title = `${path}\n文件已改名或删除；点 × 只从本层成员表摘掉这一条`;
+          const del = r.createEl("button", { cls: "fy-icon-btn", text: "×" });
+          del.title = "只从本层成员表移除这一条（不改笔记、不碰演出）";
+          del.onclick = (ev) => {
+            ev.stopPropagation();
+            const layer = this.host.plugin.settings.layers.find((x) => x.id === l.id);
+            if (!layer?.members) return;
+            layer.members = layer.members.filter((m) => m !== path);
+            void this.host.plugin.saveSettings();
+            this.host.afterLayerMembershipChange();
+          };
         }
         if (!items.length) {
           content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "空层——「引入」收标点，或地图 Alt 连线挂路线" });

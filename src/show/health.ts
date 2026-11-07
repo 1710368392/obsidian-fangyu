@@ -5,7 +5,7 @@
  */
 
 import type { CameraClip, TextMaterial } from "../scene/types";
-import type { ExistIssue, FangyuRoute, Place } from "../index/placeIndex";
+import type { ExistIssue, FangyuRoute, Place, PlaceCoordIssue } from "../index/placeIndex";
 import type { RangeV1 } from "../core/schema/types";
 import { effectiveRangeAt, effectiveSpans } from "./effectiveRange";
 import { formatSpansDisplay, isMultiLife, spansOf } from "../geo/year";
@@ -23,6 +23,8 @@ export interface HealthItem {
   kind: "scene" | "route" | "place" | "layer" | "coord" | "pack";
   /** 路线 path / 标点 id / 图层名 / 首点 id */
   ref?: string;
+  /** 可一键修的项：目前只有「清理失效成员」；不给 fix 的项仍然只报不改。 */
+  fix?: { kind: "remove-stale-members"; layerId: string };
 }
 
 export interface HealthScene {
@@ -43,10 +45,12 @@ export interface HealthInput {
   places: Place[];
   routes: FangyuRoute[];
   scenes: HealthScene[];
-  layers: Array<{ name: string; members?: string[] }>;
+  layers: Array<{ id?: string; name: string; members?: string[] }>;
   memberExists: (path: string) => boolean;
   /** 索引里记下的非法 `存在:` 段（多段写法里某段读不出来） */
   existIssues?: ExistIssue[];
+  /** 索引里记下的坐标解析失败 / 越界 */
+  placeIssues?: PlaceCoordIssue[];
 }
 
 export interface HealthReport {
@@ -96,6 +100,23 @@ export function checkHealth(input: HealthInput): HealthReport {
       detail: `${it.reason}。这一段已忽略，其余段照常生效；请到笔记的这一行改。`,
       path: it.path,
       kind: "place",
+      ref: it.path,
+    });
+  }
+
+  // 坐标读不出来 / 越界：这些点不会上图，必须逐条报出来，否则就是「无声消失」。
+  for (const it of input.placeIssues ?? []) {
+    const where = it.index >= 0 ? `地点: 第 ${it.index + 1} 项` : "坐标";
+    add({
+      severity: it.reason === "out-of-range" ? "warn" : "error",
+      category: "坐标",
+      title: `${where}读不出来：${clip(it.raw, 24)}`,
+      detail:
+        it.reason === "out-of-range"
+          ? "数值超过纬度 ±90 / 经度 ±180，这一条不会上图。"
+          : "读不出两个数，这一条不会上图；检查逗号两侧是否都是数字。",
+      path: it.path,
+      kind: "coord",
       ref: it.path,
     });
   }
@@ -346,6 +367,7 @@ export function checkHealth(input: HealthInput): HealthReport {
         detail: missing.slice(0, 3).join(" · ") + (missing.length > 3 ? ` · +${missing.length - 3}` : ""),
         kind: "layer",
         ref: l.name,
+        fix: { kind: "remove-stale-members", layerId: l.id ?? l.name },
       });
     }
   }
@@ -378,6 +400,37 @@ export function checkHealth(input: HealthInput): HealthReport {
       title: `还有 ${coordGroups.length - 24} 组重复坐标未列出`,
       detail: "列表只展示前 24 组；同坐标不一定是错误。",
       kind: "coord",
+    });
+  }
+
+  // 重名：路线 `途经:` 按名字解析，重名时「先到先得」——只报出来，不替用户改名。
+  const byName = new Map<string, Place[]>();
+  for (const p of input.places) {
+    const name = (p.label || p.title || "").trim();
+    if (!name) continue;
+    const arr = byName.get(name) ?? [];
+    arr.push(p);
+    byName.set(name, arr);
+  }
+  const nameGroups = Array.from(byName.values()).filter((arr) => arr.length > 1);
+  nameGroups.slice(0, 24).forEach((arr) => {
+    add({
+      severity: "warn",
+      category: "重名",
+      title: `${arr.length} 个地点同名「${clip(arr[0].label || arr[0].title, 24)}」`,
+      detail: "路线 `途经:` 和作用名解析会绑定到索引里最早的一个；改名或在 `途经:` 里写坐标可消除歧义。",
+      path: arr[0].path,
+      kind: "place",
+      ref: arr[0].id,
+    });
+  });
+  if (nameGroups.length > 24) {
+    add({
+      severity: "warn",
+      category: "重名",
+      title: `还有 ${nameGroups.length - 24} 组重名未列出`,
+      detail: "列表只展示前 24 组。",
+      kind: "place",
     });
   }
 

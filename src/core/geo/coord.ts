@@ -1,7 +1,7 @@
 /** 坐标字段的容错解析：不涉及地图渲染，纯文本 → 数值。 */
 
-/** 容错解析坐标：字符串 / 数组 / 对象，中英文逗号均可；自动纠正 lng,lat 顺序 */
-export function parseCoord(v: any): [number, number] | null {
+/** 从一个坐标值里取出两个数：只做「读不出数」的判断，不判越界。 */
+function extractPair(v: any): [number, number] | null {
   let a: number | null = null;
   let b: number | null = null;
 
@@ -13,7 +13,7 @@ export function parseCoord(v: any): [number, number] | null {
   } else if (typeof v === "object") {
     const lat = Number((v as any).lat ?? (v as any).latitude);
     const lng = Number((v as any).lng ?? (v as any).lon ?? (v as any).longitude);
-    if (isFinite(lat) && isFinite(lng)) return normalize(lat, lng);
+    if (isFinite(lat) && isFinite(lng)) return [lat, lng];
     return null;
   } else {
     const s = String(v).replace(/[，、;；]/g, ",").trim();
@@ -24,7 +24,21 @@ export function parseCoord(v: any): [number, number] | null {
   }
 
   if (a == null || b == null || !isFinite(a) || !isFinite(b)) return null;
-  return normalize(a, b);
+  return [a, b];
+}
+
+/** 容错解析坐标：字符串 / 数组 / 对象，中英文逗号均可；自动纠正 lng,lat 顺序 */
+export function parseCoord(v: any): [number, number] | null {
+  const pair = extractPair(v);
+  return pair ? normalize(pair[0], pair[1]) : null;
+}
+
+/** 坐标读不出来的原因：`unparsable` = 读不出两个数；`out-of-range` = 有数但超过
+ *  ±90 / ±180（parseCoord 对两种都返回 null，体检页需要分开说）。 */
+export function coordIssue(v: any): "unparsable" | "out-of-range" | null {
+  const pair = extractPair(v);
+  if (!pair) return "unparsable";
+  return normalize(pair[0], pair[1]) ? null : "out-of-range";
 }
 
 function normalize(a: number, b: number): [number, number] | null {

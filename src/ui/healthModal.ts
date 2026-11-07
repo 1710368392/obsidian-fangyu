@@ -9,6 +9,8 @@ export interface HealthModalOpts {
   report: HealthReport;
   onRecheck: () => HealthReport;
   onLocate: (item: HealthItem) => void;
+  /** 只对带 `fix` 的项出现：目前是清理图层成员表里的失效路径 */
+  onFix?: (item: HealthItem) => void;
 }
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -59,6 +61,7 @@ export class HealthModal extends Modal {
                 <div class="meta">${esc(x.category)}${x.path ? ` · ${esc(x.path)}` : ""}</div>
               </div>
               <button class="health-btn" data-locate="${esc(x.key)}">定位</button>
+              ${x.fix ? `<button class="health-btn" data-fix="${esc(x.key)}">清理</button>` : ""}
               <button class="health-btn ghost" data-ignore="${esc(x.key)}">忽略</button>
             </div>`
           )
@@ -77,7 +80,7 @@ export class HealthModal extends Modal {
       </div>
       <div class="health-filters">${btn("all", "全部", all.length)}${btn("error", "错误", errors)}${btn("warn", "警告", warns)}${btn("info", "提示", infos)}</div>
       <div class="health-list">${rows}</div>
-      <div class="health-note">只读：这里不自动改笔记。点「定位」跳到对应笔记 / 地图对象，改完可重新检查。忽略只在本窗口有效。</div>
+      <div class="health-note">默认只读：不自动改笔记，也不替用户改写演出 <code>p:</code> / <code>clip.id</code>。只有带「清理」的失效成员项会从图层成员表里摘掉那一条旧路径。点「定位」跳到对应笔记 / 地图对象，改完可重新检查。忽略只在本窗口有效。</div>
     </div>`;
   }
 
@@ -98,6 +101,16 @@ export class HealthModal extends Modal {
     if (locate) {
       const item = this.report.items.find((x) => x.key === locate.dataset.locate);
       if (item) this.opts.onLocate(item);
+      return;
+    }
+    const fix = t.closest("[data-fix]") as HTMLElement | null;
+    if (fix) {
+      const item = this.report.items.find((x) => x.key === fix.dataset.fix);
+      if (item?.fix) {
+        this.opts.onFix?.(item);
+        this.report = this.opts.onRecheck();
+        this.render();
+      }
       return;
     }
     const ignore = t.closest("[data-ignore]") as HTMLElement | null;

@@ -1272,10 +1272,12 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 数据健康检查：只读扫描索引、故事轨道和图层成员表。 */
-  openHealthCheck() {    new HealthModal(this.app, {
+  openHealthCheck() {
+    new HealthModal(this.app, {
       report: this.buildHealthReport(),
       onRecheck: () => this.buildHealthReport(),
       onLocate: (item) => this.locateHealth(item),
+      onFix: (item) => this.fixHealth(item),
     }).open();
   }
 
@@ -1308,10 +1310,39 @@ export class FangyuMapView extends ItemView {
       places: idx.places,
       routes: idx.routes,
       scenes,
-      layers: this.plugin.settings.layers.map((l) => ({ name: l.name, members: l.members })),
+      layers: this.plugin.settings.layers.map((l) => ({ id: l.id, name: l.name, members: l.members })),
       memberExists: (p) => !!this.app.vault.getAbstractFileByPath(p),
       existIssues: idx.existIssues,
+      placeIssues: idx.placeIssues,
     });
+  }
+
+  /** 健康页的「修复」只做一件确定的事：把成员表里已经指向不存在文件的路径摘掉。
+   *  不碰演出 `p:` / `clip.id`，也不碰笔记正文。 */
+  private fixHealth(item: HealthItem) {
+    if (item.fix?.kind !== "remove-stale-members") return;
+    const layer = this.plugin.settings.layers.find(
+      (l) => l.id === item.fix!.layerId || l.name === item.fix!.layerId
+    );
+    if (!layer?.members?.length) return;
+    const before = layer.members.slice();
+    layer.members = before.filter((m) => !m || this.app.vault.getAbstractFileByPath(m));
+    if (layer.members.length === before.length) return;
+    const layerId = layer.id;
+    /** 撤销/重做时重新按 id 找层：期间 settings.layers 可能被别的操作整组替换。 */
+    const applyMembers = async (members: string[]) => {
+      const l = this.plugin.settings.layers.find((x) => x.id === layerId);
+      if (!l) return;
+      l.members = members.slice();
+      await this.plugin.saveSettings();
+      this.afterLayerMembershipChange();
+    };
+    this.pushOp(
+      `清理失效成员 · ${layer.name}`,
+      () => applyMembers(before),
+      () => applyMembers(before.filter((m) => !m || this.app.vault.getAbstractFileByPath(m)))
+    );
+    this.afterLayerMembershipChange();
   }
 
   private locateHealth(item: HealthItem) {
