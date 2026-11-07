@@ -5,7 +5,7 @@ import { EaseName } from "../anim/ease";
 import type { AnimProps } from "../anim/track";
 import type { RouteBranchV1 } from "../core/schema/types";
 import { parseYearRange, parseYearToken, parseExistSpans, YearSpan, type ExistSegmentIssue } from "../geo/year";
-import { parseCoord, parsePercentPair } from "../geo/coord";
+import { coordIssue, parseCoord, parsePercentPair } from "../geo/coord";
 import { toStr } from "../util/str";
 import {
   CAMERA_KEYS,
@@ -134,15 +134,37 @@ export interface ExistIssue {
   reason: string;
 }
 
-const COORD_KEYS = ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"];
+/** 一个读不出来的坐标（体检页定位用；不是「没有坐标」，而是写错了）。 */
+export interface PlaceCoordIssue {
+  /** 笔记路径 */
+  path: string;
+  /** `地点:` 列表的原文项序号；顶层坐标 / 图片世界位置为 -1 */
+  index: number;
+  /** 原始字段值（诊断原文） */
+  raw: string;
+  /** 读不出两个数 / 有数但越界 */
+  reason: "unparsable" | "out-of-range";
+}
+
+export const PLACE_COORD_KEYS = ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"];
+export const PLACE_LAYER_KEYS = ["图层", "分组", "group", "类别", "layer", "category"];
+export const PLACE_NAME_KEYS = ["名称", "name"];
+export const PLACE_HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
+export const PLACE_EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
+export const PLACE_ICON_KEYS = ["图标", "icon"];
+export const PLACE_WEIGHT_KEYS = ["权重", "weight"];
+export const PLACE_PREVIEW_KEYS = ["预览", "preview"];
+export const PLACE_PREVIEW_TIER_KEYS = ["预览层级", "previewTier"];
+export const PLACE_STYLE_KEYS = ["样式", "style"];
+export const PLACE_CRS_KEYS = ["坐标系", "crs", "coord_system"];
 const WORLD_KEYS = ["世界", "world"];
 const POS_KEYS = ["位置", "position", "pos"];
 const PLACES_KEYS = ["地点", "多处", "places", "locations", "sites"];
-const LAYER_KEYS = ["分组", "group", "图层", "类别", "layer", "category"];
+const LAYER_KEYS = PLACE_LAYER_KEYS;
 /** 单点的显示名；只作用于单地点，多地点仍以 `地点:` 列表项名为准 */
-const NAME_KEYS = ["名称", "name"];
-const HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
-const EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
+const NAME_KEYS = PLACE_NAME_KEYS;
+const HIERARCHY_KEYS = PLACE_HIERARCHY_KEYS;
+const EXIST_KEYS = PLACE_EXIST_KEYS;
 const PLATE_KEYS = ["图版", "plates", "plateYears"];
 /** 图注：印在图版地图下方的一句说明（2026-10-26） */
 const CAPTION_KEYS = ["图注", "caption", "plateCaption"];
@@ -446,6 +468,17 @@ export interface PlaceEntry {
   interval: YearSpan;
   /** 多段生命时该条目自己的段表（`地点:` 里也可以写 `名称 | 坐标 | 45..190；220..534`） */
   spans?: YearSpan[];
+  /** 该条在 `地点:` 原文数组里的序号（**坏项也占号**）。
+   *  写回、拖拽、删除都按它定位，不能用「解析成功后的压缩序号」。 */
+  rawIndex?: number;
+  /** 点级覆盖：写了就赢过文件顶层同名字段，没写才继承。 */
+  weight?: number;
+  icon?: string;
+  style?: PlaceStyle;
+  preview?: "always" | "hover";
+  previewTier?: "国" | "省" | "市";
+  /** 这一条自己的坐标系解释；没写则跟文件顶层 `坐标系:`。 */
+  gcj?: boolean;
 }
 
 /** 标点级样式覆盖（frontmatter `样式:` 块）。层样式是默认，笔记覆盖层——
@@ -497,12 +530,18 @@ export function parsePlaceStyle(raw: unknown): PlaceStyle | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** 解析「地点」列表：支持 "名称 | 30.1, 111.2"、对象 {名称, 坐标, 图层} */
-function parsePlaceList(v: any): PlaceEntry[] {
-  if (!Array.isArray(v)) return [];
-  const out: PlaceEntry[] = [];
+/** 解析「地点」列表：支持 "名称 | 30.1, 111.2"、对象 {名称, 坐标, 图层}。
+ *  读不出来的项单独记一下（带**原文序号**），体检页才能定位到是哪一条。 */
+function parsePlaceList(v: any): {
+  entries: PlaceEntry[];
+  issues: Array<{ index: number; raw: string; reason: "unparsable" | "out-of-range" }>;
+} {
+  const entries: PlaceEntry[] = [];
+  const issues: Array<{ index: number; raw: string; reason: "unparsable" | "out-of-range" }> = [];
+  if (!Array.isArray(v)) return { entries, issues };
 
-  for (const raw of v) {
+  for (let i = 0; i < v.length; i++) {
+    const raw = v[i];
     if (raw == null) continue;
 
     if (typeof raw === "string") {
@@ -531,26 +570,55 @@ function parsePlaceList(v: any): PlaceEntry[] {
         }
       }
       const c = parseCoord(coordRaw);
-      if (c) out.push({ name, coord: c, interval, spans, hierarchy: hierarchy || undefined });
+      if (c) {
+        entries.push({ name, coord: c, interval, spans, hierarchy: hierarchy || undefined, rawIndex: i });
+      } else {
+        issues.push({ index: i, raw: coordRaw || s, reason: coordIssue(coordRaw) ?? "unparsable" });
+      }
       continue;
     }
 
     if (typeof raw === "object") {
-      const c = parseCoord(raw.坐标 ?? raw.coord ?? raw.location ?? raw.coordinates);
-      if (!c) continue;
-      const layer = raw.图层 ?? raw.layer;
-      const ex = parseExistSpans(raw.存在 ?? raw.existed, true);
-      out.push({
-        name: toStr(raw.名称 ?? raw.name),
+      const coordRaw = pick(raw, PLACE_COORD_KEYS);
+      const c = parseCoord(coordRaw);
+      if (!c) {
+        issues.push({
+          index: i,
+          raw: coordRaw == null ? "（未写坐标）" : String(coordRaw),
+          reason: coordIssue(coordRaw) ?? "unparsable",
+        });
+        continue;
+      }
+      const styleRaw = pick(raw, PLACE_STYLE_KEYS);
+      const style = typeof styleRaw === "object" && styleRaw ? parsePlaceStyle(styleRaw) : undefined;
+      const weightRaw = Number(pick(raw, PLACE_WEIGHT_KEYS));
+      const weight = isFinite(weightRaw) && weightRaw > 0 ? weightRaw : undefined;
+      const pvRaw = toStr(pick(raw, PLACE_PREVIEW_KEYS));
+      const preview = /常显|always/i.test(pvRaw) ? "always" : /悬停|hover/i.test(pvRaw) ? "hover" : undefined;
+      const pvTier = toStr(pick(raw, PLACE_PREVIEW_TIER_KEYS)).trim();
+      const previewTier = pvTier === "国" || pvTier === "省" || pvTier === "市" ? (pvTier as "国" | "省" | "市") : undefined;
+      const crsRaw = toStr(pick(raw, PLACE_CRS_KEYS));
+      const gcj = /gcj|火星|高德|腾讯|amap|tencent/i.test(crsRaw) ? true : /wgs|84/i.test(crsRaw) ? false : undefined;
+      const layer = pick(raw, PLACE_LAYER_KEYS);
+      const ex = parseExistSpans(pick(raw, PLACE_EXIST_KEYS), true);
+      entries.push({
+        name: toStr(pick(raw, PLACE_NAME_KEYS)),
         coord: c,
         layer: layer ? toStr(layer) : undefined,
-        hierarchy: raw.层级 ? toStr(raw.层级) : undefined,
+        hierarchy: toStr(pick(raw, PLACE_HIERARCHY_KEYS)) || undefined,
         interval: ex.envelope,
         spans: ex.spans,
+        rawIndex: i,
+        weight,
+        icon: toStr(pick(raw, PLACE_ICON_KEYS)) || undefined,
+        style,
+        preview,
+        previewTier,
+        gcj,
       });
     }
   }
-  return out;
+  return { entries, issues };
 }
 
 
@@ -642,6 +710,9 @@ export class PlaceIndex {
   /** 多段 `存在:` 里读不懂的段（裸年 / 中间段缺端 / 起止颠倒…）。
    *  只用于体检页定位提示；解析仍按「非法段丢弃、其余照常生效」处理。 */
   existIssues: ExistIssue[] = [];
+  /** `坐标:` / `地点:` 里读不出来的坐标（含越界）。这些点不会上图，
+   *  但必须让用户知道是哪一篇、哪一条，而不是无声消失。 */
+  placeIssues: PlaceCoordIssue[] = [];
   /** 场景主控笔记的 `节奏:`；null = 没写，用默认匀速 */
   tempo: TempoData | null = null;
   tempoSource = "";
@@ -768,6 +839,8 @@ export class PlaceIndex {
       engagements?: EngagementDraft[];
     }> = [];
     let skipped = 0;
+    /** 读不出来的坐标：路径 + 列表项序号 + 原文 + 原因，体检页逐条报。 */
+    const coordIssues: PlaceCoordIssue[] = [];
     /** 多段 `存在:` 的非法段：路径 + 段号 + 原文，rebuild 完交给体检页。 */
     const existIssues: ExistIssue[] = [];
     const tempoCandidates: Array<{ tempo: TempoData; source: string; mtime: number; scene: boolean }> = [];
@@ -980,13 +1053,13 @@ export class PlaceIndex {
         const kb = file.stat.size / 1024;
         curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
       }
-      curIcon = toStr(pick(fm, ["图标", "icon"]));
+      curIcon = toStr(pick(fm, PLACE_ICON_KEYS));
       // 标点级样式覆盖块（样式:）：图标键优先于顶层「图标:」——更具体的写法赢
-      const curStyle = parsePlaceStyle(fm["样式"] ?? fm["style"]);
+      const curStyle = parsePlaceStyle(pick(fm, PLACE_STYLE_KEYS));
       // 预览：`预览: 悬停|常显`；`预览层级: 国|省|市`
-      const pvRaw = toStr(pick(fm, ["预览", "preview"]));
+      const pvRaw = toStr(pick(fm, PLACE_PREVIEW_KEYS));
       curPreview = /常显|always/i.test(pvRaw) ? "always" : /悬停|hover/i.test(pvRaw) ? "hover" : undefined;
-      const pvTier = toStr(pick(fm, ["预览层级", "previewTier"])).trim();
+      const pvTier = toStr(pick(fm, PLACE_PREVIEW_TIER_KEYS)).trim();
       curPreviewTier = pvTier === "国" || pvTier === "省" || pvTier === "市" ? (pvTier as "国" | "省" | "市") : undefined;
 
       // 路线数据：路线册（一条册多线）优先；旧单路线笔记继续兼容。
@@ -1078,10 +1151,16 @@ export class PlaceIndex {
         iv?: YearSpan,
         src?: { key: string; field: "coord" | "list"; index: number },
         hierarchy?: string,
-        ivSpans?: YearSpan[]
+        ivSpans?: YearSpan[],
+        item?: PlaceEntry
       ) => {
         const [lat, lng] = coord;
-        const [gLng, gLat] = isGcj ? [lng, lat] : wgs84ToGcj02(lng, lat);
+        // 点级 `坐标系:` 赢过文件顶层：同一篇里可以混 WGS84 与高德坐标。
+        const gcj = item?.gcj ?? isGcj;
+        const [gLng, gLat] = gcj ? [lng, lat] : wgs84ToGcj02(lng, lat);
+        // 点级样式按键覆盖文件级；图标优先级：点样式 > 点图标 > 文件样式 > 文件图标。
+        const style = item?.style ? { ...curStyle, ...item.style } : curStyle;
+        const icon = item?.style?.icon ?? item?.icon ?? curStyle?.icon ?? (curIcon || undefined);
         const stableId = `${file.path}#${filePlaceSeq++}`;
         // 旧版 id 带全库计数：只做读取兼容，写回轨道时会换成 stableId
         const legacyId = `${file.path}#${out.length}`;
@@ -1099,7 +1178,7 @@ export class PlaceIndex {
           gLng,
           layer: layer || baseLayer,
           hierarchy: hierarchy || baseHierarchy,
-          crs: isGcj ? "gcj02" : "wgs84",
+          crs: gcj ? "gcj02" : "wgs84",
           start: iv ? iv.start : baseIv.start,
           end: iv ? iv.end : baseIv.end,
           spans: ivSpans && ivSpans.length ? ivSpans : iv ? [iv] : baseSpans,
@@ -1108,11 +1187,11 @@ export class PlaceIndex {
           tags,
           mtime: file.stat.mtime,
           ctime: file.stat.ctime,
-          weight: curWeight,
-          icon: curStyle?.icon ?? (curIcon || undefined),
-          style: curStyle,
-          preview: curPreview,
-          previewTier: curPreviewTier,
+          weight: item?.weight ?? curWeight,
+          icon,
+          style,
+          preview: item?.preview ?? curPreview,
+          previewTier: item?.previewTier ?? curPreviewTier,
           fx,
           keys: kfs,
           source: src || { key: "坐标", field: "coord", index: -1 },
@@ -1124,7 +1203,8 @@ export class PlaceIndex {
       // 图片世界：世界 + 位置
       const worldName = toStr(pick(fm, WORLD_KEYS));
       if (worldName) {
-        const pos = parsePercentPair(pick(fm, POS_KEYS));
+        const posRaw = pick(fm, POS_KEYS);
+        const pos = parsePercentPair(posRaw);
         if (pos) {
           const [px, py] = pos;
           // 用 z=0 的世界平面当图片世界坐标系，渲染层直接复用
@@ -1162,30 +1242,52 @@ export class PlaceIndex {
             source: { key: "位置", field: "coord", index: -1 },
           });
           any = true;
-        } else skipped++;
+        } else {
+          skipped++;
+          coordIssues.push({
+            path: file.path,
+            index: -1,
+            raw: posRaw == null ? "（未写位置）" : String(posRaw),
+            reason: "unparsable",
+          });
+        }
       }
 
       // 单一坐标
-      const coordHit = pickWithKey(fm, COORD_KEYS);
+      const coordHit = pickWithKey(fm, PLACE_COORD_KEYS);
       if (coordHit) {
         const coord = parseCoord(coordHit.value);
         if (coord) {
           push(coord, baseName, undefined, undefined, { key: coordHit.key, field: "coord", index: -1 });
           any = true;
-        } else skipped++;
+        } else {
+          skipped++;
+          coordIssues.push({
+            path: file.path,
+            index: -1,
+            raw: String(coordHit.value),
+            reason: coordIssue(coordHit.value) ?? "unparsable",
+          });
+        }
       }
 
       // 多地点列表
       const listHit = pickWithKey(fm, PLACES_KEYS);
       if (listHit) {
-        parsePlaceList(listHit.value).forEach((item, i) => {
+        const parsed = parsePlaceList(listHit.value);
+        parsed.entries.forEach((item, i) => {
           push(item.coord, item.name || "", item.layer, item.interval, {
             key: listHit.key,
             field: "list",
-            index: i,
-          }, item.hierarchy, item.spans);
+            // 原文序号：坏项也占号，写回 / 拖拽 / 删除都按它定位
+            index: item.rawIndex ?? i,
+          }, item.hierarchy, item.spans, item);
           any = true;
         });
+        for (const it of parsed.issues) {
+          skipped++;
+          coordIssues.push({ path: file.path, index: it.index, raw: it.raw, reason: it.reason });
+        }
       }
 
       if (!any) continue;
@@ -1215,6 +1317,7 @@ export class PlaceIndex {
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
     this.existIssues = existIssues;
+    this.placeIssues = coordIssues;
 
     // 场景配置的选举规则在 scene/elect.ts：带 `类型: 场景` 的优先 → 最近修改 → 路径定序
     const onlyActive = <T extends { source: string }>(arr: T[]): T[] =>

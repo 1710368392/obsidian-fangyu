@@ -8,14 +8,17 @@
  */
 
 import type { FangyuRoute, Place, PlaceStyle, RouteStopSlot } from "../index/placeIndex";
+import {
+  PLACE_EXIST_KEYS,
+  PLACE_HIERARCHY_KEYS,
+  PLACE_ICON_KEYS,
+  PLACE_LAYER_KEYS,
+} from "../index/placeIndex";
 import { formatSpansField, formatYearShort, isMultiLife, spansOf, type YearSpan } from "../core/geo/year";
 
 export const PLACE_TYPE_KEYS = ["类型", "type"];
-/** 读取时两套键名都认；写入新键时取第一个（`图层:`），老笔记已有的 `分组:` 原地保留 */
-export const PLACE_LAYER_KEYS = ["图层", "分组", "group", "类别", "layer", "category"];
-export const PLACE_EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
-export const PLACE_HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
-export const PLACE_ICON_KEYS = ["图标", "icon"];
+/** 标点别名只有一处定义（`placeIndex.ts`）：解析与写回共用，避免一边认、一边不认。 */
+export { PLACE_EXIST_KEYS, PLACE_HIERARCHY_KEYS, PLACE_ICON_KEYS, PLACE_LAYER_KEYS };
 export const ROUTE_LAYER_KEYS = ["挂靠", "分组", "group", "图层", "layer", "category"];
 export const ROUTE_STYLE_KEYS = ["风格", "style"];
 export const ROUTE_BRUSH_KEYS = ["笔刷", "brush"];

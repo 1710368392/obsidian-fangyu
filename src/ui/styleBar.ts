@@ -284,6 +284,14 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
     const dot = hdr.createSpan({ cls: "fy-sel-dot" });
     dot.style.background = st.color ?? host.colorOfPlace(p);
     hdr.createSpan({ text: `标点 · ${p.label || p.title}` });
+    // 多地点笔记：这些外观键写在笔记顶层 `样式:` / `图标:`，改一条等于改整篇。
+    // 提示放在动手之前，别等用户看到一片点全变色才发现。
+    const sameNote = host.plugin.index.places.filter((x) => x.path === p.path).length;
+    if (sameNote > 1) {
+      const warn = el.createSpan({ cls: "fy-sel-warn", text: `整篇共享 · 本笔记 ${sameNote} 个点` });
+      warn.style.color = "var(--text-warning)";
+      warn.title = "颜色 / 形状 / 大小 / 透明度 / 字号 / 图标写在本篇笔记的 `样式:` 与 `图标:`，会同时作用于这篇里的所有点";
+    }
     el.createSpan({ cls: "fy-style-sep" });
 
     // 颜色（层色 = 删覆盖键）

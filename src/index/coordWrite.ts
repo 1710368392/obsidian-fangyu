@@ -32,9 +32,11 @@ export function rewriteCoord(
 
   // 按 source.index 定位第 n 个列表项——不再靠「名字包含」或「纬度前四位」猜行。
   // 名字互相包含（襄阳 / 襄阳古城）或两条纬度相近时，猜法会静默改错行。
-  const itemStartRe = /^\s*-\s+/;
+  // source.index 是**原文序号**（坏项也占号）；这里只数同一缩进层级的项，
+  // 避免把对象项内部的子列表（`- 别名:`）也当成一条地点。
   const topKeyRe = /^(?!\s*-)\S[^:：]*[:：]/;
   const starts: number[] = [];
+  let itemIndent = -1;
   let listEnd = lines.length;
   for (let i = headIdx + 1; i < lines.length; i++) {
     const line = lines[i];
@@ -42,7 +44,11 @@ export function rewriteCoord(
       listEnd = i;
       break;
     }
-    if (itemStartRe.test(line)) starts.push(i);
+    const m = /^(\s*)-(\s|$)/.exec(line);
+    if (!m) continue;
+    const indent = m[1].length;
+    if (itemIndent < 0) itemIndent = indent;
+    if (indent === itemIndent) starts.push(i);
   }
   const idx = place.source.index;
   if (idx < 0 || idx >= starts.length) return null;

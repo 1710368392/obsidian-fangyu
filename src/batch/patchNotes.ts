@@ -13,6 +13,7 @@ import { applyPlaceAppearance } from "../write/placeAppearance";
 import {
   PLACE_EXIST_KEYS,
   PLACE_HIERARCHY_KEYS,
+  PLACE_ICON_KEYS,
   PLACE_LAYER_KEYS,
   PLACE_TYPE_KEYS,
   ROUTE_BRUSH_KEYS,
@@ -199,6 +200,23 @@ function replaceOrInsertField(
   return out;
 }
 
+/** 列表项的名称键（块写法）；与解析端 `名称` 同一套别名 */
+const ITEM_NAME_KEYS = ["名称", "name", "标题", "title"];
+
+/** 单行管道写法 `- 名称 | 坐标 | …`：只改第一段的名称 */
+function patchScalarItemName(lines: string[], item: ListItemRange, value: string): string[] | null {
+  const line = lines[item.start];
+  const m = /^(\s*-\s*)(.*)$/.exec(line);
+  if (!m) return null;
+  const segs = m[2].split("|");
+  // 无管道 = 名称和坐标连在一段里，拆不开
+  if (segs.length < 2) return null;
+  segs[0] = ` ${value} `;
+  const out = lines.slice();
+  out[item.start] = `${m[1]}${segs.join("|").replace(/\s+$/, "")}`;
+  return out;
+}
+
 function patchScalarItemField(
   lines: string[],
   item: ListItemRange,
@@ -229,13 +247,14 @@ function patchScalarItemField(
   return out;
 }
 
-/** 多地点笔记：只改第 `sourceIndex` 项的图层 / 存在 / 层级。
+/** 多地点笔记：只改第 `sourceIndex` 项的图层 / 存在 / 层级 / 图标。
+ *  `sourceIndex` 是**原文序号**（坏项也占号），与解析端 `source.index` 同一口径。
  *  纯函数；定位不到或写法不支持时返回 `blocked` 原因，调用方原样提示。 */
 export function patchListItemField(
   raw: string,
   sourceKey: string,
   sourceIndex: number,
-  field: "layer" | "exists" | "hierarchy",
+  field: "layer" | "exists" | "hierarchy" | "icon" | "name",
   value: string | null
 ): PatchResult {
   const { lines, eol } = splitDocument(raw);
@@ -259,16 +278,36 @@ export function patchListItemField(
   if (/^[[{]/.test(startText)) {
     return { raw, blocked: "这条是行内对象写法（`- {…}`），面板与批量表都不支持逐条改；请改成块写法（`- 名称:` 换行后写坐标等）" };
   }
+  if (field === "name" && (!value || !value.trim())) {
+    return { raw, blocked: "列表项名称不能为空（清空会把这一条从地图上抹掉）" };
+  }
   const objectItem = isObjectItem(lines, item);
   let next: string[] | null = null;
   if (!objectItem) {
-    if (field === "layer") {
-      return { raw, blocked: "这条是单行管道写法，没有图层槽位；图层请改成对象写法（`- 名称:` + 缩进的 `图层:`）" };
+    if (field === "layer" || field === "icon") {
+      const slot = field === "layer" ? "图层" : "图标";
+      return { raw, blocked: `这条是单行管道写法，没有${slot}槽位；${slot}请改成对象写法（\`- 名称:\` + 缩进的 \`${slot}:\`）` };
     }
-    next = patchScalarItemField(lines, item, field, value);
-    if (!next) return { raw, blocked: "这条是单行写法且缺少管道，无法定位年代/层级" };
+    if (field === "name") {
+      next = patchScalarItemName(lines, item, value!.trim());
+      if (!next) {
+        return { raw, blocked: "这条是单行无管道写法（名称和坐标连在一起），无法安全改名；请改成 `- 名称 | 坐标` 或对象写法" };
+      }
+    } else {
+      next = patchScalarItemField(lines, item, field, value);
+      if (!next) return { raw, blocked: "这条是单行写法且缺少管道，无法定位年代/层级" };
+    }
   } else {
-    const keys = field === "layer" ? PLACE_LAYER_KEYS : field === "exists" ? PLACE_EXIST_KEYS : PLACE_HIERARCHY_KEYS;
+    const keys =
+      field === "name"
+        ? ITEM_NAME_KEYS
+        : field === "layer"
+          ? PLACE_LAYER_KEYS
+          : field === "exists"
+            ? PLACE_EXIST_KEYS
+            : field === "icon"
+              ? PLACE_ICON_KEYS
+              : PLACE_HIERARCHY_KEYS;
     next = replaceOrInsertField(lines, item, keys, value);
   }
   return { raw: joinDocument(next, eol) };
@@ -278,7 +317,7 @@ export function patchListItemField(
 function patchListItem(
   raw: string,
   row: PlaceRow,
-  field: "layer" | "exists" | "hierarchy",
+  field: "layer" | "exists" | "hierarchy" | "icon",
   value: string | null
 ): PatchResult {
   return patchListItemField(raw, row.sourceKey, row.sourceIndex, field, value);
@@ -339,7 +378,14 @@ export function patchPlaceRaw(raw: string, row: PlaceRow, change: PlaceChangeSet
   }
   if (change.icon) {
     const v = change.icon.mode === "clear" ? null : String(change.icon.value);
-    out = applyPlaceAppearance(out, { kind: "icon", icon: v }) ?? out;
+    if (row.sourceField === "list") {
+      // 多地点笔记：图标必须写进目标条目，写顶层会被条目自己的 `图标:` 盖住。
+      const r = patchListItem(out, row, "icon", v);
+      if (r.blocked) return r;
+      out = r.raw;
+    } else {
+      out = applyPlaceAppearance(out, { kind: "icon", icon: v }) ?? out;
+    }
   }
   return { raw: out };
 }
