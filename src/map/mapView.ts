@@ -126,7 +126,7 @@ import { ToolDock } from "../ui/toolDock";
 import { LoadingScreen, takeLoadMode } from "../ui/loadingScreen";
 import { FirstRunTour } from "../ui/firstRunTour";
 import type { DockHost } from "../ui/toolDock";
-import { StyleBarCtx, renderStyleBar } from "../ui/styleBar";
+import { StyleBarCtx, renderStyleBar, renderMultiActions } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
 import { PropsPanel, PropsPanelHost, type PlaceFieldEdit } from "../ui/propsPanel";
 import { LAYER_PALETTE, LAYER_PALETTE_BLUEPRINT, LAYER_PALETTE_DARK } from "../ui/palette";
@@ -3091,6 +3091,8 @@ export class FangyuMapView extends ItemView {
       set selectedRoutePath(x: string | null) { v.selectedRoutePath = x; },
       get selected() { return v.selected; },
       set selected(x: Place | null) { v.selected = x; },
+      selectedIds: () => [...v.panelSelIds],
+      renderMultiActions: (el, ids) => v.renderMultiActionsIn(el, ids),
       get zoom() { return v.zoom; },
       colorOfPlace: (p) => v.colorOfPlace(p),
       animateTo: (c, z, ms) => v.animateTo(c, z, ms),
@@ -3927,6 +3929,28 @@ export class FangyuMapView extends ItemView {
         this.pushOp(what, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
       }
       await done();
+      return true;
+    }
+
+    // 多地点条目改名：写条目内 `名称`（不是顶层 `名称:`，那会改到同篇别的点）
+    if (op.kind === "name" && p.source.field === "list") {
+      const v = (op.value ?? "").trim();
+      if (!v) return fail("列表项名称不能为空，未改动");
+      let blocked = "";
+      const r = await patchNote(this.app, p.path, (raw) => {
+        const res = patchListItemField(raw, p.source.key, p.source.index, "name", v);
+        if (res.blocked) {
+          blocked = res.blocked;
+          return null;
+        }
+        return res.raw;
+      });
+      if (blocked) return fail(blocked);
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未改动");
+      if (!r.changed) return true;
+      this.pushOp(`改名称 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+      await done();
+      new Notice(`「${label}」已改名为「${v}」（只这一条）`);
       return true;
     }
 

@@ -32,6 +32,89 @@ export interface StyleBarCtx {
   revealTool(id: string): void;
 }
 
+/** 多选批量动作需要的能力（状态栏样式条与属性面板共用同一份实现） */
+export interface MultiActionHost {
+  plugin: FangyuPlugin;
+  settingsSnap(): string;
+  restoreSettingsSnap(snap: string): void;
+  pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
+  movePlaceToLayer(p: Place, targetLayerName: string): void;
+  writeRouteField(path: string, keys: string[], value: string | null, label?: string): Promise<void>;
+  fitToPlaces(pts: Array<{ gLat: number; gLng: number }>): void;
+  renderLayers(): void;
+  invalidate(): void;
+}
+
+/** 多选批量动作：隐藏 / 显示 / 定位 / 移动到图层（点走成员表，线写「挂靠」） */
+export function renderMultiActions(el: HTMLElement, host: MultiActionHost, ids: string[]): void {
+  const places = ids
+    .map((id) => host.plugin.index.places.find((p) => p.id === id))
+    .filter((p): p is Place => !!p);
+  const hasRoute = ids.length > places.length;
+  const hide = el.createSpan({ cls: "fy-style-chip", text: "隐藏" });
+  hide.onclick = () => {
+    const before = host.settingsSnap();
+    const h = (host.plugin.settings.rowHidden ??= {});
+    for (const id of ids) h[id] = true;
+    const after = host.settingsSnap();
+    void host.plugin.saveSettings();
+    host.pushOp(`批量隐藏 ${ids.length} 项`, () => host.restoreSettingsSnap(before), () => host.restoreSettingsSnap(after));
+    host.renderLayers();
+    host.invalidate();
+  };
+  const show = el.createSpan({ cls: "fy-style-chip", text: "显示" });
+  show.onclick = () => {
+    const before = host.settingsSnap();
+    const h = host.plugin.settings.rowHidden ?? {};
+    for (const id of ids) delete h[id];
+    const after = host.settingsSnap();
+    void host.plugin.saveSettings();
+    host.pushOp(`批量显示 ${ids.length} 项`, () => host.restoreSettingsSnap(before), () => host.restoreSettingsSnap(after));
+    host.renderLayers();
+    host.invalidate();
+  };
+  // 定位：取景到所选（点取各自坐标 + 路线取全部站）
+  const fit = el.createSpan({ cls: "fy-style-chip", text: "定位" });
+  fit.onclick = () => {
+    const pts = [
+      ...places.map((p) => ({ gLat: p.gLat, gLng: p.gLng })),
+      ...ids
+        .filter((id) => !places.some((p) => p.id === id))
+        .map((id) => host.plugin.index.routes.find((r) => r.path === id))
+        .filter((r): r is FangyuRoute => !!r)
+        .flatMap((r) => r.stops),
+    ];
+    if (pts.length) host.fitToPlaces(pts);
+  };
+  // 移动到图层…：路线写「挂靠」、标点走成员表（跨层拖的同款机制批量版）
+  const mv = el.createSpan({ cls: "fy-style-chip", text: "移动到图层…" });
+  mv.onclick = (ev) => {
+    const menu = new Menu();
+    if (hasRoute) {
+      menu.addItem((mi) => mi.setTitle("不挂靠").setIcon("circle-off").onClick(() => {
+        for (const id of ids) {
+          if (places.some((p) => p.id === id)) continue;
+          void host.writeRouteField(id, ["挂靠", "layer"], null);
+        }
+        host.renderLayers();
+      }));
+    }
+    for (const l of [...host.plugin.settings.layers].sort((a, b) => b.order - a.order)) {
+      menu.addItem((mi) =>
+        mi.setTitle(l.name).setIcon("folder").onClick(() => {
+          for (const p of places) host.movePlaceToLayer(p, l.name);
+          for (const id of ids) {
+            if (places.some((p) => p.id === id)) continue;
+            void host.writeRouteField(id, ["挂靠", "layer"], l.name);
+          }
+          host.renderLayers();
+        })
+      );
+    }
+    menu.showAtMouseEvent(ev);
+  };
+}
+
 export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
   el.empty();
   {
@@ -59,68 +142,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
       const hdr = el.createSpan({ cls: "fy-sel-hdr" });
       hdr.createSpan({ text: `多选 · ${ids.length} 项${hasRoute ? "（含连线）" : places.length ? "（标点）" : ""}` });
       el.createSpan({ cls: "fy-style-sep" });
-      const hide = el.createSpan({ cls: "fy-style-chip", text: "隐藏" });
-      hide.onclick = () => {
-        const before = host.settingsSnap();
-        const h = (host.plugin.settings.rowHidden ??= {});
-        for (const id of ids) h[id] = true;
-        const after = host.settingsSnap();
-        void host.plugin.saveSettings();
-        host.pushOp(`批量隐藏 ${ids.length} 项`, () => host.restoreSettingsSnap(before), () => host.restoreSettingsSnap(after));
-        host.renderLayers();
-        host.invalidate();
-      };
-      const show = el.createSpan({ cls: "fy-style-chip", text: "显示" });
-      show.onclick = () => {
-        const before = host.settingsSnap();
-        const h = host.plugin.settings.rowHidden ?? {};
-        for (const id of ids) delete h[id];
-        const after = host.settingsSnap();
-        void host.plugin.saveSettings();
-        host.pushOp(`批量显示 ${ids.length} 项`, () => host.restoreSettingsSnap(before), () => host.restoreSettingsSnap(after));
-        host.renderLayers();
-        host.invalidate();
-      };
-      // 定位：取景到所选（点取各自坐标 + 路线取全部站）
-      const fit = el.createSpan({ cls: "fy-style-chip", text: "定位" });
-      fit.onclick = () => {
-        const pts = [
-          ...places.map((p) => ({ gLat: p.gLat, gLng: p.gLng })),
-          ...ids
-            .filter((id) => !places.some((p) => p.id === id))
-            .map((id) => host.plugin.index.routes.find((r) => r.path === id))
-            .filter((r): r is FangyuRoute => !!r)
-            .flatMap((r) => r.stops),
-        ];
-        if (pts.length) host.fitToPlaces(pts as any);
-      };
-      // 移动到图层…：路线写「挂靠」、标点走成员表（跨层拖的同款机制批量版）
-      const mv = el.createSpan({ cls: "fy-style-chip", text: "移动到图层…" });
-      mv.onclick = (ev) => {
-        const menu = new Menu();
-        if (hasRoute) {
-          menu.addItem((mi) => mi.setTitle("不挂靠").setIcon("circle-off").onClick(() => {
-            for (const id of ids) {
-              if (places.some((p) => p.id === id)) continue;
-              void host.writeRouteField(id, ["挂靠", "layer"], null);
-            }
-            host.renderLayers();
-          }));
-        }
-        for (const l of [...host.plugin.settings.layers].sort((a, b) => b.order - a.order)) {
-          menu.addItem((mi) =>
-            mi.setTitle(l.name).setIcon("folder").onClick(() => {
-              for (const p of places) host.movePlaceToLayer(p, l.name);
-              for (const id of ids) {
-                if (places.some((p) => p.id === id)) continue;
-                void host.writeRouteField(id, ["挂靠", "layer"], l.name);
-              }
-              host.renderLayers();
-            })
-          );
-        }
-        menu.showAtMouseEvent(ev);
-      };
+      renderMultiActions(el, host, ids);
       // 纯标点：批量颜色 + 批量大小 + 批量形状 + 批量透明度/字号（写各自的 样式: 覆盖块）
       if (places.length && !hasRoute) {
         el.createSpan({ cls: "fy-style-sep" });

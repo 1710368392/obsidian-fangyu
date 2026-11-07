@@ -102,6 +102,10 @@ export interface PropsPanelHost {
   mapWrap: HTMLElement;
   panel: LayerPanel;
   plugin: FangyuPlugin;
+  /** 多选集合（图层页 Shift/Ctrl、左键框选都写这一份）：>1 时属性页只显示批量块 */
+  selectedIds(): string[];
+  /** 多选批量动作（隐藏/显示/定位/移动到图层）：与状态栏样式条共用一份实现 */
+  renderMultiActions(container: HTMLElement, ids: string[]): void;
   pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
   refresh(): void;
   refreshTracks(): void;
@@ -907,7 +911,7 @@ export class PropsPanel {
     }
   }
 
-  /** 属性面板 · 路线模式：外观（风格 / 挂靠）+ 站序。
+  /** 属性面板 · 路线模式：四段固定骨架（身份 / 存在 / 外观 / 本场与动作）。
    *  坐标归地图、年代归轨道——这里只读，不给第二处编辑入口。 */
   renderRouteProps(container: HTMLElement, r: FangyuRoute) {
     const head = container.createDiv({ cls: "fy-props-head" });
@@ -916,29 +920,40 @@ export class PropsPanel {
     head.createSpan({ cls: "fy-props-title", text: r.name });
     head.createSpan({ cls: "fy-props-n", text: `${routeStopSlots(r).length} 站` });
 
+    const sec = (title: string) => container.createDiv({ cls: "fy-props-sec", text: title });
     const row = (label: string) => {
       const el = container.createDiv({ cls: "fy-optrow fy-props-row" });
       el.createSpan({ cls: "fy-props-label", text: label });
       return el;
     };
 
-    const brush = routeBrushById(r.brushId);
-    const brushRow = row("笔刷");
-    const brushName = brushRow.createSpan({ cls: "fy-props-brush-name", text: brush ? brush.name : "未链接（用旧预设）" });
-    brushName.title = "路线视觉由笔刷决定；在路线工作室里换";
-    const brushBtn = brushRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "路线工作室 →" });
-    brushBtn.onclick = () => this.host.dock!.revealTool("routes");
+    // ── ① 身份：名称 / 归属图层 / 坐标 ──
+    sec("身份");
+    const nameRow = row("名称");
+    const nameInp = nameRow.createEl("input", { cls: "fy-props-edit", type: "text" });
+    nameInp.value = r.name;
+    nameInp.spellcheck = false;
+    nameInp.title = "只改这条路线自己的名字；站点的坐标/链接、演出里的引用都按路径走，不跟名字变";
+    nameInp.onkeydown = (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        nameInp.blur();
+      } else if (ev.key === "Escape") {
+        nameInp.blur();
+      }
+    };
+    nameInp.onchange = async () => {
+      const v = nameInp.value.trim();
+      if (!v) {
+        new Notice("方舆：路线名称不能为空，未改动", 5000);
+        nameInp.value = r.name;
+        return;
+      }
+      if (v === r.name) return;
+      await this.writeRouteField(r.path, ["名称", "name"], v, "重命名路线");
+    };
 
-    const styleRow = row("语义风格");
-    const sel = styleRow.createEl("select", { cls: "fy-props-select" });
-    const keys = Object.keys(ROUTE_PRESETS);
-    if (r.style && !keys.includes(r.style)) keys.unshift(r.style);
-    for (const k of keys) sel.createEl("option", { text: k, value: k });
-    sel.value = r.style;
-    sel.title = "图例语义与配色兜底；实际线型/箭头/纹理由笔刷决定";
-    sel.onchange = () => void this.writeRouteField(r.path, ["风格", "style"], sel.value);
-
-    const layRow = row("挂靠");
+    const layRow = row("归属图层");
     const lsel = layRow.createEl("select", { cls: "fy-props-select" });
     lsel.createEl("option", { text: "不挂靠", value: "" });
     for (const l of [...this.host.plugin.settings.layers].sort((a, b) => b.order - a.order)) {
@@ -951,30 +966,15 @@ export class PropsPanel {
     lsel.title = "挂到哪个分组；显隐与颜色默认跟随那一层";
     lsel.onchange = () => void this.writeRouteField(r.path, ["挂靠", "layer"], lsel.value || null);
 
+    const coordRow = row("坐标");
+    coordRow.createSpan({ cls: "fy-props-ro", text: `由 ${routeStopSlots(r).length} 个站点决定` });
+    coordRow.title = "路线没有独立坐标：站点的位置在地图上拖；这里不重复给输入框";
+
+    // ── ② 存在：年代 / 站点 ──
+    sec("存在");
     const spanRow = row("年代");
     spanRow.createSpan({ cls: "fy-props-ro", text: formatSpan(r.start, r.end) || "无" });
     spanRow.title = "改区间请到「轨道」面板拖这条线";
-    this.renderShowContext(container, "r:" + r.path, r);
-
-    // 交战摘要（要改去「编排战事…」，那里是填表不是抄 DSL）
-    if (r.engagements?.length) {
-      const sec = container.createDiv({ cls: "fy-props-sec" });
-      sec.createSpan({ text: `交战 · ${r.engagements.length} 场 · 拖播放头看演出` });
-      const edit = sec.createEl("button", { cls: "fy-btn fy-btn-mini", text: "编排战事…" });
-      edit.onclick = () => this.openEngagementEditor(r);
-      for (const eng of r.engagements) {
-        const txt = eng.sides
-          .map((s) => {
-            const from = s.path[0]?.name ?? "?";
-            const to = s.path[s.path.length - 1]?.name ?? "?";
-            const r0 = s.outcome === "lose" ? "败" : s.outcome === "win" ? "胜" : "和";
-            const leg = from === to ? from : `${from}→${to}`;
-            return `${s.name} ${leg} ${formatYear(s.start)}–${formatYear(s.end)} ${r0}`;
-          })
-          .join("  ⚔  ");
-        container.createDiv({ cls: "fy-eng-line", text: txt });
-      }
-    }
 
     container.createDiv({ cls: "fy-props-sec", text: "站点 · 拖动改顺序" });
     // 用原文全表（含缺失站）：拖动与换序都按 srcIndex 写回，不被解析结果错位
@@ -1019,6 +1019,48 @@ export class PropsPanel {
         this.moveStop(r.path, from, after ? adj + 1 : adj);
       };
     });
+
+    // ── ③ 外观：笔刷 / 语义风格 ──
+    sec("外观");
+    const brush = routeBrushById(r.brushId);
+    const brushRow = row("笔刷");
+    const brushName = brushRow.createSpan({ cls: "fy-props-brush-name", text: brush ? brush.name : "未链接（用旧预设）" });
+    brushName.title = "路线视觉由笔刷决定；在路线工作室里换";
+    const brushBtn = brushRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "路线工作室 →" });
+    brushBtn.onclick = () => this.host.dock!.revealTool("routes");
+
+    const styleRow = row("语义风格");
+    const sel = styleRow.createEl("select", { cls: "fy-props-select" });
+    const keys = Object.keys(ROUTE_PRESETS);
+    if (r.style && !keys.includes(r.style)) keys.unshift(r.style);
+    for (const k of keys) sel.createEl("option", { text: k, value: k });
+    sel.value = r.style;
+    sel.title = "图例语义与配色兜底；实际线型/箭头/纹理由笔刷决定";
+    sel.onchange = () => void this.writeRouteField(r.path, ["风格", "style"], sel.value);
+
+    // ── ④ 本场与动作：本场状态 → 加入本场 → 交战 → 路线工作室 ──
+    sec("本场与动作");
+    this.renderShowContext(container, "r:" + r.path, r, true);
+
+    // 交战摘要（要改去「编排战事…」，那里是填表不是抄 DSL）
+    if (r.engagements?.length) {
+      const engSec = container.createDiv({ cls: "fy-props-sec" });
+      engSec.createSpan({ text: `交战 · ${r.engagements.length} 场 · 拖播放头看演出` });
+      const edit = engSec.createEl("button", { cls: "fy-btn fy-btn-mini", text: "编排战事…" });
+      edit.onclick = () => this.openEngagementEditor(r);
+      for (const eng of r.engagements) {
+        const txt = eng.sides
+          .map((s) => {
+            const from = s.path[0]?.name ?? "?";
+            const to = s.path[s.path.length - 1]?.name ?? "?";
+            const r0 = s.outcome === "lose" ? "败" : s.outcome === "win" ? "胜" : "和";
+            const leg = from === to ? from : `${from}→${to}`;
+            return `${s.name} ${leg} ${formatYear(s.start)}–${formatYear(s.end)} ${r0}`;
+          })
+          .join("  ⚔  ");
+        container.createDiv({ cls: "fy-eng-line", text: txt });
+      }
+    }
   }
 
   clearStopDropMarks() {
@@ -1387,8 +1429,8 @@ export class PropsPanel {
 
   /** 「本场」上下文：这个标点/路线在当前打开的演出里处在哪条轨、有效起止是什么。
    *  只读演出文件；「加入本场」也只写 `方舆/演出/`，不动素材笔记。 */
-  private renderShowContext(container: HTMLElement, key: string, material: MaterialRange) {
-    container.createDiv({ cls: "fy-props-sec", text: "本场" });
+  private renderShowContext(container: HTMLElement, key: string, material: MaterialRange, headless = false) {
+    if (!headless) container.createDiv({ cls: "fy-props-sec", text: "本场" });
     const active = this.host.plugin.settings.activeScene;
     if (!active) {
       container.createDiv({ cls: "fy-muted", text: "当前没有打开的演出。" });
@@ -1495,7 +1537,9 @@ export class PropsPanel {
     if (p.label && p.title && p.label !== p.title) {
       head.createSpan({ cls: "fy-props-n", text: `《${p.title}》` });
     }
-
+    const sameNote = this.host.plugin.index.places.filter((x) => x.path === p.path).length;
+    /** 四段固定骨架：身份 / 存在 / 外观 / 本场与动作 */
+    const sec = (title: string) => container.createDiv({ cls: "fy-props-sec", text: title });
     const row = (label: string) => {
       const el = container.createDiv({ cls: "fy-optrow fy-props-row" });
       el.createSpan({ cls: "fy-props-label", text: label });
@@ -1503,8 +1547,62 @@ export class PropsPanel {
     };
     const value = (el: HTMLElement, text: string, mono = false) =>
       el.createSpan({ cls: "fy-props-value" + (mono ? " is-mono" : ""), text });
+    const commitOnEnter = (el: HTMLInputElement) => {
+      el.spellcheck = false;
+      el.onkeydown = (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          el.blur();
+        } else if (ev.key === "Escape") {
+          el.blur();
+        }
+      };
+    };
 
-    const layerRow = row("图层");
+    // ── ① 身份：名称 / 归属图层 / 坐标 ──
+    sec("身份");
+    // 多地点笔记的 `地点:` 列表项：层级/存在/名称 都是条目内字段，顶层改写会误伤同篇其它点
+    const topLevel = p.source.field === "coord";
+
+    const nameRow = row("名称");
+    {
+      const inp = nameRow.createEl("input", { cls: "fy-props-edit", type: "text" });
+      commitOnEnter(inp);
+      inp.value = topLevel ? (p.name ?? "") : (p.label || p.title);
+      inp.placeholder = p.title;
+      inp.title = topLevel
+        ? "点的显示名；留空回落到文件名（只改显示，不改文件名）"
+        : "只改这一条的名称（写条目内 `名称`）；按名字匹配的路线站点会跟着变，写链接的站点不受影响";
+      inp.onchange = async () => {
+        const v = inp.value.trim();
+        if (topLevel) {
+          if (v === (p.name ?? "")) return;
+          const ok = await this.host.writePlaceField(p, { kind: "name", value: v || null });
+          if (!ok) inp.value = p.name ?? "";
+          return;
+        }
+        if (!v) {
+          new Notice("方舆：列表项名称不能为空，未改动", 5000);
+          inp.value = p.label || p.title;
+          return;
+        }
+        if (v === (p.label || p.title)) return;
+        const ok = await this.host.writePlaceField(p, { kind: "name", value: v });
+        if (!ok) {
+          inp.value = p.label || p.title;
+          return;
+        }
+        new Notice(`已改名「${v}」：按名字引用它的路线/战事站点会跟着改名，仍写旧名的站点会变成缺失站`, 6000);
+      };
+    }
+    if (!topLevel) {
+      nameRow.createSpan({
+        cls: "fy-props-n",
+        text: ` · 改名会牵动按名字匹配的路线站点（写链接的不受影响）`,
+      });
+    }
+
+    const layerRow = row("归属图层");
     {
       const layers = [...this.host.plugin.settings.layers].sort((a, b) => b.order - a.order);
       const names = layers.map((x) => x.name);
@@ -1518,7 +1616,7 @@ export class PropsPanel {
       if (listMember) {
         const v = layerRow.createEl("span", { cls: "fy-props-value", text: listMember.name });
         v.title = `整篇笔记在「${listMember.name}」成员表里，图层按整篇归属（同一篇的其它条目一起变）；要改请在图层面板移动整篇笔记`;
-        const hint = layerRow.createEl("span", { cls: "fy-props-n", text: "· 整篇归属，到图层页移动" });
+        const hint = layerRow.createEl("span", { cls: "fy-props-n", text: "· 整篇归属，到图层面板移动" });
         hint.title = v.title;
       } else {
         const sel = layerRow.createEl("select", { cls: "fy-props-edit" });
@@ -1541,83 +1639,13 @@ export class PropsPanel {
           if (!ok) sel.value = cur || stray;
         };
       }
-      if (l) {
-        const go = layerRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "图层样式 →" });
-        go.title = "属性面板切到这一层的样式（形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度）";
-        go.onclick = () => this.host.panel.focusLayerRow(l.id);
-      }
-    }
-
-    const commitOnEnter = (el: HTMLInputElement) => {
-      el.spellcheck = false;
-      el.onkeydown = (ev) => {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          el.blur();
-        } else if (ev.key === "Escape") {
-          el.blur();
-        }
-      };
-    };
-    // 多地点笔记的 `地点:` 列表项：层级/存在 是条目内字段，顶层改写会误伤同篇其它点
-    const topLevel = p.source.field === "coord";
-    // 名称：单点的顶层 `名称:`，与文件名无关；留空 = 删字段、显示回落文件名
-    const nameRow = row("名称");
-    if (topLevel) {
-      const inp = nameRow.createEl("input", { cls: "fy-props-edit", type: "text" });
-      commitOnEnter(inp);
-      inp.value = p.name ?? "";
-      inp.placeholder = p.title;
-      inp.title = "点的显示名；留空回落到文件名（只改显示，不改文件名）";
-      inp.onchange = async () => {
-        const v = inp.value.trim();
-        if (v === (p.name ?? "")) return;
-        const ok = await this.host.writePlaceField(p, { kind: "name", value: v || null });
-        if (!ok) inp.value = p.name ?? "";
-      };
-    } else {
-      value(nameRow, p.label || p.title);
-      nameRow.title = "多地点条目：名字在所属笔记的「地点:」列表里改";
-    }
-    const hierRow = row("层级");
-    {
-      const inp = hierRow.createEl("input", { cls: "fy-props-edit", type: "text" });
-      commitOnEnter(inp);
-      inp.value = p.hierarchy ?? "";
-      inp.placeholder = "所属地 / 层级";
-      inp.title = topLevel ? "" : "只改这一条；行内对象 / 无管道单行写法不支持时会提示";
-      inp.onchange = async () => {
-        const v = inp.value.trim();
-        if (v === (p.hierarchy ?? "")) return;
-        const ok = await this.host.writePlaceField(p, { kind: "hierarchy", value: v || null });
-        if (!ok) inp.value = p.hierarchy ?? "";
-      };
-    }
-    if (p.world) value(row("世界"), p.world);
-    const existsRow = row("存在");
-    if (topLevel || p.source.field === "list") {
-      const spans = spansOf(p);
-      const curText = spans.some((s) => s.start != null || s.end != null) ? formatSpansField(spans) : "";
-      const inp = existsRow.createEl("input", { cls: "fy-props-edit", type: "text" });
-      commitOnEnter(inp);
-      inp.value = curText;
-      inp.placeholder = "一直存在（可写 1937..1945 / 1937.. / ..1945）";
-      inp.title = topLevel ? "" : "只改这一条；行内对象 / 无管道单行写法不支持时会提示";
-      inp.onchange = async () => {
-        const v = inp.value.trim();
-        if (v === curText) return;
-        const ok = await this.host.writePlaceField(p, { kind: "exists", value: v || null });
-        if (!ok) inp.value = curText;
-      };
-    } else {
-      value(existsRow, p.start != null ? (spansOf(p).length > 1 ? formatSpansDisplay(spansOf(p)) : formatSpan(p)) : "一直存在");
     }
 
     const coordRow = row("坐标");
     const curCoord = `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
     if (p.world) {
-      // 图片世界的坐标是 0..1 归一化值，改它要连带底图/世界键，不在这一轮
       value(coordRow, p.px != null && p.py != null ? `${(p.px * 100).toFixed(1)}%, ${(p.py * 100).toFixed(1)}%` : "未标位置", true);
+      coordRow.createSpan({ cls: "fy-props-n", text: " · 归一化坐标，改它要连带底图和世界" });
     } else {
       const inp = coordRow.createEl("input", { cls: "fy-props-edit is-mono", type: "text" });
       commitOnEnter(inp);
@@ -1641,19 +1669,75 @@ export class PropsPanel {
       void navigator.clipboard.writeText(curCoord);
       new Notice("坐标已复制");
     };
+    if (p.world) value(row("世界"), p.world);
 
+    // ── ② 存在：层级 / 存在（单点与列表项同一位置、同一类控件）──
+    sec("存在");
+    const hierRow = row("层级");
+    {
+      const inp = hierRow.createEl("input", { cls: "fy-props-edit", type: "text" });
+      commitOnEnter(inp);
+      inp.value = p.hierarchy ?? "";
+      inp.placeholder = "所属地 / 层级";
+      inp.title = topLevel ? "" : "只改这一条；行内对象 / 无管道单行写法不支持时会提示";
+      inp.onchange = async () => {
+        const v = inp.value.trim();
+        if (v === (p.hierarchy ?? "")) return;
+        const ok = await this.host.writePlaceField(p, { kind: "hierarchy", value: v || null });
+        if (!ok) inp.value = p.hierarchy ?? "";
+      };
+    }
+    const existsRow = row("存在");
+    if (topLevel || p.source.field === "list") {
+      const spans = spansOf(p);
+      const curText = spans.some((s) => s.start != null || s.end != null) ? formatSpansField(spans) : "";
+      const inp = existsRow.createEl("input", { cls: "fy-props-edit", type: "text" });
+      commitOnEnter(inp);
+      inp.value = curText;
+      inp.placeholder = "一直存在（可写 1937..1945 / 1937.. / ..1945）";
+      inp.title = topLevel ? "" : "只改这一条；行内对象 / 无管道单行写法不支持时会提示";
+      inp.onchange = async () => {
+        const v = inp.value.trim();
+        if (v === curText) return;
+        const ok = await this.host.writePlaceField(p, { kind: "exists", value: v || null });
+        if (!ok) inp.value = curText;
+      };
+    } else {
+      value(existsRow, p.start != null ? (spansOf(p).length > 1 ? formatSpansDisplay(spansOf(p)) : formatSpan(p)) : "一直存在");
+    }
+
+    // ── ③ 外观：图标 / 样式入口（多地点整篇共享的提示放段首）──
+    sec("外观");
+    if (sameNote > 1) {
+      const warn = container.createDiv({
+        cls: "fy-props-n",
+        text: `这篇笔记里还有 ${sameNote - 1} 个点：图标与样式写在笔记顶层，整篇共享，改一处全篇一起变`,
+      });
+      warn.style.color = "var(--text-warning)";
+    }
     value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
     const iconRow = row("图标");
     value(iconRow, p.icon ? iconLabel(p.icon) : "按图层推导");
-    iconRow.title = "用下方「选图标…」改（写顶层 图标:，可 Ctrl+Z 撤回）";
-    this.renderShowContext(container, "p:" + p.id, p);
-
-    if (!l) {
+    const iconBtn = iconRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "选图标…" });
+    iconBtn.title = "给这个点换图标（写回笔记 frontmatter，可撤销）";
+    iconBtn.onclick = () => this.pickIconFor(p);
+    const styleRow = row("样式");
+    if (l) {
+      styleRow.createSpan({ cls: "fy-props-n", text: `图层「${l.name}」` });
+      const go = styleRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "图层样式 →" });
+      go.title = "属性面板切到这一层的样式（形状 / 颜色 / 大小 / 字号 / 描边 / 不透明度）";
+      go.onclick = () => this.host.panel.focusLayerRow(l.id);
+    } else {
+      styleRow.createSpan({ cls: "fy-props-n", text: "无归属图层：先拖进一个图层，形状 / 颜色 / 大小再跟着层样式走" });
       container.createDiv({
         cls: "fy-muted",
         text: "这个点没有归属图层，现在列在图层页的「未收纳标点」里；拖进一个图层即可收编。",
       });
     }
+
+    // ── ④ 本场与动作：本场状态 → 加入本场 → 打开笔记 / 居中 / 复制 / 删除 ──
+    sec("本场与动作");
+    this.renderShowContext(container, "p:" + p.id, p, true);
 
     const actions = container.createDiv({ cls: "fy-props-actions" });
     const act = (text: string, title: string, fn: () => void) => {
@@ -1666,7 +1750,9 @@ export class PropsPanel {
       this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.host.zoom, 11), 320)
     );
     act("复制行", "复制「名称 · 年代 · 所属地 · 坐标 · 链接」", () => this.copyPlaceLine(p));
-    act("选图标…", "给这个点换图标（写回笔记 frontmatter）", () => this.pickIconFor(p));
+    act("删除", "只摘插件字段（坐标 / 图层 / 层级 / 存在 / 图标），文件与正文保留，Ctrl+Z 可撤销", () =>
+      void this.host.panel.unmarkPlace(p)
+    );
 
     // 笔记正文（16 号计划批 2：预览面板下架，正文并进属性页）
     // 记下当前这个笔记容器：属性页刷新会被换掉，异步回来要靠它认**最新**那个
@@ -1710,12 +1796,42 @@ export class PropsPanel {
     return null;
   }
 
+  /** 多选：只报「多选 · N 项」+ 批量动作，不再拿最后一个对象冒充单选 */
+  private renderMultiProps(container: HTMLElement, ids: string[]) {
+    const places = ids.filter((id) => this.host.plugin.index.places.some((p) => p.id === id)).length;
+    const routes = ids.length - places;
+    const kind = routes ? (places ? "（标点 + 连线）" : "（连线）") : "（标点）";
+    container.createDiv({ cls: "fy-props-sec", text: `多选 · ${ids.length} 项${kind}` });
+    const bar = container.createDiv({ cls: "fy-props-actions" });
+    this.host.renderMultiActions(bar, ids);
+    container.createDiv({
+      cls: "fy-muted",
+      text: "多选下不展开单个字段：先取消多选（点地图空白或 Esc）再看单个对象的身份与存在段。",
+    });
+  }
+
   /** 「属性」面板：选中层的样式工作台（形状/颜色/大小/字号/描边/不透明度）。
    *  单独成面板而不是塞进图层行，是为了让层列表永远保持单行干净（方案 A）。 */
   renderPropsBody(container: HTMLElement) {
     container.empty();
-    // 一块面板只报「最后点到的那个」：文字 / 运镜 / 调度 / 时基只有演出台认，整块归它画
-    if (this.host.renderShowProps(container)) return;
+    // 多选（图层页 Shift/Ctrl、左键框选）：只给批量块，不再渲染「最后点到的那个」
+    const ids = this.host.selectedIds();
+    if (ids.length > 1) {
+      this.renderMultiProps(container, ids);
+      return;
+    }
+    // 演出对象（文字 / 运镜 / 调度 / 时基）：属性页只做摘要，完整编辑在演出台
+    const showBox = container.createDiv();
+    if (this.host.renderShowProps(showBox)) {
+      container.createDiv({ cls: "fy-props-sec", text: "摘要" });
+      container.createDiv({
+        cls: "fy-muted",
+        text: "这里是演出对象的摘要：时间 / 动画 / 缓动等完整编辑在演出台，字段没有丢",
+      });
+      container.appendChild(showBox);
+      return;
+    }
+    showBox.remove();
     // 选中路线时切「路线模式」：外观 + 归属 + 站序（坐标归地图、时间归轨道）
     const r = this.host.selectedRoutePath
       ? this.host.plugin.index.routes.find((x) => x.path === this.host.selectedRoutePath) ?? null
