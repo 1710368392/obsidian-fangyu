@@ -121,7 +121,12 @@ export interface PlaceNoteInput {
   icon?: string;
 }
 
-/** 新建标点的标记行：类型/世界/坐标/图层/层级/存在/图标 —— 缺的键不写空行。
+/** 新建标点的默认权重：注记门槛是 ≥2（`LABEL.tryWeight`），库内已有标点的
+ *  权重均值约 2.11。不写这个字段时索引按内链+体量算，新笔记只有 ~1.0，
+ *  建完自动缩放过去会是个没名字的小点。只影响新建，已有笔记不动。 */
+const NEW_PLACE_WEIGHT = 2;
+
+/** 新建标点的标记行：类型/世界/坐标/图层/层级/存在/权重/图标 —— 缺的键不写空行。
  *  **只写 frontmatter**：笔记是用户自己的内容笔记，正文归用户，插件不写。 */
 export function placeNoteLines(o: PlaceNoteInput): string[] {
   const lines: string[] = ["---", "类型: 地点"];
@@ -134,6 +139,7 @@ export function placeNoteLines(o: PlaceNoteInput): string[] {
   lines.push(`图层: ${o.layer}`);
   if (o.hierarchy) lines.push(`层级: ${o.hierarchy}`);
   if (o.exists) lines.push(`存在: ${o.exists}`);
+  lines.push(`权重: ${NEW_PLACE_WEIGHT}`);
   if (o.icon) lines.push(`图标: ${o.icon}`);
   lines.push("---");
   return lines;

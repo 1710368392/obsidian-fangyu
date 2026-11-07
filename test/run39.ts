@@ -166,7 +166,8 @@ async function main() {
   /* ── 新建标点笔记：字段契约（只写标记，不写正文、不写预览） ── */
   {
     const t = placeNoteLines({ layer: "关隘", coord: "34.30000, 108.20000" }).join("\n");
-    ok(t.startsWith("---\n类型: 地点\n坐标: 34.30000, 108.20000\n图层: 关隘\n---"), "真实地理：类型/坐标/图层 顺序", JSON.stringify(t.slice(0, 60)));
+    ok(t.startsWith("---\n类型: 地点\n坐标: 34.30000, 108.20000\n图层: 关隘\n权重: 2\n---"), "真实地理：类型/坐标/图层/权重 顺序", JSON.stringify(t.slice(0, 70)));
+    ok(t.includes("权重: 2"), "新建标点带默认权重（过注记门槛 ≥2）");
     ok(!t.includes("位置:") && !t.includes("世界:"), "真实地理不写世界系字段");
     ok(!t.includes("层级:") && !t.includes("存在:") && !t.includes("图标:"), "缺省键整行不出现（不写空值）");
     ok(!t.includes("预览:") && !t.includes("预览层级:"), "不再写预览字段");
