@@ -47,12 +47,13 @@ import {
 import { NewPlaceData } from "./newPlaceModal";
 import { drawRouteBrushPreview } from "./routeBrushPreview";
 import { RouteBookMigrateModal } from "./routeBookMigrateModal";
+import { styleFangyuModal } from "./modalStyle";
 import { MergeRouteModal } from "./mergeRouteModal";
 import { EngagementModal, engagementClashYear } from "./engagementModal";
 import { PickPlacesModal } from "./pickPlacesModal";
 import { setFieldLine, moveListBlockItem } from "../ai/extract";
 import { setSegStyle } from "../index/styleBlock";
-import { customIconList, iconDef, iconLabel, iconNamesAll, iconPath, resolveIconKey, setCustomIcons } from "../map/icons";
+import { customIconList, iconDef, iconForLayer, iconLabel, iconNamesAll, iconPath, resolveIconKey, setCustomIcons } from "../map/icons";
 import { formatSpan, formatSpansDisplay, formatSpansField, formatYear, spansOf } from "../geo/year";
 import { parseCoord } from "../geo/coord";
 import { fmtInterval } from "./timeTracks";
@@ -1717,10 +1718,60 @@ export class PropsPanel {
     }
     value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
     const iconRow = row("图标");
-    value(iconRow, p.icon ? iconLabel(p.icon) : "按图层推导");
-    const iconBtn = iconRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "选图标…" });
-    iconBtn.title = "给这个点换图标（写回笔记 frontmatter，可撤销）";
-    iconBtn.onclick = () => this.pickIconFor(p);
+    {
+      const eff = this.iconSourceOf(p, l);
+      const name = eff.key ? iconLabel(eff.key) : "无图标";
+      const card = iconRow.createDiv({ cls: "fy-icon-card" + (sameNote > 1 ? " is-shared" : "") });
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      card.title =
+        sameNote > 1
+          ? `当前图标：${name}（${eff.source}）。整篇共享：点开改会同时改掉全篇 ${sameNote} 个点`
+          : `当前图标：${name}（${eff.source}）。点整张卡换图标，写回笔记 frontmatter，可撤销`;
+      const tile = card.createDiv({ cls: "fy-icon-card-tile" });
+      const def = eff.key ? iconDef(eff.key) : null;
+      if (def) {
+        const NS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(NS, "svg");
+        svg.setAttribute("viewBox", `0 0 ${def.vb} ${def.vb}`);
+        svg.setAttribute("class", "fy-icon-card-svg");
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", def.d);
+        path.setAttribute("fill", "currentColor");
+        svg.appendChild(path);
+        tile.appendChild(svg);
+      } else {
+        tile.createSpan({ cls: "fy-icon-card-none", text: "—" });
+      }
+      if (sameNote > 1) {
+        const lock = tile.createSpan({ cls: "fy-icon-card-lock" });
+        setIcon(lock, "lock");
+      }
+      const txt = card.createDiv({ cls: "fy-icon-card-txt" });
+      txt.createDiv({ cls: "fy-icon-card-name", text: name });
+      txt.createDiv({
+        cls: "fy-icon-card-src",
+        text: sameNote > 1 ? `整篇共享 · ${sameNote} 个点` : eff.source,
+      });
+      setIcon(card.createSpan({ cls: "fy-icon-card-go" }), "chevron-right");
+      const openPicker = () => {
+        if (sameNote <= 1) {
+          this.pickIconFor(p);
+          return;
+        }
+        new SharedIconConfirmModal(this.host.app, sameNote, (ok) => {
+          // 等确认弹窗关掉再开选择器，避免两个 Modal 抢焦点
+          if (ok) window.setTimeout(() => this.pickIconFor(p), 0);
+        }).open();
+      };
+      card.onclick = openPicker;
+      card.onkeydown = (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          openPicker();
+        }
+      };
+    }
     const styleRow = row("样式");
     if (l) {
       styleRow.createSpan({ cls: "fy-props-n", text: `图层「${l.name}」` });
@@ -2319,6 +2370,16 @@ export class PropsPanel {
     }
   }
 
+  /** 图标来源：与画布同一套优先级（本笔记覆盖 → 图层图标 → 按图层名推导）。
+   *  返回的 key 就是画布上真正画出来的那个图标；空串 = 这层没配、也没推导出图标。 */
+  private iconSourceOf(p: Place, l: DockLayer | null): { key: string; source: string } {
+    const valid = (k: string | null | undefined): string => (k && iconDef(k) ? k : "");
+    if (valid(p.icon)) return { key: p.icon!, source: "本笔记" };
+    if (valid(l?.icon)) return { key: l!.icon!, source: `来自图层「${l!.name}」` };
+    const auto = this.host.plugin.settings.markerIcons ? iconForLayer(p.layer ?? "") : "";
+    return { key: valid(auto), source: "自动推导" };
+  }
+
   /** 给单个标点选图标 → 行级改写 `图标:`（「无」= 删掉这行，回落到分组推导） */
   pickIconFor(p: Place) {
     new IconPickerModal(this.host.app, {
@@ -2509,4 +2570,46 @@ export class PropsPanel {
 
   /** 成员/层集合变化后的统一收尾 */
 
+}
+
+/** 多地点笔记改图标前的确认：`图标:` 写在笔记顶层，整篇一起变（2026-11-07 方案 C 图标卡）。
+ *  确认后才进图标选择器；取消则什么都不动。 */
+class SharedIconConfirmModal extends Modal {
+  private settled = false;
+
+  constructor(
+    app: App,
+    private count: number,
+    private done: (ok: boolean) => void
+  ) {
+    super(app);
+  }
+
+  private finish(ok: boolean) {
+    if (this.settled) return;
+    this.settled = true;
+    this.done(ok);
+  }
+
+  onOpen() {
+    styleFangyuModal(this);
+    this.titleEl.setText("改整篇的图标？");
+    this.contentEl.createDiv({
+      cls: "fy-form-desc",
+      text: `这篇笔记里有 ${this.count} 个点：图标写在笔记顶层，整篇共享。改这一处会同时改掉全部 ${this.count} 个点。`,
+    });
+    const btns = this.contentEl.createDiv({ cls: "fy-props-actions" });
+    const go = btns.createEl("button", { cls: "fy-btn is-primary", text: "继续选图标" });
+    go.onclick = () => {
+      this.finish(true);
+      this.close();
+    };
+    const cancel = btns.createEl("button", { cls: "fy-btn", text: "取消" });
+    cancel.onclick = () => this.close();
+  }
+
+  onClose() {
+    this.contentEl.empty();
+    this.finish(false);
+  }
 }
