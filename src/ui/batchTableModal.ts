@@ -676,15 +676,51 @@ export class BatchTableModal extends Modal {
     };
   }
 
+  /** 这一篇笔记是否被某个图层的成员表收着（成员表按路径整篇归属，优先于 `图层:` 字段）。 */
+  private memberOwnerOf(path: string): { id: string; name: string } | null {
+    for (const l of this.plugin.settings.layers) {
+      if (l.members?.includes(path)) return l;
+    }
+    return null;
+  }
+
   private async doPreview(): Promise<void> {
     const rows = this.selectedRows();
     if (!rows.length) {
       new Notice("方舆：先勾选要修改的行");
       return;
     }
+    const placeChange = this.tab === "places" ? this.buildPlaceChange() : null;
+    if (placeChange?.layer) {
+      const target = this.plugin.settings.layers.find((l) => l.name === placeChange.layer!.value);
+      if (!target) {
+        this.formError = `找不到图层「${placeChange.layer.value}」`;
+        this.mode = "edit";
+        this.renderAll();
+        new Notice(`方舆：${this.formError}`, 8000);
+        return;
+      }
+      // 成员表按路径整篇归属，写单条的 `图层:` 字段不会生效——宁可拦在预览前，
+      // 也不能写完之后表格说成功、地图却不动。
+      const owned = (rows as PlaceRow[]).filter(
+        (r) => r.kind === "place" && r.sourceField === "list" && this.memberOwnerOf(r.path)
+      );
+      if (owned.length) {
+        const owners = Array.from(
+          new Set(owned.map((r) => this.memberOwnerOf(r.path)?.name ?? ""))
+        ).filter(Boolean);
+        this.formError =
+          `这批里有 ${owned.length} 条多地点条目所在笔记被成员表收在「${owners.join("、")}」里；` +
+          `成员表按整篇归属，批量表改不了单条的图层。请在图层面板或属性面板整篇移动。`;
+        this.mode = "edit";
+        this.renderAll();
+        new Notice(`方舆：${this.formError}`, 10000);
+        return;
+      }
+    }
     const request: BatchRequest =
       this.tab === "places"
-        ? { kind: "places", rows, placeChange: this.buildPlaceChange() }
+        ? { kind: "places", rows, placeChange: placeChange ?? {} }
         : { kind: "routes", rows, routeChange: this.buildRouteChange() };
     const preview = await previewBatch(request, this.io());
     if (preview.errors.length) {
@@ -701,11 +737,47 @@ export class BatchTableModal extends Modal {
     this.renderAll();
   }
 
+  /** 批量换层：把成功写入的**单点**笔记按属性面板同一口径挪进目标层成员表。
+   *  返回改动前的快照（没有改动返回 null），供整批撤销/重做一起回滚。 */
+  private moveSinglePointsIntoLayer(paths: string[], targetName: string): string | null {
+    if (!paths.length) return null;
+    const target = this.plugin.settings.layers.find((l) => l.name === targetName);
+    if (!target) return null;
+    const before = JSON.stringify(this.plugin.settings.layers);
+    const set = new Set(paths);
+    for (const l of this.plugin.settings.layers) {
+      if (!l.members?.length) continue;
+      const next = l.members.filter((m) => !set.has(m));
+      if (next.length !== l.members.length) l.members = next;
+    }
+    if (!target.members) target.members = [];
+    for (const p of paths) if (!target.members.includes(p)) target.members.push(p);
+    return before;
+  }
+
+  private async restoreLayerSnapshot(snap: string): Promise<void> {
+    this.plugin.settings.layers = JSON.parse(snap);
+    await this.plugin.saveSettings();
+  }
+
   private async doApply(): Promise<void> {
     if (!this.preview) return;
+    const rows = this.selectedRows();
+    const placeChange = this.tab === "places" ? this.buildPlaceChange() : null;
+    const layerTarget = placeChange?.layer?.value ?? null;
+    const layersBefore = layerTarget ? JSON.stringify(this.plugin.settings.layers) : null;
     const result = await applyPreview(this.preview, this.io());
     this.result = result;
     this.mode = "result";
+    let layersAfter: string | null = null;
+    if (layerTarget) {
+      const writtenKeys = new Set(result.rows.filter((r) => r.status === "written").map((r) => r.key));
+      const paths = (rows as PlaceRow[])
+        .filter((r) => r.kind === "place" && r.sourceField !== "list" && writtenKeys.has(r.key))
+        .map((r) => r.path);
+      layersAfter = this.moveSinglePointsIntoLayer(paths, layerTarget);
+      if (layersAfter) void this.plugin.saveSettings();
+    }
     if (result.files.length) {
       const io = this.io();
       const files = result.files;
@@ -715,11 +787,13 @@ export class BatchTableModal extends Modal {
         at: Date.now(),
         undo: async () => {
           const r = await restoreAppliedFiles(files, io, "before");
+          if (layersBefore) await this.restoreLayerSnapshot(layersBefore);
           await this.afterWrite();
           if (r.skipped) new Notice(`方舆：撤销时有 ${r.skipped} 个文件已被外部改过，未覆盖`, 8000);
         },
         redo: async () => {
           const r = await restoreAppliedFiles(files, io, "after");
+          if (layersAfter) await this.restoreLayerSnapshot(layersAfter);
           await this.afterWrite();
           if (r.skipped) new Notice(`方舆：重做时有 ${r.skipped} 个文件已被外部改过，未覆盖`, 8000);
         },
