@@ -1737,6 +1737,7 @@ export class PropsPanel {
       value(existsRow, p.start != null ? (spansOf(p).length > 1 ? formatSpansDisplay(spansOf(p)) : formatSpan(p)) : "一直存在");
     }
 
+    container.createDiv({ cls: "fy-props-hint", text: "如 1937..1945 ；220..534 ；..1945 表示截至" });
     // ── ④ 外观：图标 / 样式入口（多地点整篇共享的提示放段首）──
     sec("外观");
     if (sameNote > 1) {
