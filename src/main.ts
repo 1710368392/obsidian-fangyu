@@ -2,6 +2,7 @@ import { initDiagTrace, diagFile } from "./util/diagTrace";
 import { App, Modal, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { rewriteCoord } from "./index/coordWrite";
+import { writePlaceCoord } from "./write/placeCoordWrite";
 import { PlaceIndex } from "./index/placeIndex";
 import { ExistNoticeGate, existNoticeText, existStatusText, summarizeExistIssues } from "./index/existNotice";
 import { CoordEdit, EditHistory, type ShowOp, type ShowOrderOp } from "./edit/history";
@@ -86,6 +87,7 @@ export default class FangyuPlugin extends Plugin {
     // 档位来自设置，所以必须排在 loadSettings 之后
     initDiagTrace(this.app, `${this.app.vault.configDir}/plugins/fangyu`, this.settings.diagTrace ?? "lean");
     this.index = new PlaceIndex(this.app);
+    this.index.setEarthDataEnabled(this.settings.useEarthData === true);
     this.history = new EditHistory(this.app);
 
     // 演出索引体检的可见入口：有「索引冲突 / 疑似孤儿」才显示，点开看详情。
@@ -870,6 +872,7 @@ export default class FangyuPlugin extends Plugin {
   }
 
   async rebuildIndex() {
+    this.index.setEarthDataEnabled(this.settings.useEarthData === true);
     const stats = await this.index.rebuild({
       activeScene: this.settings.activeScene,
       browseScope: this.settings.browseScope,
@@ -1596,21 +1599,31 @@ export default class FangyuPlugin extends Plugin {
    * 只做行级替换，不重排 YAML。
    */
   async applyEdit(op: CoordEdit, dir: "undo" | "redo"): Promise<boolean> {
-    const file = this.app.vault.getAbstractFileByPath(op.path);
-    if (!(file instanceof TFile)) {
-      new Notice("方舆：原笔记已不存在，无法" + (dir === "undo" ? "撤销" : "重做"));
-      return false;
-    }
     const current = dir === "undo" ? op.after : op.before;
     const target = dir === "undo" ? op.before : op.after;
 
-    const content = await this.app.vault.read(file);
-    const next = rewriteCoord(content, { ...op, lat: current.lat, lng: current.lng }, target.lat, target.lng);
-    if (!next) {
-      new Notice("方舆：没找到坐标字段，未写入");
-      return false;
+    if (this.settings.useEarthData === true) {
+      // 图数据模式：撤销 / 重做同样只写 earth.yaml，笔记 frontmatter 不动。
+      const fresh = await writePlaceCoord(this.app, op.path, target.lat, target.lng, this.index.earthSnapshot);
+      if (!fresh) {
+        new Notice("方舆：图数据里找不到这个点，无法" + (dir === "undo" ? "撤销" : "重做"));
+        return false;
+      }
+      this.index.earthSnapshot = fresh;
+    } else {
+      const file = this.app.vault.getAbstractFileByPath(op.path);
+      if (!(file instanceof TFile)) {
+        new Notice("方舆：原笔记已不存在，无法" + (dir === "undo" ? "撤销" : "重做"));
+        return false;
+      }
+      const content = await this.app.vault.read(file);
+      const next = rewriteCoord(content, { ...op, lat: current.lat, lng: current.lng }, target.lat, target.lng);
+      if (!next) {
+        new Notice("方舆：没找到坐标字段，未写入");
+        return false;
+      }
+      await this.app.vault.modify(file, next);
     }
-    await this.app.vault.modify(file, next);
 
     const place = this.index.places.find(
       (p) => p.path === op.path && p.source.field === op.source.field && p.source.index === op.source.index

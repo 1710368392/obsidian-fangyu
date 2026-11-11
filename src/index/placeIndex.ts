@@ -7,6 +7,8 @@ import type { RouteBranchV1 } from "../core/schema/types";
 import { parseYearRange, parseYearToken, parseExistSpans, YearSpan, type ExistSegmentIssue } from "../geo/year";
 import { coordIssue, parseCoord, parsePercentPair } from "../geo/coord";
 import { toStr } from "../util/str";
+import { EARTH_PATH, parseEarthDoc, applyEarthPoints } from "../store/earthStore";
+import { snapshotOf, type EarthSnapshot } from "../store/earthGuard";
 import {
   CAMERA_KEYS,
   CAMERA_CLIP_KEYS,
@@ -708,6 +710,14 @@ const ROUTE_LAYER_KEYS = ["挂靠", "分组", "group", "图层", "layer"];
 /** `交战:` 的解析与回写在 index/engagements.ts（编排器与索引共用同一份格式） */
 
 export class PlaceIndex {
+  /** 图数据只读接线（P0-1 第 6 步第一批）：默认关，关时代码路径与改动前完全一致。 */
+  private useEarthData = false;
+  /** 最近一次读到的图数据快照，写侧带去比对才能发现外部改动。 */
+  earthSnapshot: EarthSnapshot | null = null;
+  setEarthDataEnabled(on: boolean) {
+    this.useEarthData = on;
+  }
+
   places: Place[] = [];
   routes: FangyuRoute[] = [];
   /** 多段 `存在:` 里读不懂的段（裸年 / 中间段缺端 / 起止颠倒…）。
@@ -1323,6 +1333,25 @@ export class PlaceIndex {
     // 创建序（ctime 升序）：栈视图/绘制的稳定秩——「排序从生成时就注定」，
     // 改笔记只动 mtime 不动 ctime，所以编辑不会让项跳来跳去（用户 2026-10-25）
     out.sort((a, b) => a.ctime - b.ctime || (a.path + a.id).localeCompare(b.path + b.id));
+    // 图数据只读接线：只覆盖 points[] 对应的点位；文件缺失 / 解析失败一律回退笔记索引。
+    // 路线 / 演出 / 故事仍走下面的旧路径，本批完全不碰写侧与笔记。
+    if (this.useEarthData) {
+      try {
+        const earthText = await this.app.vault.adapter.read(EARTH_PATH);
+        const earthStat = await this.app.vault.adapter.stat(EARTH_PATH);
+        this.earthSnapshot = earthStat ? snapshotOf({ text: earthText, mtime: earthStat.mtime }) : null;
+        const doc = parseEarthDoc(earthText);
+        if (doc?.points?.length) {
+          const merged = applyEarthPoints(out, doc.points).places;
+          out.splice(0, out.length, ...merged);
+        }
+      } catch {
+        // 读不到就当图数据不存在，保持旧行为，不抛错、不写盘
+        this.earthSnapshot = null;
+      }
+    } else {
+      this.earthSnapshot = null;
+    }
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);
     this.existIssues = existIssues;

@@ -1,4 +1,5 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import { listEarthBackups, restoreEarthBackup } from "./store/earthWriter";
 import type FangyuPlugin from "./main";
 import type { GlobeViewMode } from "./map/globe";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
@@ -184,6 +185,8 @@ export interface FangyuSettings {
   /** 演出数据落盘（v1）：轨道只写 `方舆/演出/`，顺序由 `index.json` 接管。
    *  默认开启；关闭 = 轨道/顺序只读（笔记 `轨道:` 只作只读回退，已写下的文件保留、不回删）。 */
   schemaV1?: boolean;
+  /** 图数据只读接线（P0-1 第 6 步第一批）：默认关；关时完全走笔记索引。 */
+  useEarthData?: boolean;
   /** 用户最后一次手选年份：数字 = 该年；null = 全部年代；undefined = 从未手选过。
    *  自动播放/演出切场不写这里，避免下次重开停在自动初始化的上限年。 */
   lastUserYear?: number | null;
@@ -349,6 +352,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   showPlWidth: 198,
   showOrder: {},
   schemaV1: true,
+  useEarthData: false,
   activeScene: "",
   browseScope: "",
   browseScopeName: "",
@@ -713,6 +717,48 @@ export class FangyuSettingTab extends PluginSettingTab {
             this.plugin.settings.fxIntensity = v / 100;
             await this.plugin.saveSettings();
           })
+      );
+
+    containerEl.createEl("h3", { text: "图数据（迁移中）" });
+
+    new Setting(containerEl)
+      .setName("从 方舆/earth.yaml 读标点（只读）")
+      .setDesc(
+        "开启后，标点的坐标 / 年代 / 图层 / 外观改从图数据文件读；笔记里的旧字段仍保留作回退，不会被改写。⚠ 迁移对照期：目前只有拖点改坐标与它的撤销会写回图数据，改年代 / 名称 / 样式仍写笔记、不会上图。关闭 = 完全走原来的笔记索引，出问题关掉即可。"
+      )
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.useEarthData === true).onChange(async (v) => {
+          this.plugin.settings.useEarthData = v;
+          await this.plugin.saveSettings();
+          await this.plugin.rebuildIndex();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("后台备份（插件管理）")
+      .setDesc("备份放在库根隐藏目录，最近 10 份、同一天只留最后一份，平时无需理会。")
+      .addButton((b) =>
+        b.setButtonText("查看备份").onClick(async () => {
+          const list = await listEarthBackups(this.plugin.app);
+          new Notice(
+            list.length
+              ? `方舆后台备份（${list.length} 份，最近在前）：\n` + list.slice(0, 10).map((x) => x.name).join("\n")
+              : "方舆：暂无后台备份"
+          );
+        })
+      )
+      .addButton((b) =>
+        b.setButtonText("恢复最近一份").onClick(async () => {
+          const list = await listEarthBackups(this.plugin.app);
+          if (!list.length) {
+            new Notice("方舆：暂无可恢复的备份");
+            return;
+          }
+          if (!window.confirm(`确定用「${list[0].name}」覆盖当前图数据？\n当前文件会先自动留底。`)) return;
+          const r = await restoreEarthBackup(this.plugin.app, list[0].path);
+          new Notice(r.message);
+          if (r.ok) await this.plugin.rebuildIndex();
+        })
       );
 
     containerEl.createEl("h3", { text: "演出数据" });
