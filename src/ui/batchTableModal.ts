@@ -41,6 +41,8 @@ import {
   type RowPlan,
 } from "../batch/batchApply";
 import { styleFangyuModal } from "./modalStyle";
+import { applyBatchToEarth } from "../batch/earthBatch";
+import { EARTH_PATH } from "../store/earthStore";
 
 type Tab = "places" | "routes";
 type Mode = "edit" | "preview" | "result";
@@ -766,6 +768,72 @@ export class BatchTableModal extends Modal {
     const placeChange = this.tab === "places" ? this.buildPlaceChange() : null;
     const layerTarget = placeChange?.layer?.value ?? null;
     const layersBefore = layerTarget ? JSON.stringify(this.plugin.settings.layers) : null;
+    // 图数据模式：批量表的字段改动写进 earth.yaml，不碰笔记。
+    // 换层 / 改类型在图数据里没有位置 —— 遇到就整批不动并提示，绝不静默丢掉这两项。
+    if (this.plugin.settings.useEarthData === true && this.tab === "places" && placeChange) {
+      const earth = await applyBatchToEarth(
+        this.plugin.app,
+        rows as PlaceRow[],
+        placeChange,
+        this.plugin.index.earthSnapshot
+      );
+      if (earth.unsupported.length) {
+        new Notice(
+          "方舆：图数据模式暂不承载「换层 / 改类型」，这一批未写入。请去掉这两项，或在设置里关闭「从 方舆/earth.yaml 读标点」后重试。",
+          10000
+        );
+        this.mode = "edit";
+        this.renderAll();
+        return;
+      }
+      if (earth.ok) {
+        this.plugin.index.earthSnapshot = earth.afterSnapshot;
+        const skippedSet = new Set(earth.skipped);
+        this.result = {
+          written: earth.written,
+          skipped: earth.skipped.length,
+          failed: 0,
+          rows: (rows as PlaceRow[]).map((row) => ({
+            key: row.key,
+            path: row.path,
+            name: row.name,
+            kind: "places" as const,
+            fields: [],
+            changed: true,
+            status: skippedSet.has(row.path) ? ("blocked" as const) : ("written" as const),
+            reason: skippedSet.has(row.path) ? "图数据里找不到这个点" : undefined,
+          })),
+          files: [],
+          conflictRows: 0,
+          conflictFiles: [],
+        };
+        this.mode = "result";
+        const beforeText = earth.beforeText;
+        const afterText = earth.afterSnapshot?.text ?? null;
+        const op = {
+          kind: "generic" as const,
+          label: `批量改点 ${earth.written} 行（图数据）`,
+          at: Date.now(),
+          undo: async () => {
+            if (!beforeText) return;
+            await this.plugin.app.vault.adapter.write(EARTH_PATH, beforeText);
+            await this.afterWrite();
+          },
+          redo: async () => {
+            if (!afterText) return;
+            await this.plugin.app.vault.adapter.write(EARTH_PATH, afterText);
+            await this.afterWrite();
+          },
+        };
+        this.plugin.history.pushGeneric(op);
+        this.lastOp = op;
+        await this.afterWrite();
+        new Notice(`方舆：批量写入完成（图数据）— 实际写入 ${earth.written} 行 / 跳过 ${earth.skipped.length} 行`, 8000);
+        this.renderAll();
+        return;
+      }
+    }
+
     const result = await applyPreview(this.preview, this.io());
     this.result = result;
     this.mode = "result";
