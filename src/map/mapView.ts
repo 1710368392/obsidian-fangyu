@@ -4,7 +4,9 @@ import { routeBrushById } from "../index/routeBrushes";
 import type { PlaceStyle } from "../index/placeIndex";
 import { setSegStyle } from "../index/styleBlock";
 import type { PlaceAppearanceOp } from "../write/placeAppearance";
-import { writePlaceAppearance } from "../write/placeAppearance";
+import { writePlaceAppearance, applyPlaceAppearance } from "../write/placeAppearance";
+import { writeEarthPoints, readEarthSnapshot, parseEarthBody } from "../store/earthWriter";
+import { EARTH_PATH } from "../store/earthStore";
 import type { Act, CameraClip, Engagement, EngagementSide, PlaceFx, PlaceKeyframe } from "../scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, wrapLng } from "../geo/wrap";
@@ -176,6 +178,7 @@ export const fyDiag: {
 };
 if (typeof window !== "undefined") (window as any).__fyDiag = fyDiag;
 import { rewriteCoord } from "../index/coordWrite";
+import { writePlaceCoord, writePlaceFields, writePlaceLook, readEarthLook, lookFromOp, findEarthPointId } from "../write/placeCoordWrite";
 import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
 import { Player } from "../anim/player";
 import { EaseName } from "../anim/ease";
@@ -3091,6 +3094,7 @@ export class FangyuMapView extends ItemView {
       layerOf: (place) => v.layerOf(place),
       colorOfPlace: (place) => v.colorOfPlace(place),
       writePlaceStyle: (place, st) => { void v.writePlaceStyle(place, st); },
+      writePlaceStyleMany: (ps, mk, lb) => { void v.writePlaceStyleMany(ps, mk, lb); },
       writeRouteField: (path, keys, value, label) => v.writeRouteField(path, keys, value, label),
       writeSegStyle: (path, idx, patch, label) => v.propsPanel!.writeSegStyle(path, idx, patch, label),
       pushOp: (label, undo, redo) => v.pushOp(label, undo, redo),
@@ -3844,6 +3848,38 @@ export class FangyuMapView extends ItemView {
 
   /** 标点外观补丁：走唯一入口 write/placeAppearance.ts。label 给了就入撤销栈 */
   private async patchPlaceAppearance(path: string, op: PlaceAppearanceOp, label?: string) {
+    if (this.plugin.settings.useEarthData === true) {
+      // 样式：图数据模式下只改 earth.yaml 的 look 块，笔记样式块不动。
+      // look 是一整块，所以先把现有 look 读出来再按操作合并，绝不整块覆盖。
+      const beforeLook = await readEarthLook(this.app, path, this.plugin.index.earthSnapshot);
+      if (beforeLook === undefined) {
+        new Notice("方舆：图数据里找不到这个点，样式未写入");
+        return;
+      }
+      const afterLook = lookFromOp(beforeLook ?? {}, op as unknown as Parameters<typeof lookFromOp>[1]);
+      const applyLook = async (v: Record<string, unknown> | null) => {
+        const fresh = await writePlaceLook(this.app, path, v, this.plugin.index.earthSnapshot);
+        if (fresh) this.plugin.index.earthSnapshot = fresh;
+        return !!fresh;
+      };
+      if (!(await applyLook(afterLook))) {
+        new Notice("方舆：样式没写进图数据，未改动");
+        return;
+      }
+      if (label) {
+        this.pushOp(
+          label,
+          async () => { await applyLook(beforeLook ?? null); },
+          async () => { await applyLook(afterLook); }
+        );
+      }
+      await this.plugin.rebuildIndex();
+      this.panel!.renderLayers();
+      this.dock!.refreshToolBody("props");
+      this.updateStatus(true);
+      this.invalidate();
+      return;
+    }
     const r = await writePlaceAppearance(this.app, path, op);
     if (!r.ok || r.reason === "patch-null") return;
     if (r.changed && label) {
@@ -3950,6 +3986,41 @@ export class FangyuMapView extends ItemView {
       }
     }
 
+    if (this.plugin.settings.useEarthData === true && op.kind === "exists") {
+      // 年代：图数据模式下写入与撤销都改 earth.yaml 的 span。
+      // 单段写 [a, b]，多段写 [[a,b],[c,d]]；与笔记里的多段生命是同一语义。
+      const parsed = parseExistSpans(op.value ?? "", false);
+      if (parsed.issues.length || !parsed.spans.length) {
+        return fail(`「${op.value}」读不出年份，未写入（可写：1937..1945 / 1937.. / ..1945）`);
+      }
+      const toYaml = (segs: Array<{ start: number | null; end: number | null }>) =>
+        segs.length === 1 ? [segs[0].start, segs[0].end] : segs.map((x) => [x.start, x.end]);
+      const beforeYaml = toYaml(p.spans?.length ? p.spans : [{ start: p.start, end: p.end }]);
+      const afterYaml = toYaml(parsed.spans);
+      const applySpan = async (v: unknown) => {
+        const fresh = await writePlaceFields(this.app, p.path, { span: v }, this.plugin.index.earthSnapshot);
+        if (!fresh) return false;
+        this.plugin.index.earthSnapshot = fresh;
+        // 同写内存，撤销 / 重做后视图和盘上保持一致，不用等索引重建
+        const arr = v as Array<number | null> | Array<Array<number | null>>;
+        const segs = Array.isArray(arr[0])
+          ? (arr as Array<Array<number | null>>).map((x) => ({ start: x[0], end: x[1] }))
+          : [{ start: (arr as Array<number | null>)[0], end: (arr as Array<number | null>)[1] }];
+        p.spans = segs;
+        p.start = segs[0].start;
+        p.end = segs[segs.length - 1].end;
+        return true;
+      };
+      if (!(await applySpan(afterYaml))) return fail("图数据里找不到这个点，未写入");
+      this.pushOp(
+        `改存在 · ${label}`,
+        async () => { await applySpan(beforeYaml); },
+        async () => { await applySpan(afterYaml); }
+      );
+      await done();
+      return true;
+    }
+
     if ((op.kind === "hierarchy" || op.kind === "exists") && p.source.field === "list") {
       const what = op.kind === "hierarchy" ? `改层级 · ${label}` : `改存在 · ${label}`;
       let blocked = "";
@@ -3966,6 +4037,34 @@ export class FangyuMapView extends ItemView {
       if (r.changed) {
         this.pushOp(what, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
       }
+      await done();
+      return true;
+    }
+
+    if (this.plugin.settings.useEarthData === true && op.kind === "name") {
+      // 名称：图数据模式下写 earth.yaml 的 name（空 = 未命名，显示回落文件名）。
+      // earth.yaml 一个点一条，多地点条目也不区分顶层 / 列表项。
+      const beforeName = p.name ?? "";
+      const afterName = (op.value ?? "").trim();
+      const applyName = async (v: string) => {
+        const fresh = await writePlaceFields(
+          this.app,
+          p.path,
+          { name: v ? v : null },
+          this.plugin.index.earthSnapshot
+        );
+        if (!fresh) return false;
+        this.plugin.index.earthSnapshot = fresh;
+        p.name = v || undefined;
+        p.label = v || p.title;
+        return true;
+      };
+      if (!(await applyName(afterName))) return fail("图数据里找不到这个点，未写入");
+      this.pushOp(
+        op.value ? `改名称 · ${label}` : `清空名称 · ${label}`,
+        async () => { await applyName(beforeName); },
+        async () => { await applyName(afterName); }
+      );
       await done();
       return true;
     }
@@ -3994,6 +4093,24 @@ export class FangyuMapView extends ItemView {
 
     // 权重：顶层 `权重:` / 列表项条目内权重（1–3 的整数，属性面板已拦非法值）
     if (op.kind === "weight") {
+      if (this.plugin.settings.useEarthData === true) {
+        // 权重：图数据模式下写入与撤销都只改 earth.yaml 的 weight。
+        const beforeWeight = p.weight;
+        const afterWeight = Number(op.value);
+        const applyWeight = async (v: number) => {
+          const fresh = await writePlaceFields(this.app, p.path, { weight: v }, this.plugin.index.earthSnapshot);
+          if (fresh) this.plugin.index.earthSnapshot = fresh;
+          return !!fresh;
+        };
+        if (!(await applyWeight(afterWeight))) return fail("图数据里找不到这个点，未写入");
+        this.pushOp(
+          `改权重 · ${label}`,
+          async () => { await applyWeight(beforeWeight); },
+          async () => { await applyWeight(afterWeight); }
+        );
+        await done();
+        return true;
+      }
       const text = String(op.value);
       if (p.source.field === "list") {
         let blocked = "";
@@ -4018,6 +4135,45 @@ export class FangyuMapView extends ItemView {
       if (r.changed) {
         this.pushOp(`改权重 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
       }
+      await done();
+      return true;
+    }
+
+    if (this.plugin.settings.useEarthData === true && op.kind === "hierarchy") {
+      // 层级：图数据模式下写入与撤销都只改 earth.yaml 的 where，笔记原文不动。
+      // 多地点条目在 earth.yaml 里同样是一个独立 point，所以不区分顶层 / 列表项。
+      const beforeWhere: unknown = p.hierarchy;
+      const afterWhere: unknown = op.value ?? null;
+      const applyWhere = async (v: unknown) => {
+        const fresh = await writePlaceFields(this.app, p.path, { where: v }, this.plugin.index.earthSnapshot);
+        if (fresh) this.plugin.index.earthSnapshot = fresh;
+        return !!fresh;
+      };
+      if (!(await applyWhere(afterWhere))) return fail("图数据里找不到这个点，未写入");
+      this.pushOp(
+        `改层级 · ${label}`,
+        async () => { await applyWhere(beforeWhere); },
+        async () => { await applyWhere(afterWhere); }
+      );
+      await done();
+      return true;
+    }
+
+    if (op.kind === "coord" && this.plugin.settings.useEarthData === true) {
+      // 属性面板的坐标 op：写入与撤销都走图数据，不碰笔记原文。
+      const beforeLat = p.lat;
+      const beforeLng = p.lng;
+      const apply = async (a: number, b: number) => {
+        const fresh = await writePlaceCoord(this.app, p.path, a, b, this.plugin.index.earthSnapshot);
+        if (fresh) this.plugin.index.earthSnapshot = fresh;
+        return !!fresh;
+      };
+      if (!(await apply(op.lat, op.lng))) return fail("图数据里找不到这个点，未写入");
+      this.pushOp(
+        `改坐标 · ${label}`,
+        async () => { await apply(beforeLat, beforeLng); },
+        async () => { await apply(op.lat, op.lng); }
+      );
       await done();
       return true;
     }
@@ -4053,6 +4209,103 @@ export class FangyuMapView extends ItemView {
   private writePlaceStyle(p: Place, style: PlaceStyle | null) {
     const what = style ? `改样式 · ${p.label || p.title}` : `还原样式 · ${p.label || p.title}`;
     void this.patchPlaceAppearance(p.path, { kind: "replace", style }, what);
+  }
+
+  /** 多选批量样式：整批一次写入 + **一条**撤销（2026-11-11 用户反馈：多选改颜色撤一次只回一个点）。
+   *  两条路径都不逐个 pushOp：图数据模式一次写多点 look；笔记模式先算好每篇改后原文再一次写盘。 */
+  async writePlaceStyleMany(
+    places: Place[],
+    makeStyle: (p: Place) => PlaceStyle | null,
+    label: string
+  ): Promise<void> {
+    if (!places.length) return;
+
+    if (this.plugin.settings.useEarthData === true) {
+      const snap = this.plugin.index.earthSnapshot;
+      if (!snap) {
+        new Notice("方舆：找不到图数据文件，样式未写入");
+        return;
+      }
+      const doc = parseEarthBody(snap.text);
+      const changes: Record<string, Record<string, unknown>> = {};
+      for (const p of places) {
+        const id = findEarthPointId(doc, p.path);
+        if (!id) continue;
+        const st = makeStyle(p);
+        if (!st) {
+          changes[id] = { look: null };
+          continue;
+        }
+        const point = doc.points.find((x) => x.id === id) as Record<string, unknown> | undefined;
+        const cur = (point?.look && typeof point.look === "object" ? point.look : {}) as Record<string, unknown>;
+        changes[id] = { look: { ...cur, ...(st as unknown as Record<string, unknown>) } };
+      }
+      if (!Object.keys(changes).length) return;
+      const beforeText = snap.text;
+      const res = await writeEarthPoints(this.app, changes, snap);
+      if (!res?.wrote) {
+        new Notice("方舆：样式没写进图数据，未改动");
+        return;
+      }
+      const fresh = await readEarthSnapshot(this.app);
+      if (fresh) this.plugin.index.earthSnapshot = fresh;
+      const afterText = fresh?.text ?? "";
+      this.plugin.history.pushGeneric({
+        kind: "generic",
+        label,
+        at: Date.now(),
+        undo: async () => {
+          await this.app.vault.adapter.write(EARTH_PATH, beforeText);
+          await this.plugin.rebuildIndex();
+          this.invalidate();
+        },
+        redo: async () => {
+          await this.app.vault.adapter.write(EARTH_PATH, afterText);
+          await this.plugin.rebuildIndex();
+          this.invalidate();
+        },
+      });
+      await this.plugin.rebuildIndex();
+      this.panel?.renderLayers();
+      this.dock?.refreshToolBody("props");
+      this.updateStatus(true);
+      this.invalidate();
+      return;
+    }
+
+    // 笔记路径：逐篇算好改后原文，全部写完后只入一条撤销
+    const cases: Array<{ path: string; before: string; after: string }> = [];
+    for (const p of places) {
+      try {
+        const before = await this.app.vault.adapter.read(p.path);
+        const after = applyPlaceAppearance(before, { kind: "replace", style: makeStyle(p) });
+        if (after && after !== before) cases.push({ path: p.path, before, after });
+      } catch {
+        // 单篇读不到就跳过，不影响其它点
+      }
+    }
+    if (!cases.length) return;
+    for (const c of cases) await this.app.vault.adapter.write(c.path, c.after);
+    this.plugin.history.pushGeneric({
+      kind: "generic",
+      label,
+      at: Date.now(),
+      undo: async () => {
+        for (const c of cases) await this.app.vault.adapter.write(c.path, c.before);
+        await this.plugin.rebuildIndex();
+        this.invalidate();
+      },
+      redo: async () => {
+        for (const c of cases) await this.app.vault.adapter.write(c.path, c.after);
+        await this.plugin.rebuildIndex();
+        this.invalidate();
+      },
+    });
+    await this.plugin.rebuildIndex();
+    this.panel?.renderLayers();
+    this.dock?.refreshToolBody("props");
+    this.updateStatus(true);
+    this.invalidate();
   }
 
   /** 状态栏右侧（17 号）：随选中物变身的情境样式条。左状态右样式，互不侵犯。
@@ -7587,11 +7840,21 @@ private gridBreath(): number {
     const beforeLat = p.lat;
     const beforeLng = p.lng;
 
-    const r = await patchNote(this.app, p.path, (raw) => rewriteCoord(raw, p, lat, lng));
-    if (!r.ok) return;
-    if (r.reason === "patch-null") {
-      new Notice("方舆：没找到坐标字段，未写入");
-      return;
+    if (this.plugin.settings.useEarthData === true) {
+      // 图数据模式：坐标写进 方舆/earth.yaml，笔记 frontmatter 一个字不动。
+      const fresh = await writePlaceCoord(this.app, p.path, lat, lng, this.plugin.index.earthSnapshot);
+      if (!fresh) {
+        new Notice("方舆：图数据里找不到这个点，未写入");
+        return;
+      }
+      this.plugin.index.earthSnapshot = fresh;
+    } else {
+      const r = await patchNote(this.app, p.path, (raw) => rewriteCoord(raw, p, lat, lng));
+      if (!r.ok) return;
+      if (r.reason === "patch-null") {
+        new Notice("方舆：没找到坐标字段，未写入");
+        return;
+      }
     }
     this.plugin.index.updateLocal(p, lat, lng);
     this.plugin.recordEdit({

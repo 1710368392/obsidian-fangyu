@@ -19,6 +19,8 @@ export interface StyleBarCtx {
   layerOf(p: Place): DockLayer | null;
   colorOfPlace(p: Place): string;
   writePlaceStyle(p: Place, style: PlaceStyle | null): void;
+  /** 多选批量样式：一次写入 + 一条撤销；宿主没实现时回退逐个写 */
+  writePlaceStyleMany?(places: Place[], makeStyle: (p: Place) => PlaceStyle | null, label: string): void;
   writeRouteField(path: string, keys: string[], value: string | null, label?: string): Promise<void>;
   writeSegStyle(path: string, idx: number, patch: Record<string, string | number | null>, label?: string): Promise<void>;
   pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
@@ -145,6 +147,11 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
       renderMultiActions(el, host, ids);
       // 纯标点：批量颜色 + 批量大小 + 批量形状 + 批量透明度/字号（写各自的 样式: 覆盖块）
       if (places.length && !hasRoute) {
+        // 多选批量样式：整批一次写入 + 一条撤销（2026-11-11 反馈：原来撤一次只回一个点）
+        const applyAll = (make: (p: Place) => PlaceStyle | null, label: string) => {
+          if (host.writePlaceStyleMany) host.writePlaceStyleMany(places, make, label);
+          else for (const p of places) host.writePlaceStyle(p, make(p));
+        };
         el.createSpan({ cls: "fy-style-sep" });
         const cwid = el.createSpan({ cls: "fy-style-ctl" });
         cwid.createSpan({ cls: "fy-style-k", text: "颜色" });
@@ -152,7 +159,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
         for (const c of QUICK_COLORS) {
           const i = sw.createEl("i", { attr: { style: `background:${c}` } });
           i.onclick = () => {
-            for (const p of places) host.writePlaceStyle(p, { ...(p.style ?? {}), color: c });
+            applyAll((p) => ({ ...(p.style ?? {}), color: c }), `批量改颜色 · ${places.length} 个点`);
           };
         }
         const szw = el.createSpan({ cls: "fy-style-ctl" });
@@ -161,7 +168,7 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
         sz.value = String(places[0]?.style?.size ?? 7);
         sz.title = "批量设置大小（以滑块当前值为准）";
         sz.onchange = () => {
-          for (const p of places) host.writePlaceStyle(p, { ...(p.style ?? {}), size: Number(sz.value) });
+          applyAll((p) => ({ ...(p.style ?? {}), size: Number(sz.value) }), `批量改大小 · ${places.length} 个点`);
         };
         const shw = el.createSpan({ cls: "fy-style-ctl" });
         shw.createSpan({ cls: "fy-style-k", text: "形状" });
@@ -169,12 +176,12 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
         for (const [label, val] of [["落点", ""], ["圆", "circle"], ["方", "square"], ["菱", "diamond"], ["三角", "triangle"]] as Array<[string, string]>) {
           const sp = shseg.createSpan({ text: label });
           sp.onclick = () => {
-            for (const p of places) {
+            applyAll((p) => {
               const next = { ...(p.style ?? {}) };
               if (val) next.shape = val as PlaceStyle["shape"];
               else delete next.shape;
-              host.writePlaceStyle(p, next);
-            }
+              return next;
+            }, `批量改形状 · ${places.length} 个点`);
           };
         }
         const opw = el.createSpan({ cls: "fy-style-ctl" });
@@ -186,12 +193,12 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
         op.onchange = () => {
           opv.textContent = `${op.value}%`;
           const v = Number(op.value) / 100;
-          for (const p of places) {
+          applyAll((p) => {
             const next = { ...(p.style ?? {}) };
             if (v >= 1) delete next.opacity;
             else next.opacity = v;
-            host.writePlaceStyle(p, next);
-          }
+            return next;
+          }, `批量改透明度 · ${places.length} 个点`);
         };
         const lw = el.createSpan({ cls: "fy-style-ctl" });
         lw.createSpan({ cls: "fy-style-k", text: "字号" });
@@ -202,12 +209,12 @@ export function renderStyleBar(el: HTMLElement, host: StyleBarCtx): void {
         ls.onchange = () => {
           const v = Number(ls.value);
           lv.textContent = v <= 0 ? "自动" : String(v);
-          for (const p of places) {
+          applyAll((p) => {
             const next = { ...(p.style ?? {}) };
             if (v <= 0) delete next.labelSize;
             else next.labelSize = Math.max(8, Math.min(24, v));
-            host.writePlaceStyle(p, next);
-          }
+            return next;
+          }, `批量改字号 · ${places.length} 个点`);
         };
       }
       return;
