@@ -157,7 +157,10 @@ export function planPlaceLabels(c: PlaceLabelCtx, measure: FontMeasure): PlaceLa
 
   for (const p of keep) {
     const op = c.opacityOf(p);
-    if (op < LABEL.minAlpha && p.id !== c.selectedId && p.id !== c.hoverId) continue;
+    // 2026-11-16 拍：名字跟着点一起灰。低于 minAlpha 进灰影档（再压 ghostDim），
+    // 只有真淡到 ghostAlpha 以下才不画——不再让名字比点先消失。
+    if (op < LABEL.ghostAlpha && p.id !== c.selectedId && p.id !== c.hoverId) continue;
+    const ghost = op < LABEL.minAlpha ? LABEL.ghostDim : 1;
     const text = c.labelOf(p);
     if (!text) continue;
     const s = c.project(p);
@@ -181,7 +184,7 @@ export function planPlaceLabels(c: PlaceLabelCtx, measure: FontMeasure): PlaceLa
       align: hit.align,
       baseline: hit.baseline,
       size,
-      alpha: Math.max(0, Math.min(1, op * dim * (weight >= LABEL.mustWeight ? LABEL.alphaMust : LABEL.alphaTry))),
+      alpha: Math.max(0, Math.min(1, op * dim * ghost * (weight >= LABEL.mustWeight ? LABEL.alphaMust : LABEL.alphaTry))),
       box: hit.box,
     });
   }

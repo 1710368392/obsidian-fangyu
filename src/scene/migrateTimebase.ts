@@ -4,9 +4,9 @@
  *  N = 本场年数 / 旧时间映射下的总秒数。旧 `节奏.幕` 先折成 `文字:`，然后整段删掉。
  */
 import { App, TFile } from "obsidian";
-import { TimeMap } from "../anim/timeMap";
-import { parseTempo, parseTexts, parseTimebase, textsFromActs } from "./parse";
-import { textToYaml } from "./write";
+import { TimeMap } from "../core/anim/timeMap";
+import { parseTempo, parseTexts, parseTimebase, textsFromActs } from "../core/scene/parse";
+import { textToYaml } from "../write/storyWrite";
 
 export interface MigrateStoryResult {
   path: string;

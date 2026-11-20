@@ -175,6 +175,12 @@ for (const p of back.points) {
   if (!s) continue;
   say(s.at[0] === p.at[0] && s.at[1] === p.at[1], `${p.note} 坐标读回不一致 ${p.at} vs ${s.at}`);
   say(JSON.stringify(s.span ?? null) === JSON.stringify(p.span ?? null), `${p.note} span 读回不一致`);
+  // 字段级校验（docs/03 §3.1）：读回一致不代表值合法，跨度倒置必须拦下
+  const segs = Array.isArray(p.span) && Array.isArray(p.span[0]) ? p.span : Array.isArray(p.span) ? [p.span] : [];
+  for (const seg of segs) {
+    const [a, b] = seg;
+    say(!(typeof a === "number" && typeof b === "number" && a > b), `${p.note} 跨度倒置 ${a} > ${b}`);
+  }
   say(s.group === (p.group ?? null) || (s.group == null && p.group == null), `${p.note} group 读回不一致`);
   say((s.weight ?? 1) === (p.weight ?? 1), `${p.note} weight 读回不一致`);
   say(JSON.stringify(s.look ?? null) === JSON.stringify(p.look ?? null), `${p.note} look 读回不一致`);

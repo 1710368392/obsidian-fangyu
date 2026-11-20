@@ -122,8 +122,12 @@ export const LABEL = {
   mustWeight: 3,
   /** 权重 ≥ tryWeight：参与避让，挤不下就安静消失 */
   tryWeight: 2,
-  /** 有效透明度低于这个值就不带名字：灰影点排队报名字是噪声 */
+  /** 正常名字的下限；低于它进入「灰影名字」档（2026-11-16 改拍：灰影点也要带名字） */
   minAlpha: 0.35,
+  /** 灰影名字的生死线：有效透明度低于它才真的不画（点自己画到 skipAlpha 0.02） */
+  ghostAlpha: 0.12,
+  /** 灰影名字再压一档，明确比正常名字淡，免得灰影区堆成字墙 */
+  ghostDim: 0.7,
   /** 播放中压暗一档（与底图注记的 dim 0.3 同档） */
   playDim: 0.35,
   /** 字号 = min(sizeMax, sizeBase + sizePerWeight × 权重)。权重 1 的点本来不配名字，

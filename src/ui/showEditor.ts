@@ -10,19 +10,19 @@
 import { App, Menu, Notice, TFile, setIcon } from "obsidian";
 import type { Place, FangyuRoute } from "../index/placeIndex";
 import type FangyuPlugin from "../main";
-import type { CameraClip, PlaceKeyframe, StoryLook, StorySchedule, StorySound, TextMaterial } from "../scene/types";
-import type { AnimProps } from "../anim/track";
-import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
-import { easeOf } from "../anim/ease";
-import { formatSpansDisplay, formatYearShort, inSpans, isMultiLife, parseYearToken, spanEnvelope, spansOf, type YearSpan } from "../geo/year";
+import type { CameraClip, PlaceKeyframe, StoryLook, StorySchedule, StorySound, TextMaterial } from "../core/scene/types";
+import type { AnimProps } from "../core/anim/track";
+import { DEFAULT_RATE, TimeMap } from "../core/anim/timeMap";
+import { easeOf } from "../core/anim/ease";
+import { formatSpansDisplay, formatYearShort, inSpans, isMultiLife, parseYearToken, spanEnvelope, spansOf, type YearSpan } from "../core/geo/year";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { playGlyph, parseYearText, TRANSPORT_TITLE, yearFieldHTML } from "./transport";
 import { bindTermHints, closeTermCard, termHintHTML } from "./termHint";
 // 16 号批 4：镜头帧写回故事笔记的 `镜头:`
-import { newCameraId, newTextId, setSceneStoryFields, setStoryLook, setStorySchedule, setStorySound, setStoryTimebase } from "../scene/write";
-import { parseCameraClips, parseTexts } from "../scene/parse";
-import { compactLanes, copyLanes, flattenLanes, lanesEqual, parseLanes } from "../scene/lanes";
+import { newCameraId, newTextId, setSceneStoryFields, setStoryLook, setStorySchedule, setStorySound, setStoryTimebase } from "../write/storyWrite";
+import { parseCameraClips, parseTexts } from "../core/scene/parse";
+import { compactLanes, copyLanes, flattenLanes, lanesEqual, parseLanes } from "../core/scene/lanes";
 import { fillLanes } from "../show/laneFill";
 import { overlappingCameras, overlapsRange, spanGeometry, storyboardOrder, storyboardTexts, swapTextSpans, type BoardText } from "../show/storyboard";
 import { buildShowTemplate, type TemplateOutput } from "../show/templates";

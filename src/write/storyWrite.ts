@@ -10,9 +10,9 @@
  *    `层级: 中国/陕西` 而不是坐标，解析再写回会把它们全变成显式坐标——那是信息损失。
  */
 import { App, parseYaml, stringifyYaml, TFile } from "obsidian";
-import { numOr } from "../util/str";
-import { parseTempo, textsFromActs } from "./parse";
-import type { CameraClip, StoryLook, StorySchedule, StorySound, TextMaterial } from "./types";
+import { numOr } from "../core/util/str";
+import { parseTempo, textsFromActs } from "../core/scene/parse";
+import type { CameraClip, StoryLook, StorySchedule, StorySound, TextMaterial } from "../core/scene/types";
 
 /** frontmatter 的边界（与索引解析同一套切法） */
 const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---/;

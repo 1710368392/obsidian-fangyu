@@ -13,6 +13,7 @@
  */
 
 import { load as yamlLoad } from "js-yaml";
+import { validateEarthDoc, type EarthIssue } from "./earthValidate";
 import { wgs84ToGcj02 } from "../geo/gcj02";
 import type { Place, PlaceStyle } from "../index/placeIndex";
 
@@ -53,14 +54,30 @@ export interface EarthDoc {
 }
 
 /** 解析图数据文本；任何异常都返回 null，让调用方完整回退旧路径。 */
-export function parseEarthDoc(text: string): EarthDoc | null {
+/** 解析 + 字段级校验：有 error 时 doc=null（读侧整体回退），只有 warning 时 doc 照常返回。 */
+export function inspectEarthText(text: string): { doc: EarthDoc | null; issues: EarthIssue[] } {
+  let raw: unknown;
   try {
-    const raw = yamlLoad(text) as EarthDoc | null;
-    if (!raw || typeof raw !== "object" || !Array.isArray(raw.points)) return null;
-    return raw;
-  } catch {
-    return null;
+    raw = yamlLoad(text);
+  } catch (e) {
+    return {
+      doc: null,
+      issues: [
+        {
+          level: "error",
+          path: "$",
+          message: `YAML 解析失败：${e instanceof Error ? e.message : String(e)}`,
+        },
+      ],
+    };
   }
+  const result = validateEarthDoc(raw);
+  if (!result.ok) return { doc: null, issues: result.issues };
+  return { doc: raw as EarthDoc, issues: result.warnings };
+}
+
+export function parseEarthDoc(text: string): EarthDoc | null {
+  return inspectEarthText(text).doc;
 }
 
 const SHAPES = new Set<PlaceStyle["shape"]>(["circle", "square", "diamond", "triangle"]);

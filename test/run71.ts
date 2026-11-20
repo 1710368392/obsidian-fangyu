@@ -61,6 +61,7 @@ const ep = (over: Partial<EarthPoint> = {}): EarthPoint => ({
   const yaml = [
     "# 方舆 · 地球图数据",
     "format: fangyu-map/1",
+    "schema: 1",
     "points:",
     "  - id: p1",
     "    note: a.md",

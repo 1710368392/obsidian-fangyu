@@ -96,7 +96,10 @@ async function main() {
 
   // ---- 5. 透明度闸与播放压暗 ------------------------------------------------
   const faint = planPlaceLabels(ctxOf([mk("f", 300, 300, 3)], { opacityOf: () => LABEL.minAlpha - 0.01 }), measure);
-  ok(faint.length === 0, "淡到 minAlpha 以下的点不带名字");
+  ok(faint.length === 1, "灰影点仍带名字（2026-11-16 改拍）", String(faint.length));
+  ok(faint[0].alpha < LABEL.minAlpha * LABEL.alphaMust, "灰影名字明显更淡", String(faint[0]?.alpha));
+  const gone = planPlaceLabels(ctxOf([mk("f", 300, 300, 3)], { opacityOf: () => LABEL.ghostAlpha - 0.01 }), measure);
+  ok(gone.length === 0, "淡到 ghostAlpha 以下才不带名字");
   const selFaint = planPlaceLabels(ctxOf([mk("f", 300, 300, 3)], { opacityOf: () => 0.1, selectedId: "f" }), measure);
   ok(selFaint.length === 1, "但选中的点例外（状态必须看得见）");
   const play = planPlaceLabels(ctxOf([mk("a", 300, 300, 3)], { playing: true }), measure);

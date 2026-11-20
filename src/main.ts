@@ -14,7 +14,7 @@ import { SceneChoice, SceneSwitchModal } from "./ui/sceneSwitchModal";
 import { RouteBookMigrateModal } from "./ui/routeBookMigrateModal";
 import { migrateLegacyRoutes, LegacyRouteCandidate } from "./index/routeBookMigrate";
 import { migrateStoryTimebase } from "./scene/migrateTimebase";
-import { clearLegacyCamera, setSceneLanes } from "./scene/write";
+import { clearLegacyCamera, setSceneLanes } from "./write/storyWrite";
 import { lanesEqual } from "./core/scene/lanes";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { presetAvailable } from "./pack/preset";
@@ -42,7 +42,7 @@ import type { IndexIssue } from "./core/schema/indexFile";
 import { normalizeStoryPath } from "./core/schema/id";
 import { showFileRelPath, type RangeV1, type ShowIndexV1, type ShowV1 } from "./core/schema/types";
 import { clipRangeOf, effectiveSpans } from "./show/effectiveRange";
-import { formatSpansField, isMultiLife, spansOf } from "./geo/year";
+import { formatSpansField, isMultiLife, spansOf } from "./core/geo/year";
 import { fmtInterval } from "./ui/timeTracks";
 import {
   DEFAULT_SETTINGS,
@@ -885,7 +885,28 @@ export default class FangyuPlugin extends Plugin {
   private afterIndexChange(): void {
     this.refreshViews();
     this.syncExistNotice();
+    this.announceEarthIssues();
     void this.syncShowData();
+  }
+
+  /** 图数据校验失败时提示一次（同一批问题只提示一次，修好后重置）。
+   *  与 syncExistNotice 的 existGate 同一思路：不在每次重建索引时刷屏。 */
+  private earthIssueSig = "";
+  private announceEarthIssues(): void {
+    const errors = this.index.earthIssues.filter((i) => i.level === "error");
+    if (!errors.length) {
+      this.earthIssueSig = "";
+      return;
+    }
+    const sig = errors.map((i) => `${i.path}|${i.message}`).join(";");
+    if (sig === this.earthIssueSig) return;
+    this.earthIssueSig = sig;
+    const first = errors[0];
+    const where = first.index ? `第 ${first.index} 个点（${first.path}）` : first.path;
+    new Notice(
+      `方舆：图数据有 ${errors.length} 处问题，已回退到笔记索引 —— ${where}：${first.message}`,
+      12000
+    );
   }
 
   /** 演出数据同步（`方舆/演出/`）：首次迁移，之后只体检并刷新状态栏。

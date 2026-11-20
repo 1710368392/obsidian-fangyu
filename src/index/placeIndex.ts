@@ -1,13 +1,14 @@
 import { App, TFile } from "obsidian";
 import { wgs84ToGcj02 } from "../geo/gcj02";
 import { worldXToLng, worldYToLat } from "../geo/mercator";
-import { EaseName } from "../anim/ease";
-import type { AnimProps } from "../anim/track";
+import { EaseName } from "../core/anim/ease";
+import type { AnimProps } from "../core/anim/track";
 import type { RouteBranchV1 } from "../core/schema/types";
-import { parseYearRange, parseYearToken, parseExistSpans, YearSpan, type ExistSegmentIssue } from "../geo/year";
-import { coordIssue, parseCoord, parsePercentPair } from "../geo/coord";
-import { toStr } from "../util/str";
-import { EARTH_PATH, parseEarthDoc, applyEarthPoints } from "../store/earthStore";
+import { parseYearRange, parseYearToken, parseExistSpans, YearSpan, type ExistSegmentIssue } from "../core/geo/year";
+import { coordIssue, parseCoord, parsePercentPair } from "../core/geo/coord";
+import { toStr } from "../core/util/str";
+import { EARTH_PATH, inspectEarthText, applyEarthPoints } from "../store/earthStore";
+import type { EarthIssue } from "../store/earthValidate";
 import { snapshotOf, type EarthSnapshot } from "../store/earthGuard";
 import {
   CAMERA_KEYS,
@@ -34,7 +35,7 @@ import {
   parseStoryLook,
   parseStorySound,
   textsFromActs,
-} from "../scene/parse";
+} from "../core/scene/parse";
 import { electPreferred, pickScene } from "../scene/elect";
 import {
   RouteArrow as BrushArrow,
@@ -61,7 +62,7 @@ import type {
   StorySchedule,
   StorySound,
   TextMaterial,
-} from "../scene/types";
+} from "../core/scene/types";
 
 export interface Place {
   /** 唯一 id：`笔记路径#文件内序号`。不能带全库计数——新增一条笔记会让所有
@@ -714,6 +715,8 @@ export class PlaceIndex {
   private useEarthData = false;
   /** 最近一次读到的图数据快照，写侧带去比对才能发现外部改动。 */
   earthSnapshot: EarthSnapshot | null = null;
+  /** 最近一次图数据校验的结论：有 error 说明已回退笔记，状态栏据此提示一次。 */
+  earthIssues: EarthIssue[] = [];
   setEarthDataEnabled(on: boolean) {
     this.useEarthData = on;
   }
@@ -1340,7 +1343,9 @@ export class PlaceIndex {
         const earthText = await this.app.vault.adapter.read(EARTH_PATH);
         const earthStat = await this.app.vault.adapter.stat(EARTH_PATH);
         this.earthSnapshot = earthStat ? snapshotOf({ text: earthText, mtime: earthStat.mtime }) : null;
-        const doc = parseEarthDoc(earthText);
+        const inspected = inspectEarthText(earthText);
+        this.earthIssues = inspected.issues;
+        const doc = inspected.doc;
         if (doc?.points?.length) {
           const merged = applyEarthPoints(out, doc.points).places;
           out.splice(0, out.length, ...merged);
@@ -1348,9 +1353,11 @@ export class PlaceIndex {
       } catch {
         // 读不到就当图数据不存在，保持旧行为，不抛错、不写盘
         this.earthSnapshot = null;
+        this.earthIssues = [];
       }
     } else {
       this.earthSnapshot = null;
+      this.earthIssues = [];
     }
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);

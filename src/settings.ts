@@ -1,5 +1,6 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { listEarthBackups, restoreEarthBackup } from "./store/earthWriter";
+import { buildLookPreset, applyLookPreset, readLookPreset, writeLookPreset } from "./store/lookPreset";
 import type FangyuPlugin from "./main";
 import type { GlobeViewMode } from "./map/globe";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
@@ -758,6 +759,39 @@ export class FangyuSettingTab extends PluginSettingTab {
           const r = await restoreEarthBackup(this.plugin.app, list[0].path);
           new Notice(r.message);
           if (r.ok) await this.plugin.rebuildIndex();
+        })
+      );
+
+    containerEl.createEl("h3", { text: "外观 preset" });
+
+    new Setting(containerEl)
+      .setName("导出 / 导入外观")
+      .setDesc(
+        "把图层样式、层图标、不透明度导成 方舆/look.preset.json。换台机器或给朋友时套用；只搬长相，不动成员与筛选。"
+      )
+      .addButton((b) =>
+        b.setButtonText("导出").onClick(async () => {
+          const ok = await writeLookPreset(this.plugin.app, buildLookPreset(this.plugin.settings.layers));
+          new Notice(ok ? "方舆：外观已导出到 方舆/look.preset.json" : "方舆：导出失败，看看控制台");
+        })
+      )
+      .addButton((b) =>
+        b.setButtonText("导入").onClick(async () => {
+          const r = await readLookPreset(this.plugin.app);
+          if (!r.preset) {
+            new Notice(`方舆：${r.error ?? "读不到外观文件"}`);
+            return;
+          }
+          const res = applyLookPreset(this.plugin.settings.layers, r.preset);
+          this.plugin.settings.layers = res.layers;
+          await this.plugin.saveSettings();
+          await this.plugin.rebuildIndex();
+          new Notice(
+            `方舆：已套用 ${res.applied.length} 层${
+              res.skipped.length ? `；${res.skipped.length} 层没有对应（${res.skipped.slice(0, 3).join("、")}）` : ""
+            }`,
+            8000
+          );
         })
       );
 
