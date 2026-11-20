@@ -5,7 +5,7 @@
  *  编辑期间画布跳过这条素材（mapView.editingTextId），框本身就是实时预览，
  *  排版用 src/show/textLayout 的同一份算法，保证松手后折行不变。 */
 
-import type { TextMaterial } from "../scene/types";
+import type { TextMaterial } from "../core/scene/types";
 import { boxOf, layoutText, makeMeasurer, textPaintOf } from "../show/textLayout";
 
 export interface TextOverlayHost {

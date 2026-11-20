@@ -4,9 +4,9 @@
  *  否则两边运镜会慢慢走偏。
  */
 
-import { easeOf } from "../anim/ease";
+import { easeOf } from "../core/anim/ease";
 import { clamp } from "../geo/mercator";
-import type { CameraKey } from "../scene/types";
+import type { CameraKey } from "../core/scene/types";
 
 export interface CameraSample {
   lng: number;

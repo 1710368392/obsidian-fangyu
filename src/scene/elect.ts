@@ -6,7 +6,7 @@
  *   3. 仍然并列取路径字典序最小 —— 保证任何机器上结果一致，导出才可复现
  */
 
-import type { RawCameraKey, TempoData } from "./types";
+import type { RawCameraKey, TempoData } from "../core/scene/types";
 
 export interface SceneLike {
   source: string;

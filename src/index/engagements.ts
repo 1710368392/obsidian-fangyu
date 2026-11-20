@@ -10,8 +10,8 @@
  *  编辑器保存一次就把路线演坏了。round-trip 由 test/run23.ts 盯着。
  */
 
-import type { Engagement, EngagementSide } from "../scene/types";
-import { formatYearShort } from "../geo/year";
+import type { Engagement, EngagementSide } from "../core/scene/types";
+import { formatYearShort } from "../core/geo/year";
 
 /** 解析阶段的一方：path 还是站名字符串 */
 export type SideDraft = Omit<EngagementSide, "path"> & { path: string[] };

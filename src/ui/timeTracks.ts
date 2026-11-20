@@ -5,7 +5,7 @@
  *  只剩下面这三个函数还在被 mapView / propsPanel 用来格式化 `存在:`。
  *  活的区间条是 showEditor 的年谱 `.bar`，不是这里的 .fy-trk-bar。
  */
-import { formatYearShort } from "../geo/year";
+import { formatYearShort } from "../core/geo/year";
 
 /** 年显示：整数年直接写；带小数写 YYYY-MM（与解析端对齐） */
 export function fmtYear(v: number): string {

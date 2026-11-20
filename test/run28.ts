@@ -2,7 +2,7 @@
 import { load } from "js-yaml";
 import { setFieldBlock, setFieldLine } from "../src/ai/extract";
 import { keyframeBlockLines } from "../src/show/keyframes";
-import type { PlaceKeyframe } from "../src/scene/types";
+import type { PlaceKeyframe } from "../src/core/scene/types";
 
 let pass = 0;
 let fail = 0;

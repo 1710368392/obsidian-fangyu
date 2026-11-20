@@ -1,6 +1,6 @@
 import { FangyuRoute } from "../../index/placeIndex";
 import { DockLayer } from "../../settings";
-import type { Engagement, EngagementSide } from "../../scene/types";
+import type { Engagement, EngagementSide } from "../../core/scene/types";
 import { gcAngleDeg, gcPointAt } from "../../geo/greatcircle";
 import { slicePolyline } from "../../geo/polyline";
 import { clipPolylineToDisk, globeRadius } from "../globe";

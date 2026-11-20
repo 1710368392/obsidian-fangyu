@@ -6,7 +6,7 @@
  *  两边 DOM 形态天生不同（时间条是 createEl 出来的按钮组，演出台整块是 HTML 模板拼的），
  *  所以这里两样都给：DOM 版给时间条，字符串版给演出台。
  */
-import { formatYearShort, parseYearToken } from "../geo/year";
+import { formatYearShort, parseYearToken } from "../core/geo/year";
 
 /** 播放控件的能力来源：时间条与演出台各自拿自己的 host 适配这一个接口 */
 export interface TransportHost {

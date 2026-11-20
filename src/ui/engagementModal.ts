@@ -17,7 +17,7 @@ import {
   type EngagementDraft,
   type SideDraft,
 } from "../index/engagements";
-import { formatYear } from "../geo/year";
+import { formatYear } from "../core/geo/year";
 import { styleFangyuModal } from "./modalStyle";
 
 export class EngagementModal extends Modal {

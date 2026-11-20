@@ -4,7 +4,7 @@
  *  模板不是新格式，也不碰文件。与预置包一样，风格值就是 `画面:` / `声场:` 已认识的五套。
  */
 
-import type { CameraClip, CameraView, StoryLook, StorySchedule, StorySound, TextMaterial } from "../scene/types";
+import type { CameraClip, CameraView, StoryLook, StorySchedule, StorySound, TextMaterial } from "../core/scene/types";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import { overlapsRange } from "./storyboard";
 

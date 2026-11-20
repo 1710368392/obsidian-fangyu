@@ -1,11 +1,11 @@
 import type { Player } from "../anim/player";
 import { exitPoseLive, poseLive } from "../anim/enter";
 import type { EnterFx } from "../anim/enter";
-import { easeOf } from "../anim/ease";
-import type { Act, CameraClip } from "../scene/types";
+import { easeOf } from "../core/anim/ease";
+import type { Act, CameraClip } from "../core/scene/types";
 import { effectiveRangeAt } from "../show/effectiveRange";
 import { countryNe } from "./countryNames";
-import { formatYear } from "../geo/year";
+import { formatYear } from "../core/geo/year";
 import type { Place } from "../index/placeIndex";
 import { trace } from "../util/diagTrace";
 import type { LayerPanel } from "../ui/layerPanel";

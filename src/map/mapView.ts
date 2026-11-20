@@ -7,7 +7,7 @@ import type { PlaceAppearanceOp } from "../write/placeAppearance";
 import { writePlaceAppearance, applyPlaceAppearance } from "../write/placeAppearance";
 import { writeEarthPoints, readEarthSnapshot, parseEarthBody } from "../store/earthWriter";
 import { EARTH_PATH } from "../store/earthStore";
-import type { Act, CameraClip, Engagement, EngagementSide, PlaceFx, PlaceKeyframe } from "../scene/types";
+import type { Act, CameraClip, Engagement, EngagementSide, PlaceFx, PlaceKeyframe } from "../core/scene/types";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, wrapLng } from "../geo/wrap";
 import { gcj02ToWgs84, wgs84ToGcj02 } from "../geo/gcj02";
@@ -40,10 +40,10 @@ import { NewRouteModal, SketchStop, routeNoteYaml } from "../ui/newRouteModal";
 import { fmtInterval } from "../ui/timeTracks";
 import { ShowEditor, ShowData, ShowLayerInfo } from "../ui/showEditor";
 import { TextEditOverlay } from "../ui/textEditOverlay";
-import type { TextMaterial } from "../scene/types";
+import type { TextMaterial } from "../core/scene/types";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 import { layoutText, textPaintOf } from "../show/textLayout";
-import { parseLanes } from "../scene/lanes";
+import { parseLanes } from "../core/scene/lanes";
 import { checkHealth, type HealthItem, type HealthReport } from "../show/health";
 import { HealthModal } from "../ui/healthModal";
 import {
@@ -144,7 +144,7 @@ import {
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
-import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../scene/lanes";
+import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../core/scene/lanes";
 import { showClipRanges } from "../store/showStore";
 import { clipRangeOf, effectiveRange, effectiveRangeAt, effectiveSpans } from "../show/effectiveRange";
 import type { RangeV1 } from "../core/schema/types";
@@ -179,9 +179,9 @@ export const fyDiag: {
 if (typeof window !== "undefined") (window as any).__fyDiag = fyDiag;
 import { rewriteCoord } from "../index/coordWrite";
 import { writePlaceCoord, writePlaceFields, writePlaceLook, readEarthLook, lookFromOp, findEarthPointId } from "../write/placeCoordWrite";
-import { DEFAULT_RATE, TimeMap } from "../anim/timeMap";
+import { DEFAULT_RATE, TimeMap } from "../core/anim/timeMap";
 import { Player } from "../anim/player";
-import { EaseName } from "../anim/ease";
+import { EaseName } from "../core/anim/ease";
 import { EnterFx, EnterPose, enterPose, exitPose, withPose, EXIT_TOTAL } from "../anim/enter";
 import {
   AnimProps,
@@ -193,8 +193,8 @@ import {
   presenceTrackSpans,
   pulseTrack,
   sampleTrack,
-} from "../anim/track";
-import { aliveInSpans, formatSpan, formatYear, formatYearShort, inSpans, isMultiLife, parseExistSpans, spanEnvelope, type YearSpan } from "../geo/year";
+} from "../core/anim/track";
+import { aliveInSpans, formatSpan, formatYear, formatYearShort, inSpans, isMultiLife, parseExistSpans, spanEnvelope, type YearSpan } from "../core/geo/year";
 import type FangyuPlugin from "../main";
 
 export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";

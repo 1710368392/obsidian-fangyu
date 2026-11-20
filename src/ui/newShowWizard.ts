@@ -6,7 +6,7 @@
 
 import { App, Modal } from "obsidian";
 import type { FangyuRoute, Place } from "../index/placeIndex";
-import { formatYearShort } from "../geo/year";
+import { formatYearShort } from "../core/geo/year";
 import { parseYearText } from "./transport";
 import { SHOW_TEMPLATES, pickTemplateMaterials, suggestTimebase, templateInfo, type ShowTemplateId } from "../show/templates";
 import { styleFangyuModal } from "./modalStyle";

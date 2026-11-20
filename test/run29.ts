@@ -1,6 +1,6 @@
 // 第 29 组：文字素材 / 调度解析，以及旧 `节奏.幕` 的读时迁移
-import { parseCameraClips, parseSchedule, parseTexts, parseTimebase, textsFromActs } from "../src/scene/parse";
-import type { Act } from "../src/scene/types";
+import { parseCameraClips, parseSchedule, parseTexts, parseTimebase, textsFromActs } from "../src/core/scene/parse";
+import type { Act } from "../src/core/scene/types";
 
 let pass = 0;
 let fail = 0;

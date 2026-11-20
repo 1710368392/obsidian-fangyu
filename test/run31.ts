@@ -7,8 +7,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseYaml } from "obsidian";
-import { parseCameraClips, parseSchedule, parseTexts, parseTimebase } from "../src/scene/parse";
-import { normalizePlaceKey, parseLanes } from "../src/scene/lanes";
+import { parseCameraClips, parseSchedule, parseTexts, parseTimebase } from "../src/core/scene/parse";
+import { normalizePlaceKey, parseLanes } from "../src/core/scene/lanes";
 import { readRouteBook } from "../src/index/routeBook";
 import { parseEngagements } from "../src/index/engagements";
 import { frontmatterField, setField, stripScope } from "../src/pack/frontmatter";

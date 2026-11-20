@@ -9,9 +9,9 @@
  * 的层显隐是瞬时切换。观感可以演，数据必须可复现（R6.1 路线配色同一条规矩）。
  */
 
-import { ease } from "./ease";
+import { ease } from "../core/anim/ease";
 import { clamp } from "../geo/mercator";
-import type { AnimProps } from "./track";
+import type { AnimProps } from "../core/anim/track";
 
 export type EnterFx = "fade" | "grow" | "flyin" | "slide";
 

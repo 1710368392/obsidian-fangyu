@@ -11,7 +11,7 @@ import {
   exitPoseLive,
   withPose,
 } from "../src/anim/enter";
-import { NEUTRAL } from "../src/anim/track";
+import { NEUTRAL } from "../src/core/anim/track";
 
 let pass = 0;
 let fail = 0;

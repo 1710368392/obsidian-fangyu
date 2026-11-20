@@ -6,7 +6,7 @@ import {
   storyboardOrder,
   swapTextSpans,
 } from "../src/show/storyboard";
-import type { CameraClip, TextMaterial } from "../src/scene/types";
+import type { CameraClip, TextMaterial } from "../src/core/scene/types";
 
 let pass = 0;
 let fail = 0;

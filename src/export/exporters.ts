@@ -2,7 +2,7 @@ import { Notice } from "obsidian";
 import type { App } from "obsidian";
 import type { Place } from "../index/placeIndex";
 import type { Player } from "../anim/player";
-import type { TimeMap } from "../anim/timeMap";
+import type { TimeMap } from "../core/anim/timeMap";
 import type { Outline } from "../map/outline";
 import type { WorldAdmin1, WorldOutline } from "../map/worldOutline";
 import { dropWorldOutline, loadWorldOutline } from "../map/worldOutline";
@@ -13,7 +13,7 @@ import { clamp } from "../geo/mercator";
 import { applyPaletteTheme } from "../map/palette";
 import { effectiveRangeAt } from "../show/effectiveRange";
 import { globeRadius } from "../map/globe";
-import { formatSpan } from "../geo/year";
+import { formatSpan } from "../core/geo/year";
 import { countryZh } from "../map/countryNames";
 import { canvasPngBytes, dataUrlPngBytes } from "./png";
 import {

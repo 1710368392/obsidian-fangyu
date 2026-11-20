@@ -3,7 +3,7 @@
 //  契约：读取端一律 compactLanes；末尾空轨只作拖拽落点，不承载渲染/播放假设。
 //  首次迁移的「5 轨无尾」、模板新建、打包副本与「6 轨有尾」读入后必须逐项相同，
 //  这样两类文件并存不需要一次性归一化。
-import { compactLanes } from "../src/scene/lanes";
+import { compactLanes } from "../src/core/scene/lanes";
 
 let pass = 0;
 let fail = 0;

@@ -1,5 +1,5 @@
 // 「幕」（`节奏.幕:`）的解析：分段/停顿自动推导 + 中文序号
-import { parseTempo } from "../src/scene/parse";
+import { parseTempo } from "../src/core/scene/parse";
 
 let pass = 0;
 let fail = 0;

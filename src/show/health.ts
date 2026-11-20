@@ -4,11 +4,11 @@
  *  坏引用和空内容列出来；每条只给定位，修复仍由用户自己改笔记。
  */
 
-import type { CameraClip, TextMaterial } from "../scene/types";
+import type { CameraClip, TextMaterial } from "../core/scene/types";
 import type { ExistIssue, FangyuRoute, Place, PlaceCoordIssue } from "../index/placeIndex";
 import type { RangeV1 } from "../core/schema/types";
 import { effectiveRangeAt, effectiveSpans } from "./effectiveRange";
-import { formatSpansDisplay, isMultiLife, spansOf } from "../geo/year";
+import { formatSpansDisplay, isMultiLife, spansOf } from "../core/geo/year";
 
 export type HealthSeverity = "error" | "warn" | "info";
 

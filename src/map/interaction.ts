@@ -8,7 +8,7 @@ import { deltaLng, wrapLng } from "../geo/wrap";
 import { angleLabel, constrainToRay, AXIS_DEADZONE, type RayAngle } from "../geo/axis";
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { globeRadius, rotateCamera } from "./globe";
-import { formatSpan } from "../geo/year";
+import { formatSpan } from "../core/geo/year";
 import type { SketchStop } from "../ui/newRouteModal";
 import type { LayerPanel } from "../ui/layerPanel";
 import type { PropsPanel } from "../ui/propsPanel";

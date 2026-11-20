@@ -1,7 +1,7 @@
 import { Place } from "../../index/placeIndex";
 import { DockLayer } from "../../settings";
 import { EnterPose } from "../../anim/enter";
-import { AnimProps } from "../../anim/track";
+import { AnimProps } from "../../core/anim/track";
 import { desaturate, withAlpha } from "../../util/color";
 import { BUBBLE_TEXT, HALO_BUBBLE, HALO_TEXT } from "../palette";
 import { drawMarker } from "../marker";
@@ -10,7 +10,7 @@ import type { FeedbackLevel } from "../markerSpec";
 import type { FeedbackTrack } from "../feedback";
 import { iconDef, iconForLayer, iconPath } from "../icons";
 import { drawSpiderLegs, spiderSlots } from "./spider";
-import { isMultiLife, segmentStartAt } from "../../geo/year";
+import { isMultiLife, segmentStartAt } from "../../core/geo/year";
 
 export interface MarksScreenPoint {
   x: number;

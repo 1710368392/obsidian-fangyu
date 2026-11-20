@@ -4,7 +4,7 @@
 //  未覆盖样本必须零变化（同一个 from/to，不带「覆」标记）。
 import { effectiveRange } from "../src/show/effectiveRange";
 import { spanGeometry, storyboardOrder, storyboardTexts } from "../src/show/storyboard";
-import type { TextMaterial } from "../src/scene/types";
+import type { TextMaterial } from "../src/core/scene/types";
 
 let pass = 0;
 let fail = 0;

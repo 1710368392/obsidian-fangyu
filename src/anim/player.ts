@@ -1,4 +1,4 @@
-import { TimeMap } from "./timeMap";
+import { TimeMap } from "../core/anim/timeMap";
 
 export type PlayerState = {
   year: number;

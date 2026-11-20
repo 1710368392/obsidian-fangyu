@@ -1,5 +1,5 @@
-import type { PlaceKeyframe } from "../scene/types";
-import { formatYearShort } from "../geo/year";
+import type { PlaceKeyframe } from "../core/scene/types";
+import { formatYearShort } from "../core/geo/year";
 
 /** 关键帧 → frontmatter `关键帧:` 的缩进子行。
  *  只写有值的属性；键名用中文（parseKeyframes 中英文都认）。 */

@@ -8,7 +8,7 @@
  *  输出不含 id（由调用方按当前故事发号），也不碰 DOM / 文件。
  */
 
-import type { CameraClip } from "../scene/types";
+import type { CameraClip } from "../core/scene/types";
 import { fitView, validPoints, type GeoPoint } from "./cameraFit";
 
 export type AutoCamMode = "follow" | "sweep" | "fixed";

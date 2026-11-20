@@ -1,8 +1,8 @@
 // 第三组单测：动画系统的时间域 / 映射表 / 轨道采样器（纯数学，不碰 DOM）
-import { TimeMap } from "../src/anim/timeMap";
-import { NEUTRAL, blend, compileTrack, presenceTrack, pulseTrack, sampleTrack } from "../src/anim/track";
-import { formatSpan, formatYear, parseYearRange, parseYearToken } from "../src/geo/year";
-import { parseCamera, parsePlateYears, parseTempo } from "../src/scene/parse";
+import { TimeMap } from "../src/core/anim/timeMap";
+import { NEUTRAL, blend, compileTrack, presenceTrack, pulseTrack, sampleTrack } from "../src/core/anim/track";
+import { formatSpan, formatYear, parseYearRange, parseYearToken } from "../src/core/geo/year";
+import { parseCamera, parsePlateYears, parseTempo } from "../src/core/scene/parse";
 import { rewriteLinks } from "../src/pack/pack";
 import { sampleCamera } from "../src/map/camera";
 import { desaturate, withAlpha } from "../src/util/color";

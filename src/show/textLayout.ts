@@ -1,7 +1,7 @@
 /** 文字素材的排版：画布（drawStoryTexts）和画布上的编辑框共用这一份，
  *  否则同一句话两边会折成不同的行——编辑时看到的和成片里看到的就对不上。 */
 
-import type { TextMaterial } from "../scene/types";
+import type { TextMaterial } from "../core/scene/types";
 
 /** 只认十六进制 / rgb / hsl：frontmatter 里写错颜色不该把整段绘制带崩。 */
 function safeColorString(v: unknown): string | null {

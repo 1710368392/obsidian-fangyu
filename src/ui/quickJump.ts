@@ -3,7 +3,7 @@
 import { FuzzySuggestModal } from "obsidian";
 import type FangyuPlugin from "../main";
 import type { FangyuRoute, Place } from "../index/placeIndex";
-import { formatYearShort } from "../geo/year";
+import { formatYearShort } from "../core/geo/year";
 import { styleFangyuModal } from "./modalStyle";
 
 type JumpKind = "place" | "route" | "show" | "bookmark";

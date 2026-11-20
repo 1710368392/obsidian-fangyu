@@ -1,7 +1,7 @@
 /** 数据健康检查：只读扫描规则。 */
 import { checkHealth, type HealthInput, type HealthScene } from "../src/show/health";
 import type { FangyuRoute, Place } from "../src/index/placeIndex";
-import type { CameraClip, TextMaterial } from "../src/scene/types";
+import type { CameraClip, TextMaterial } from "../src/core/scene/types";
 
 let pass = 0;
 let fail = 0;

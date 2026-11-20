@@ -1,7 +1,7 @@
 /** 故事板纯函数：排序、换位、时间条几何、素材交集。
  *  不碰 DOM，也不写盘；演出台只负责把这些结果画成卡片。 */
 
-import type { CameraClip, TextMaterial } from "../scene/types";
+import type { CameraClip, TextMaterial } from "../core/scene/types";
 import type { RangeV1 } from "../core/schema/types";
 import { effectiveRange } from "./effectiveRange";
 

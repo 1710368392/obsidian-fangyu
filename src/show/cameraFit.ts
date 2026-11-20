@@ -1,7 +1,7 @@
 /** 点位 → 取景：自动运镜和模板共用的一条粗略换算。
  *  不是 Web 墨卡托的精确 fitBounds，只求“站在高处看得全、贴近终点看得清”。 */
 
-import type { CameraView } from "../scene/types";
+import type { CameraView } from "../core/scene/types";
 
 export interface GeoPoint {
   lat: number;

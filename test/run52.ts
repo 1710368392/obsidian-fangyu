@@ -5,7 +5,7 @@
 //  ③ 一次手势只占一条撤销：区间改动 + 轨道结构改动用 attachLast 合并。
 //  ④ 栈口径不变：上限 60、新操作清空重做、逐步回退顺序正确。
 import { EditHistory, type ShowOp } from "../src/edit/history";
-import { compactLanes, copyLanes, lanesEqual } from "../src/scene/lanes";
+import { compactLanes, copyLanes, lanesEqual } from "../src/core/scene/lanes";
 
 let pass = 0;
 let fail = 0;

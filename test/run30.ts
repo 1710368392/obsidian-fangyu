@@ -1,5 +1,5 @@
 // 第 30 组：通用轨道（一轨多条 / 轨序定层级 / 文字自动打包）
-import { compactLanes, flattenLanes, normalizeStoryLanes, parseLanes } from "../src/scene/lanes";
+import { compactLanes, flattenLanes, normalizeStoryLanes, parseLanes } from "../src/core/scene/lanes";
 
 let pass = 0;
 let fail = 0;

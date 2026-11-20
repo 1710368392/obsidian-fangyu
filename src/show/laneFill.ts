@@ -8,7 +8,7 @@
  *  `fillLanes` 产出的矩阵最后仍按 `compactLanes` 收口，因此恒有一条尾部空轨
  *  （它就是拖拽落点，不是数据行）；调用方别再自行追加空轨。
  */
-import { compactLanes } from "../scene/lanes";
+import { compactLanes } from "../core/scene/lanes";
 
 export interface LaneSpan {
   start: number | null;
