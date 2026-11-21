@@ -46,6 +46,7 @@ import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 import { layoutText, textPaintOf } from "../show/textLayout";
 import { parseLanes } from "../core/scene/lanes";
 import { checkHealth, type HealthItem, type HealthReport } from "../show/health";
+import { buildAuditReport } from "../show/auditReport";
 import { HealthModal } from "../ui/healthModal";
 import {
   DEPTH_MAX,
@@ -1329,6 +1330,17 @@ export class FangyuMapView extends ItemView {
       onLocate: (item) => this.locateHealth(item),
       onFix: (item) => this.fixHealth(item),
     }).open();
+  }
+
+  /** 数据审计：把同一份只读体检结果写成稳定 JSON，交给 tools/audit-fangyu.mjs 对比基线。 */
+  async exportAuditReport(): Promise<void> {
+    const report = this.buildHealthReport();
+    const doc = buildAuditReport(report, { pluginVersion: this.plugin.manifest.version });
+    const folder = "方舆/审计";
+    const path = `${folder}/health.json`;
+    if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
+    await this.app.vault.adapter.write(path, JSON.stringify(doc, null, 2));
+    new Notice(`方舆：审计报告 → ${path}（${doc.counts.error} 错 / ${doc.counts.warn} 警 / ${doc.counts.info} 提示）`);
   }
 
   private buildHealthReport(): HealthReport {

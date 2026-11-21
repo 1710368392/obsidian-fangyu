@@ -371,6 +371,14 @@ export default class FangyuPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "export-audit",
+      name: "导出数据审计报告（JSON）",
+      callback: async () => {
+        const v = await this.mapView();
+        await v?.exportAuditReport();
+      },
+    });
+    this.addCommand({
       id: "toggle-time-range",
       name: "只看一段年份（区间筛选）",
       callback: async () => {
