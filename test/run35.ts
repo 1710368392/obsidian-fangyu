@@ -60,8 +60,8 @@ const R1 = route("地图场景/三国/路线/官渡.md", "官渡", 114, 35);
 const base = { start: 184, end: 280, places: [P1, P2], routes: [R1] };
 
 console.log("模板 · 清单");
-ok(SHOW_TEMPLATES.length === 5, "五个模板（空白 + 四类）");
-ok(new Set(SHOW_TEMPLATES.map((t) => t.id)).size === 5, "模板 id 不重复");
+ok(SHOW_TEMPLATES.length === 6, "六个模板（空白 + 四类 + 人物行迹）");
+ok(new Set(SHOW_TEMPLATES.map((t) => t.id)).size === 6, "模板 id 不重复");
 for (const t of SHOW_TEMPLATES) ok(!!t.name && !!t.body, `${t.id} 有名字和说明`);
 
 console.log("模板 · 战役");

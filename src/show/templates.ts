@@ -5,10 +5,11 @@
  */
 
 import type { CameraClip, CameraView, StoryLook, StorySchedule, StorySound, TextMaterial } from "../core/scene/types";
+import { formatYearShort } from "../core/geo/year";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import { overlapsRange } from "./storyboard";
 
-export type ShowTemplateId = "blank" | "battle" | "river" | "capital" | "march";
+export type ShowTemplateId = "blank" | "battle" | "river" | "capital" | "march" | "trail";
 
 export interface ShowTemplateInfo {
   id: ShowTemplateId;
@@ -67,6 +68,15 @@ export const SHOW_TEMPLATES: ShowTemplateInfo[] = [
     sound: "wind",
     targetSec: 40,
   },
+  {
+    id: "trail",
+    name: "人物行迹",
+    kicker: "按日期一站一站走",
+    body: "选一条带日期的路线；每站一张文字卡，镜头从一站推到下一站。",
+    look: "auto",
+    sound: "auto",
+    targetSec: 30,
+  },
 ];
 
 const INFO = new Map<ShowTemplateId, ShowTemplateInfo>(SHOW_TEMPLATES.map((t) => [t.id, t]));
@@ -101,6 +111,51 @@ const cleanName = (s: unknown): string =>
   String(s ?? "")
     .replace(/^\s*\d+\s*[-–—·.、_]\s*/, "")
     .trim();
+
+export interface TrailStop {
+  year: number;
+  name: string;
+  lat: number;
+  lng: number;
+  placeId?: string;
+}
+
+/** 一条路线里「有日期、且落在故事年段内」的停靠，按日期排序。
+ *  年段外的站不进模板——否则卡片会落到故事之外。 */
+export function trailStopsOf(route: FangyuRoute, start: number, end: number): TrailStop[] {
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  return (route.stops ?? [])
+    .filter((s) => s.year != null && Number.isFinite(s.year) && s.year >= lo - 1e-9 && s.year <= hi + 1e-9)
+    .map((s) => ({
+      year: s.year as number,
+      name: cleanName(s.name),
+      lat: Number(s.gLat ?? s.lat),
+      lng: Number(s.gLng ?? s.lng),
+      placeId: s.placeId,
+    }))
+    .filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng))
+    .sort((a, b) => a.year - b.year);
+}
+
+/** 多条路线里日期站最多的一条；至少要跨 2 个不同年份，否则排不出上一站/下一站。
+ *  人物行迹只取一条主线。 */
+export function bestTrailRoute(routes: FangyuRoute[], start: number, end: number): FangyuRoute | null {
+  let best: FangyuRoute | null = null;
+  let bestYears = 1;
+  let bestStops = 1;
+  for (const r of routes) {
+    const stops = trailStopsOf(r, start, end);
+    const years = new Set(stops.map((s) => s.year)).size;
+    if (years < 2) continue;
+    if (years > bestYears || (years === bestYears && stops.length > bestStops)) {
+      best = r;
+      bestYears = years;
+      bestStops = stops.length;
+    }
+  }
+  return best;
+}
 
 interface Beat {
   f0: number;
@@ -274,6 +329,92 @@ function buildSchedule(places: Place[], routes: FangyuRoute[]): StorySchedule | 
   return layers.length ? { layers } : null;
 }
 
+interface TrailGroup {
+  year: number;
+  names: string[];
+  lat: number;
+  lng: number;
+}
+
+/** 同一年的多站并成一组：卡片只写一行，镜头取该年第一站。 */
+function trailGroups(stops: TrailStop[]): TrailGroup[] {
+  const out: TrailGroup[] = [];
+  for (const s of stops) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.year - s.year) < 1e-9) {
+      last.names.push(s.name || "未名");
+    } else {
+      out.push({ year: s.year, names: [s.name || "未名"], lat: s.lat, lng: s.lng });
+    }
+  }
+  return out;
+}
+
+function trailLabel(g: TrailGroup): string {
+  const names = g.names.slice(0, 3).join(" → ");
+  const extra = g.names.length > 3 ? ` 等 ${g.names.length} 站` : "";
+  return `${formatYearShort(g.year)} · ${names}${extra}`;
+}
+
+/** 人物行迹：每站按日期出一张文字卡，运镜逐站推进；没有带日期的路线返回 null。
+ *  只读路线与标点，不新建轨道以外的任何东西。 */
+function buildTrail(start: number, end: number, places: Place[], routes: FangyuRoute[]): TemplateOutput | null {
+  const route = bestTrailRoute(routes, start, end);
+  if (!route) return null;
+  const stops = trailStopsOf(route, start, end);
+  const groups = trailGroups(stops);
+  if (groups.length < 2) return null;
+
+  const n = groups.length;
+  const lastGap = Math.max(0.5, groups[n - 1].year - groups[n - 2].year);
+  const cards = groups.map((g, i) => {
+    const from = round2(g.year);
+    const rawTo = i + 1 < n ? groups[i + 1].year : Math.min(Math.max(start, end), g.year + lastGap);
+    return { from, to: round2(Math.max(from + 0.1, rawTo)) };
+  });
+
+  const texts: TextMaterial[] = groups.map((g, i) => ({
+    id: `tt${i + 1}`,
+    text: trailLabel(g),
+    from: cards[i].from,
+    to: cards[i].to,
+    space: "screen",
+    x: 0.5,
+    y: i % 2 === 0 ? 0.78 : 0.84,
+    size: 1.15,
+    align: "center",
+    enter: "slide",
+  }));
+
+  const tight = 7.4;
+  const cameras: CameraClip[] = groups.map((g, i) => {
+    const next = i + 1 < n ? groups[i + 1] : null;
+    return {
+      id: `cam${i + 1}`,
+      name: next ? `行迹 · ${g.names[0]} → ${next.names[0]}` : `行迹 · ${g.names[0]} 收束`,
+      from: cards[i].from,
+      to: cards[i].to,
+      start: viewFor({ lat: g.lat, lng: g.lng }, tight),
+      end: viewFor(next ?? g, next ? tight : Math.min(12, tight + 0.8)),
+      ease: "inOut",
+    };
+  });
+
+  const span = Math.max(0.1, cards[n - 1].to - cards[0].from);
+  const timebase = Math.round(clamp(span / Math.max(1, n * 3), 0.1, 40) * 100) / 100;
+  const stopPlaceIds = new Set(stops.map((s) => s.placeId).filter((x): x is string => !!x));
+  const usedPlaces = places.filter((p) => stopPlaceIds.has(p.id));
+  return {
+    texts,
+    cameras,
+    lanes: buildLanes(texts, cameras, usedPlaces, [route]),
+    schedule: buildSchedule(usedPlaces, [route]),
+    timebase,
+    look: "auto",
+    sound: "auto",
+  };
+}
+
 /** 从故事跨度推一个“看起来像成片”的时基：非空白模板按目标秒数折算。 */
 export function suggestTimebase(id: ShowTemplateId, start: number, end: number): number {
   const info = templateInfo(id);
@@ -327,6 +468,7 @@ export function buildShowTemplate(input: TemplateInput): TemplateOutput {
     sound: info.sound,
   };
   if (input.id === "blank") return base;
+  if (input.id === "trail") return buildTrail(start, end, input.places, input.routes) ?? base;
   const places = input.places.slice();
   const routes = input.routes.slice();
   const texts = buildTexts(input.id, start, end, places, routes);
