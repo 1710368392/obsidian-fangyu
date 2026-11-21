@@ -242,6 +242,8 @@ const NO_HIDDEN: Set<string> = new Set();
 const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 /** 度 → 弧度（视口粗筛的角距换算用） */
 const DEG = Math.PI / 180;
+/** 图层面板悬停隔离时，非目标层的透明度 */
+const HOVER_DIM = 0.2;
 
 export interface MapDeepLinkTarget {
   year?: number | null;
@@ -3271,6 +3273,7 @@ export class FangyuMapView extends ItemView {
       routeGeometry: (r, anchors) => v.routeGeometry(r, anchors),
       routeColor: (r) => v.routeColor(r),
       routeHidden: (r) => v.routeHidden(r),
+      routeHoverDim: (r) => v.routeHoverDim(r),
       dockLayerOfRoute: (r) => v.dockLayerOfRoute(r),
       routeProgress: (r, y) => v.routeProgress(r, y),
       routeRange: (r) => effectiveRangeAt(`r:${r.path}`, r, v.storyClipRanges),
@@ -3350,6 +3353,7 @@ export class FangyuMapView extends ItemView {
       enterConnectMode: () => v.propsPanel!.enterConnectMode(),
       fitToPlaces: (pts) => v.fitToPlaces(pts as any),
       focusLayerId: (id) => v.focusLayerId(id),
+      hoverLayer: (id) => v.setHoverLayer(id),
       importPlacesToLayer: (id) => v.propsPanel!.importPlacesToLayer(id),
       invalidate: () => v.invalidate(),
       layerOf: (p) => v.layerOf(p),
@@ -3783,6 +3787,8 @@ export class FangyuMapView extends ItemView {
   /** 图层面板：按**图层栈**渲染（上=栈顶），状态全部落在 settings.layers 里（可复现） */
   /** 选中层（PS 式：底部工具条的动作作用于选中层） */
   private selectedLayerId: string | null = null;
+  /** 图层面板悬停隔离：只影响渲染，不进设置、不写盘 */
+  private hoverLayerId: string | null = null;
   /** 选中路线：与图层选中互斥，属性面板据此切换成路线模式 */
   private selectedRoutePath: string | null = null;
   /** 选中路线上的第几站（**原文停靠序号 srcIndex**，缺失站也占一行）；只用于编辑，不落到笔记 */
@@ -4470,8 +4476,15 @@ export class FangyuMapView extends ItemView {
     // 接管期间图层不透明度让位：淡入淡出由素材自己的关键帧 opacity 说话（opacityAt）
     // 点级透明度与图层 alpha **相乘**，不是覆盖：两者都生效
     const own = p.style?.opacity ?? 1;
-    if (this.showHold()) return own;
-    return own * (this.layerOf(p)?.alpha ?? 1);
+    const base = this.showHold() ? own : own * (this.layerOf(p)?.alpha ?? 1);
+    if (!this.hoverLayerId) return base;
+    return base * (this.layerOf(p)?.id === this.hoverLayerId ? 1 : HOVER_DIM);
+  }
+
+  /** 路线跟随悬停层：目标层保持，其他层压暗。 */
+  private routeHoverDim(r: FangyuRoute): number {
+    if (!this.hoverLayerId) return 1;
+    return this.dockLayerOfRoute(r)?.id === this.hoverLayerId ? 1 : HOVER_DIM;
   }
 
   /** 当前可见的点：世界过滤之后再按图层隐藏过滤 + 行级眼睛（16 号栈视图）。
@@ -6406,6 +6419,13 @@ private gridBreath(): number {
 
   private focusLayerId(id: string | null) {
     this.interaction!.focusLayerId(id);
+  }
+
+  /** 图层面板悬停：只改渲染态，移开即恢复；不改任何用户数据。 */
+  private setHoverLayer(id: string | null) {
+    if (this.hoverLayerId === id) return;
+    this.hoverLayerId = id;
+    this.invalidate();
   }
 
   private focusRoutePath(r: FangyuRoute, opts?: { fromPanel?: boolean }) {

@@ -30,6 +30,8 @@ export interface LayerPanelHost {
   enterConnectMode(): void;
   fitToPlaces(places: Place[], animate?: boolean): void;
   focusLayerId(id: string | null): void;
+  /** 临时悬停隔离：只影响渲染，不写设置、不改数据 */
+  hoverLayer(id: string | null): void;
   focusLayerScroll: boolean;
   importPlacesToLayer(id: string): void;
   invalidate(): void;
@@ -111,6 +113,8 @@ export class LayerPanel {
   private taken = false;
 
   renderLayers() {    if (!this.host.layersEl) return;
+    // 每次重建都先撤掉临时隔离：旧行被移除时 mouseleave 不一定还会来
+    this.host.hoverLayer(null);
     this.host.layersEl.empty();
     this.host.layersTopEl?.empty();
     this.host.layersBarEl?.empty();
@@ -161,8 +165,7 @@ export class LayerPanel {
     }
 
     for (const l of layers) {
-      const row = this.host.layersEl.createDiv({ cls: "fy-layer-row" });
-      row.dataset.name = l.name.toLowerCase();
+      const row = this.host.layersEl.createDiv({ cls: "fy-layer-row" });      row.dataset.name = l.name.toLowerCase();
       row.tabIndex = 0;
       row.setAttribute("role", "button");
       row.setAttribute("aria-label", `图层：${l.name}`);
@@ -173,6 +176,11 @@ export class LayerPanel {
         this.focusLayerRow(l.id);
       });
       row.toggleClass("is-off", l.hidden);
+      // 悬停隔离：只把这一层留在正常亮度，松开即恢复；隐藏层不参与
+      row.addEventListener("mouseenter", () => {
+        if (!l.hidden) this.host.hoverLayer(l.id);
+      });
+      row.addEventListener("mouseleave", () => this.host.hoverLayer(null));
       // 拖拽排序（PS L1）：层序 = 绘制优先级（B1 上层优先），所以这是有语义的操作
       row.draggable = true;
       row.ondragstart = (ev) => {
