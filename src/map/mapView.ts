@@ -401,8 +401,6 @@ export class FangyuMapView extends ItemView {
   /** 可编辑的年份框（16 号批 3：时间条与演出台共用同一个组件） */
   private yearField?: YearField;
   private timeAlive?: HTMLElement;
-  private timeContext?: HTMLElement;
-  private timeContextSig = "";
   /** 区间筛选：只看这一段年份里出现过的素材；null = 关 */
   private timeFilter: { start: number; end: number } | null = null;
   private rangeWrap?: HTMLElement;
@@ -2215,9 +2213,6 @@ export class FangyuMapView extends ItemView {
     // 声音 / 特效开关不再在时间条上重复：顶部状态栏是唯一按钮入口
 
     this.timeAlive = bar.createDiv({ cls: "fy-alive" });
-    // 气泡挂在 mapWrap 上而不是 timebar 内：避免 timebar 的 flex/边距参与绝对定位，
-    // 让它稳定落在时间条正上方（timebar 自身仍保持原布局）。
-    this.timeContext = this.mapWrap.createDiv({ cls: "fy-time-context is-hidden" });
     this.timeRange.setAttribute("aria-label", "年份播放头");
     this.yearField?.el.setAttribute("aria-label", "年份");
     bar.querySelectorAll<HTMLElement>("[title]:not([aria-label])").forEach((el) => {
@@ -2392,65 +2387,7 @@ export class FangyuMapView extends ItemView {
     // 视图半加载（onLoad 中途出错留下一个没有运行时的实例）时，演出台的切场会经过这里；
     // 断言炸掉的话切场整条链静默失败，演出册点了没反应。
     this.sceneRuntime?.syncTimeBar();
-    this.syncTimeContext();
     this.syncPresentHud();
-  }
-
-  /** 时间轴上方的小气泡：当前演出章节 / 选中对象 / 年份。
-   *  只读展示，不抢时间条布局；同一文案不重复刷 DOM。 */
-  private syncTimeContext() {
-    const el = this.timeContext;
-    if (!el) return;
-    const data = this.timeContextData();
-    const sig = data ? `${data.kicker}\u0001${data.text}\u0001${data.sub}` : "";
-    if (sig === this.timeContextSig) return;
-    this.timeContextSig = sig;
-    if (!data) {
-      el.addClass("is-hidden");
-      el.empty();
-      return;
-    }
-    el.removeClass("is-hidden");
-    el.empty();
-    el.createSpan({ cls: "fy-tc-k", text: data.kicker });
-    el.createSpan({ cls: "fy-tc-text", text: data.text });
-    if (data.sub) el.createSpan({ cls: "fy-tc-sub", text: data.sub });
-  }
-
-  private timeContextData(): { kicker: string; text: string; sub: string } | null {
-    // 演出优先：它才是这一刻画面的叙事上下文
-    if (this.plugin.settings.activeScene) {
-      const show = this.activeShowName();
-      const act = this.activeAct;
-      if (act?.name) return { kicker: "演出", text: act.name, sub: show };
-      return {
-        kicker: "演出",
-        text: show,
-        sub: this.year == null ? "全部年代" : this.yearText(this.year),
-      };
-    }
-    if (this.selected) {
-      const p = this.selected;
-      return {
-        kicker: "标点",
-        text: p.label || p.title,
-        sub: [p.layer, p.hierarchy].filter(Boolean).join(" · "),
-      };
-    }
-    if (this.selectedRoutePath) {
-      const r = this.plugin.index.routes.find((x) => x.path === this.selectedRoutePath);
-      if (r) {
-        return {
-          kicker: "路线",
-          text: r.name,
-          sub: `${r.stops.length} 站${this.year == null ? "" : " · " + this.yearText(this.year)}`,
-        };
-      }
-    }
-    if (this.year != null) {
-      return { kicker: "年代", text: this.yearText(this.year), sub: "拖动时间轴查看消长" };
-    }
-    return null;
   }
 
   // ---------- 播放头 ----------
@@ -3143,7 +3080,6 @@ export class FangyuMapView extends ItemView {
   private updateStatus(force = false) {
     this.statusBar?.update(force);
     this.syncRouteEditBar();
-    this.syncTimeContext();
   }
 
   /** 状态栏右侧情境样式条：实现搬到 ui/styleBar.ts。 */
@@ -5316,8 +5252,6 @@ private gridBreath(): number {
     this.layoutReady = true;
     this.resize();
     this.refresh();
-    // 首屏恢复可能把年份/选中态直接写进视图，不一定再走一次 setYear；这里补一次气泡同步
-    this.syncTimeContext();
     if (this.introWorld) this.fitWorldView();
   }
 

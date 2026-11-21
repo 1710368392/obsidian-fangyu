@@ -2042,64 +2042,6 @@ body.theme-dark .fy-chip-tint {
   text-align: right;
 }
 
-/* 时间轴上下文气泡：当前演出章节 / 选中标点 / 路线 / 年代 */
-.fy-time-context {
-  position: absolute;
-  left: 50%;
-  bottom: 52px;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  max-width: min(70%, 560px);
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--fy-paper, #fff) 92%, transparent);
-  border: 1px solid var(--fy-line, rgba(0, 0, 0, 0.1));
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-  color: var(--fy-ink, #222);
-  font-size: 11px;
-  line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  pointer-events: none;
-  opacity: 1;
-  transition: opacity 120ms ease, transform 120ms ease;
-  z-index: 4;
-}
-
-.fy-time-context.is-hidden {
-  opacity: 0;
-  transform: translateX(-50%) translateY(4px);
-}
-
-.fy-tc-k {
-  flex: 0 0 auto;
-  color: var(--fy-accent);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.fy-tc-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 600;
-}
-
-.fy-tc-sub {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  opacity: 0.62;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fy-time-context {
-    transition: none;
-  }
-}
-
 .fy-chip-ok {
   background: rgba(29, 158, 117, 0.14);
   color: #0f6e56;
