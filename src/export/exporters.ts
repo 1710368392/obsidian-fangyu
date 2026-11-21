@@ -16,6 +16,7 @@ import { globeRadius } from "../map/globe";
 import { formatSpan } from "../core/geo/year";
 import { countryZh } from "../map/countryNames";
 import { canvasPngBytes, dataUrlPngBytes } from "./png";
+import { buildNarrativeMarkdown, type NarrativeChapter, type NarrativePlace } from "./narrative";
 import {
   PLATE_SERIF,
   captionForYear,
@@ -127,6 +128,8 @@ export interface ExportHost {
   applyCamera(y: number): void;
   setYear(y: number | null): void;
   visiblePlaces(): Place[];
+  /** 不做演出接管过滤的可见点：叙事导出要列「这一年在场的地点」，不能只看谱面素材 */
+  narrativePlaces(): Place[];
   aliveAt(p: Place, y: number): boolean;
   /** 标点在本场的有效区间（片段覆盖优先；导出与图注同口径） */
   placeRange(p: Place): { start: number | null; end: number | null };
@@ -153,48 +156,60 @@ export function chapterYearsFrom(texts: Array<{ from: number }>): number[] {
 export class Exporters {
   constructor(private host: ExportHost) {}
 
-  /** 把当前年代的存在清单导出成一篇笔记 */
+  /** 叙事笔记 2.0：有演出文字就按章节导出，没有就退回当前年代单章。 */
   async exportNarrative(): Promise<string | null> {
-    if (this.host.year == null) {
-      new Notice("方舆：先把时间轴拖到某一年，再导出");
+    const idx = this.host.plugin.index;
+    const storyPath = idx.storyPath;
+    const ranges = this.host.plugin.showClipRangesOf(storyPath);
+    const texts = (idx.storyTexts ?? [])
+      .map((t) => {
+        const eff = effectiveRangeAt(`t:${t.id}`, { start: t.from, end: t.to }, ranges);
+        return { ...t, from: eff.start ?? t.from, to: eff.end ?? t.to };
+      })
+      .filter((t) => Number.isFinite(t.from))
+      .sort((a, b) => a.from - b.from || a.to - b.to);
+
+    const fallbackYear = this.host.year ?? (texts.length ? texts[texts.length - 1].from : null);
+    if (fallbackYear == null) {
+      new Notice("方舆：先把时间轴拖到某一年，或点亮一场有文字的演出，再导出");
       return null;
     }
-    const y = this.host.year;
-    const alive = this.host
-      .visiblePlaces()
-      .filter((p) => this.host.aliveAt(p, y))
-      .sort((a, b) => (this.host.placeRange(a).start ?? 0) - (this.host.placeRange(b).start ?? 0));
 
-    const lines: string[] = [
-      "---",
-      "标签:",
-      "  - 方舆",
-      "  - 叙事",
-      `年代: ${y}`,
-      `生成: ${new Date().toISOString().slice(0, 10)}`,
-      "---",
-      "",
-      `# ${this.host.yearText(y)} · 当时存在的 ${alive.length} 处`,
-      "",
-    ];
+    const placesAt = (year: number): NarrativePlace[] =>
+      this.host
+        .narrativePlaces()
+        .filter((p) => this.host.aliveAt(p, year))
+        .map((p) => {
+          const eff = this.host.placeRange(p);
+          return {
+            name: p.label || p.title,
+            path: p.path,
+            hierarchy: p.hierarchy,
+            span: formatSpan(eff.start, eff.end) || "—",
+            weight: p.weight,
+          };
+        });
 
-    if (alive.length === 0) {
-      lines.push("（这一年，地图上没有任何地点存在）");
-    } else {
-      lines.push("| 地点 | 层级 | 存续 | 笔记 |", "|---|---|---|---|");
-      for (const p of alive) {
-        const eff = this.host.placeRange(p);
-        const span = formatSpan(eff.start, eff.end) || "—";
-        const link = p.path.replace(/\.md$/, "");
-        lines.push(`| ${p.label || p.title} | ${p.hierarchy || "—"} | ${span} | [[${link}\\|${p.label || p.title}]] |`);
-      }
-    }
-    lines.push("", "> 由方舆按时间轴导出，可直接改动。", "");
+    const chapters: NarrativeChapter[] = texts.map((t) => ({
+      year: t.from,
+      text: t.text,
+      view: t.view ?? null,
+      places: placesAt(t.from),
+    }));
+    const y = this.host.year ?? (chapters.length ? chapters[chapters.length - 1].year : fallbackYear);
+    const storyName = storyPath ? storyPath.split("/").pop()?.replace(/\.md$/i, "") ?? "" : "";
+    const md = buildNarrativeMarkdown({
+      year: y,
+      storyName,
+      chapters,
+      currentPlaces: placesAt(y),
+    });
 
     const dir = (this.host.plugin.settings.screenshotFolder || "工作区").replace(/\/$/, "");
     if (dir && !(await this.host.app.vault.adapter.exists(dir))) await this.host.app.vault.adapter.mkdir(dir);
-    const path = `${dir ? dir + "/" : ""}方舆-${y}年叙事.md`;
-    await this.host.app.vault.adapter.write(path, lines.join("\n"));
+    const name = storyName ? `方舆-${safeFileName(storyName)}-叙事.md` : `方舆-${y}年叙事.md`;
+    const path = `${dir ? dir + "/" : ""}${name}`;
+    await this.host.app.vault.adapter.write(path, md);
     await this.host.app.workspace.openLinkText(path, "", false);
     return path;
   }

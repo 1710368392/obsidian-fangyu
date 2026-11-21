@@ -3653,6 +3653,7 @@ export class FangyuMapView extends ItemView {
       applyCamera: (y) => v.applyCamera(y),
       setYear: (y) => v.setYear(y),
       visiblePlaces: () => v.visiblePlaces(),
+      narrativePlaces: () => v.narrativePlaces(),
       aliveAt: (p, y) => v.aliveAt(p, y),
       placeRange: (p) => v.effectivePlaceRange(p),
       yearText: (y) => v.yearText(y),
@@ -4485,6 +4486,16 @@ export class FangyuMapView extends ItemView {
   private routeHoverDim(r: FangyuRoute): number {
     if (!this.hoverLayerId) return 1;
     return this.dockLayerOfRoute(r)?.id === this.hoverLayerId ? 1 : HOVER_DIM;
+  }
+
+  /** 叙事导出用的点：只看图层显隐与行级眼睛，不看当前故事接管了哪些素材。
+   *  故事激活时 visiblePlaces() 只剩谱面里的点，直接拿来导出会把章节清单清空。 */
+  private narrativePlaces(): Place[] {
+    const hidden = new Set(this.hiddenLayerNames());
+    const rowHidden = this.plugin.settings.rowHidden ?? {};
+    return this.plugin.index
+      .visible(hidden)
+      .filter((p) => !this.layerOf(p)?.hidden && !rowHidden[p.id]);
   }
 
   /** 当前可见的点：世界过滤之后再按图层隐藏过滤 + 行级眼睛（16 号栈视图）。
