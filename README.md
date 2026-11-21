@@ -19,6 +19,7 @@
 | 图层 | `图层:` 决定颜色与显隐（旧字段 `分组:` 仍认）；图层面板悬停一层可临时隔离其他层 |
 | 层级聚合 | 缩放自动在「国家 / 省 / 市」三档聚合，气泡带地名，点击钻取 |
 | 时间轴 | `存在:` 区间，拖到某年，当年不存在的点变灰留痕；灰影点的名字也跟着一起灰 |
+| 时间差分鬼影 | 时间条「差」开关：上一年还在、当年消失的点/路线用朱砂虚线留在图上作对照；只读、不改数据 |
 | 动画播放 | 统一播放头驱动出现/消失/脉冲；故事用固定时基 `1秒=N年`，旧 `节奏:` 仍可被迁移 |
 | **路线** | 一条路线 = 一串停靠站；地图上点线选中、拖站点改坐标、加站删站、Ctrl+Z |
 | **路线册** | 一个场景一篇 `类型: 路线册`，多条路线收在 frontmatter 的 `路线:` 数组里；旧「一条一篇」仍兼容读，一键整理 |
@@ -232,16 +233,16 @@
 | 纯计算/展示 | `src/show`、`geo`、`anim`、`audio` | 18 | 2,622 | 0 |
 | 数据层 | `src/store`、`write`、`scene`、`batch` | 18 | 3,688 | 有 |
 | 索引/路线 | `src/index` | 12 | 3,437 | 有 |
-| 地图 | `src/map` | 37 | 16,992 | 有 |
+| 地图 | `src/map` | 38 | 17,095 | 有 |
 | UI | `src/ui` | 40 | 17,429 | 有 |
 | 导出/包 | `src/export`、`pack` | 8 | 2,584 | 有 |
 | 入口 | `main.ts`、`settings.ts` | 2 | 2,784 | 有 |
 | 其他 | `edit`、`util`、`ai` | 5 | 605 | 部分 |
-| **合计** | `src/` | **157** | **53,373** | |
+| **合计** | `src/` | **157** | **53,479** | |
 
-`test/` 81 文件 / 10,809 行 / 80 组；`data/` 11.75MB；构建产物 `main.js` 4.80MB（gitignored）。
+`test/` 82 文件 / 10,867 行 / 81 组；`data/` 11.75MB；构建产物 `main.js` 4.80MB（gitignored）。
 
-**已知的结构味道**（下次动到时顺手收拾，别专门返工）：`mapView.ts` 7,529 行与 `showEditor.ts` 4,883 行是两个 god file（合计 12,412 行，占 `src` 23.3%）；`map → ui` 29 条、`export → map` 8 条、`show → index` 2 条（type-only）是三条本不该有的反向边；`ui/brushLibrary.ts` 是设置页 UI、`geo/axis.ts` 与地理无关、`ai/` 目录名是历史包袱。
+**已知的结构味道**（下次动到时顺手收拾，别专门返工）：`mapView.ts` 7,602 行与 `showEditor.ts` 4,883 行是两个 god file（合计 12,485 行，占 `src` 23.3%）；`map → ui` 29 条、`export → map` 8 条、`show → index` 2 条（type-only）是三条本不该有的反向边；`ui/brushLibrary.ts` 是设置页 UI、`geo/axis.ts` 与地理无关、`ai/` 目录名是历史包袱。
 
 **文档导航**：数据模型 [`docs/01-数据模型.md`](docs/01-数据模型.md) · 演出 v1 格式 [`docs/schema-v1.md`](docs/schema-v1.md) · 架构 [`docs/02-架构.md`](docs/02-架构.md) · 排期 [`docs/03-路线图.md`](docs/03-路线图.md) · 使用说明 [`docs/04-使用说明.md`](docs/04-使用说明.md) · 视觉规范 [`docs/05-视觉规范.md`](docs/05-视觉规范.md) · 历史决策 [`docs/07-历史决策.md`](docs/07-历史决策.md)。
 
@@ -252,7 +253,7 @@ npm install
 npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）。tsconfig 是全量 `"strict": true`，`include` 覆盖 `src/` + `test/`
 npm run build       # 打包到 main.js
 npm run deploy      # 打包 + 部署到库（含 data/ 全量）
-npm test            # 逻辑单测（80 组；输出到系统临时目录，跑完清理）
+npm test            # 逻辑单测（81 组；输出到系统临时目录，跑完清理）
 node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷贝 + 让 Obsidian 重载插件
 ```
 
