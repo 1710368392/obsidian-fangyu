@@ -8,6 +8,7 @@ import { writePlaceAppearance, applyPlaceAppearance } from "../write/placeAppear
 import { writeEarthPoints, readEarthSnapshot, parseEarthBody } from "../store/earthWriter";
 import { EARTH_PATH } from "../store/earthStore";
 import type { Act, CameraClip, Engagement, EngagementSide, PlaceFx, PlaceKeyframe } from "../core/scene/types";
+import type { DeepLinkCenter } from "../core/deepLink";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
 import { deltaLng, wrapLng } from "../geo/wrap";
 import { gcj02ToWgs84, wgs84ToGcj02 } from "../geo/gcj02";
@@ -241,6 +242,13 @@ const NO_HIDDEN: Set<string> = new Set();
 const uid = (prefix: string) => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 /** 度 → 弧度（视口粗筛的角距换算用） */
 const DEG = Math.PI / 180;
+
+export interface MapDeepLinkTarget {
+  year?: number | null;
+  place?: Place | null;
+  center?: DeepLinkCenter | null;
+  zoom?: number | null;
+}
 
 export class FangyuMapView extends ItemView {
   plugin: FangyuPlugin;
@@ -6333,6 +6341,42 @@ private gridBreath(): number {
     this.select(p);
     const z = Math.max(this.zoom, Math.min(9, this.maxZoom));
     this.animateTo({ lng: p.gLng, lat: p.gLat }, z, 320);
+  }
+
+  /** 当前视图的可复制状态：只放年份 / 选中点 / 镜头，不放笔记正文。 */
+  deepLinkState() {
+    const p = this.selected;
+    return {
+      year: this.timeFilter ? null : this.year,
+      place: p ? p.label || p.title : null,
+      path: p ? p.path : null,
+      center: { lng: this.center.lng, lat: this.center.lat },
+      zoom: this.zoom,
+    };
+  }
+
+  /** 应用深链：年份先落，再落镜头与选中；返回 false = 视图还没装配好。 */
+  applyDeepLink(target: MapDeepLinkTarget): boolean {
+    if (!this.sceneRuntime || !this.interaction) return false;
+    if (target.year !== undefined) this.setYear(target.year);
+    const hasCam =
+      !!target.center || (typeof target.zoom === "number" && Number.isFinite(target.zoom));
+    if (target.center) {
+      this.center = { lng: target.center.lng, lat: target.center.lat };
+      this.didFit = true;
+    }
+    if (typeof target.zoom === "number" && Number.isFinite(target.zoom)) {
+      this.zoom = clamp(target.zoom, this.minZoom, this.maxZoom);
+      this.didFit = true;
+    }
+    if (target.place) {
+      if (hasCam) this.select(target.place);
+      else this.jumpToPlace(target.place);
+    }
+    if (hasCam && !target.place) this.didFit = true;
+    this.updateStatus(true);
+    this.invalidate();
+    return true;
   }
 
   /** 快速跳转：选中路线并把整条线装进视野。 */

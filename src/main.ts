@@ -3,7 +3,7 @@ import { App, Modal, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { rewriteCoord } from "./index/coordWrite";
 import { writePlaceCoord } from "./write/placeCoordWrite";
-import { PlaceIndex } from "./index/placeIndex";
+import { PlaceIndex, type Place } from "./index/placeIndex";
 import { ExistNoticeGate, existNoticeText, existStatusText, summarizeExistIssues } from "./index/existNotice";
 import { CoordEdit, EditHistory, type ShowOp, type ShowOrderOp } from "./edit/history";
 import { getGazetteerSync, loadGazetteer } from "./ai/gazetteer";
@@ -20,6 +20,7 @@ import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { presetAvailable } from "./pack/preset";
 import { openPresetBrowser, PresetIntroModal } from "./ui/presetBrowser";
 import { openQuickJump } from "./ui/quickJump";
+import { buildDeepLink, parseDeepLinkParams } from "./core/deepLink";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
 import { setCustomIcons } from "./map/icons";
 import { setCustomRouteBrushes } from "./index/routeBrushes";
@@ -103,6 +104,7 @@ export default class FangyuPlugin extends Plugin {
     this.renderExistStatus();
 
     this.registerView(VIEW_TYPE_FANGYU_MAP, (leaf: WorkspaceLeaf) => new FangyuMapView(leaf, this));
+    this.registerObsidianProtocolHandler("fangyu", (params) => void this.handleFangyuProtocol(params));
 
     this.addRibbonIcon("map", "打开方舆地图", () => void this.activateView());
 
@@ -354,6 +356,11 @@ export default class FangyuPlugin extends Plugin {
       id: "quick-jump",
       name: "快速跳转：标点 / 路线 / 演出…",
       callback: () => openQuickJump(this),
+    });
+    this.addCommand({
+      id: "copy-view-link",
+      name: "复制当前视图链接",
+      callback: () => void this.copyViewLink(),
     });
     this.addCommand({
       id: "check-data",
@@ -1781,6 +1788,104 @@ export default class FangyuPlugin extends Plugin {
     const leaf = this.app.workspace.getLeaf("tab");
     await leaf.setViewState({ type: VIEW_TYPE_FANGYU_MAP, active: true });
     return leaf.view instanceof FangyuMapView ? leaf.view : null;
+  }
+
+  /** 深链入口：obsidian://fangyu?year=208&place=赤壁&center=113.9,29.7&zoom=6.2 */
+  private async handleFangyuProtocol(params: Record<string, string>): Promise<void> {
+    const link = parseDeepLinkParams(params);
+    const hasAny =
+      link.year != null || !!link.place || !!link.path || !!link.center || link.zoom != null;
+    if (!hasAny) {
+      new Notice("方舆：链接里没有 year / place / center / zoom");
+      return;
+    }
+
+    await this.activateView();
+    const view = await this.ensureView();
+    if (!view) {
+      new Notice("方舆：打不开地图视图");
+      return;
+    }
+
+    let place: Place | null = null;
+    let miss: "none" | "many" | null = null;
+    if (link.place || link.path) {
+      const r = this.resolveDeepLinkPlace(link.place, link.path);
+      if (r.kind === "one") place = r.place;
+      else miss = r.kind;
+    }
+
+    const ok = view.applyDeepLink({
+      year: link.year,
+      place,
+      center: link.center,
+      zoom: link.zoom,
+    });
+    if (!ok) {
+      new Notice("方舆：地图还没准备好，请再点一次链接");
+      return;
+    }
+
+    if (miss) {
+      const q = link.place ?? link.path ?? "";
+      new Notice(
+        miss === "many"
+          ? `方舆：链接里的「${q}」有多个匹配，已打开快速跳转`
+          : `方舆：没有找到「${q}」，已打开快速跳转`,
+        6000
+      );
+      openQuickJump(this);
+      return;
+    }
+    new Notice("方舆：已打开链接视图", 4000);
+  }
+
+  /** 把当前地图视图复制成可再次打开的链接；没有打开地图时不新建空白视图。 */
+  private async copyViewLink(): Promise<void> {
+    const view = await this.mapView();
+    if (!view) {
+      new Notice("方舆：请先打开地图，再复制当前视图链接");
+      return;
+    }
+    const link = buildDeepLink(view.deepLinkState());
+    try {
+      await navigator.clipboard.writeText(link);
+      new Notice(`方舆：已复制视图链接\n${link}`, 8000);
+    } catch {
+      new Notice(`方舆：复制失败，可手动复制：\n${link}`, 12000);
+    }
+  }
+
+  /** 深链地点解析：路径优先，其次显示名/标题/路径精确匹配；不猜近似。 */
+  private resolveDeepLinkPlace(
+    name?: string | null,
+    path?: string | null
+  ): { kind: "one"; place: Place } | { kind: "none" } | { kind: "many" } {
+    const norm = (s: string) => s.replace(/\\/g, "/").trim();
+    const places = this.index.places;
+    const wantedPath = norm(path ?? "");
+    if (wantedPath) {
+      const hits = places.filter((p) => norm(p.path) === wantedPath);
+      if (hits.length === 1) return { kind: "one", place: hits[0] };
+      if (hits.length > 1) return { kind: "many" };
+    }
+
+    const q = (name ?? "").trim();
+    if (!q) return { kind: "none" };
+    const exact = places.filter(
+      (p) => p.label === q || p.title === q || norm(p.path) === norm(q)
+    );
+    if (exact.length === 1) return { kind: "one", place: exact[0] };
+    if (exact.length > 1) return { kind: "many" };
+
+    const lower = q.toLocaleLowerCase();
+    const ci = places.filter(
+      (p) =>
+        p.label.toLocaleLowerCase() === lower || p.title.toLocaleLowerCase() === lower
+    );
+    if (ci.length === 1) return { kind: "one", place: ci[0] };
+    if (ci.length > 1) return { kind: "many" };
+    return { kind: "none" };
   }
 
   async exportNarrative() {
