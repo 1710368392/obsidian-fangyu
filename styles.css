@@ -8071,6 +8071,17 @@ body.theme-dark .fy-preset-btn.is-primary { color: #1f1a14; }
 .fy-show-board .board-head .k { color: var(--accent); letter-spacing: 0.14em; }
 .fy-show-board .board-head .n { color: var(--ink); }
 .fy-show-board .board-head .hint { color: var(--faint); }
+.fy-show-board .board-step { flex: 0 0 auto; display: inline-flex; gap: 4px; }
+.fy-show-board .board-step button {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  font: 8px var(--font-monospace, monospace);
+  cursor: pointer;
+}
+.fy-show-board .board-step button:hover { border-color: var(--accent); color: var(--accent); }
 .fy-show-board .board-head .yr { margin-left: auto; color: var(--hot); font-weight: 600; }
 .fy-show-board .board-list {
   flex: 1 1 auto;
