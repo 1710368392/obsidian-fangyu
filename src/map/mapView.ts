@@ -146,6 +146,7 @@ import {
 } from "./render/routes";
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
+import { isTerrainMeta, type TerrainLayer, type TerrainMeta } from "./render/terrain";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../core/scene/lanes";
@@ -426,6 +427,12 @@ export class FangyuMapView extends ItemView {
   /** 已加载的底图标识（世界 id + 图片路径）；变了才重新读图 */
   private loadedWorldKey = "";
   private worldImage: ImageBitmap | null = null;
+  /** 地形晕渲：本地预烘焙图像 + 元数据；加载失败保持 null，退回简图 */
+  private terrainImage: ImageBitmap | null = null;
+  private terrainMeta: TerrainMeta | null = null;
+  private terrainLoading: Promise<boolean> | null = null;
+  /** 上一次应用的地形开关，设置页切换时决定是否重新取景 */
+  private terrainOnLast = false;
   private year: number | null = null;
   private timeMin = 1400;
   private timeMax = 2026;
@@ -703,6 +710,13 @@ export class FangyuMapView extends ItemView {
       void this.plugin.rebuildIndex();
     }
     if (this.basemap === "outline") void this.ensureOutline();
+    this.terrainOnLast = this.basemap === "outline" && !!this.plugin.settings.terrainRelief && !this.currentWorld;
+    if (this.terrainOnLast) {
+      void this.ensureTerrain().then((ok) => {
+        if (!ok) this.disableTerrain("地形数据缺失（data/terrain/relief.webp），已回到简图");
+        else this.invalidate();
+      });
+    }
     if (this.currentWorld) {
       this.fitWorld();
       void this.loadWorldImage();
@@ -3023,6 +3037,7 @@ export class FangyuMapView extends ItemView {
       depth: () => this.plugin.settings.outlineDepth ?? 2,
       cycleDepth: () => this.cycleOutlineDepth(),
       setBasemap: (mode) => this.setBasemap(mode),
+      toggleTerrainRelief: () => void this.toggleTerrainRelief(),
       toggleGraticule: () => this.toggleGraticule(),
       toggleProvinceTiers: () => this.toggleProvinceTiers(),
       togglePlaceLabels: () => this.togglePlaceLabels(),
@@ -3124,6 +3139,7 @@ export class FangyuMapView extends ItemView {
     const globe = this.currentWorld ? "图世界" : this.globeActive ? "球体" : "平面";
     return {
       basemapMode: s.basemapMode,
+      terrainRelief: this.basemap === "outline" && !!s.terrainRelief,
       globe,
       showText: showTxt,
       activeActName: this.activeAct?.name ?? null,
@@ -4731,6 +4747,8 @@ export class FangyuMapView extends ItemView {
    *  在线瓦片与图片世界没有球面形态，恒为平面。
    */
   private get globeActive(): boolean {
+    // 地形晕渲是平面 Mercator 图，开启时强制平面；关掉即回到简图球体。
+    if (this.plugin.settings.terrainRelief && this.basemap === "outline" && !this.currentWorld) return false;
     return shouldUseGlobe(this.zoom, this.plugin.settings.globeView, {
       outlineBasemap: this.basemap === "outline",
       imageWorld: !!this.currentWorld,
@@ -5703,6 +5721,7 @@ private gridBreath(): number {
       scaleBarOn: this.plugin.settings.outlineScaleBar,
       labelsOn: this.plugin.settings.outlineLabels,
       insetOn: this.plugin.settings.outlineInset !== false,
+      terrain: this.terrainLayer(),
       ensureOutline: () => void this.ensureOutline(),
       ensureWorld: () => void this.ensureWorld(),
       ensureWorldAdmin1: () => void this.ensureWorldAdmin1(),
@@ -7614,17 +7633,94 @@ private gridBreath(): number {
     void this.loadWorldImage();
   }
 
+  /** 加载本地地形晕渲图；失败返回 false，由调用方退回简图。 */
+  private async ensureTerrain(): Promise<boolean> {
+    if (this.terrainImage && this.terrainMeta) return true;
+    if (this.terrainLoading) return this.terrainLoading;
+    this.terrainLoading = (async () => {
+      try {
+        const dir = `${this.app.vault.configDir}/plugins/fangyu/data/terrain`;
+        const raw = await this.app.vault.adapter.read(`${dir}/relief.json`);
+        const meta: unknown = JSON.parse(raw);
+        if (!isTerrainMeta(meta)) throw new Error("relief.json 结构不对");
+        const buf = await this.app.vault.adapter.readBinary(`${dir}/relief.webp`);
+        this.terrainImage = await createImageBitmap(new Blob([buf], { type: "image/webp" }));
+        this.terrainMeta = meta;
+        return true;
+      } catch (e) {
+        console.warn("[fangyu] 地形数据加载失败", e);
+        this.terrainImage = null;
+        this.terrainMeta = null;
+        return false;
+      } finally {
+        this.terrainLoading = null;
+        this.invalidate();
+      }
+    })();
+    return this.terrainLoading;
+  }
+
+  /** 当前主题下的地形层；深色纸上不加纸色晕渲，避免把整张图压黑。 */
+  private terrainLayer(): TerrainLayer | null {
+    if (!this.terrainImage || !this.terrainMeta) return null;
+    const theme = paletteTheme();
+    if (theme === "dark") return null;
+    return { image: this.terrainImage, meta: this.terrainMeta, alpha: theme === "classic" ? 0.72 : 0.38 };
+  }
+
+  private disableTerrain(msg: string): void {
+    this.terrainOnLast = false;
+    this.plugin.settings.terrainRelief = false;
+    void this.plugin.saveSettings();
+    new Notice(`方舆：${msg}`);
+    this.invalidate();
+  }
+
+  /** 顶栏「地形」章 / 命令入口：开启后需要图像就绪，并把镜头收回到中国。 */
+  async toggleTerrainRelief(): Promise<void> {
+    const next = !this.plugin.settings.terrainRelief;
+    this.plugin.settings.terrainRelief = next;
+    await this.plugin.saveSettings();
+    if (next) {
+      if (this.basemap !== "outline") this.setBasemap("outline");
+      const ok = await this.ensureTerrain();
+      if (!ok) {
+        this.disableTerrain("地形数据缺失（data/terrain/relief.webp），已回到简图");
+        return;
+      }
+      this.terrainOnLast = true;
+      this.fitAll(true);
+      new Notice("方舆：地形晕渲 → 开（平面）");
+    } else {
+      this.terrainOnLast = false;
+      new Notice("方舆：地形晕渲 → 关");
+    }
+    this.invalidate();
+    this.updateStatus(true);
+  }
+
   /** 设置里改底图模式后调用 */
   applyBasemapMode() {
     const next = this.plugin.settings.basemapMode || "outline";
     if (next === this.basemap) {
       // 图面开关变了也要重画
       this.invalidate();
-      return;
+    } else {
+      this.basemap = next;
+      if (next === "outline") void this.ensureOutline();
+      this.invalidate();
     }
-    this.basemap = next;
-    if (next === "outline") void this.ensureOutline();
-    this.invalidate();
+    const want = this.basemap === "outline" && !!this.plugin.settings.terrainRelief && !this.currentWorld;
+    if (want !== this.terrainOnLast) {
+      this.terrainOnLast = want;
+      if (want) {
+        void this.ensureTerrain().then((ok) => {
+          if (!ok) this.disableTerrain("地形数据缺失（data/terrain/relief.webp），已回到简图");
+          else this.fitAll(true);
+        });
+      }
+    }
+    if (want) void this.ensureTerrain();
   }
 
   /** 设置面板用：注入/清空市级边界（下载或清缓存后调用） */
@@ -7928,6 +8024,14 @@ private gridBreath(): number {
     void this.plugin.saveSettings();
     this.clearTileErrorState();
     if (mode === "outline") void this.ensureOutline();
+    const wantTerrain = mode === "outline" && !!this.plugin.settings.terrainRelief;
+    this.terrainOnLast = wantTerrain;
+    if (wantTerrain) {
+      void this.ensureTerrain().then((ok) => {
+        if (ok) this.fitAll(true);
+        else this.disableTerrain("地形数据缺失（data/terrain/relief.webp），已回到简图");
+      });
+    }
     this.invalidate();
   }
 

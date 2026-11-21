@@ -4,6 +4,8 @@ import { bindTermHints, decorateTerm } from "./termHint";
 
 export interface StatusBarModel {
   basemapMode: "outline" | "online";
+  /** 简图地形晕渲开关（只在地形模式/简图下有效） */
+  terrainRelief: boolean;
   /** 图世界 / 球体 / 平面 */
   globe: string;
   showText: string;
@@ -52,6 +54,8 @@ export interface StatusBarHost {
   renderStyles(): void;
   /** 底图切换：简图（离线轮廓）/ 在线（高德瓦片） */
   setBasemap(mode: "outline" | "online"): void;
+  /** 简图地形晕渲开关 */
+  toggleTerrainRelief(): void;
   /** 球面经纬网开关（球体模式） */
   toggleGraticule(): void;
   /** 省名分层显示开关 */
@@ -248,6 +252,7 @@ export class StatusBar {
     const m = this.host.model();
     const key = [
       m.basemapMode,
+      m.terrainRelief,
       m.globe,
       m.showText,
       m.graticule,
@@ -331,6 +336,14 @@ export class StatusBar {
         toggle();
       };
     };
+    if (m.basemapMode === "outline") {
+      toggleChip(
+        `地形 ${m.terrainRelief ? "开" : "关"}`,
+        m.terrainRelief,
+        "点一下开关离线纸色地形晕渲（开启后简图转平面，覆盖中国及周边陆地）",
+        () => this.host.toggleTerrainRelief()
+      );
+    }
     toggleChip(
       `经纬网 ${m.graticule ? "开" : "关"}`,
       m.graticule,

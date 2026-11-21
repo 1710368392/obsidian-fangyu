@@ -419,6 +419,14 @@ export default class FangyuPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "toggle-terrain",
+      name: "地形晕渲：开/关（平面 · 离线）",
+      callback: async () => {
+        const view = await this.mapView();
+        await view?.toggleTerrainRelief();
+      },
+    });
+    this.addCommand({
       id: "open-route-studio",
       name: "打开路线工作室",
       callback: async () => {
