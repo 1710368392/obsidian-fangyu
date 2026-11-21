@@ -5314,6 +5314,8 @@ private gridBreath(): number {
     this.layoutReady = true;
     this.resize();
     this.refresh();
+    // 首屏恢复可能把年份/选中态直接写进视图，不一定再走一次 setYear；这里补一次气泡同步
+    this.syncTimeContext();
     if (this.introWorld) this.fitWorldView();
   }
 
