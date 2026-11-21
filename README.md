@@ -43,6 +43,7 @@
 | 批量坐标化 | 扫全库，用离线地名库识别地名 → 弹窗勾选 → 写坐标（人在环） |
 | 叙事导出 2.0 | 有演出时按文字卡生成章节与专题导读，每章/每地点带 `obsidian://fangyu` 深链；没有故事时退回当年清单 |
 | 数据审计基线 | 命令导出 `方舆/审计/health.json`；`tools/audit-fangyu.mjs --check` 对照基线只报新增问题，`--update` 只降不升 |
+| Agent 只读索引 | 命令导出 `方舆/agent/index.json`；`tools/agent-query.mjs` 零依赖查年份 / 地点 / 图层，只读、离线、不含库根路径 |
 | 自定义底图 | 手绘图 / 平面图当底图，笔记用 `世界:` + `位置:` 挂上去 |
 | 截图导出 | 导出当前地图 PNG + 诊断 JSON，canvas 不被跨域污染 |
 
@@ -231,19 +232,19 @@
 | 层 | 目录 | 文件 | 行数 | 对 obsidian 依赖 |
 |---|---|---:|---:|---|
 | 纯逻辑核 | `src/core` | 18 | 3,232 | **0** |
-| 纯计算/展示 | `src/show`、`geo`、`anim`、`audio` | 19 | 2,671 | 0 |
+| 纯计算/展示 | `src/show`、`geo`、`anim`、`audio` | 20 | 2,962 | 0 |
 | 数据层 | `src/store`、`write`、`scene`、`batch` | 18 | 3,688 | 有 |
 | 索引/路线 | `src/index` | 12 | 3,437 | 有 |
-| 地图 | `src/map` | 38 | 17,106 | 有 |
+| 地图 | `src/map` | 38 | 17,141 | 有 |
 | UI | `src/ui` | 40 | 17,429 | 有 |
 | 导出/包 | `src/export`、`pack` | 8 | 2,584 | 有 |
-| 入口 | `main.ts`、`settings.ts` | 2 | 2,795 | 有 |
+| 入口 | `main.ts`、`settings.ts` | 2 | 2,803 | 有 |
 | 其他 | `edit`、`util`、`ai` | 5 | 605 | 部分 |
-| **合计** | `src/` | **160** | **53,547** | |
+| **合计** | `src/` | **161** | **53,881** | |
 
-`test/` 83 文件 / 10,956 行 / 82 组；`data/` 11.75MB；构建产物 `main.js` 4.83MB（gitignored）。
+`test/` 84 文件 / 11,157 行 / 83 组；`data/` 11.75MB；构建产物 `main.js` 4.84MB（gitignored）。
 
-**已知的结构味道**（下次动到时顺手收拾，别专门返工）：`mapView.ts` 7,613 行与 `showEditor.ts` 4,883 行是两个 god file（合计 12,496 行，占 `src` 23.3%）；`map → ui` 29 条、`export → map` 8 条、`show → index` 2 条（type-only）是三条本不该有的反向边；`ui/brushLibrary.ts` 是设置页 UI、`geo/axis.ts` 与地理无关、`ai/` 目录名是历史包袱。
+**已知的结构味道**（下次动到时顺手收拾，别专门返工）：`mapView.ts` 7,648 行与 `showEditor.ts` 4,883 行是两个 god file（合计 12,531 行，占 `src` 23.3%）；`map → ui` 29 条、`export → map` 8 条、`show → index` 2 条（type-only）是三条本不该有的反向边；`ui/brushLibrary.ts` 是设置页 UI、`geo/axis.ts` 与地理无关、`ai/` 目录名是历史包袱。
 
 **文档导航**：数据模型 [`docs/01-数据模型.md`](docs/01-数据模型.md) · 演出 v1 格式 [`docs/schema-v1.md`](docs/schema-v1.md) · 架构 [`docs/02-架构.md`](docs/02-架构.md) · 排期 [`docs/03-路线图.md`](docs/03-路线图.md) · 使用说明 [`docs/04-使用说明.md`](docs/04-使用说明.md) · 视觉规范 [`docs/05-视觉规范.md`](docs/05-视觉规范.md) · 历史决策 [`docs/07-历史决策.md`](docs/07-历史决策.md)。
 
@@ -254,7 +255,7 @@ npm install
 npx tsc --noEmit    # 提交前必跑：esbuild 不做类型检查（踩过）。tsconfig 是全量 `"strict": true`，`include` 覆盖 `src/` + `test/`
 npm run build       # 打包到 main.js
 npm run deploy      # 打包 + 部署到库（含 data/ 全量）
-npm test            # 逻辑单测（82 组；输出到系统临时目录，跑完清理）
+npm test            # 逻辑单测（83 组；输出到系统临时目录，跑完清理）
 node tools/deploy-reload.mjs   # ★ 改完的标准收尾：tsc + build + 拷贝 + 让 Obsidian 重载插件
 ```
 
