@@ -8,7 +8,7 @@ import { App, Modal } from "obsidian";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import { formatYearShort } from "../core/geo/year";
 import { parseYearText } from "./transport";
-import { SHOW_TEMPLATES, pickTemplateMaterials, suggestTimebase, templateInfo, type ShowTemplateId } from "../show/templates";
+import { SHOW_TEMPLATES, bestTrailRoute, pickTemplateMaterials, suggestTimebase, templateInfo, trailStopsOf, type ShowTemplateId } from "../show/templates";
 import { styleFangyuModal } from "./modalStyle";
 
 export interface NewShowWizardResult {
@@ -183,14 +183,17 @@ export class NewShowWizard extends Modal {
       }))
     );
     const routeRows = rows(
-      routes.map((r) => ({
-        id: r.path,
-        kind: "r" as const,
-        name: r.name,
-        range: fmtRange(r.start, r.end),
-        layer: r.layer ?? "",
-        path: r.path,
-      }))
+      routes.map((r) => {
+        const dated = this.template === "trail" ? trailStopsOf(r, this.start, this.end).length : 0;
+        return {
+          id: r.path,
+          kind: "r" as const,
+          name: r.name,
+          range: `${fmtRange(r.start, r.end)}${dated >= 2 ? ` · ${dated} 站有日期` : ""}`,
+          layer: r.layer ?? "",
+          path: r.path,
+        };
+      })
     );
     return `<div class="wz-sec wz-pick">
         <div class="wz-lbl">03 · 选素材（可选）</div>
@@ -207,7 +210,11 @@ export class NewShowWizard extends Modal {
           ${routeRows || `<div class="pick-none">这个文件夹里没有路线</div>`}
           <div class="pick-none is-hidden" data-picknone>没有匹配的素材</div>
         </div>
-        <div class="wz-note">不勾也能建：模板会只铺通用文字与镜头。勾上的标点 / 路线会进轨道，并写进上场层。</div>
+        <div class="wz-note">${
+          this.template === "trail"
+            ? "人物行迹：取所选路线里日期站最多的一条；每站按日期出一张卡，镜头逐站推进。至少要有 2 站在年份范围内带日期。"
+            : "不勾也能建：模板会只铺通用文字与镜头。勾上的标点 / 路线会进轨道，并写进上场层。"
+        }</div>
       </div>
       ${this.foot(false, true)}`;
   }
@@ -338,7 +345,18 @@ export class NewShowWizard extends Modal {
     if (this.seeded || this.template === "blank") return;
     this.seeded = true;
     this.seededKey = `${this.folder}|${this.start}|${this.end}`;
-    const picked = pickTemplateMaterials(this.scopedPlaces(), this.scopedRoutes(), this.start, this.end);
+    const places = this.scopedPlaces();
+    const routes = this.scopedRoutes();
+    if (this.template === "trail") {
+      // 行迹只取一条主线：日期站最多的一条，并把它引用到的标点一起勾上。
+      const route = bestTrailRoute(routes, this.start, this.end);
+      if (!route) return;
+      this.selectedRoutes.add(route.path);
+      const ids = new Set(trailStopsOf(route, this.start, this.end).map((s) => s.placeId).filter((x): x is string => !!x));
+      for (const p of places) if (ids.has(p.id)) this.selectedPlaces.add(p.id);
+      return;
+    }
+    const picked = pickTemplateMaterials(places, routes, this.start, this.end);
     for (const p of picked.places) this.selectedPlaces.add(p.id);
     for (const r of picked.routes) this.selectedRoutes.add(r.path);
   }
@@ -417,6 +435,10 @@ export class NewShowWizard extends Modal {
     if (!this.name.trim()) { this.error("先给故事起个名字"); return; }
     const places = this.scopedPlaces().filter((p) => this.selectedPlaces.has(p.id));
     const routes = this.scopedRoutes().filter((r) => this.selectedRoutes.has(r.path));
+    if (this.template === "trail" && !bestTrailRoute(routes, this.start, this.end)) {
+      this.error("人物行迹需要一条在年份范围内至少 2 站有日期的路线");
+      return;
+    }
     this.busy = true;
     const btn = this.contentEl.querySelector("[data-create]") as HTMLButtonElement | null;
     if (btn) { btn.disabled = true; btn.setText("正在建故事…"); }
