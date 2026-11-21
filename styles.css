@@ -3124,6 +3124,56 @@ body.theme-dark .fy-chip-tint {
   color: var(--text-accent);
 }
 
+/* 地点沿革卡：关系段的只读溯源块（存在 / 别称 / 出处 / 引用） */
+.fy-almanac {
+  margin: 2px 0 6px;
+  padding: 4px 8px 6px;
+  border: 1px solid var(--fy-line);
+}
+.fy-almanac-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0 3px;
+}
+.fy-almanac-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+.fy-almanac-ro {
+  padding: 0 4px;
+  border: 1px solid var(--fy-line);
+  font-size: 9px;
+  color: var(--text-faint);
+}
+.fy-almanac-row {
+  display: flex;
+  gap: 8px;
+  padding: 1px 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.fy-almanac-k {
+  flex: 0 0 30px;
+  color: var(--text-faint);
+}
+.fy-almanac-v {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+}
+.fy-almanac-v.is-ref {
+  cursor: pointer;
+  color: var(--text-accent);
+}
+.fy-almanac-v.is-ref:hover,
+.fy-almanac-v.is-ref:focus-visible {
+  text-decoration: underline;
+}
+
 /* 引用清单弹窗：路线 / 演出分组，逐条可点跳转 */
 .fy-ref-list {
   display: flex;
