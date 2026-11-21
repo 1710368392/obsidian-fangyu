@@ -42,9 +42,15 @@ const headingSafe = (s: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** 文件名常带 `01-洛阳` 的编号；叙事里只留地名。 */
+const displayName = (s: string): string => {
+  const raw = String(s ?? "").trim();
+  return raw.replace(/^\s*\d+\s*[-–—·.、_]\s*/, "").trim() || raw;
+};
+
 const noteTarget = (path: string): string => String(path ?? "").replace(/\.md$/i, "");
 
-const placeLink = (p: NarrativePlace): string => `[[${noteTarget(p.path)}|${p.name}]]`;
+const placeLink = (p: NarrativePlace): string => `[[${noteTarget(p.path)}|${displayName(p.name)}]]`;
 
 const byImportance = (a: NarrativePlace, b: NarrativePlace): number =>
   (b.weight ?? 0) - (a.weight ?? 0) || a.name.localeCompare(b.name, "zh");
@@ -64,7 +70,7 @@ function chapterLink(ch: NarrativeChapter): string {
 }
 
 function placeDeepLink(p: NarrativePlace, year: number): string {
-  return buildDeepLink({ year, place: p.name, path: p.path });
+  return buildDeepLink({ year, place: displayName(p.name), path: p.path });
 }
 
 /** 生成整篇叙事笔记；调用方负责路径与写盘。 */
@@ -113,7 +119,7 @@ export function buildNarrativeMarkdown(input: NarrativeInput): string {
     if (shown.length) {
       lines.push(`**本章在场** · ${sorted.length} 处`, "");
       for (const p of shown) lines.push(`- ${placeLink(p)}${p.hierarchy ? ` · ${p.hierarchy}` : ""}`);
-      if (sorted.length > shown.length) lines.push(`- 另有 ${sorted.length - shown.length} 处，见文末清单`);
+      if (sorted.length > shown.length) lines.push(`- 另有 ${sorted.length - shown.length} 处未列出，点上方「地图」看当年全部`);
       lines.push("");
     }
   });
@@ -125,7 +131,7 @@ export function buildNarrativeMarkdown(input: NarrativeInput): string {
     lines.push("| 地点 | 层级 | 存续 | 笔记 | 地图 |", "|---|---|---|---|---|");
     for (const p of input.currentPlaces.slice().sort(byImportance)) {
       lines.push(
-        `| ${p.name} | ${p.hierarchy || "—"} | ${p.span || "—"} | ${placeLink(p)} | [地图](${placeDeepLink(p, input.year)}) |`
+        `| ${displayName(p.name)} | ${p.hierarchy || "—"} | ${p.span || "—"} | ${placeLink(p)} | [地图](${placeDeepLink(p, input.year)}) |`
       );
     }
     lines.push("");

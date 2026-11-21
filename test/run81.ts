@@ -66,7 +66,7 @@ const place = (name: string, weight: number, path = `地图场景/${name}.md`): 
     placeLimit: 3,
   });
   ok((md.match(/^- \[\[地图场景\//gm) ?? []).length === 3, "每章地点按上限截取", String((md.match(/^- \[\[地图场景\//gm) ?? []).length));
-  ok(md.includes("另有 7 处，见文末清单"), "截取后提示剩余数量");
+  ok(md.includes("另有 7 处未列出"), "截取后提示剩余数量");
   ok(md.includes("| 地点 | 层级 | 存续 | 笔记 | 地图 |"), "文末清单保留完整表格");
   const mapLinks = md.match(/\[地图\]\(obsidian:\/\/fangyu\?year=200&place=/g) ?? [];
   ok(mapLinks.length === 10, "清单每行都有地点深链", String(mapLinks.length));
@@ -94,6 +94,18 @@ const place = (name: string, weight: number, path = `地图场景/${name}.md`): 
   ok(md.includes("## 01 · 200 · 甲 乙 丙 丁"), "章节标题过滤链接符号", md.split("\n").find((l) => l.startsWith("## 01")));
   ok(md.includes("[[#01 · 200 · 甲 乙 丙 丁|"), "导读锚点与标题一致");
   ok(!md.includes("甲|乙#丙]丁"), "原文符号不残留在标题里");
+}
+
+{
+  const numbered = place("01-洛阳", 2, "地图场景/三国/都邑/01-洛阳.md");
+  const md = buildNarrativeMarkdown({
+    year: 184,
+    chapters: [{ year: 184, text: "洛阳", places: [numbered] }],
+    currentPlaces: [numbered],
+  });
+  ok(md.includes("[[地图场景/三国/都邑/01-洛阳|洛阳]]"), "地点显示名去掉文件编号", md.split("\n").find((l) => l.includes("- 洛阳")));
+  ok(md.includes("| 洛阳 | 中国/01-洛阳"), "清单地点列也去掉编号");
+  ok(md.includes("place=%E6%B4%9B%E9%98%B3&"), "深链地名用去编号后的名字");
 }
 
 console.log(`\n叙事笔记 2.0：${pass} 项通过，${fail} 项失败`);
