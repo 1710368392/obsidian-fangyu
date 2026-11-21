@@ -5229,23 +5229,25 @@ private gridBreath(): number {
     ctx.save();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    // 点：虚线环，大小随权重轻微变化
-    ctx.globalAlpha = 0.55;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
+    // 点：虚线环 + 极淡底，大小随权重轻微变化
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([3.5, 3]);
     for (const p of gone) {
       const s = this.project(p);
       if (s.visible === false) continue;
-      if (s.x < -12 || s.y < -12 || s.x > this.w + 12 || s.y > this.h + 12) continue;
-      const r = 3.6 + Math.min(3, Math.max(0, p.weight)) * 0.9;
+      if (s.x < -16 || s.y < -16 || s.x > this.w + 16 || s.y > this.h + 16) continue;
+      const r = 5 + Math.min(3, Math.max(0, p.weight)) * 1.1;
       ctx.beginPath();
       ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.09;
+      ctx.fill();
+      ctx.globalAlpha = 0.78;
       ctx.stroke();
     }
     // 路线：沿站点的虚线折线
-    ctx.globalAlpha = 0.45;
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([5, 4]);
+    ctx.globalAlpha = 0.62;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
     for (const r of goneRoutes) {
       const pts = r.stops
         .map((s) => this.project({ gLat: s.gLat, gLng: s.gLng }))
