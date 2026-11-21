@@ -1,6 +1,6 @@
 // 第 85 组：离线地形晕渲的元数据与屏幕定位。
 import fs from "node:fs";
-import { isTerrainMeta, terrainRect, type TerrainMeta } from "../src/map/render/terrain";
+import { isTerrainMeta, isTerrainSetMeta, terrainRect, type TerrainMeta, type TerrainSetMeta } from "../src/map/render/terrain";
 import { latToWorldY, lngToWorldX } from "../src/geo/mercator";
 
 let pass = 0;
@@ -50,6 +50,9 @@ const meta: TerrainMeta = {
   ok(!!r5 && Math.abs(r5.sw - 2432) < 1e-6, "缩小一级图像尺寸减半", r5 ? String(r5.sw) : "null");
   const half = terrainRect(meta, { w: 1000, h: 700, zoom: 6.5, center: { lng: 105, lat: 35 } });
   ok(!!half && Math.abs(half.sw - 4864 * Math.SQRT2) < 1e-6, "小数缩放连续");
+  const base = terrainRect(meta, { w: 1000, h: 700, zoom: 6, center: { lng: 105, lat: 35 } });
+  const shifted = terrainRect(meta, { w: 1000, h: 700, zoom: 6, center: { lng: 105, lat: 35 } }, 100);
+  ok(!!shifted && !!base && Math.abs(shifted.sx - base.sx - 100) < 1e-6, "横向复制偏移只改 X");
 }
 
 {
@@ -60,12 +63,25 @@ const meta: TerrainMeta = {
 }
 
 {
-  const raw = fs.readFileSync("data/terrain/relief.json", "utf8");
-  const real = JSON.parse(raw) as TerrainMeta;
-  ok(isTerrainMeta(real), "随仓库分发的 relief.json 合法");
-  ok(fs.existsSync("data/terrain/relief.webp"), "随仓库分发的 relief.webp 存在");
-  ok(real.width >= 4096 && real.height >= 3072, "烘焙尺寸足够覆盖中国", `${real.width}x${real.height}`);
-  ok(real.zoom >= 5 && real.zoom <= 7, "烘焙级别在可用范围", String(real.zoom));
+  const raw = fs.readFileSync("data/terrain/layers.json", "utf8");
+  const set = JSON.parse(raw) as TerrainSetMeta;
+  ok(isTerrainSetMeta(set), "随仓库分发的 layers.json 合法");
+  ok(set.layers.length >= 2, "至少包含全球层与亚洲细节层", String(set.layers.length));
+  const world = set.layers.find((l) => l.wrap === true);
+  const detail = set.layers.find((l) => !l.wrap);
+  ok(!!world, "有横向无缝的全球层");
+  ok(!!detail, "有区域细节层");
+  if (world) {
+    ok(world.zoom === 4 && world.width === 4096 && world.height === 4096, "全球层为 z4 4096×4096", `${world.zoom}/${world.width}x${world.height}`);
+    ok(world.tileX === 0 && world.tileY === 0 && world.tilesX === 16 && world.tilesY === 16, "全球层覆盖整张世界图");
+    ok(fs.existsSync(`data/terrain/${world.file}`), "全球层文件存在", world.file);
+  }
+  if (detail) {
+    ok(detail.zoom >= 5 && detail.width >= 4096 && detail.height >= 3072, "细节层尺寸足够覆盖中国", `${detail.width}x${detail.height}`);
+    ok(fs.existsSync(`data/terrain/${detail.file}`), "细节层文件存在", detail.file);
+  }
+  ok(!isTerrainSetMeta({ version: 1, layers: [] }), "拒绝空图层清单");
+  ok(!isTerrainSetMeta({ version: 1, layers: [{ file: "x.webp" }] }), "拒绝缺元数据的图层");
 }
 
 console.log(`\n地形晕渲：${pass} 项通过，${fail} 项失败`);

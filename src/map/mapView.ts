@@ -146,7 +146,7 @@ import {
 } from "./render/routes";
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
-import { isTerrainMeta, type TerrainLayer, type TerrainMeta } from "./render/terrain";
+import { isTerrainSetMeta, type TerrainLayer } from "./render/terrain";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../core/scene/lanes";
@@ -428,8 +428,7 @@ export class FangyuMapView extends ItemView {
   private loadedWorldKey = "";
   private worldImage: ImageBitmap | null = null;
   /** 地形晕渲：本地预烘焙图像 + 元数据；加载失败保持 null，退回简图 */
-  private terrainImage: ImageBitmap | null = null;
-  private terrainMeta: TerrainMeta | null = null;
+  private terrainLayers: TerrainLayer[] | null = null;
   private terrainLoading: Promise<boolean> | null = null;
   /** 上一次应用的地形开关，设置页切换时决定是否重新取景 */
   private terrainOnLast = false;
@@ -5721,7 +5720,7 @@ private gridBreath(): number {
       scaleBarOn: this.plugin.settings.outlineScaleBar,
       labelsOn: this.plugin.settings.outlineLabels,
       insetOn: this.plugin.settings.outlineInset !== false,
-      terrain: this.terrainLayer(),
+      terrain: this.terrainSet(),
       ensureOutline: () => void this.ensureOutline(),
       ensureWorld: () => void this.ensureWorld(),
       ensureWorldAdmin1: () => void this.ensureWorldAdmin1(),
@@ -7633,24 +7632,31 @@ private gridBreath(): number {
     void this.loadWorldImage();
   }
 
-  /** 加载本地地形晕渲图；失败返回 false，由调用方退回简图。 */
+  /** 加载本地地形晕渲图层；失败返回 false，由调用方退回简图。 */
   private async ensureTerrain(): Promise<boolean> {
-    if (this.terrainImage && this.terrainMeta) return true;
+    if (this.terrainLayers?.length) return true;
     if (this.terrainLoading) return this.terrainLoading;
     this.terrainLoading = (async () => {
       try {
         const dir = `${this.app.vault.configDir}/plugins/fangyu/data/terrain`;
-        const raw = await this.app.vault.adapter.read(`${dir}/relief.json`);
-        const meta: unknown = JSON.parse(raw);
-        if (!isTerrainMeta(meta)) throw new Error("relief.json 结构不对");
-        const buf = await this.app.vault.adapter.readBinary(`${dir}/relief.webp`);
-        this.terrainImage = await createImageBitmap(new Blob([buf], { type: "image/webp" }));
-        this.terrainMeta = meta;
+        const raw = await this.app.vault.adapter.read(`${dir}/layers.json`);
+        const set: unknown = JSON.parse(raw);
+        if (!isTerrainSetMeta(set)) throw new Error("layers.json 结构不对");
+        const loaded: TerrainLayer[] = [];
+        for (const meta of set.layers) {
+          const buf = await this.app.vault.adapter.readBinary(`${dir}/${meta.file}`);
+          const image = await createImageBitmap(new Blob([buf], { type: "image/webp" }));
+          loaded.push(
+            meta.wrap
+              ? { image, meta, alpha: 0.68, composite: "multiply" }
+              : { image, meta, alpha: 0.92, composite: "source-over" }
+          );
+        }
+        this.terrainLayers = loaded;
         return true;
       } catch (e) {
         console.warn("[fangyu] 地形数据加载失败", e);
-        this.terrainImage = null;
-        this.terrainMeta = null;
+        this.terrainLayers = null;
         return false;
       } finally {
         this.terrainLoading = null;
@@ -7660,18 +7666,25 @@ private gridBreath(): number {
     return this.terrainLoading;
   }
 
-  /** 当前主题下的地形层；深色纸上不加纸色晕渲，避免把整张图压黑。 */
-  private terrainLayer(): TerrainLayer | null {
-    if (!this.terrainImage || !this.terrainMeta) return null;
+  /** 当前主题下的地形图层；深色纸上不加纸色晕渲，避免把整张图压黑。
+   *  区域细节层只在中近景生效：世界视角只留全球层，避免亚洲出现一块更深的矩形。 */
+  private terrainSet(): TerrainLayer[] | null {
+    if (!this.terrainLayers?.length) return null;
     const theme = paletteTheme();
     if (theme === "dark") return null;
-    return { image: this.terrainImage, meta: this.terrainMeta, alpha: theme === "classic" ? 0.72 : 0.38 };
+    const factor = theme === "classic" ? 1 : 0.55;
+    const detailFade = Math.max(0, Math.min(1, (this.zoom - 3.2) / 1.2));
+    return this.terrainLayers.map((l) => ({
+      ...l,
+      alpha: (l.alpha ?? 0.6) * factor * (l.meta.wrap ? 1 : detailFade),
+    }));
   }
 
   private disableTerrain(msg: string): void {
     this.terrainOnLast = false;
     this.plugin.settings.terrainRelief = false;
     void this.plugin.saveSettings();
+    this.terrainLayers = null;
     new Notice(`方舆：${msg}`);
     this.invalidate();
   }

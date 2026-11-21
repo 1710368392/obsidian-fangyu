@@ -21,6 +21,8 @@ export interface TerrainMeta {
   bounds?: { west: number; east: number; south: number; north: number };
   source?: string;
   license?: string;
+  /** 全球图层：横向无缝，渲染时左右各画一份 */
+  wrap?: boolean;
 }
 
 export interface TerrainLayer {
@@ -28,6 +30,19 @@ export interface TerrainLayer {
   meta: TerrainMeta;
   /** 0..1；纸色主题默认 0.72 */
   alpha?: number;
+  /** 底图默认 multiply；亚洲细节层用 source-over 盖在模糊全球层上 */
+  composite?: "multiply" | "source-over";
+}
+
+export interface TerrainSetLayerMeta extends TerrainMeta {
+  file: string;
+}
+
+export interface TerrainSetMeta {
+  version: 1;
+  layers: TerrainSetLayerMeta[];
+  source?: string;
+  license?: string;
 }
 
 export interface TerrainView {
@@ -59,47 +74,79 @@ export function isTerrainMeta(meta: unknown): meta is TerrainMeta {
   );
 }
 
-/** 图像在屏幕上的目标矩形；完全在视口外时返回 null。 */
-export function terrainRect(meta: TerrainMeta, view: TerrainView): TerrainRect | null {
+export function isTerrainSetMeta(doc: unknown): doc is TerrainSetMeta {
+  if (!doc || typeof doc !== "object") return false;
+  const d = doc as Partial<TerrainSetMeta>;
+  return (
+    d.version === 1 &&
+    Array.isArray(d.layers) &&
+    d.layers.length > 0 &&
+    d.layers.every((l) => !!l && typeof l.file === "string" && l.file !== "" && isTerrainMeta(l))
+  );
+}
+
+/** 图像在屏幕上的目标矩形；完全在视口外时返回 null。dx 用于全球图横向复制。 */
+export function terrainRect(meta: TerrainMeta, view: TerrainView, dx = 0): TerrainRect | null {
   if (!isTerrainMeta(meta) || !Number.isFinite(view.zoom) || view.w <= 0 || view.h <= 0) return null;
   const now = Math.pow(2, view.zoom);
   const k = Math.pow(2, view.zoom - meta.zoom);
   const sw = meta.width * k;
   const sh = meta.height * k;
-  const sx = meta.tileX * TILE * k - lngToWorldX(view.center.lng, 0) * now + view.w / 2;
+  const sx = meta.tileX * TILE * k - lngToWorldX(view.center.lng, 0) * now + view.w / 2 + dx;
   const sy = meta.tileY * TILE * k - latToWorldY(view.center.lat, 0) * now + view.h / 2;
   if (sx + sw < 0 || sy + sh < 0 || sx > view.w || sy > view.h) return null;
   return { sx, sy, sw, sh };
 }
 
-/** 把晕渲图乘到纸面陆地上；返回是否真的画了。 */
+/** 把一层晕渲乘到纸面陆地上；返回是否真的画了。 */
 export function drawTerrainLayer(
   ctx: CanvasRenderingContext2D,
   layer: TerrainLayer | null | undefined,
   view: TerrainView
 ): boolean {
   if (!layer) return false;
-  const rect = terrainRect(layer.meta, view);
-  if (!rect) return false;
-  // 只把视口覆盖到的那一块源图交给 drawImage：高缩放时不必让浏览器每帧
-  // 采样整张 4864×3584 的图。
-  const x0 = Math.max(0, rect.sx);
-  const y0 = Math.max(0, rect.sy);
-  const x1 = Math.min(view.w, rect.sx + rect.sw);
-  const y1 = Math.min(view.h, rect.sy + rect.sh);
-  const dw = x1 - x0;
-  const dh = y1 - y0;
-  if (dw <= 0 || dh <= 0) return false;
-  const sx = ((x0 - rect.sx) / rect.sw) * layer.meta.width;
-  const sy = ((y0 - rect.sy) / rect.sh) * layer.meta.height;
-  const sw = (dw / rect.sw) * layer.meta.width;
-  const sh = (dh / rect.sh) * layer.meta.height;
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.globalCompositeOperation = "multiply";
-  ctx.globalAlpha = layer.alpha ?? 0.72;
-  ctx.drawImage(layer.image, sx, sy, sw, sh, x0, y0, dw, dh);
-  ctx.restore();
-  return true;
+  const worldW = TILE * Math.pow(2, view.zoom);
+  const copies = layer.meta.wrap ? Math.max(1, Math.ceil(view.w / worldW / 2) + 1) : 0;
+  let drew = false;
+  for (let n = -copies; n <= copies; n++) {
+    const rect = terrainRect(layer.meta, view, n * worldW);
+    if (!rect) continue;
+    // 只把视口覆盖到的那一块源图交给 drawImage：高缩放时不必让浏览器每帧
+    // 采样整张 4864×3584 的图。
+    const x0 = Math.max(0, rect.sx);
+    const y0 = Math.max(0, rect.sy);
+    const x1 = Math.min(view.w, rect.sx + rect.sw);
+    const y1 = Math.min(view.h, rect.sy + rect.sh);
+    const dw = x1 - x0;
+    const dh = y1 - y0;
+    if (dw <= 0 || dh <= 0) continue;
+    const sx = ((x0 - rect.sx) / rect.sw) * layer.meta.width;
+    const sy = ((y0 - rect.sy) / rect.sh) * layer.meta.height;
+    const sw = (dw / rect.sw) * layer.meta.width;
+    const sh = (dh / rect.sh) * layer.meta.height;
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.globalCompositeOperation = layer.composite ?? "multiply";
+    ctx.globalAlpha = layer.alpha ?? 0.72;
+    ctx.drawImage(layer.image, sx, sy, sw, sh, x0, y0, dw, dh);
+    ctx.restore();
+    drew = true;
+  }
+  return drew;
+}
+
+/** 按加载顺序叠多层：全球底图在前，区域细节在后。 */
+export function drawTerrainLayers(
+  ctx: CanvasRenderingContext2D,
+  layers: TerrainLayer[] | null | undefined,
+  view: TerrainView
+): boolean {
+  if (!layers?.length) return false;
+  let drew = false;
+  for (const layer of layers) {
+    if (!layer.alpha || layer.alpha <= 0) continue;
+    drew = drawTerrainLayer(ctx, layer, view) || drew;
+  }
+  return drew;
 }

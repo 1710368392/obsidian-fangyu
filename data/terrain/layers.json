@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "layers": [
+    {
+      "file": "world.webp",
+      "version": 1,
+      "zoom": 4,
+      "tileX": 0,
+      "tileY": 0,
+      "tilesX": 16,
+      "tilesY": 16,
+      "width": 4096,
+      "height": 4096,
+      "bounds": {
+        "west": -180.0,
+        "east": 180.0,
+        "south": -85.0511287798066,
+        "north": 85.0511287798066
+      },
+      "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
+      "license": "public domain elevation; rendered hillshade generated for Fangyu",
+      "wrap": true
+    },
+    {
+      "file": "relief.webp",
+      "version": 1,
+      "zoom": 6,
+      "tileX": 41,
+      "tileY": 18,
+      "tilesX": 19,
+      "tilesY": 14,
+      "width": 4864,
+      "height": 3584,
+      "bounds": {
+        "west": 50.625,
+        "east": 157.5,
+        "south": 0.0,
+        "north": 61.60639637138627
+      },
+      "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
+      "license": "public domain elevation; rendered hillshade generated for Fangyu"
+    }
+  ],
+  "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
+  "license": "public domain elevation; rendered hillshade generated for Fangyu"
+}

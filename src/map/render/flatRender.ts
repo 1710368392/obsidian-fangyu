@@ -11,7 +11,7 @@ import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "
 import { WorldAdmin2 } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
 import { anyLevel } from "./plan";
-import { drawTerrainLayer, type TerrainLayer } from "./terrain";
+import { drawTerrainLayers, type TerrainLayer } from "./terrain";
 
 /** 平面渲染的只读入口：与 GlobeRenderCtx 同构，只是几何后端换成 Path2D + 世界坐标平移。 */
 export interface FlatRenderCtx {
@@ -39,8 +39,8 @@ export interface FlatRenderCtx {
   readonly scaleBarOn: boolean;
   readonly labelsOn: boolean;
   readonly insetOn: boolean;
-  /** 离线地形晕渲；null = 不画 */
-  readonly terrain?: TerrainLayer | null;
+  /** 离线地形晕渲；null/空 = 不画 */
+  readonly terrain?: TerrainLayer[] | null;
   ensureOutline(): void;
   ensureWorld(): void;
   ensureWorldAdmin1(): void;
@@ -370,7 +370,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
   }
 
   // 地形晕渲压在陆地填充之上、经纬网/边界/注记之下；图自带陆地遮罩，海里透明。
-  if (hasAnyLevel && p.terrain) drawTerrainLayer(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
+  if (hasAnyLevel && p.terrain) drawTerrainLayers(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
 
   if (p.graticuleOn) p.drawGraticule(ctx);
 

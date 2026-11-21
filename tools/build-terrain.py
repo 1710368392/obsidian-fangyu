@@ -122,6 +122,7 @@ def land_mask(
     bounds: dict[str, float],
     world_path: Path,
     china_path: Path,
+    wrap: bool,
 ) -> Image.Image:
     """栅格化陆地遮罩：优先用方舆自己的 10m 世界轮廓，海里透明。
 
@@ -133,6 +134,8 @@ def land_mask(
     north_y, south_y = merc_y(bounds["north"]), merc_y(bounds["south"])
 
     def xy(lng: float, lat: float) -> tuple[float, float]:
+        # Web Mercator 在 ±85.0511° 以外没有定义；南极环给 -90 时夹到底边。
+        lat = max(-85.05112878, min(85.05112878, lat))
         return (
             (lng - west) / (east - west) * width,
             (north_y - merc_y(lat)) / (north_y - south_y) * height,
@@ -164,10 +167,11 @@ def land_mask(
         return mask
     mask = mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1.2))
     # 图像是有限矩形：四边做线性渐隐，避免在视野里出现一条硬直线接缝。
+    # 全球图横向要无缝拼接，所以只裁上下边，左右边保持不透明。
     arr = np.asarray(mask, dtype=np.float32)
     h, w = arr.shape
     feather = max(16, int(min(w, h) * 0.045))
-    fx = np.clip(np.minimum(np.arange(w), w - 1 - np.arange(w)) / feather, 0, 1)
+    fx = np.ones(w, dtype=np.float32) if wrap else np.clip(np.minimum(np.arange(w), w - 1 - np.arange(w)) / feather, 0, 1)
     fy = np.clip(np.minimum(np.arange(h), h - 1 - np.arange(h)) / feather, 0, 1)
     arr *= fy[:, None] * fx[None, :]
     return Image.fromarray(arr.astype(np.uint8), "L")
@@ -181,6 +185,7 @@ def main() -> None:
     ap.add_argument("--south", type=float, default=3.0)
     ap.add_argument("--north", type=float, default=59.0)
     ap.add_argument("--quality", type=int, default=82)
+    ap.add_argument("--wrap", action="store_true", help="横向无缝（全球图）；左右边不做渐隐")
     ap.add_argument("--mask", default=str(ROOT / "data" / "china-outline.json"))
     ap.add_argument("--world", default=str(ROOT / "data" / "world-outline-10m.json"))
     ap.add_argument("--out", default=str(ROOT / "data" / "terrain" / "relief.webp"))
@@ -200,7 +205,7 @@ def main() -> None:
     cache = Path(tempfile.gettempdir()) / "fangyu-terrain"
     elev = build_elevation(z, x0, y0, tx, ty, cache)
     rgb = hillshade(elev, z)
-    alpha = np.asarray(land_mask(tx * TILE, ty * TILE, bounds, Path(args.world), Path(args.mask)), dtype=np.uint8)
+    alpha = np.asarray(land_mask(tx * TILE, ty * TILE, bounds, Path(args.world), Path(args.mask), args.wrap), dtype=np.uint8)
     rgba = np.dstack([rgb, alpha])
 
     out = Path(args.out)
@@ -219,9 +224,36 @@ def main() -> None:
         "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
         "license": "public domain elevation; rendered hillshade generated for Fangyu",
     }
+    if args.wrap:
+        meta["wrap"] = True
     out.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # 把这一层登记进 layers.json；重新生成某一层时自动替换，不手工维护。
+    bundle = out.parent / "layers.json"
+    layers = []
+    if bundle.exists():
+        try:
+            layers = json.loads(bundle.read_text(encoding="utf-8")).get("layers", [])
+        except Exception:  # noqa: BLE001
+            layers = []
+    layers = [e for e in layers if e.get("file") != out.name] + [{"file": out.name, **meta}]
+    layers.sort(key=lambda e: (e.get("zoom", 0), e.get("file", "")))
+    bundle.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "layers": layers,
+                "source": meta["source"],
+                "license": meta["license"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     print(f"已写出：{out}（{out.stat().st_size / 1024 / 1024:.2f} MB）")
-    print(f"元数据：{out.with_suffix('.json')}")
+    print(f"元数据：{out.with_suffix('.json')}；图层清单：{bundle}")
 
 
 if __name__ == "__main__":
