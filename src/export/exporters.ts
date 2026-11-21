@@ -128,6 +128,8 @@ export interface ExportHost {
   applyCamera(y: number): void;
   setYear(y: number | null): void;
   visiblePlaces(): Place[];
+  /** 不做演出接管过滤的可见点：叙事导出要列「这一年在场的地点」，不能只看谱面素材 */
+  narrativePlaces(): Place[];
   aliveAt(p: Place, y: number): boolean;
   /** 标点在本场的有效区间（片段覆盖优先；导出与图注同口径） */
   placeRange(p: Place): { start: number | null; end: number | null };
@@ -175,7 +177,7 @@ export class Exporters {
 
     const placesAt = (year: number): NarrativePlace[] =>
       this.host
-        .visiblePlaces()
+        .narrativePlaces()
         .filter((p) => this.host.aliveAt(p, year))
         .map((p) => {
           const eff = this.host.placeRange(p);
