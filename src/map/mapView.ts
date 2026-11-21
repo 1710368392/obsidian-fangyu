@@ -2215,7 +2215,9 @@ export class FangyuMapView extends ItemView {
     // 声音 / 特效开关不再在时间条上重复：顶部状态栏是唯一按钮入口
 
     this.timeAlive = bar.createDiv({ cls: "fy-alive" });
-    this.timeContext = bar.createDiv({ cls: "fy-time-context is-hidden" });
+    // 气泡挂在 mapWrap 上而不是 timebar 内：避免 timebar 的 flex/边距参与绝对定位，
+    // 让它稳定落在时间条正上方（timebar 自身仍保持原布局）。
+    this.timeContext = this.mapWrap.createDiv({ cls: "fy-time-context is-hidden" });
     this.timeRange.setAttribute("aria-label", "年份播放头");
     this.yearField?.el.setAttribute("aria-label", "年份");
     bar.querySelectorAll<HTMLElement>("[title]:not([aria-label])").forEach((el) => {

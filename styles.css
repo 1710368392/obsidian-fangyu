@@ -2046,7 +2046,7 @@ body.theme-dark .fy-chip-tint {
 .fy-time-context {
   position: absolute;
   left: 50%;
-  bottom: calc(100% + 8px);
+  bottom: 52px;
   transform: translateX(-50%);
   display: flex;
   align-items: baseline;
