@@ -187,7 +187,7 @@ export class StatusBar {
       );
       menu.addItem((mi) =>
         mi
-          .setTitle("导出当前年代叙事笔记")
+          .setTitle("导出叙事笔记（章节 + 深链）")
           .setIcon("file-text")
           .onClick(() => this.host.runCommand("export-narrative"))
       );

@@ -563,7 +563,7 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "export-narrative",
-      name: "导出当前年代的叙事笔记",
+      name: "导出叙事笔记（章节 + 深链）",
       callback: () => void this.exportNarrative(),
     });
 
