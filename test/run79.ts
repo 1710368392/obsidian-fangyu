@@ -18,7 +18,7 @@ const p = (over: Partial<Place>): Place =>
 {
   const a = placeAlmanac(p({}), "三国志·蜀书·先主传、魏书·武帝纪");
   ok(a.exists === "219–263", "单段存在区间", a.exists);
-  ok(a.aliases.length === 0, "编号前缀不算别称", a.aliases.join("/"));
+  ok(a.aliases.length === 0, "没写名称就没有别称", a.aliases.join("/"));
   ok(a.source === "三国志·蜀书·先主传、魏书·武帝纪", "出处原文", a.source);
 }
 
@@ -35,9 +35,11 @@ const p = (over: Partial<Place>): Place =>
 
 {
   const a = placeAlmanac(p({ label: "长安", name: "西京", title: "02-长安城" }));
-  ok(a.aliases.length === 2 && a.aliases[0] === "西京" && a.aliases[1] === "长安城", "顶层名称与文件名都进别称", a.aliases.join("/"));
+  ok(a.aliases.length === 1 && a.aliases[0] === "西京", "只把显式顶层名称当别称", a.aliases.join("/"));
   const same = placeAlmanac(p({ label: "汉中", name: "汉中", title: "09-汉中" }));
-  ok(same.aliases.length === 0, "和显示名相同的称呼不重复列出", same.aliases.join("/"));
+  ok(same.aliases.length === 0, "和显示名相同的名称不重复列出", same.aliases.join("/"));
+  const numbered = placeAlmanac(p({ label: "09-汉中", name: undefined, title: "09-汉中" }));
+  ok(numbered.aliases.length === 0, "文件名不冒充别称", numbered.aliases.join("/"));
 }
 
 {

@@ -8,17 +8,11 @@ import { formatSpansDisplay, spansOf } from "../core/geo/year";
 export interface PlaceAlmanac {
   /** 存在分段；没有年代 = 一直存在 */
   exists: string;
-  /** 除显示名以外的称呼（顶层名称 / 文件名），去空去重 */
+  /** 笔记显式写的顶层 `名称:`，与显示名不同时才算别称 */
   aliases: string[];
   /** 出处原文（字符串或列表都已拼好）；没写 = 空串 */
   source: string;
 }
-
-/** 笔记标题常带 “02-长安” 这种编号；沿革卡里只留地名。 */
-const cleanTitle = (s: unknown): string =>
-  String(s ?? "")
-    .replace(/^\s*\d+\s*[-–—·.、_]\s*/, "")
-    .trim();
 
 function textOf(v: unknown): string {
   if (v == null) return "";
@@ -34,11 +28,9 @@ export function placeAlmanac(
 ): PlaceAlmanac {
   const spans = spansOf(p);
   const exists = spans.some((s) => s.start != null || s.end != null) ? formatSpansDisplay(spans) : "一直存在";
-  const primary = (p.label || p.name || cleanTitle(p.title)).trim();
-  const aliases: string[] = [];
-  for (const cand of [p.name, cleanTitle(p.title)]) {
-    const s = String(cand ?? "").trim();
-    if (s && s !== primary && !aliases.includes(s)) aliases.push(s);
-  }
+  // 只认笔记里显式写的 `名称:`；文件名不算别称（`09-汉中` 去掉编号仍是它自己）。
+  const primary = (p.label || p.name || p.title).trim();
+  const name = String(p.name ?? "").trim();
+  const aliases = name && name !== primary ? [name] : [];
   return { exists, aliases, source: textOf(source) };
 }
