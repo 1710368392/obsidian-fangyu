@@ -712,7 +712,7 @@ export class FangyuMapView extends ItemView {
     this.terrainOnLast = this.basemap === "outline" && !!this.plugin.settings.terrainRelief && !this.currentWorld;
     if (this.terrainOnLast) {
       void this.ensureTerrain().then((ok) => {
-        if (!ok) this.disableTerrain("地形数据缺失（data/terrain/relief.webp），已回到简图");
+        if (!ok) this.disableTerrain("地形数据缺失（data/terrain/layers.json），已回到简图");
         else this.invalidate();
       });
     }
@@ -4746,8 +4746,6 @@ export class FangyuMapView extends ItemView {
    *  在线瓦片与图片世界没有球面形态，恒为平面。
    */
   private get globeActive(): boolean {
-    // 地形晕渲是平面 Mercator 图，开启时强制平面；关掉即回到简图球体。
-    if (this.plugin.settings.terrainRelief && this.basemap === "outline" && !this.currentWorld) return false;
     return shouldUseGlobe(this.zoom, this.plugin.settings.globeView, {
       outlineBasemap: this.basemap === "outline",
       imageWorld: !!this.currentWorld,
@@ -5784,6 +5782,7 @@ private gridBreath(): number {
       admin3Loading: this.admin3Loading,
       levels: this.plugin.settings.outlineLevels,
       focus: this.plugin.effectiveFocus,
+      terrain: this.terrainSet(),
       labelsOn: this.plugin.settings.outlineLabels,
       rotating: this.rotating,
       gridFade: this.gridFade,
@@ -7698,12 +7697,11 @@ private gridBreath(): number {
       if (this.basemap !== "outline") this.setBasemap("outline");
       const ok = await this.ensureTerrain();
       if (!ok) {
-        this.disableTerrain("地形数据缺失（data/terrain/relief.webp），已回到简图");
+        this.disableTerrain("地形数据缺失（data/terrain/layers.json），已回到简图");
         return;
       }
       this.terrainOnLast = true;
-      this.fitAll(true);
-      new Notice("方舆：地形晕渲 → 开（平面）");
+      new Notice("方舆：地形晕渲 → 开");
     } else {
       this.terrainOnLast = false;
       new Notice("方舆：地形晕渲 → 关");
@@ -7728,8 +7726,7 @@ private gridBreath(): number {
       this.terrainOnLast = want;
       if (want) {
         void this.ensureTerrain().then((ok) => {
-          if (!ok) this.disableTerrain("地形数据缺失（data/terrain/relief.webp），已回到简图");
-          else this.fitAll(true);
+          if (!ok) this.disableTerrain("地形数据缺失（data/terrain/layers.json），已回到简图");
         });
       }
     }
@@ -8041,8 +8038,7 @@ private gridBreath(): number {
     this.terrainOnLast = wantTerrain;
     if (wantTerrain) {
       void this.ensureTerrain().then((ok) => {
-        if (ok) this.fitAll(true);
-        else this.disableTerrain("地形数据缺失（data/terrain/relief.webp），已回到简图");
+        if (!ok) this.disableTerrain("地形数据缺失（data/terrain/layers.json），已回到简图");
       });
     }
     this.invalidate();

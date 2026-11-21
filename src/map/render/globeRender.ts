@@ -5,6 +5,8 @@ import { Outline } from "../outline";
 import { GlobeCam, globeBoxOnScreen, globeBoxVisible, globeGraticule, globeProject, globeRadius, traceGlobeRing } from "../globe";
 import { ADMIN1_LABEL_MIN_ZOOM, MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
+import { drawGlobeTerrain } from "./globeTerrain";
+import type { TerrainLayer } from "./terrain";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
@@ -32,6 +34,8 @@ export interface GlobeRenderCtx {
   readonly admin3Loading: boolean;
   readonly levels: OutlineLevels;
   readonly focus: { country: string; admin1: string };
+  /** 离线地形晕渲；null/空 = 不画 */
+  readonly terrain?: TerrainLayer[] | null;
   readonly labelsOn: boolean;
   readonly rotating: boolean;
   readonly gridFade: number;
@@ -334,6 +338,11 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
     ctx.fill("evenodd");
     ctx.restore();
+  }
+
+  // 地形晕渲：陆地填充之后、经纬网/省界/海岸线之前；聚焦时不画
+  if (p.terrain && !fc && !fa && anyBoundaryLevel(lv)) {
+    drawGlobeTerrain(ctx, p.terrain, cam, p.w, p.h, p.rotating);
   }
 
   // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰

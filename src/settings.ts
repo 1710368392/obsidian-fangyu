@@ -166,7 +166,7 @@ export interface FangyuSettings {
   rowLocked?: Record<string, boolean>;
   /** 底图模式：outline 只画轮廓（离线），online 用在线瓦片 */
   basemapMode: "outline" | "online";
-  /** 简图上的离线纸色地形晕渲；开启时简图转平面，覆盖中国及周边陆地。 */
+  /** 简图上的离线纸色地形晕渲；球体/平面都生效，全球覆盖。 */
   terrainRelief?: boolean;
   tileStyle: string;
   center: { lng: number; lat: number };
@@ -407,8 +407,8 @@ export class FangyuSettingTab extends PluginSettingTab {
     const toggles: Array<[keyof FangyuSettings, string, string]> = [
       [
         "terrainRelief",
-        "地形晕渲（平面 · 离线）",
-        "纸色山体阴影，来自公共领域高程数据，不联网。开启后简图转平面，覆盖中国及周边陆地，图像边缘渐隐；深色主题不显示。",
+        "地形晕渲（离线）",
+        "纸色山体阴影，来自公共领域高程数据，不联网。球体与平面都生效；全球覆盖，中国及周边更细；深色主题不显示。",
       ],
       ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
       ["outlineGraticule", "经纬网（平面）", "每 10° 一条，极淡。球体模式另用工具栏的「经纬」按钮。"],

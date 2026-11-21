@@ -340,7 +340,7 @@ export class StatusBar {
       toggleChip(
         `地形 ${m.terrainRelief ? "开" : "关"}`,
         m.terrainRelief,
-        "点一下开关离线纸色地形晕渲（开启后简图转平面，覆盖中国及周边陆地）",
+        "点一下开关离线纸色地形晕渲（球体 / 平面都生效，全球覆盖）",
         () => this.host.toggleTerrainRelief()
       );
     }
