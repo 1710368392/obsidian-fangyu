@@ -8,7 +8,7 @@ import { App, Modal } from "obsidian";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import { formatYearShort } from "../core/geo/year";
 import { parseYearText } from "./transport";
-import { SHOW_TEMPLATES, bestTrailRoute, pickTemplateMaterials, suggestTimebase, templateInfo, trailStopsOf, type ShowTemplateId } from "../show/templates";
+import { SHOW_TEMPLATES, bestEventRoute, bestTrailRoute, pickTemplateMaterials, suggestTimebase, templateInfo, trailStopsOf, type ShowTemplateId } from "../show/templates";
 import { styleFangyuModal } from "./modalStyle";
 
 export interface NewShowWizardResult {
@@ -185,11 +185,17 @@ export class NewShowWizard extends Modal {
     const routeRows = rows(
       routes.map((r) => {
         const dated = this.template === "trail" ? trailStopsOf(r, this.start, this.end).length : 0;
+        const events =
+          this.template === "event"
+            ? (r.engagements ?? []).filter(
+                (e) => e.sides.length > 0 && e.clash >= this.start - 1e-9 && e.clash <= this.end + 1e-9
+              ).length
+            : 0;
         return {
           id: r.path,
           kind: "r" as const,
           name: r.name,
-          range: `${fmtRange(r.start, r.end)}${dated ? ` · ${dated} 站有日期` : ""}`,
+          range: `${fmtRange(r.start, r.end)}${dated ? ` · ${dated} 站有日期` : ""}${events ? ` · ${events} 场交战` : ""}`,
           layer: r.layer ?? "",
           path: r.path,
         };
@@ -213,6 +219,8 @@ export class NewShowWizard extends Modal {
         <div class="wz-note">${
           this.template === "trail"
             ? "人物行迹：取所选路线里日期站最多的一条；每站按日期出一张卡，镜头逐站推进。年份范围内至少要有 2 个不同年份的日期站。"
+            : this.template === "event"
+            ? "事件始末：取所选路线里交战最多的一条；按出兵 / 推进 / 会战 / 收束出卡，双方军队颜色与推进由地图现有的交战渲染负责。年份范围要包住会战年。"
             : "不勾也能建：模板会只铺通用文字与镜头。勾上的标点 / 路线会进轨道，并写进上场层。"
         }</div>
       </div>
@@ -347,6 +355,14 @@ export class NewShowWizard extends Modal {
     this.seededKey = `${this.folder}|${this.start}|${this.end}`;
     const places = this.scopedPlaces();
     const routes = this.scopedRoutes();
+    if (this.template === "event") {
+      const route = bestEventRoute(routes, this.start, this.end);
+      if (!route) return;
+      this.selectedRoutes.add(route.path);
+      const ids = new Set(route.stops.map((s) => s.placeId).filter((x): x is string => !!x));
+      for (const p of places) if (ids.has(p.id)) this.selectedPlaces.add(p.id);
+      return;
+    }
     if (this.template === "trail") {
       // 行迹只取一条主线：日期站最多的一条，并把它引用到的标点一起勾上。
       const route = bestTrailRoute(routes, this.start, this.end);
@@ -437,6 +453,10 @@ export class NewShowWizard extends Modal {
     const routes = this.scopedRoutes().filter((r) => this.selectedRoutes.has(r.path));
     if (this.template === "trail" && !bestTrailRoute(routes, this.start, this.end)) {
       this.error("人物行迹需要一条在年份范围内至少跨 2 个年份、带日期的路线");
+      return;
+    }
+    if (this.template === "event" && !bestEventRoute(routes, this.start, this.end)) {
+      this.error("事件始末需要一条在年份范围内有 `交战:` 的路线");
       return;
     }
     this.busy = true;
