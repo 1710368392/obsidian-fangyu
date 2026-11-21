@@ -379,6 +379,14 @@ export default class FangyuPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "export-agent-index",
+      name: "导出 Agent 索引（JSON）",
+      callback: async () => {
+        const v = await this.mapView();
+        await v?.exportAgentIndex();
+      },
+    });
+    this.addCommand({
       id: "toggle-time-range",
       name: "只看一段年份（区间筛选）",
       callback: async () => {

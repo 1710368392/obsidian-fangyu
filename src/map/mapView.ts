@@ -47,6 +47,7 @@ import { layoutText, textPaintOf } from "../show/textLayout";
 import { parseLanes } from "../core/scene/lanes";
 import { checkHealth, type HealthItem, type HealthReport } from "../show/health";
 import { buildAuditReport } from "../show/auditReport";
+import { buildAgentIndex } from "../show/agentIndex";
 import { HealthModal } from "../ui/healthModal";
 import {
   DEPTH_MAX,
@@ -1341,6 +1342,41 @@ export class FangyuMapView extends ItemView {
     if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
     await this.app.vault.adapter.write(path, JSON.stringify(doc, null, 2));
     new Notice(`方舆：审计报告 → ${path}（${doc.counts.error} 错 / ${doc.counts.warn} 警 / ${doc.counts.info} 提示）`);
+  }
+
+  /** Agent 索引：把当前图志压成只读 JSON，供外部 Agent 与 tools/agent-query.mjs 查询。
+   *  只含库内相对路径；不写笔记、不改演出数据、不联网。 */
+  async exportAgentIndex(): Promise<void> {
+    const idx = this.plugin.index;
+    const active = idx.storyPath ? idx.sceneNotes.find((n) => n.path === idx.storyPath) : undefined;
+    const doc = buildAgentIndex(
+      {
+        places: idx.places,
+        routes: idx.routes,
+        stories: idx.sceneNotes.map((n) => ({
+          path: n.path,
+          name: n.name,
+          range: n.range ?? null,
+          timebase: n.timebase ?? null,
+          inactive: n.inactive,
+          layers: n.schedule?.layers,
+          texts: n.texts ?? [],
+          cameras: n.cameras ?? [],
+        })),
+        layers: this.plugin.settings.layers.map((l) => l.name),
+      },
+      {
+        pluginVersion: this.plugin.manifest.version,
+        activeStory: active ? { name: active.name, note: active.path } : null,
+      }
+    );
+    const folder = "方舆/agent";
+    const path = `${folder}/index.json`;
+    if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
+    await this.app.vault.adapter.write(path, JSON.stringify(doc, null, 2));
+    new Notice(
+      `方舆：Agent 索引 → ${path}（${doc.counts.places} 点 / ${doc.counts.routes} 路线 / ${doc.counts.stories} 故事）`
+    );
   }
 
   private buildHealthReport(): HealthReport {
