@@ -9,7 +9,7 @@ import { formatYearShort } from "../core/geo/year";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import { overlapsRange } from "./storyboard";
 
-export type ShowTemplateId = "blank" | "battle" | "river" | "capital" | "march" | "trail";
+export type ShowTemplateId = "blank" | "battle" | "event" | "river" | "capital" | "march" | "trail";
 
 export interface ShowTemplateInfo {
   id: ShowTemplateId;
@@ -40,6 +40,15 @@ export const SHOW_TEMPLATES: ShowTemplateInfo[] = [
     look: "inkFire",
     sound: "fire",
     targetSec: 36,
+  },
+  {
+    id: "event",
+    name: "事件始末",
+    kicker: "出兵 → 推进 → 会战 → 收束",
+    body: "选一条带 `交战:` 的路线；按关键站出卡，镜头跟着战场走。",
+    look: "inkFire",
+    sound: "fire",
+    targetSec: 30,
   },
   {
     id: "river",
@@ -152,6 +161,24 @@ export function bestTrailRoute(routes: FangyuRoute[], start: number, end: number
       best = r;
       bestYears = years;
       bestStops = stops.length;
+    }
+  }
+  return best;
+}
+
+/** 交战命中年落在故事年段内的路线；夹在年段外的事件不进沙盘。 */
+export function bestEventRoute(routes: FangyuRoute[], start: number, end: number): FangyuRoute | null {
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  let best: FangyuRoute | null = null;
+  let bestN = 0;
+  for (const r of routes) {
+    const n = (r.engagements ?? []).filter(
+      (e) => e.sides.length > 0 && e.clash >= lo - 1e-9 && e.clash <= hi + 1e-9
+    ).length;
+    if (n > bestN) {
+      best = r;
+      bestN = n;
     }
   }
   return best;
@@ -415,6 +442,150 @@ function buildTrail(start: number, end: number, places: Place[], routes: FangyuR
   };
 }
 
+interface EventMilestone {
+  year: number;
+  title: string;
+  lat: number;
+  lng: number;
+  zoom: number;
+}
+
+function eventZoom(pts: Array<{ lat: number; lng: number; gLat?: number; gLng?: number }>): number {
+  if (!pts.length) return 6.4;
+  const lats = pts.map((p) => Number(p.gLat ?? p.lat));
+  const lngs = pts.map((p) => Number(p.gLng ?? p.lng));
+  const span = Math.max(Math.max(...lats) - Math.min(...lats), Math.max(...lngs) - Math.min(...lngs));
+  return span > 30 ? 3.2 : span > 15 ? 4.2 : span > 6 ? 5.2 : span > 2 ? 6.4 : 7.6;
+}
+
+/** 事件始末：按 `交战:` 的出兵 / 推进 / 会战 / 收束铺卡与运镜。
+ *  双方颜色和军队推进仍由地图现有的交战渲染负责，这里只排时间与机位。 */
+function buildEvent(start: number, end: number, places: Place[], routes: FangyuRoute[]): TemplateOutput | null {
+  const route = bestEventRoute(routes, start, end);
+  if (!route) return null;
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  const eng = (route.engagements ?? [])
+    .filter((e) => e.sides.length > 0 && e.clash >= lo - 1e-9 && e.clash <= hi + 1e-9)
+    .slice()
+    .sort((a, b) => a.clash - b.clash)[0];
+  if (!eng) return null;
+
+  const sides = eng.sides;
+  const firstPts = sides
+    .map((s) => s.path[0])
+    .filter((p) => p && Number.isFinite(Number(p.gLat ?? p.lat)) && Number.isFinite(Number(p.gLng ?? p.lng)));
+  if (!firstPts.length) return null;
+  const lastSide = sides[sides.length - 1];
+  const clashPt = lastSide.path[lastSide.path.length - 1] ?? firstPts[firstPts.length - 1];
+  const primary = sides.slice().sort((a, b) => b.path.length - a.path.length)[0] ?? sides[0];
+
+  const mid = {
+    lat: firstPts.reduce((n, p) => n + Number(p.gLat ?? p.lat), 0) / firstPts.length,
+    lng: firstPts.reduce((n, p) => n + Number(p.gLng ?? p.lng), 0) / firstPts.length,
+  };
+  const startYear = Math.max(lo, Math.min(...sides.map((s) => s.start), eng.clash));
+  const milestones: EventMilestone[] = [
+    {
+      year: startYear,
+      title: `${sides.map((s) => s.name).join(" × ")} 出兵`,
+      lat: mid.lat,
+      lng: mid.lng,
+      zoom: eventZoom(firstPts),
+    },
+  ];
+
+  // 推进：主动方路径的中间站，最多取 3 个，避免卡片过密。
+  const inner = primary.path.slice(1, -1);
+  const picked = inner.length <= 3 ? inner : [inner[0], inner[Math.floor((inner.length - 1) / 2)], inner[inner.length - 1]];
+  for (const pt of picked) {
+    const at = primary.path.indexOf(pt);
+    const frac = primary.path.length > 1 ? at / (primary.path.length - 1) : 0;
+    const year = primary.start + Math.max(0.2, primary.end - primary.start) * frac;
+    if (year <= startYear + 1e-9 || year >= eng.clash - 1e-9) continue;
+    milestones.push({
+      year,
+      title: cleanName(pt.name) || "推进",
+      lat: Number(pt.gLat ?? pt.lat),
+      lng: Number(pt.gLng ?? pt.lng),
+      zoom: 8,
+    });
+  }
+
+  milestones.push({
+    year: eng.clash,
+    title: `${cleanName(clashPt.name) || "会战"} 会战`,
+    lat: Number(clashPt.gLat ?? clashPt.lat),
+    lng: Number(clashPt.gLng ?? clashPt.lng),
+    zoom: 8.2,
+  });
+  const outcome = sides
+    .map((s) => `${s.name}${s.outcome === "win" ? "胜" : s.outcome === "lose" ? "败" : s.outcome === "draw" ? "和" : ""}`)
+    .join(" · ");
+  const tailYear = Math.min(hi, Math.max(eng.clash + 0.8, ...sides.map((s) => s.end)));
+  milestones.push({
+    year: tailYear,
+    title: outcome ? `收束 · ${outcome}` : "战局收束",
+    lat: Number(clashPt.gLat ?? clashPt.lat),
+    lng: Number(clashPt.gLng ?? clashPt.lng),
+    zoom: Math.max(3.2, eventZoom(firstPts) - 0.4),
+  });
+
+  // 卡片至少相差 0.1 年：同一年出兵 / 会战也能排出上一张下一张。
+  const froms: number[] = [];
+  let cursor = -Infinity;
+  for (const m of milestones) {
+    const f = Math.max(round2(m.year), round2(cursor));
+    froms.push(f);
+    cursor = f + 0.1;
+  }
+  const cards = froms.map((f, i) => {
+    if (i + 1 < froms.length) return { from: f, to: Math.max(round2(f + 0.1), froms[i + 1]) };
+    return { from: f, to: round2(Math.max(f + 0.6, Math.min(hi, Math.max(f + 1, tailYear + 0.4)))) };
+  });
+
+  const texts: TextMaterial[] = milestones.map((m, i) => ({
+    id: `te${i + 1}`,
+    text: `${formatYearShort(m.year)} · ${m.title}`,
+    from: cards[i].from,
+    to: cards[i].to,
+    space: "screen",
+    x: 0.5,
+    y: i % 2 === 0 ? 0.78 : 0.84,
+    size: 1.15,
+    align: "center",
+    enter: "grow",
+  }));
+
+  const cameras: CameraClip[] = milestones.map((m, i) => {
+    const next = i + 1 < milestones.length ? milestones[i + 1] : null;
+    return {
+      id: `ecam${i + 1}`,
+      name: next ? `战场 · ${m.title} → ${next.title}` : `战场 · ${m.title}`,
+      from: cards[i].from,
+      to: cards[i].to,
+      start: viewFor({ lat: m.lat, lng: m.lng }, m.zoom),
+      end: viewFor(next ?? m, next ? next.zoom : Math.max(3.2, m.zoom - 0.4)),
+      ease: "inOut",
+    };
+  });
+
+  const span = Math.max(0.1, cards[cards.length - 1].to - cards[0].from);
+  const timebase = Math.round(clamp(span / Math.max(1, milestones.length * 3), 0.1, 40) * 100) / 100;
+  const stopPlaceIds = new Set(route.stops.map((s) => s.placeId).filter((x): x is string => !!x));
+  const usedPlaces = places.filter((p) => stopPlaceIds.has(p.id));
+  const navy = sides.some((s) => s.kind === "navy");
+  return {
+    texts,
+    cameras,
+    lanes: buildLanes(texts, cameras, usedPlaces, [route]),
+    schedule: buildSchedule(usedPlaces, [route]),
+    timebase,
+    look: navy ? "river" : "inkFire",
+    sound: navy ? "river" : "fire",
+  };
+}
+
 /** 从故事跨度推一个“看起来像成片”的时基：非空白模板按目标秒数折算。 */
 export function suggestTimebase(id: ShowTemplateId, start: number, end: number): number {
   const info = templateInfo(id);
@@ -469,6 +640,7 @@ export function buildShowTemplate(input: TemplateInput): TemplateOutput {
   };
   if (input.id === "blank") return base;
   if (input.id === "trail") return buildTrail(start, end, input.places, input.routes) ?? base;
+  if (input.id === "event") return buildEvent(start, end, input.places, input.routes) ?? base;
   const places = input.places.slice();
   const routes = input.routes.slice();
   const texts = buildTexts(input.id, start, end, places, routes);
