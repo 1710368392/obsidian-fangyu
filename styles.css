@@ -1983,7 +1983,8 @@ body.theme-dark .fy-chip-tint {
 /* 播放头控件 */
 .fy-time-play,
 .fy-time-step,
-.fy-time-speed {
+.fy-time-speed,
+.fy-time-ghost {
   flex: 0 0 auto;
   padding: 3px 7px;
   border: 1px solid rgba(0, 0, 0, 0.12);
@@ -2015,6 +2016,19 @@ body.theme-dark .fy-chip-tint {
 .fy-time-speed {
   min-width: 34px;
   text-align: center;
+}
+
+/* 时间差分：开 = 朱砂底，和「轨道」的强调色区分开 */
+.fy-time-ghost {
+  min-width: 28px;
+  text-align: center;
+  color: #8c3a2b;
+  border-color: rgba(176, 74, 53, 0.35);
+}
+.fy-time-ghost.is-active {
+  background: #b04a35;
+  border-color: #b04a35;
+  color: #fff;
 }
 
 .fy-range {

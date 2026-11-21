@@ -176,6 +176,8 @@ export interface FangyuSettings {
   defaultLayer: string;
   /** 时间轴轨道面板（方案 C）开关 */
   showTracks?: boolean;
+  /** 时间差分鬼影：上一年消失的点/路线用朱砂虚线留在图上作对照（只读） */
+  timeGhosts?: boolean;
   /** 演出台高度（px）；缺省 540，拖动上限随地图高度 */
   showHeight?: number;
   /** 演出册（左列）宽度（px）；拉到最窄就只剩层号 */
@@ -349,6 +351,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   closeFlywinOnCanvasClick: false,
   /** 时间轴轨道面板：默认收起，需要时从时间条上的「轨道」按钮开 */
   showTracks: false,
+  timeGhosts: false,
   showHeight: 540,
   showPlWidth: 198,
   showOrder: {},
