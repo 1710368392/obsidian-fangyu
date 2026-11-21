@@ -2453,22 +2453,6 @@ export class FangyuMapView extends ItemView {
     return null;
   }
 
-  /** 临时诊断：时间轴气泡是否存在、是否被藏/被裁。 */
-  timeContextDebug(): string {
-    const el = this.timeContext;
-    if (!el) return "no element";
-    const r = el.getBoundingClientRect();
-    const cs = getComputedStyle(el);
-    return [
-      `class=${el.className}`,
-      `text=${JSON.stringify(el.textContent)}`,
-      `rect=${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`,
-      `display=${cs.display} opacity=${cs.opacity} position=${cs.position} z=${cs.zIndex}`,
-      `parent=${el.parentElement?.className ?? "-"}`,
-      `year=${String(this.year)} selected=${this.selected?.label ?? "-"} scene=${this.plugin.settings.activeScene || "-"}`,
-    ].join("\n");
-  }
-
   // ---------- 播放头 ----------
 
   private togglePlay() {
