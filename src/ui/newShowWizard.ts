@@ -189,7 +189,7 @@ export class NewShowWizard extends Modal {
           id: r.path,
           kind: "r" as const,
           name: r.name,
-          range: `${fmtRange(r.start, r.end)}${dated >= 2 ? ` · ${dated} 站有日期` : ""}`,
+          range: `${fmtRange(r.start, r.end)}${dated ? ` · ${dated} 站有日期` : ""}`,
           layer: r.layer ?? "",
           path: r.path,
         };
@@ -212,7 +212,7 @@ export class NewShowWizard extends Modal {
         </div>
         <div class="wz-note">${
           this.template === "trail"
-            ? "人物行迹：取所选路线里日期站最多的一条；每站按日期出一张卡，镜头逐站推进。至少要有 2 站在年份范围内带日期。"
+            ? "人物行迹：取所选路线里日期站最多的一条；每站按日期出一张卡，镜头逐站推进。年份范围内至少要有 2 个不同年份的日期站。"
             : "不勾也能建：模板会只铺通用文字与镜头。勾上的标点 / 路线会进轨道，并写进上场层。"
         }</div>
       </div>
@@ -436,7 +436,7 @@ export class NewShowWizard extends Modal {
     const places = this.scopedPlaces().filter((p) => this.selectedPlaces.has(p.id));
     const routes = this.scopedRoutes().filter((r) => this.selectedRoutes.has(r.path));
     if (this.template === "trail" && !bestTrailRoute(routes, this.start, this.end)) {
-      this.error("人物行迹需要一条在年份范围内至少 2 站有日期的路线");
+      this.error("人物行迹需要一条在年份范围内至少跨 2 个年份、带日期的路线");
       return;
     }
     this.busy = true;

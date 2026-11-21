@@ -138,15 +138,20 @@ export function trailStopsOf(route: FangyuRoute, start: number, end: number): Tr
     .sort((a, b) => a.year - b.year);
 }
 
-/** 多条路线里日期站最多的一条（至少 2 站）；人物行迹只取一条主线。 */
+/** 多条路线里日期站最多的一条；至少要跨 2 个不同年份，否则排不出上一站/下一站。
+ *  人物行迹只取一条主线。 */
 export function bestTrailRoute(routes: FangyuRoute[], start: number, end: number): FangyuRoute | null {
   let best: FangyuRoute | null = null;
-  let bestN = 1;
+  let bestYears = 1;
+  let bestStops = 1;
   for (const r of routes) {
-    const n = trailStopsOf(r, start, end).length;
-    if (n > bestN) {
+    const stops = trailStopsOf(r, start, end);
+    const years = new Set(stops.map((s) => s.year)).size;
+    if (years < 2) continue;
+    if (years > bestYears || (years === bestYears && stops.length > bestStops)) {
       best = r;
-      bestN = n;
+      bestYears = years;
+      bestStops = stops.length;
     }
   }
   return best;

@@ -67,6 +67,8 @@ function place(id: string, label: string, layer: string): Place {
   const b = route("长", [stop("甲", 200, 30, 110), stop("乙", 201, 31, 111), stop("丙", 202, 32, 112)]);
   ok(bestTrailRoute([a, b], 180, 220)?.path === b.path, "取日期站最多的路线");
   ok(bestTrailRoute([a], 180, 199) === null, "范围内不足 2 站返回 null");
+  const same = route("同年", [stop("甲", 200, 30, 110), stop("乙", 200, 31, 111)]);
+  ok(bestTrailRoute([same], 180, 220) === null, "同一年份的站排不出先后，不选");
 }
 
 {
@@ -111,6 +113,10 @@ function place(id: string, label: string, layer: string): Place {
   const tpl = buildShowTemplate({ id: "trail", start: 180, end: 200, places: [], routes: [onlyOne] });
   ok(tpl.texts.length === 0 && tpl.cameras.length === 0, "不足 2 个日期站不铺素材");
   ok(tpl.timebase > 0, "仍给出默认时基");
+
+  const sameYear = route("同日", [stop("甲", 190, 30, 110), stop("乙", 190, 31, 111)]);
+  const none = buildShowTemplate({ id: "trail", start: 180, end: 200, places: [], routes: [sameYear] });
+  ok(none.texts.length === 0 && none.cameras.length === 0, "同一年份的站不铺行迹");
 }
 
 {
