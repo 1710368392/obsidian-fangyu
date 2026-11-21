@@ -1509,6 +1509,10 @@ export class ShowEditor {
       <div class="board-head">
         <span class="k">STORYBOARD</span>
         <span class="n">${texts.length} 条文字 · ${fmtSpan(w.start, w.end)}</span>
+        <span class="board-step">
+          <button data-board-step="-1" title="上一站：跳到上一条文字卡片">‹ 上一站</button>
+          <button data-board-step="1" title="下一站：跳到下一条文字卡片">下一站 ›</button>
+        </span>
         ${outside ? `<span class="warn">${outside} 条在故事区间外</span>` : ""}
         <span class="hint">点卡片跳到该年 · 拖卡片互换时间 · 拖两端改时长</span>
         <span class="yr" data-board-year>${y == null ? "全部年代" : fmtYear(y)}</span>
@@ -1520,8 +1524,37 @@ export class ShowEditor {
     </main>`;
   }
 
-  private boardCardHTML(d: ShowData, t: BoardText, idx: number, w: { start: number; end: number }, y: number | null): string {
-    const geo = spanGeometry(t.from, t.to, w);
+  /** 行迹步进：按故事板卡片顺序跳到上一/下一站；年份、相机和当前卡片跟着走。 */
+  private stepBoard(delta: number): void {
+    const d = this.data;
+    if (!d?.activePath) return;
+    const texts = storyboardOrder(this.displayTexts(d, d.clipRanges));
+    if (!texts.length) return;
+    const y = this.host.getYear();
+    let cur = -1;
+    if (y != null) {
+      cur = texts.findIndex((t) => y >= t.from - 1e-9 && y < t.to - 1e-9);
+      if (cur < 0) {
+        for (let i = 0; i < texts.length; i++) if (texts[i].from <= y) cur = i;
+      }
+    }
+    const next =
+      cur < 0
+        ? delta > 0
+          ? 0
+          : texts.length - 1
+        : Math.max(0, Math.min(texts.length - 1, cur + delta));
+    const t = texts[next];
+    this.host.pause();
+    this.host.setYear(t.from);
+    this.sync();
+    requestAnimationFrame(() => {
+      const card = this.root.querySelector(`[data-board-card="${CSS.escape(t.id)}"]`) as HTMLElement | null;
+      card?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  private boardCardHTML(d: ShowData, t: BoardText, idx: number, w: { start: number; end: number }, y: number | null): string {    const geo = spanGeometry(t.from, t.to, w);
     const cams = overlappingCameras(d.cameras, t.from, t.to);
     const places = d.places.filter((p) => {
       const e = effectiveRange(p, d.clipRanges["p:" + p.id]);
@@ -2827,6 +2860,11 @@ export class ShowEditor {
       if (row && row.start != null) {
         void this.setClipOverride(row.key, { start: row.start, end: row.end ?? row.start + 0.5 });
       }
+      return;
+    }
+    const step = t.closest("[data-board-step]") as HTMLElement | null;
+    if (step) {
+      this.stepBoard(Number(step.dataset.boardStep));
       return;
     }
     const tr = t.closest("[data-tr]") as HTMLElement | null;
