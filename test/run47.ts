@@ -118,6 +118,7 @@ function makeRouteHost(route: any, zoom = 6) {
     project: (pt: { gLng: number; gLat: number }) => ({ x: pt.gLng * 10, y: pt.gLat * 10 }),
     routeColor: () => "#8c6d4f",
     routeHidden: () => false,
+    routeHoverDim: () => 1,
     dockLayerOfRoute: () => null,
     routeProgress: () => 0,
     routeRange: (r: any) => ({ start: r.start, end: r.end }),

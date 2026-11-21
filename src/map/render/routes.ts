@@ -158,6 +158,8 @@ export interface RoutesRenderCtx {
   routeGeometry?(r: FangyuRoute, anchors: RoutesScreenPoint[]): RouteGeometry;
   routeColor(r: FangyuRoute): string;
   routeHidden(r: FangyuRoute): boolean;
+  /** 图层面板悬停隔离：目标层 1，其他层压暗；无悬停时 1 */
+  routeHoverDim(r: FangyuRoute): number;
   dockLayerOfRoute(r: FangyuRoute): DockLayer | null;
   routeProgress(r: FangyuRoute, y: number | null): number;
   /** 路线在本场的有效区间：片段覆盖优先，否则跟随笔记。 */
@@ -501,7 +503,7 @@ class RoutesRenderer {
       flow: so?.flow ?? r.flow ?? 0,
       flowMode: so?.flowMode ?? r.flowMode ?? "dash",
       taper: so?.taper ?? r.taper ?? 0,
-      opacity: so?.opacity ?? r.opacity ?? 1,
+      opacity: (so?.opacity ?? r.opacity ?? 1) * this.host.routeHoverDim(r),
       casing: so?.casing ?? r.casing !== false,
       glow: so?.glow ?? r.glow ?? 0,
       arrow: so?.arrow ?? r.arrow ?? "end",
@@ -810,6 +812,7 @@ class RoutesRenderer {
     ctx.save();
     ctx.translate(at.x, at.y);
     ctx.rotate(angle);
+    ctx.globalAlpha = this.host.routeHoverDim(r);
     ctx.font = '600 10.5px "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif';
     // 只按「锚点 + 文字外接圆」判可见：文字再长、角度再斜，只要外接圆碰到画布就照画，
     // 不会出现半截字被裁掉。外接圆完全在画布外才整条跳过。
