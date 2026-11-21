@@ -11,6 +11,7 @@ import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
 import { LAYER_PALETTE, PLACE_PALETTE } from "./palette";
 import { noteRefsOf, type NoteRefs } from "../index/backrefs";
+import { placeAlmanac } from "../index/placeAlmanac";
 import {
   appendRouteBookItem,
   emptyRouteBook,
@@ -1920,21 +1921,40 @@ export class PropsPanel {
     }
     container.createDiv({ cls: "fy-props-hint", text: "越高越优先出名称、标记越大；2 是默认，4 以上无额外效果" });
 
-    // ── ⑤ 关系：本场 / 引用（只读反向表，点开可跳）──
+    // ── ⑤ 关系：本场 / 沿革（只读）/ 引用（只读反向表，点开可跳）──
     sec("关系");
     this.renderShowContext(container, "p:" + p.id, p, true);
 
-    const refRow = row("引用");
+    const fmFile = p.path ? this.host.app.vault.getAbstractFileByPath(p.path) : null;
+    const fm = fmFile instanceof TFile ? this.host.app.metadataCache.getFileCache(fmFile)?.frontmatter : null;
+    const alma = placeAlmanac(p, fm?.["出处"] ?? fm?.["来源"]);
+
+    const almaCard = container.createDiv({ cls: "fy-almanac" });
+    const almaHead = almaCard.createDiv({ cls: "fy-almanac-head" });
+    almaHead.createSpan({ cls: "fy-almanac-title", text: "沿革" });
+    almaHead.createSpan({ cls: "fy-almanac-ro", text: "只读" });
+    const almaLine = (label: string, text: string): HTMLElement => {
+      const r = almaCard.createDiv({ cls: "fy-almanac-row" });
+      r.createSpan({ cls: "fy-almanac-k", text: label });
+      return r.createSpan({ cls: "fy-almanac-v", text });
+    };
+    almaLine("存在", alma.exists);
+    almaLine("别称", alma.aliases.length ? alma.aliases.join(" / ") : "—");
+    const srcLine = almaLine("出处", alma.source || "未写出处");
+    if (alma.source) srcLine.title = alma.source;
+
+    const refRow = almaCard.createDiv({ cls: "fy-almanac-row" });
+    refRow.createSpan({ cls: "fy-almanac-k", text: "引用" });
     if (!p.path) {
-      value(refRow, "—", true);
+      refRow.createSpan({ cls: "fy-almanac-v", text: "—" });
     } else {
       const refs = noteRefsOf(this.host.plugin, p.path);
       const total = refs.routes.length + refs.shows.length;
       if (!total) {
-        value(refRow, "未被引用");
+        refRow.createSpan({ cls: "fy-almanac-v", text: "未被引用" });
       } else {
         const v = refRow.createSpan({
-          cls: "fy-props-value fy-props-ref",
+          cls: "fy-almanac-v is-ref",
           text: `路线 ${refs.routes.length} 条 · 演出 ${refs.shows.length} 场`,
         });
         v.tabIndex = 0;
