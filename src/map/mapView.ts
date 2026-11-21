@@ -143,6 +143,7 @@ import {
   renderRoutes,
 } from "./render/routes";
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
+import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../core/scene/lanes";
@@ -457,6 +458,7 @@ export class FangyuMapView extends ItemView {
   private propsC: AnimProps = { ...NEUTRAL };
   private playBtn?: HTMLButtonElement;
   private speedBtn?: HTMLButtonElement;
+  private ghostBtn?: HTMLButtonElement;
 
   private fx?: PixiFx;
   private fxCanvas?: HTMLCanvasElement;
@@ -2210,6 +2212,16 @@ export class FangyuMapView extends ItemView {
       this.cycleSpeed();
     };
 
+    // 时间差分：上一年消失的点/路线用朱砂虚线留在图上，只改渲染态
+    const ghost = bar.createEl("button", { cls: "fy-btn fy-time-ghost", text: "差" });
+    this.ghostBtn = ghost;
+    ghost.title = "时间差分：上一年还在、今年消失的点/路线用朱砂虚线显示";
+    ghost.toggleClass("is-active", !!this.plugin.settings.timeGhosts);
+    ghost.onclick = () => {
+      ghost.blur();
+      this.toggleTimeGhosts();
+    };
+
     // 声音 / 特效开关不再在时间条上重复：顶部状态栏是唯一按钮入口
 
     this.timeAlive = bar.createDiv({ cls: "fy-alive" });
@@ -2623,6 +2635,16 @@ export class FangyuMapView extends ItemView {
 
   private cycleSpeed() {
     this.sceneRuntime!.cycleSpeed();
+  }
+
+  /** 时间差分开关：只改渲染态与设置，不碰任何笔记/演出数据。 */
+  private toggleTimeGhosts(): void {
+    const on = !this.plugin.settings.timeGhosts;
+    this.plugin.settings.timeGhosts = on;
+    this.ghostBtn?.toggleClass("is-active", on);
+    void this.plugin.saveSettings();
+    this.invalidate();
+    new Notice(on ? "时间差分：朱砂虚线 = 上一年还在、今年已消失" : "时间差分已关");
   }
 
   /** 该地点在这一年的不透明度：走动画采样；没有年代数据或不限年代就是 1 */
@@ -5182,6 +5204,61 @@ private gridBreath(): number {
         this.drawPoint(ctx, p, this.project(p));
       }
     }
+    this.drawTimeGhosts(ctx);
+  }
+
+  /** 上一年还在、今年消失的点/路线：朱砂虚线叠在最上层作对照。只读。 */
+  private drawTimeGhosts(ctx: CanvasRenderingContext2D): void {
+    if (this.stillExport || !this.plugin.settings.timeGhosts || this.year == null) return;
+    const y = this.year;
+    const hidden = new Set(this.hiddenLayerNames());
+    const rowHidden = this.plugin.settings.rowHidden ?? {};
+    const places = this.plugin.index
+      .visible(hidden)
+      .filter((p) => !this.layerOf(p)?.hidden && !rowHidden[p.id]);
+    const gone = ghostPlaces(places, (p, year) => this.aliveAt(p, year), y);
+    const goneRoutes = ghostRoutes(
+      this.plugin.index.routes.filter(
+        (r) => !this.hiddenRoutes.has(r.path) && !rowHidden[r.path] && !this.dockLayerOfRoute(r)?.hidden
+      ),
+      y
+    );
+    if (!gone.length && !goneRoutes.length) return;
+
+    const color = "#b04a35";
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    // 点：虚线环 + 极淡底，大小随权重轻微变化
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([3.5, 3]);
+    for (const p of gone) {
+      const s = this.project(p);
+      if (s.visible === false) continue;
+      if (s.x < -16 || s.y < -16 || s.x > this.w + 16 || s.y > this.h + 16) continue;
+      const r = 5 + Math.min(3, Math.max(0, p.weight)) * 1.1;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.09;
+      ctx.fill();
+      ctx.globalAlpha = 0.78;
+      ctx.stroke();
+    }
+    // 路线：沿站点的虚线折线
+    ctx.globalAlpha = 0.62;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    for (const r of goneRoutes) {
+      const pts = r.stops
+        .map((s) => this.project({ gLat: s.gLat, gLng: s.gLng }))
+        .filter((s) => s.visible !== false);
+      if (pts.length < 2) continue;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /** 单条路线的完整绘制（衬底/进度/箭头/流动）。独立成函数供栈序交错调用——
