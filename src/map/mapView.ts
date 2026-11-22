@@ -202,7 +202,9 @@ export const fyDiag: {
 };
 if (typeof window !== "undefined") (window as any).__fyDiag = fyDiag;
 import { rewriteCoord } from "../index/coordWrite";
-import { writePlaceCoord, writePlaceFields, writePlaceLook, readEarthLook, lookFromOp, findEarthPointId } from "../write/placeCoordWrite";
+import { writePlaceCoord, writePlaceFields, writePlaceLook, readEarthLook, lookFromOp, findEarthPointId, ensureEarthPointForPlace } from "../write/placeCoordWrite";
+import { earthPointForNewPlace } from "../store/earthStore";
+import { ensureEarthPointForNote } from "../store/earthWriter";
 import { DEFAULT_RATE, TimeMap } from "../core/anim/timeMap";
 import { Player } from "../anim/player";
 import { EaseName } from "../core/anim/ease";
@@ -4106,10 +4108,19 @@ export class FangyuMapView extends ItemView {
 
   /** 标点外观补丁：走唯一入口 write/placeAppearance.ts。label 给了就入撤销栈 */
   private async patchPlaceAppearance(path: string, op: PlaceAppearanceOp, label?: string) {
-    if (this.plugin.settings.useEarthData === true) {
+    const target = this.plugin.index.places.find((x) => x.path === path);
+    if (target && this.earthWritable(target)) {
       // 样式：图数据模式下只改 earth.yaml 的 look 块，笔记样式块不动。
       // look 是一整块，所以先把现有 look 读出来再按操作合并，绝不整块覆盖。
-      const beforeLook = await readEarthLook(this.app, path, this.plugin.index.earthSnapshot);
+      let beforeLook = await readEarthLook(this.app, path, this.plugin.index.earthSnapshot);
+      if (beforeLook === undefined) {
+        // 新点还没进图数据：先补一条，再写样式；补不上就明确失败，不假装成功。
+        if (!(await this.ensureEarth(target))) {
+          new Notice("方舆：这个点不在图数据里，补点失败，样式未写入");
+          return;
+        }
+        beforeLook = await readEarthLook(this.app, path, this.plugin.index.earthSnapshot);
+      }
       if (beforeLook === undefined) {
         new Notice("方舆：图数据里找不到这个点，样式未写入");
         return;
@@ -4150,6 +4161,22 @@ export class FangyuMapView extends ItemView {
     this.invalidate();
   }
 
+  /** 这个点能不能写图数据：开关开、文件可用、且不是多地点笔记。
+   *  多地点笔记在 earth 里没有第二把钥匙，继续走笔记路径。 */
+  private earthWritable(p: Place): boolean {
+    if (p.world) return false; // 图片世界不在地球图数据里
+    if (this.plugin.settings.useEarthData !== true) return false;
+    if (!this.plugin.index.earthSnapshot) return false;
+    return this.plugin.index.places.filter((x) => x.path === p.path).length <= 1;
+  }
+
+  /** 图数据里没有这个点就先补一条；返回 false = 没补成（调用方回退笔记）。 */
+  private async ensureEarth(p: Place): Promise<boolean> {
+    const r = await ensureEarthPointForPlace(this.app, p, this.plugin.index.earthSnapshot);
+    if (r.snapshot) this.plugin.index.earthSnapshot = r.snapshot;
+    return !!r.snapshot;
+  }
+
   /** 标点身份字段的唯一写入口（属性面板 / 状态栏共用）：
    *  一次改动 = 一次 patchNote + 一条撤销项。返回 false = 没写成（已出 Notice），
    *  调用方负责把界面上刚改的值退回去。
@@ -4171,6 +4198,39 @@ export class FangyuMapView extends ItemView {
     if (op.kind === "layer") {
       const dst = this.plugin.settings.layers.find((l) => l.name === op.name);
       if (!dst) return fail("找不到目标图层，未改动");
+      if (this.earthWritable(p)) {
+        // 图数据模式：earth 的 group 是图层真源；成员表仍在 settings，两边一起改。
+        const src = this.layerOf(p);
+        if (src?.id === dst.id) return true;
+        const beforeSnap = this.settingsSnap();
+        const beforeGroup = p.layer || null;
+        const applyGroup = async (name: string | null) => {
+          if (!(await this.ensureEarth(p))) return false;
+          const fresh = await writePlaceFields(this.app, p.path, { group: name }, this.plugin.index.earthSnapshot);
+          if (fresh) this.plugin.index.earthSnapshot = fresh;
+          return !!fresh;
+        };
+        if (!(await applyGroup(op.name))) return fail("图数据写入失败，未改动图层");
+        if (src) src.members = (src.members ?? []).filter((m) => m !== p.path);
+        dst.members = [...new Set([...(dst.members ?? []), p.path])];
+        p.layer = op.name;
+        const afterSnap = this.settingsSnap();
+        this.pushOp(
+          `改图层 · ${label}`,
+          async () => {
+            await applyGroup(beforeGroup);
+            this.restoreSettingsSnap(beforeSnap);
+          },
+          async () => {
+            await applyGroup(op.name);
+            this.restoreSettingsSnap(afterSnap);
+          }
+        );
+        this.afterLayerMembershipChange();
+        await done();
+        new Notice(`「${label}」已移入「${op.name}」`);
+        return true;
+      }
       if (p.source.field === "list") {
         // 多地点条目：成员表按路径存，整篇归属一层；只有不在任何成员表时才能逐条写 `图层:`
         const owner = this.plugin.settings.layers.find((l) => (l.members ?? []).includes(p.path));
@@ -4224,6 +4284,11 @@ export class FangyuMapView extends ItemView {
     }
 
     if (op.kind === "icon") {
+      if (this.earthWritable(p)) {
+        // 图标在图数据里是 look.icon，优先级高于笔记顶层 `图标:`；必须写 earth 才生效。
+        await this.patchPlaceAppearance(p.path, { kind: "icon", icon: op.icon }, `改图标 · ${label}`);
+        return true;
+      }
       const r = await writePlaceAppearance(this.app, p.path, { kind: "icon", icon: op.icon });
       if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，图标未写入");
       if (r.changed) {
@@ -4244,7 +4309,7 @@ export class FangyuMapView extends ItemView {
       }
     }
 
-    if (this.plugin.settings.useEarthData === true && op.kind === "exists") {
+    if (this.earthWritable(p) && op.kind === "exists") {
       // 年代：图数据模式下写入与撤销都改 earth.yaml 的 span。
       // 单段写 [a, b]，多段写 [[a,b],[c,d]]；与笔记里的多段生命是同一语义。
       const parsed = parseExistSpans(op.value ?? "", false);
@@ -4256,6 +4321,7 @@ export class FangyuMapView extends ItemView {
       const beforeYaml = toYaml(p.spans?.length ? p.spans : [{ start: p.start, end: p.end }]);
       const afterYaml = toYaml(parsed.spans);
       const applySpan = async (v: unknown) => {
+        if (!(await this.ensureEarth(p))) return false;
         const fresh = await writePlaceFields(this.app, p.path, { span: v }, this.plugin.index.earthSnapshot);
         if (!fresh) return false;
         this.plugin.index.earthSnapshot = fresh;
@@ -4269,14 +4335,16 @@ export class FangyuMapView extends ItemView {
         p.end = segs[segs.length - 1].end;
         return true;
       };
-      if (!(await applySpan(afterYaml))) return fail("图数据里找不到这个点，未写入");
-      this.pushOp(
-        `改存在 · ${label}`,
-        async () => { await applySpan(beforeYaml); },
-        async () => { await applySpan(afterYaml); }
-      );
-      await done();
-      return true;
+      if (await applySpan(afterYaml)) {
+        this.pushOp(
+          `改存在 · ${label}`,
+          async () => { await applySpan(beforeYaml); },
+          async () => { await applySpan(afterYaml); }
+        );
+        await done();
+        return true;
+      }
+      new Notice("方舆：图数据写入失败，本次改回写笔记");
     }
 
     if ((op.kind === "hierarchy" || op.kind === "exists") && p.source.field === "list") {
@@ -4299,12 +4367,13 @@ export class FangyuMapView extends ItemView {
       return true;
     }
 
-    if (this.plugin.settings.useEarthData === true && op.kind === "name") {
+    if (this.earthWritable(p) && op.kind === "name") {
       // 名称：图数据模式下写 earth.yaml 的 name（空 = 未命名，显示回落文件名）。
       // earth.yaml 一个点一条，多地点条目也不区分顶层 / 列表项。
       const beforeName = p.name ?? "";
       const afterName = (op.value ?? "").trim();
       const applyName = async (v: string) => {
+        if (!(await this.ensureEarth(p))) return false;
         const fresh = await writePlaceFields(
           this.app,
           p.path,
@@ -4317,14 +4386,16 @@ export class FangyuMapView extends ItemView {
         p.label = v || p.title;
         return true;
       };
-      if (!(await applyName(afterName))) return fail("图数据里找不到这个点，未写入");
-      this.pushOp(
-        op.value ? `改名称 · ${label}` : `清空名称 · ${label}`,
-        async () => { await applyName(beforeName); },
-        async () => { await applyName(afterName); }
-      );
-      await done();
-      return true;
+      if (await applyName(afterName)) {
+        this.pushOp(
+          op.value ? `改名称 · ${label}` : `清空名称 · ${label}`,
+          async () => { await applyName(beforeName); },
+          async () => { await applyName(afterName); }
+        );
+        await done();
+        return true;
+      }
+      new Notice("方舆：图数据写入失败，本次改回写笔记");
     }
 
     // 多地点条目改名：写条目内 `名称`（不是顶层 `名称:`，那会改到同篇别的点）
@@ -4351,23 +4422,26 @@ export class FangyuMapView extends ItemView {
 
     // 权重：顶层 `权重:` / 列表项条目内权重（1–3 的整数，属性面板已拦非法值）
     if (op.kind === "weight") {
-      if (this.plugin.settings.useEarthData === true) {
+      if (this.earthWritable(p)) {
         // 权重：图数据模式下写入与撤销都只改 earth.yaml 的 weight。
         const beforeWeight = p.weight;
         const afterWeight = Number(op.value);
         const applyWeight = async (v: number) => {
+          if (!(await this.ensureEarth(p))) return false;
           const fresh = await writePlaceFields(this.app, p.path, { weight: v }, this.plugin.index.earthSnapshot);
           if (fresh) this.plugin.index.earthSnapshot = fresh;
           return !!fresh;
         };
-        if (!(await applyWeight(afterWeight))) return fail("图数据里找不到这个点，未写入");
-        this.pushOp(
-          `改权重 · ${label}`,
-          async () => { await applyWeight(beforeWeight); },
-          async () => { await applyWeight(afterWeight); }
-        );
-        await done();
-        return true;
+        if (await applyWeight(afterWeight)) {
+          this.pushOp(
+            `改权重 · ${label}`,
+            async () => { await applyWeight(beforeWeight); },
+            async () => { await applyWeight(afterWeight); }
+          );
+          await done();
+          return true;
+        }
+        new Notice("方舆：图数据写入失败，本次改回写笔记");
       }
       const text = String(op.value);
       if (p.source.field === "list") {
@@ -4397,43 +4471,49 @@ export class FangyuMapView extends ItemView {
       return true;
     }
 
-    if (this.plugin.settings.useEarthData === true && op.kind === "hierarchy") {
+    if (this.earthWritable(p) && op.kind === "hierarchy") {
       // 层级：图数据模式下写入与撤销都只改 earth.yaml 的 where，笔记原文不动。
       // 多地点条目在 earth.yaml 里同样是一个独立 point，所以不区分顶层 / 列表项。
       const beforeWhere: unknown = p.hierarchy;
       const afterWhere: unknown = op.value ?? null;
       const applyWhere = async (v: unknown) => {
+        if (!(await this.ensureEarth(p))) return false;
         const fresh = await writePlaceFields(this.app, p.path, { where: v }, this.plugin.index.earthSnapshot);
         if (fresh) this.plugin.index.earthSnapshot = fresh;
         return !!fresh;
       };
-      if (!(await applyWhere(afterWhere))) return fail("图数据里找不到这个点，未写入");
-      this.pushOp(
-        `改层级 · ${label}`,
-        async () => { await applyWhere(beforeWhere); },
-        async () => { await applyWhere(afterWhere); }
-      );
-      await done();
-      return true;
+      if (await applyWhere(afterWhere)) {
+        this.pushOp(
+          `改层级 · ${label}`,
+          async () => { await applyWhere(beforeWhere); },
+          async () => { await applyWhere(afterWhere); }
+        );
+        await done();
+        return true;
+      }
+      new Notice("方舆：图数据写入失败，本次改回写笔记");
     }
 
-    if (op.kind === "coord" && this.plugin.settings.useEarthData === true) {
+    if (op.kind === "coord" && this.earthWritable(p)) {
       // 属性面板的坐标 op：写入与撤销都走图数据，不碰笔记原文。
       const beforeLat = p.lat;
       const beforeLng = p.lng;
       const apply = async (a: number, b: number) => {
+        if (!(await this.ensureEarth(p))) return false;
         const fresh = await writePlaceCoord(this.app, p.path, a, b, this.plugin.index.earthSnapshot);
         if (fresh) this.plugin.index.earthSnapshot = fresh;
         return !!fresh;
       };
-      if (!(await apply(op.lat, op.lng))) return fail("图数据里找不到这个点，未写入");
-      this.pushOp(
-        `改坐标 · ${label}`,
-        async () => { await apply(beforeLat, beforeLng); },
-        async () => { await apply(op.lat, op.lng); }
-      );
-      await done();
-      return true;
+      if (await apply(op.lat, op.lng)) {
+        this.pushOp(
+          `改坐标 · ${label}`,
+          async () => { await apply(beforeLat, beforeLng); },
+          async () => { await apply(op.lat, op.lng); }
+        );
+        await done();
+        return true;
+      }
+      new Notice("方舆：图数据写入失败，本次改回写笔记");
     }
 
     let what = "";
@@ -4478,7 +4558,12 @@ export class FangyuMapView extends ItemView {
   ): Promise<void> {
     if (!places.length) return;
 
-    if (this.plugin.settings.useEarthData === true) {
+    if (this.plugin.earthMode && places.every((p) => this.earthWritable(p))) {
+      // 缺点的先补上；补不上就跳过，绝不假装写入。
+      for (const p of places) {
+        const snap = this.plugin.index.earthSnapshot;
+        if (snap && !findEarthPointId(parseEarthBody(snap.text), p.path)) await this.ensureEarth(p);
+      }
       const snap = this.plugin.index.earthSnapshot;
       if (!snap) {
         new Notice("方舆：找不到图数据文件，样式未写入");
@@ -7538,7 +7623,13 @@ private gridBreath(): number {
       return "";
     }
 
-    // 新笔记收进目标层 + 重建 + 选中：与「已有笔记注入」共用同一段收尾
+    // 新笔记收进目标层 + 重建 + 选中：与「已有笔记注入」共用同一段收尾。
+    // 图数据模式先把点补进 earth.yaml，否则重建时它不在图数据里，仍会回退笔记。
+    if (this.plugin.settings.useEarthData === true && !this.currentWorld) {
+      if (!(await this.syncNewPlaceToEarth(path, lat, lng, d))) {
+        new Notice("方舆：图数据没写进去，本次先以笔记字段兜底；可用「图数据：把缺失的标点补进 earth.yaml」补上", 9000);
+      }
+    }
     return this.finishPlace(path, d.layer, true);
   }
 
@@ -7767,7 +7858,61 @@ private gridBreath(): number {
       return false;
     }
     const layer = String(fm["图层"] ?? fm["分组"] ?? d.layer).trim() || d.layer;
+    // 图数据模式：笔记里的旧字段仍写（兜底），同时把点补进 earth.yaml。
+    // 一篇笔记多个点时 earth 的 note 唯一键装不下，明确跳过并提示。
+    if (this.plugin.settings.useEarthData === true && !this.currentWorld) {
+      if (places.length > 1) {
+        new Notice("方舆：这篇笔记有多个点，图数据一个笔记只能放一个点；本次继续以笔记为准", 8000);
+      } else if (!(await this.syncNewPlaceToEarth(file.path, lat, lng, d))) {
+        new Notice("方舆：图数据没写进去，本次先以笔记字段兜底；可用「图数据：把缺失的标点补进 earth.yaml」补上", 9000);
+      }
+    }
     await this.finishPlace(file.path, layer, false);
+    return true;
+  }
+
+  /** 新建 / 注入后把点同步进 earth.yaml：没有就追加，有就更新 at / 图层 / 层级 / 年代 / 图标。
+   *  `lat/lng` 是地图显示坐标（GCJ-02），图数据层由 earthPointForNewPlace 转 WGS-84。 */
+  private async syncNewPlaceToEarth(
+    path: string,
+    lat: number,
+    lng: number,
+    d: NewPlaceData
+  ): Promise<boolean> {
+    const snap = this.plugin.index.earthSnapshot;
+    if (!snap) return false;
+    const doc = parseEarthBody(snap.text);
+    const ids = (Array.isArray(doc.points) ? doc.points : [])
+      .map((p) => (typeof p?.id === "string" ? p.id : ""))
+      .filter(Boolean);
+    const point = earthPointForNewPlace({
+      path,
+      lat,
+      lng,
+      layer: d.layer,
+      hierarchy: d.hierarchy,
+      exists: d.exists,
+      icon: d.icon,
+      existingIds: ids,
+    });
+    const res = await ensureEarthPointForNote(
+      this.app,
+      {
+        note: path,
+        point,
+        // 已有点只更新用户这次明确填了的字段，避免把原有年代 / 层级 / 样式清空。
+        fields: {
+          at: point.at,
+          ...(d.layer ? { group: d.layer } : {}),
+          ...(d.hierarchy ? { where: d.hierarchy } : {}),
+          ...(d.exists ? { span: point.span } : {}),
+          ...(d.icon ? { look: point.look } : {}),
+        },
+      },
+      snap
+    );
+    if (!res.snapshot) return false;
+    this.plugin.index.earthSnapshot = res.snapshot;
     return true;
   }
 
@@ -8844,15 +8989,20 @@ private gridBreath(): number {
     const beforeLat = p.lat;
     const beforeLng = p.lng;
 
-    if (this.plugin.settings.useEarthData === true) {
+    let earthWrote = false;
+    if (this.earthWritable(p)) {
       // 图数据模式：坐标写进 方舆/earth.yaml，笔记 frontmatter 一个字不动。
-      const fresh = await writePlaceCoord(this.app, p.path, lat, lng, this.plugin.index.earthSnapshot);
-      if (!fresh) {
-        new Notice("方舆：图数据里找不到这个点，未写入");
-        return;
+      // 点不在图数据里就先补一条；补/写失败则回退笔记，保证拖完一定落地。
+      if (await this.ensureEarth(p)) {
+        const fresh = await writePlaceCoord(this.app, p.path, lat, lng, this.plugin.index.earthSnapshot);
+        if (fresh) {
+          this.plugin.index.earthSnapshot = fresh;
+          earthWrote = true;
+        }
       }
-      this.plugin.index.earthSnapshot = fresh;
-    } else {
+      if (!earthWrote) new Notice("方舆：图数据写入失败，本次改回写笔记");
+    }
+    if (!earthWrote) {
       const r = await patchNote(this.app, p.path, (raw) => rewriteCoord(raw, p, lat, lng));
       if (!r.ok) return;
       if (r.reason === "patch-null") {

@@ -206,8 +206,10 @@ export interface FangyuSettings {
   /** 演出数据落盘（v1）：轨道只写 `方舆/演出/`，顺序由 `index.json` 接管。
    *  默认开启；关闭 = 轨道/顺序只读（笔记 `轨道:` 只作只读回退，已写下的文件保留、不回删）。 */
   schemaV1?: boolean;
-  /** 图数据只读接线（P0-1 第 6 步第一批）：默认关；关时完全走笔记索引。 */
+  /** 图数据（点位单一真源）：默认开；关时完全走笔记索引，读写都回退笔记。 */
   useEarthData?: boolean;
+  /** 一次性迁移标记：扶正后把旧的 useEarthData=false 强制切到 true；之后用户手动关掉不再覆盖。 */
+  earthPrimaryMigrated?: boolean;
   /** 用户最后一次手选年份：数字 = 该年；null = 全部年代；undefined = 从未手选过。
    *  自动播放/演出切场不写这里，避免下次重开停在自动初始化的上限年。 */
   lastUserYear?: number | null;
@@ -382,7 +384,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   showPlWidth: 198,
   showOrder: {},
   schemaV1: true,
-  useEarthData: false,
+  useEarthData: true,
   activeScene: "",
   browseScope: "",
   browseScopeName: "",
@@ -835,12 +837,12 @@ export class FangyuSettingTab extends PluginSettingTab {
           })
       );
 
-    containerEl.createEl("h3", { text: "图数据（迁移中）" });
+    containerEl.createEl("h3", { text: "图数据" });
 
     new Setting(containerEl)
-      .setName("从 方舆/earth.yaml 读标点（只读）")
+      .setName("标点以 方舆/earth.yaml 为准")
       .setDesc(
-        "开启后，标点的坐标 / 年代 / 图层 / 外观改从图数据文件读；笔记里的旧字段仍保留作回退，不会被改写。⚠ 迁移对照期：目前只有拖点改坐标与它的撤销会写回图数据，改年代 / 名称 / 样式仍写笔记、不会上图。关闭 = 完全走原来的笔记索引，出问题关掉即可。"
+        "开启后，标点的坐标 / 年代 / 图层 / 层级 / 权重 / 名称 / 外观从图数据读；新建标点、批量坐标化、拖点、属性面板、批量表（换层 / 改类型除外）都写回图数据。路线与演出仍留在笔记 / 演出 JSON。一篇笔记多个点的旧笔记继续读笔记，不会被图数据覆盖。图数据缺失或结构错误时，读写都自动回退笔记。"
       )
       .addToggle((t) =>
         t.setValue(this.plugin.settings.useEarthData === true).onChange(async (v) => {
@@ -852,7 +854,7 @@ export class FangyuSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("后台备份（插件管理）")
-      .setDesc("备份放在库根隐藏目录，最近 10 份、同一天只留最后一份，平时无需理会。")
+      .setDesc("图数据备份放在库根隐藏目录，最近 10 份、同一天只留最后一份，平时无需理会。")
       .addButton((b) =>
         b.setButtonText("查看备份").onClick(async () => {
           const list = await listEarthBackups(this.plugin.app);

@@ -2,7 +2,8 @@ import { initDiagTrace, diagFile } from "./util/diagTrace";
 import { App, Modal, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { rewriteCoord } from "./index/coordWrite";
-import { writePlaceCoord } from "./write/placeCoordWrite";
+import { writePlaceCoord, ensureEarthPointForPlace } from "./write/placeCoordWrite";
+import { patchNote } from "./write/noteWrite";
 import { PlaceIndex, type Place } from "./index/placeIndex";
 import { ExistNoticeGate, existNoticeText, existStatusText, summarizeExistIssues } from "./index/existNotice";
 import { CoordEdit, EditHistory, type ShowOp, type ShowOrderOp } from "./edit/history";
@@ -20,6 +21,13 @@ import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { presetAvailable } from "./pack/preset";
 import { openPresetBrowser, PresetIntroModal } from "./ui/presetBrowser";
 import { sanitizeMasks } from "./history/mask";
+import { EARTH_PATH, earthPointForNote, earthPointFromPlace } from "./store/earthStore";
+import {
+  appendEarthPoints,
+  ensureEarthPointForNote,
+  parseEarthBody,
+  readEarthSnapshot,
+} from "./store/earthWriter";
 import { openQuickJump } from "./ui/quickJump";
 import { buildDeepLink, parseDeepLinkParams } from "./core/deepLink";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
@@ -82,6 +90,11 @@ export default class FangyuPlugin extends Plugin {
   };
   /** 上次同步的轨道/顺序指纹：只有真的变了才重绘视图，避免每次元数据变更都多刷一遍。 */
   private showRuntimeSig = "";
+
+  /** 图数据真正可用：开关开 + 文件读到且校验通过。缺文件/坏文件时读写两侧都回退笔记。 */
+  get earthMode(): boolean {
+    return this.settings.useEarthData === true && this.index?.earthSnapshot != null;
+  }
 
   async onload() {
     await this.loadSettings();
@@ -566,6 +579,12 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "earth-fill-missing",
+      name: "图数据：把缺失的标点补进 earth.yaml（只增不改）",
+      callback: () => void this.fillMissingEarthPoints(),
+    });
+
+    this.addCommand({
       id: "export-screenshot",
       name: "导出当前地图截图",
       callback: async () => {
@@ -1025,12 +1044,115 @@ export default class FangyuPlugin extends Plugin {
     return stats;
   }
 
+  /** 图数据扶正：把索引里有、earth.yaml 里没有的标点补进去。
+   *  只增不改：已有字段一律不动；一篇笔记多个点跳过（earth 的 note 是唯一键）。 */
+  async fillMissingEarthPoints(): Promise<void> {
+    if (this.settings.useEarthData !== true) {
+      new Notice("方舆：图数据模式已关闭，未执行补点");
+      return;
+    }
+    const snap = await readEarthSnapshot(this.app);
+    if (!snap) {
+      new Notice("方舆：找不到 方舆/earth.yaml，未执行补点");
+      return;
+    }
+    const doc = parseEarthBody(snap.text);
+    const points = Array.isArray(doc.points) ? doc.points : [];
+    const existingNotes = new Set(
+      points
+        .map((p) => (typeof p?.note === "string" ? p.note.replace(/\\/g, "/") : ""))
+        .filter(Boolean)
+    );
+    const ids = points.map((p) => (typeof p?.id === "string" ? p.id : "")).filter(Boolean);
+
+    const byPath = new Map<string, Place[]>();
+    for (const p of this.index.places) {
+      if (p.world) continue; // 图片世界的百分比坐标不属于地球图数据
+      const key = p.path.replace(/\\/g, "/");
+      const list = byPath.get(key) ?? [];
+      list.push(p);
+      byPath.set(key, list);
+    }
+
+    const adds: ReturnType<typeof earthPointFromPlace>[] = [];
+    let multi = 0;
+    for (const [path, list] of byPath) {
+      if (list.length > 1) {
+        multi++;
+        continue;
+      }
+      if (existingNotes.has(path)) continue;
+      const point = earthPointFromPlace(list[0], ids);
+      ids.push(point.id);
+      adds.push(point);
+    }
+
+    if (!adds.length) {
+      new Notice(
+        `方舆：没有需要补的标点${multi ? `；${multi} 篇多地点笔记继续读笔记` : ""}`,
+        8000
+      );
+      return;
+    }
+
+    const result = await appendEarthPoints(this.app, adds, snap);
+    if (!result?.wrote) {
+      new Notice("方舆：补点失败，图数据未改动", 8000);
+      return;
+    }
+    const after = await readEarthSnapshot(this.app);
+    this.index.earthSnapshot = after;
+    if (after) {
+      const beforeText = snap.text;
+      const afterText = after.text;
+      this.history.pushGeneric({
+        kind: "generic",
+        label: `图数据补 ${result.addedIds.length} 个点`,
+        at: Date.now(),
+        undo: async () => {
+          await this.app.vault.adapter.write(EARTH_PATH, beforeText);
+          this.index.earthSnapshot = await readEarthSnapshot(this.app);
+          await this.rebuildIndex();
+        },
+        redo: async () => {
+          await this.app.vault.adapter.write(EARTH_PATH, afterText);
+          this.index.earthSnapshot = await readEarthSnapshot(this.app);
+          await this.rebuildIndex();
+        },
+      });
+    }
+    await this.rebuildIndex();
+    new Notice(
+      `方舆：已补 ${result.addedIds.length} 个点${multi ? `；${multi} 篇多地点笔记继续读笔记` : ""}` +
+        (result.issues.length ? `；${result.issues.length} 条未补（${result.issues[0]}）` : ""),
+      10000
+    );
+  }
+
   /** 每次索引重建后：刷新视图 + 体检演出数据（首次迁移也在这里发生）。 */
   private afterIndexChange(): void {
     this.refreshViews();
     this.syncExistNotice();
     this.announceEarthIssues();
+    this.announceEarthMultiPoint();
     void this.syncShowData();
+  }
+
+  /** 一篇笔记多个点：earth 的 note 是唯一键，这些点只能继续读笔记；同一批只提示一次。 */
+  private earthMultiPointSig = "";
+  private announceEarthMultiPoint(): void {
+    const notes = this.index.earthMultiPointNotes;
+    if (!notes.length) {
+      this.earthMultiPointSig = "";
+      return;
+    }
+    const sig = notes.slice().sort().join("|");
+    if (sig === this.earthMultiPointSig) return;
+    this.earthMultiPointSig = sig;
+    new Notice(
+      `方舆：${notes.length} 篇笔记有多个点，图数据一个笔记只能放一个点；这些点继续读笔记，不会被图数据覆盖。`,
+      12000
+    );
   }
 
   /** 图数据校验失败时提示一次（同一批问题只提示一次，修好后重置）。
@@ -1767,14 +1889,28 @@ export default class FangyuPlugin extends Plugin {
     const current = dir === "undo" ? op.after : op.before;
     const target = dir === "undo" ? op.before : op.after;
 
-    if (this.settings.useEarthData === true) {
+    const same = this.index.places.filter((p) => p.path === op.path);
+    if (this.earthMode && same.length <= 1) {
       // 图数据模式：撤销 / 重做同样只写 earth.yaml，笔记 frontmatter 不动。
-      const fresh = await writePlaceCoord(this.app, op.path, target.lat, target.lng, this.index.earthSnapshot);
-      if (!fresh) {
-        new Notice("方舆：图数据里找不到这个点，无法" + (dir === "undo" ? "撤销" : "重做"));
-        return false;
+      // 点不在图数据里就先补一条；补不上再退回笔记。
+      if (same[0]) {
+        const ensured = await ensureEarthPointForPlace(this.app, same[0], this.index.earthSnapshot);
+        if (ensured.snapshot) this.index.earthSnapshot = ensured.snapshot;
       }
-      this.index.earthSnapshot = fresh;
+      const fresh = await writePlaceCoord(this.app, op.path, target.lat, target.lng, this.index.earthSnapshot);
+      if (fresh) {
+        this.index.earthSnapshot = fresh;
+      } else {
+        const file = this.app.vault.getAbstractFileByPath(op.path);
+        if (!(file instanceof TFile)) {
+          new Notice("方舆：原笔记已不存在，无法" + (dir === "undo" ? "撤销" : "重做"));
+          return false;
+        }
+        const r = await patchNote(this.app, op.path, (raw) =>
+          rewriteCoord(raw, op as unknown as Place, target.lat, target.lng)
+        );
+        if (!r.ok) return false;
+      }
     } else {
       const file = this.app.vault.getAbstractFileByPath(op.path);
       if (!(file instanceof TFile)) {
@@ -1903,18 +2039,44 @@ export default class FangyuPlugin extends Plugin {
 
     new BatchCoordModal(this.app, rows, async (chosen) => {
       let n = 0;
+      let earthN = 0;
       for (const r of chosen) {
         const c = r.candidates[r.chosen];
         try {
           const raw = await this.app.vault.read(r.file);
           await this.app.vault.modify(r.file, insertCoordField(raw, c.lat, c.lng));
           n++;
+          // 图数据模式：坐标是截图源，同时把缺失的点补进 earth.yaml；
+          // 图数据缺失 / 写失败时笔记坐标仍在，读侧会回退笔记，不会丢点。
+          if (this.earthMode) {
+            const fm = (this.app.metadataCache.getFileCache(r.file)?.frontmatter ?? {}) as Record<string, unknown>;
+            const text = (v: unknown) => (v == null ? "" : String(v));
+            const snap = this.index.earthSnapshot;
+            const doc = snap ? parseEarthBody(snap.text) : null;
+            const ids = (Array.isArray(doc?.points) ? doc!.points : [])
+              .map((p) => (typeof p?.id === "string" ? p.id : ""))
+              .filter(Boolean);
+            const point = earthPointForNote({
+              path: r.file.path,
+              lng: c.lng,
+              lat: c.lat,
+              layer: text(fm["图层"] ?? fm["分组"]),
+              hierarchy: text(fm["层级"]),
+              exists: text(fm["存在"]),
+              existingIds: ids,
+            });
+            const res = await ensureEarthPointForNote(this.app, { note: r.file.path, point }, snap);
+            if (res.snapshot) {
+              this.index.earthSnapshot = res.snapshot;
+              earthN++;
+            }
+          }
         } catch (e) {
           console.error("[fangyu] 写坐标失败", r.file.path, e);
         }
       }
       await this.rebuildIndex();
-      new Notice(`方舆：已写入 ${n} 条坐标`);
+      new Notice(`方舆：已写入 ${n} 条坐标${earthN ? `，图数据补 ${earthN} 个点` : ""}`);
     }).open();
   }
 
@@ -2102,6 +2264,14 @@ export default class FangyuPlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    // 图数据扶正（2026-11-22）：旧 data.json 里明确写着 false 的也一次性切到 true。
+    // 之后用户手动关掉不再覆盖；earth.yaml 缺失/损坏时读写两侧都会回退笔记。
+    let earthPrimaryMigrated = false;
+    if (this.settings.earthPrimaryMigrated !== true) {
+      this.settings.useEarthData = true;
+      this.settings.earthPrimaryMigrated = true;
+      earthPrimaryMigrated = true;
+    }
     // 手写 / 旧版 data.json 里的蒙版先过一道消毒，避免坏色或超长笔画糊住画布
     this.settings.historyMasks = sanitizeMasks(this.settings.historyMasks);
     // 自定义图标进渲染注册表（Path2D 缓存按它清）
@@ -2140,6 +2310,7 @@ export default class FangyuPlugin extends Plugin {
       this.settings.globeView = "globe";
       await this.saveData(this.settings);
     }
+    if (earthPrimaryMigrated) await this.saveData(this.settings);
   }
 
   /** 串行落盘：调用方可以 `void saveData`，但实际写入按调用顺序排队。

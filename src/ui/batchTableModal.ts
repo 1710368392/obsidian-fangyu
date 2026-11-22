@@ -770,7 +770,7 @@ export class BatchTableModal extends Modal {
     const layersBefore = layerTarget ? JSON.stringify(this.plugin.settings.layers) : null;
     // 图数据模式：批量表的字段改动写进 earth.yaml，不碰笔记。
     // 换层 / 改类型在图数据里没有位置 —— 遇到就整批不动并提示，绝不静默丢掉这两项。
-    if (this.plugin.settings.useEarthData === true && this.tab === "places" && placeChange) {
+    if (this.plugin.earthMode && this.tab === "places" && placeChange) {
       const earth = await applyBatchToEarth(
         this.plugin.app,
         rows as PlaceRow[],
@@ -779,7 +779,7 @@ export class BatchTableModal extends Modal {
       );
       if (earth.unsupported.length) {
         new Notice(
-          "方舆：图数据模式暂不承载「换层 / 改类型」，这一批未写入。请去掉这两项，或在设置里关闭「从 方舆/earth.yaml 读标点」后重试。",
+          "方舆：图数据模式暂不承载「换层 / 改类型」，这一批未写入。请去掉这两项，或在设置里关闭「标点以 方舆/earth.yaml 为准」后重试。",
           10000
         );
         this.mode = "edit";

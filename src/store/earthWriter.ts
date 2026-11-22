@@ -20,7 +20,7 @@ import {
   type PointChanges,
   type EarthWriteResult,
 } from "./earthGuard";
-import { EARTH_PATH } from "./earthStore";
+import { EARTH_PATH, type EarthPoint } from "./earthStore";
 
 /** 后台备份目录：库根点开头，Obsidian 不索引不显示，用户无需管理。 */
 export const EARTH_BACKUP_DIR = ".fangyu-data/备份";
@@ -91,6 +91,16 @@ export async function writeEarthPoints(
   /** 读侧记下的快照；不给就现场读一次（此时冲突检测只能防「读后立刻被改」）。 */
   previous?: EarthSnapshot | null
 ): Promise<EarthWriteResult | null> {
+  return writeEarthDocChanges(app, changes, [], previous);
+}
+
+/** 同时改旧点 + 追加新点；追加点 id/note 冲突时只记 issue，不重复建点。 */
+export async function writeEarthDocChanges(
+  app: App,
+  changes: PointChanges,
+  add: EarthPoint[] = [],
+  previous?: EarthSnapshot | null
+): Promise<EarthWriteResult | null> {
   const before = previous ?? (await readEarthSnapshot(app));
   if (!before) return null;
   return prepareEarthWrite({
@@ -98,10 +108,65 @@ export async function writeEarthPoints(
     backupDir: EARTH_BACKUP_DIR,
     before,
     changes,
+    add,
     parse: parseEarthBody,
     stringify: stringifyEarthDoc,
     io: earthIO(app),
   });
+}
+
+export interface EnsureEarthResult {
+  /** 写后快照；null = 没写成（文件缺失 / 写失败） */
+  snapshot: EarthSnapshot | null;
+  /** true = 这次新建了点位；false = 点已存在（可能更新了字段） */
+  created: boolean;
+  result: EarthWriteResult | null;
+}
+
+function findIdByNote(doc: EarthDoc | null, note: string): string | null {
+  if (!doc || !Array.isArray(doc.points)) return null;
+  const key = note.replace(/\\/g, "/");
+  const hit = doc.points.find(
+    (p) => p && typeof (p as unknown as { note?: unknown }).note === "string" &&
+      String((p as unknown as { note: unknown }).note).replace(/\\/g, "/") === key
+  );
+  return typeof (hit as unknown as { id?: unknown })?.id === "string"
+    ? String((hit as unknown as { id: unknown }).id)
+    : null;
+}
+
+/** 确保一篇笔记在图数据里有点：有就写字段，没有就按传入的 point 追加。 */
+export async function ensureEarthPointForNote(
+  app: App,
+  input: {
+    note: string;
+    point: EarthPoint;
+    /** 点已存在时要更新的字段（坐标 / 层级 / 图层 / 年代 / 外观…） */
+    fields?: Record<string, unknown>;
+  },
+  previous?: EarthSnapshot | null
+): Promise<EnsureEarthResult> {
+  const before = previous ?? (await readEarthSnapshot(app));
+  if (!before) return { snapshot: null, created: false, result: null };
+  const id = findIdByNote(parseEarthBody(before.text), input.note);
+  if (id) {
+    const result = await writeEarthPoints(app, { [id]: input.fields ?? { at: input.point.at } }, before);
+    const snapshot = result?.wrote ? await readEarthSnapshot(app) : null;
+    return { snapshot, created: false, result };
+  }
+  const result = await writeEarthDocChanges(app, {}, [input.point], before);
+  const snapshot = result?.wrote ? await readEarthSnapshot(app) : null;
+  return { snapshot, created: result?.addedIds.length === 1, result };
+}
+
+/** 只增不改：把一批缺失的点一次性追加进图数据。 */
+export async function appendEarthPoints(
+  app: App,
+  points: EarthPoint[],
+  previous?: EarthSnapshot | null
+): Promise<EarthWriteResult | null> {
+  if (!points.length) return null;
+  return writeEarthDocChanges(app, {}, points, previous);
 }
 
 export interface EarthBackupItem {

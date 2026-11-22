@@ -717,6 +717,8 @@ export class PlaceIndex {
   earthSnapshot: EarthSnapshot | null = null;
   /** 最近一次图数据校验的结论：有 error 说明已回退笔记，状态栏据此提示一次。 */
   earthIssues: EarthIssue[] = [];
+  /** 一篇笔记多个点：earth 一个 note 只能放一个点，这些点继续走笔记解析。 */
+  earthMultiPointNotes: string[] = [];
   setEarthDataEnabled(on: boolean) {
     this.useEarthData = on;
   }
@@ -1342,22 +1344,30 @@ export class PlaceIndex {
       try {
         const earthText = await this.app.vault.adapter.read(EARTH_PATH);
         const earthStat = await this.app.vault.adapter.stat(EARTH_PATH);
-        this.earthSnapshot = earthStat ? snapshotOf({ text: earthText, mtime: earthStat.mtime }) : null;
         const inspected = inspectEarthText(earthText);
         this.earthIssues = inspected.issues;
         const doc = inspected.doc;
-        if (doc?.points?.length) {
-          const merged = applyEarthPoints(out, doc.points).places;
-          out.splice(0, out.length, ...merged);
+        if (doc?.points?.length && earthStat) {
+          // 只有校验通过、真正拿来覆盖时才记快照；否则写侧也必须回退笔记，
+          // 不然会出现「读侧用笔记、写侧改图数据」的半迁移状态。
+          this.earthSnapshot = snapshotOf({ text: earthText, mtime: earthStat.mtime });
+          const applied = applyEarthPoints(out, doc.points);
+          out.splice(0, out.length, ...applied.places);
+          this.earthMultiPointNotes = applied.multiPointNotes;
+        } else {
+          this.earthSnapshot = null;
+          this.earthMultiPointNotes = [];
         }
       } catch {
         // 读不到就当图数据不存在，保持旧行为，不抛错、不写盘
         this.earthSnapshot = null;
         this.earthIssues = [];
+        this.earthMultiPointNotes = [];
       }
     } else {
       this.earthSnapshot = null;
       this.earthIssues = [];
+      this.earthMultiPointNotes = [];
     }
     this.places = out;
     this.routes = resolveRoutes(rawRoutes, out);

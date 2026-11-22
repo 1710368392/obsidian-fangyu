@@ -14,7 +14,8 @@
 
 import { load as yamlLoad } from "js-yaml";
 import { validateEarthDoc, type EarthIssue } from "./earthValidate";
-import { wgs84ToGcj02 } from "../geo/gcj02";
+import { gcj02ToWgs84, wgs84ToGcj02 } from "../geo/gcj02";
+import { parseExistSpans } from "../core/geo/year";
 import type { Place, PlaceStyle } from "../index/placeIndex";
 
 export const EARTH_PATH = "方舆/earth.yaml";
@@ -44,6 +45,7 @@ export interface EarthPoint {
   group?: string | null;
   weight?: number;
   look?: EarthLook | null;
+  [key: string]: unknown;
 }
 
 export interface EarthDoc {
@@ -159,9 +161,13 @@ export interface ApplyEarthResult {
   matched: number;
   /** 图数据里有、但笔记索引里找不到的路径（只报告，不新增点） */
   unmatched: string[];
+  /** 一篇笔记有多个点：图数据一个 note 只能放一个点，这些点继续走笔记解析 */
+  multiPointNotes: string[];
 }
 
-/** 按 note === Place.path 逐点覆盖；没匹配上的点位原样保留，图数据多出来的点只报告不新建。 */
+/** 按 note === Place.path 逐点覆盖；没匹配上的点位原样保留，图数据多出来的点只报告不新建。
+ *  一篇笔记多个点时**不覆盖**（earth 的 note 是唯一键），并记入 multiPointNotes。
+ */
 export function applyEarthPoints(places: Place[], points: EarthPoint[]): ApplyEarthResult {
   const byPath = new Map<string, EarthPoint>();
   for (const p of points) {
@@ -169,12 +175,23 @@ export function applyEarthPoints(places: Place[], points: EarthPoint[]): ApplyEa
       byPath.set(p.note.replace(/\\/g, "/"), p);
     }
   }
+  const count = new Map<string, number>();
+  for (const pl of places) {
+    if (pl.world) continue; // 图片世界的百分比坐标不属于地球图数据
+    const k = (pl.path || "").replace(/\\/g, "/");
+    count.set(k, (count.get(k) ?? 0) + 1);
+  }
+  const multiPointNotes = [...count.entries()].filter(([, n]) => n > 1).map(([k]) => k);
+  const multi = new Set(multiPointNotes);
+
   const used = new Set<string>();
   const out = places.map((pl) => {
+    if (pl.world) return pl;
     const key = (pl.path || "").replace(/\\/g, "/");
     const ep = byPath.get(key);
     if (!ep) return pl;
     used.add(key);
+    if (multi.has(key)) return pl;
     const merged = { ...pl, ...earthPointPatch(ep) };
     // 名称覆盖后显示名跟着走；清空则回落文件名
     if (typeof merged.name === "string") merged.label = merged.name || pl.title;
@@ -184,5 +201,110 @@ export function applyEarthPoints(places: Place[], points: EarthPoint[]): ApplyEa
     places: out,
     matched: used.size,
     unmatched: [...byPath.keys()].filter((k) => !used.has(k)),
+    multiPointNotes,
   };
+}
+
+/** 与迁移脚本 tools/migrate-earth.mjs 同一个短码算法：同一篇笔记永远得到同一个 id。 */
+export function earthIdForNote(path: string): string {
+  let h = 0x811c9dc5;
+  const s = path.replace(/\\/g, "/");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return "p" + h.toString(36).padStart(7, "0").slice(-6);
+}
+
+/** 生成不与现有 id 冲突的新点 id；撞了就追加 -2 / -3。 */
+export function nextEarthId(path: string, existing: Iterable<string>): string {
+  const used = new Set(existing);
+  const base = earthIdForNote(path);
+  if (!used.has(base)) return base;
+  for (let i = 2; ; i++) {
+    const id = `${base}-${i}`;
+    if (!used.has(id)) return id;
+  }
+}
+
+/** `存在:` 段表 → earth 的 span 形态（单段 [a,b]，多段 [[a,b],...]）。 */
+export function earthSpanOfPlace(p: Place): EarthPoint["span"] {
+  const spans = p.spans?.length ? p.spans : p.start == null && p.end == null ? [] : [{ start: p.start, end: p.end }];
+  if (!spans.length) return null;
+  if (spans.length === 1) return [spans[0].start, spans[0].end];
+  return spans.map((s) => [s.start, s.end] as [number | null, number | null]);
+}
+
+/** 一个已解析的 Place → 图数据点位；只写有效字段，不把 undefined 落盘。 */
+export function earthPointFromPlace(p: Place, existingIds: Iterable<string> = []): EarthPoint {
+  const look: EarthLook = {};
+  if (p.style) {
+    for (const key of ["color", "shape", "size", "stroke", "icon", "opacity", "labelSize"] as const) {
+      const v = p.style[key];
+      if (v !== undefined) (look as Record<string, unknown>)[key] = v;
+    }
+  }
+  if (p.icon && !look.icon) look.icon = p.icon;
+  const point: EarthPoint = {
+    id: nextEarthId(p.path, existingIds),
+    note: p.path,
+    at: [p.lng, p.lat],
+    crs: p.crs || "wgs84",
+    span: earthSpanOfPlace(p),
+    where: p.hierarchy || null,
+    group: p.layer || null,
+    look: Object.keys(look).length ? look : null,
+  };
+  if (p.name) point.name = p.name;
+  if (p.manualWeight != null) point.weight = p.manualWeight;
+  return point;
+}
+
+/** 新建标点：地图给的是 GCJ-02 显示坐标，图数据层统一存 WGS-84。 */
+export function earthPointForNewPlace(o: {
+  path: string;
+  lat: number;
+  lng: number;
+  layer?: string;
+  hierarchy?: string;
+  exists?: string;
+  icon?: string;
+  name?: string;
+  existingIds?: Iterable<string>;
+}): EarthPoint {
+  const [lng, lat] = gcj02ToWgs84(o.lng, o.lat);
+  return earthPointForNote({ ...o, lng, lat, crs: "wgs84" });
+}
+
+/** 按“已经是 WGS-84”的坐标建点；批量坐标化（地名库）走这里。 */
+export function earthPointForNote(o: {
+  path: string;
+  lng: number;
+  lat: number;
+  crs?: string;
+  layer?: string;
+  hierarchy?: string;
+  exists?: string;
+  icon?: string;
+  name?: string;
+  existingIds?: Iterable<string>;
+}): EarthPoint {
+  const parsed = o.exists ? parseExistSpans(o.exists, false) : null;
+  const span: EarthPoint["span"] = parsed?.spans?.length
+    ? parsed.spans.length === 1
+      ? [parsed.spans[0].start, parsed.spans[0].end]
+      : parsed.spans.map((s) => [s.start, s.end] as [number | null, number | null])
+    : null;
+  const point: EarthPoint = {
+    id: nextEarthId(o.path, o.existingIds ?? []),
+    note: o.path,
+    at: [o.lng, o.lat],
+    crs: o.crs || "wgs84",
+    span,
+    where: o.hierarchy || null,
+    group: o.layer || null,
+    look: o.icon ? { icon: o.icon } : null,
+  };
+  if (o.name) point.name = o.name;
+  return point;
 }

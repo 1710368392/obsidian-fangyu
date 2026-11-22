@@ -15,8 +15,12 @@ import {
   readEarthSnapshot,
   parseEarthBody,
   writeEarthPoints,
+  ensureEarthPointForNote,
+  type EnsureEarthResult,
 } from "../store/earthWriter";
+import { earthPointFromPlace } from "../store/earthStore";
 import type { EarthDoc, EarthSnapshot, PointChanges } from "../store/earthGuard";
+import type { Place } from "../index/placeIndex";
 
 /** 纯函数：按笔记路径找图数据里的点位 id。 */
 export function findEarthPointId(doc: EarthDoc | null, path: string): string | null {
@@ -49,6 +53,22 @@ export async function writePlaceFields(
   // 返回写后的新快照：调用方必须回写 index.earthSnapshot，
   // 否则下一次写入还拿旧快照比对，会被自己刚写的文件误判成「外部改动」。
   return readEarthSnapshot(app);
+}
+
+/** 图数据里没有这个点时补一条（只增不改已有字段）；有就原样返回。 */
+export async function ensureEarthPointForPlace(
+  app: App,
+  place: Place,
+  before?: EarthSnapshot | null
+): Promise<EnsureEarthResult> {
+  const snap = before ?? (await readEarthSnapshot(app));
+  if (!snap) return { snapshot: null, created: false, result: null };
+  const doc = parseEarthBody(snap.text);
+  const ids = (Array.isArray(doc.points) ? doc.points : [])
+    .map((p) => (typeof p?.id === "string" ? p.id : ""))
+    .filter(Boolean);
+  const point = earthPointFromPlace(place, ids);
+  return ensureEarthPointForNote(app, { note: place.path, point }, snap);
 }
 
 /** 笔记侧样式操作的宽松形态（与 PlaceAppearanceOp 结构兼容，避免本模块 import obsidian）。 */

@@ -61,6 +61,8 @@ export interface EarthLogEntry {
   conflict: boolean;
   snapshotPath: string | null;
   changedIds: string[];
+  /** 本次追加的新点 id（只增不改的迁移/新建用） */
+  addedIds?: string[];
   issues: string[];
 }
 
@@ -70,6 +72,8 @@ export interface EarthWriteInput {
   /** 上次读到的快照，由读侧记录并一路带到写侧。 */
   before: EarthSnapshot;
   changes: PointChanges;
+  /** 本次要追加的新点；id / note 冲突时不追加，记一条 issue。 */
+  add?: EarthPoint[];
   parse: (text: string) => EarthDoc;
   stringify: (doc: EarthDoc) => string;
   io: EarthIO;
@@ -82,6 +86,8 @@ export interface EarthWriteResult {
   notice: string;
   issues: string[];
   doc: EarthDoc | null;
+  /** 本次追加成功的新点 id */
+  addedIds: string[];
   /** 只返回「建议删除」的清单；删文件由调用方在确认后执行。 */
   prune: string[];
   log: EarthLogEntry | null;
@@ -118,12 +124,20 @@ export function splitHeader(text: string): { header: string; body: string } {
 /** 以磁盘最新版本为底，只覆盖本次改动的字段；用户手改、新增点与其它顶层字段全部保留。 */
 export function mergeEarthDoc(
   current: EarthDoc,
-  changes: PointChanges
-): { doc: EarthDoc; issues: string[] } {
+  changes: PointChanges,
+  add: EarthPoint[] = []
+): { doc: EarthDoc; issues: string[]; addedIds: string[] } {
   const issues: string[] = [];
+  const addedIds: string[] = [];
   const points = (Array.isArray(current.points) ? current.points : []).map((p) => ({ ...p }));
   const byId = new Map<string, EarthPoint>();
-  for (const p of points) if (p && typeof p.id === "string") byId.set(p.id, p);
+  const byNote = new Map<string, EarthPoint>();
+  for (const p of points) {
+    if (p && typeof p.id === "string") byId.set(p.id, p);
+    if (p && typeof (p as unknown as { note?: unknown }).note === "string") {
+      byNote.set(String((p as unknown as { note: unknown }).note).replace(/\\/g, "/"), p);
+    }
+  }
 
   for (const [id, patch] of Object.entries(changes)) {
     const target = byId.get(id);
@@ -139,7 +153,33 @@ export function mergeEarthDoc(
       target[key] = value;
     }
   }
-  return { doc: { ...current, points }, issues };
+
+  for (const raw of add) {
+    if (!raw || typeof raw.id !== "string" || !raw.id) {
+      issues.push("新点缺少 id，未追加");
+      continue;
+    }
+    const note = typeof raw.note === "string" ? raw.note.replace(/\\/g, "/") : "";
+    if (!note) {
+      issues.push(`新点 ${raw.id} 缺少 note，未追加`);
+      continue;
+    }
+    if (byId.has(raw.id)) {
+      issues.push(`新点 id ${raw.id} 已存在，未追加`);
+      continue;
+    }
+    if (byNote.has(note)) {
+      issues.push(`笔记 ${note} 已有图数据点，未重复追加`);
+      continue;
+    }
+    const point = { ...raw, note };
+    points.push(point);
+    byId.set(point.id, point);
+    byNote.set(note, point);
+    addedIds.push(point.id);
+  }
+
+  return { doc: { ...current, points }, issues, addedIds };
 }
 
 export type BackupKind = "earth" | "earth-verified" | "earth-conflict" | "other";
@@ -197,7 +237,7 @@ function stampOf(d: Date): string {
 
 /** 一次完整写流程：比对 → 留底 → 合并 → 写回（保留头部）→ 记日志 → 算轮换清单。 */
 export async function prepareEarthWrite(input: EarthWriteInput): Promise<EarthWriteResult> {
-  const { io, dataPath, backupDir, before, changes, parse, stringify } = input;
+  const { io, dataPath, backupDir, before, changes, add, parse, stringify } = input;
   const changedIds = Object.keys(changes);
   const result: EarthWriteResult = {
     wrote: false,
@@ -206,6 +246,7 @@ export async function prepareEarthWrite(input: EarthWriteInput): Promise<EarthWr
     notice: "",
     issues: [],
     doc: null,
+    addedIds: [],
     prune: [],
     log: null,
   };
@@ -229,17 +270,21 @@ export async function prepareEarthWrite(input: EarthWriteInput): Promise<EarthWr
     return result;
   }
 
-  const merged = mergeEarthDoc(currentDoc, changes);
+  const merged = mergeEarthDoc(currentDoc, changes, add);
   result.issues.push(...merged.issues);
   result.doc = merged.doc;
+  result.addedIds = merged.addedIds;
 
+  const total = changedIds.length + merged.addedIds.length;
   if (result.conflict) {
     const snapshotPath = `${backupDir}/earth-conflict-${stampOf(io.now())}.yaml`;
     await io.write(snapshotPath, current.text);
     result.snapshotPath = snapshotPath;
-    result.notice = conflictNotice(changedIds.length);
+    result.notice = conflictNotice(changedIds.length + merged.addedIds.length);
   } else {
-    result.notice = changedIds.length ? `方舆：已写入 ${changedIds.length} 处改动` : "";
+    result.notice = total
+      ? `方舆：已写入 ${changedIds.length} 处改动${merged.addedIds.length ? `，新增 ${merged.addedIds.length} 个点` : ""}`
+      : "";
   }
 
   await io.write(dataPath, header + stringify(merged.doc));
@@ -250,6 +295,7 @@ export async function prepareEarthWrite(input: EarthWriteInput): Promise<EarthWr
     conflict: result.conflict,
     snapshotPath: result.snapshotPath,
     changedIds,
+    addedIds: merged.addedIds,
     issues: result.issues,
   };
   await io.appendLog(`${backupDir}/operations.jsonl`, JSON.stringify(log) + "\n");
