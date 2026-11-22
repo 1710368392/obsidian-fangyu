@@ -99,11 +99,34 @@ export async function cdpEval(expr) {
   });
 }
 
+/** 指定页面（例如设置窗口）执行 JS。 */
+export async function cdpEvalOn(pick, expr) {
+  return withPage(
+    async (cdp) => {
+      const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+      if (r.result?.exceptionDetails) return { __exception: (r.result.exceptionDetails.exception?.description || '').slice(0, 500) };
+      return r.result?.result?.value;
+    },
+    { pick }
+  );
+}
+
 export async function cdpScreenshot() {
   return withPage(async (cdp) => {
     const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
     return Buffer.from(r.result?.data ?? r.data, 'base64');
   });
+}
+
+/** 指定页面截图。 */
+export async function cdpScreenshotOn(pick) {
+  return withPage(
+    async (cdp) => {
+      const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      return Buffer.from(r.result?.data ?? r.data, 'base64');
+    },
+    { pick }
+  );
 }
 
 export { httpJson };

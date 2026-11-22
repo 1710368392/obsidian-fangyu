@@ -142,7 +142,10 @@ import {
 } from "./render/routes";
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
-import { isTerrainSetMeta, type TerrainLayer } from "./render/terrain";
+import { isTerrainSetMeta, isTerrainTileSet, type TerrainLayer } from "./render/terrain";
+import { TerrainTileStore, tileFade, type TerrainTileSource } from "./terrainTiles";
+import { terrainPackSources } from "./terrainPack";
+import { releaseTerrainGLTile } from "./render/globeTerrainGL";
 import { drawWaterFlat, drawWaterGlobe, isWaterData, type WaterData } from "./render/water";
 import {
   buildPeriodScale,
@@ -452,6 +455,10 @@ export class FangyuMapView extends ItemView {
   /** 地形晕渲：本地预烘焙图像 + 元数据；加载失败保持 null，退回简图 */
   private terrainLayers: TerrainLayer[] | null = null;
   private terrainLoading: Promise<boolean> | null = null;
+  /** 地形分块：按球面视野懒加载，z7/z9 高清补丁 */
+  private terrainTiles: TerrainTileStore | null = null;
+  private terrainTileLoading: Promise<void> | null = null;
+  private terrainTileGen = 0;
   /** 离线水系（河流 / 湖泊），只读 */
   private water: WaterData | null = null;
   private waterLoading: Promise<boolean> | null = null;
@@ -5957,6 +5964,7 @@ private gridBreath(): number {
 
   /** 简图：实现搬到 render/flatRender.ts，这里只装当前帧上下文。 */
   private drawOutline(ctx: CanvasRenderingContext2D) {
+    this.syncTerrainTiles();
     renderFlat(ctx, {
       w: this.w,
       h: this.h,
@@ -6033,6 +6041,7 @@ private gridBreath(): number {
   /** 球模式渲染：整颗地球（正交投影）。实现搬到 render/globeRender.ts，
    *  这里只负责把当前帧状态装成只读上下文。 */
   private drawGlobe(ctx: CanvasRenderingContext2D) {
+    this.syncTerrainTiles();
     renderGlobe(ctx, {
       w: this.w,
       h: this.h,
@@ -7996,11 +8005,12 @@ private gridBreath(): number {
           const image = await createImageBitmap(new Blob([buf], { type: "image/webp" }));
           loaded.push(
             meta.wrap
-              ? { image, meta, alpha: 0.95, composite: "multiply" }
-              : { image, meta, alpha: 0.92, composite: "source-over" }
+              ? { id: `base:${meta.file}`, image, meta, alpha: 0.95, composite: "multiply" }
+              : { id: `base:${meta.file}`, image, meta, alpha: 0.92, composite: "source-over" }
           );
         }
         this.terrainLayers = loaded;
+        void this.ensureTerrainTiles();
         return true;
       } catch (e) {
         console.warn("[fangyu] 地形数据加载失败", e);
@@ -8012,6 +8022,64 @@ private gridBreath(): number {
       }
     })();
     return this.terrainLoading;
+  }
+
+  /** 读取地形分块清单（内置 + 用户安装包）；失败时静默只用现有三档。 */
+  private async ensureTerrainTiles(): Promise<void> {
+    if (this.terrainTiles) return;
+    if (this.terrainTileLoading) return this.terrainTileLoading;
+    const gen = ++this.terrainTileGen;
+    this.terrainTileLoading = (async () => {
+      const dir = `${this.app.vault.configDir}/plugins/fangyu/data/terrain`;
+      const sources: TerrainTileSource[] = [];
+      try {
+        const raw = await this.app.vault.adapter.read(`${dir}/tiles.json`);
+        const doc: unknown = JSON.parse(raw);
+        if (!isTerrainTileSet(doc)) throw new Error("tiles.json 结构不对");
+        sources.push({ dir, tiles: doc.tiles });
+      } catch (e) {
+        console.warn("[fangyu] 地形分块清单缺失或损坏，保持现有三档", e);
+      }
+      try {
+        sources.push(...(await terrainPackSources(this.app)));
+      } catch (e) {
+        console.warn("[fangyu] 读取已安装地形包失败", e);
+      }
+      if (gen !== this.terrainTileGen) return;
+      this.terrainTiles = new TerrainTileStore({
+        readBinary: (p) => this.app.vault.adapter.readBinary(p),
+        invalidate: () => this.invalidate(),
+        onEvict: (id) => releaseTerrainGLTile(id),
+      });
+      this.terrainTiles.setSources(sources);
+      // 清单读完要再画一帧，否则这一帧停在「有 refs、没加载」的状态
+      this.invalidate();
+    })();
+    try {
+      await this.terrainTileLoading;
+    } finally {
+      this.terrainTileLoading = null;
+    }
+  }
+
+  /** 每帧按球面相机刷新可见瓦片；加载完成会 invalidate 下一帧补画。 */
+  private syncTerrainTiles(): void {
+    if (this.plugin.settings.terrainRelief === false || this.plugin.settings.terrainTiles === false) return;
+    if (this.basemap !== "outline" || this.currentWorld) return;
+    if (!this.terrainTiles) {
+      void this.ensureTerrainTiles();
+      return;
+    }
+    this.terrainTiles.sync(this.globeCam(), this.w, this.h);
+  }
+
+  /** 安装/卸载地形包后：丢掉全部瓦片与 GL 纹理，下一帧按新清单重读。 */
+  refreshTerrainTiles(): void {
+    this.terrainTileGen++;
+    this.terrainTiles?.clear();
+    this.terrainTiles = null;
+    this.terrainTileLoading = null;
+    this.invalidate();
   }
 
   /** 加载离线水系包；失败返回 false，不影响地形与笔记。 */
@@ -8059,7 +8127,9 @@ private gridBreath(): number {
   /** 当前主题下的地形图层；深色纸上不加纸色晕渲，避免把整张图压黑。
    *  区域细节层只在中近景生效：世界视角只留全球层，避免亚洲出现一块更深的矩形。 */
   private terrainSet(): TerrainLayer[] | null {
-    if (!this.terrainLayers?.length) return null;
+    const base = this.terrainLayers ?? [];
+    const tiles = this.plugin.settings.terrainTiles === false ? [] : this.terrainTiles?.loadedLayers() ?? [];
+    if (!base.length && !tiles.length) return null;
     const theme = paletteTheme();
     if (theme === "dark") return null;
     const factor = theme === "classic" ? 0.94 : 0.55;
@@ -8067,16 +8137,20 @@ private gridBreath(): number {
     const strength = this.plugin.settings.terrainStrength ?? "normal";
     const mul = strength === "soft" ? 0.78 : strength === "strong" ? 1.28 : 1;
     // 区域高清补丁（minZoom >= 6）在自己烘焙级附近全显；放大到超出约 2.5 档
-    // 后开始淡出（z10 归零）——再放大就是把 z7 纹理拉成糊，留给 G3 的
-    // z8/z9 地形。旧版补丁不参与淡出，球面修好多细节层后 z10.4 会露出糊斑。
+    // 后开始淡出（z10 归零）——再放大就是把 z7 纹理拉成糊，留给 z8/z9 地形。
     const highFade = Math.max(0, Math.min(1, (8.4 - this.zoom) / 1.6));
     const patchFade = Math.max(0, Math.min(1, (10.0 - this.zoom) / 1.5));
-    return this.terrainLayers
+    return [...base, ...tiles]
       .filter((l) => {
         const z = this.zoom;
         return (l.meta.minZoom == null || z >= l.meta.minZoom) && (l.meta.maxZoom == null || z <= l.meta.maxZoom);
       })
       .map((l) => {
+        // 瓦片：按自己的 zoom/minZoom/maxZoom 做交班淡入淡出；不叠主题降权，
+        // 它就是近景主底图，压暗会重新显糊。
+        if (l.meta.tile) {
+          return { ...l, alpha: Math.max(0, Math.min(1, 0.92 * tileFade(this.zoom, l.meta) * mul)) };
+        }
         const isPatch = (l.meta.minZoom ?? 0) >= 6;
         const fade = isPatch ? patchFade : highFade;
         // 高清补丁不受主题降权：它就是近距离的主底图，压到 0.65 会重新显糊。
@@ -8092,6 +8166,7 @@ private gridBreath(): number {
   debugTerrain(): unknown {
     return {
       zoom: this.zoom,
+      tiles: this.terrainTiles?.debug() ?? null,
       loaded: (this.terrainLayers ?? []).map((l) => ({
         file: (l.meta as unknown as { file?: string }).file ?? null,
         zoom: l.meta.zoom,

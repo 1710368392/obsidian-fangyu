@@ -8,6 +8,14 @@ import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
 import { renderBrushLibrary } from "./ui/brushLibrary";
 import { FX_STYLE_OPTIONS } from "./map/fx";
 import type { HistoryMaskStroke } from "./history/mask";
+import { isTerrainTileSet } from "./map/render/terrain";
+import {
+  availableTerrainPacks,
+  installTerrainPack,
+  listInstalledTerrainPacks,
+  removeInstalledTerrainPack,
+  type AvailableTerrainPack,
+} from "./map/terrainPack";
 
 /** 一个可切换的底图世界：真实地理，或一张自有图片 */
 export interface WorldDef {
@@ -171,6 +179,8 @@ export interface FangyuSettings {
   basemapMode: "outline" | "online";
   /** 简图上的离线纸色地形晕渲；球体/平面都生效，全球覆盖。 */
   terrainRelief?: boolean;
+  /** 地形高清瓦片（z7 全球 / z9 中国与可选大洲包）；默认开，关掉回到三档旧图 */
+  terrainTiles?: boolean;
   /** 地形强度：淡 / 标准 / 强 */
   terrainStrength?: "soft" | "normal" | "strong";
   /** 离线河流 / 湖泊（Natural Earth，公有领域） */
@@ -331,6 +341,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   routeOrder: {},
   basemapMode: "outline",
   terrainRelief: false,
+  terrainTiles: true,
   terrainStrength: "normal",
   waterLayer: true,
   historyLayer: false,
@@ -493,6 +504,123 @@ export class FangyuSettingTab extends PluginSettingTab {
             this.plugin.refreshViews();
           })
       );
+
+    // ---------- 地形细节（高清瓦片） ----------
+    containerEl.createEl("h3", { text: "地形细节（高清）" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text:
+        "全球 z7、中国 z9 按球面视野懒加载，只读离线。其他大洲的 z9 包可按需下载安装；" +
+        "关闭总开关会回到全球 z4 / 亚洲 z6 / 中国 z7 三档。",
+    });
+
+    new Setting(containerEl)
+      .setName("启用高清地形瓦片")
+      .setDesc("默认开。关掉后不再加载任何分块，画面与升级前一致。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.terrainTiles !== false).onChange(async (v) => {
+          this.plugin.settings.terrainTiles = v;
+          await this.plugin.saveSettings();
+          this.refreshTerrainPacks();
+        })
+      );
+
+    const builtinTerrain = new Setting(containerEl).setName("内置：全球 z7 / 中国 z9");
+    void (async () => {
+      try {
+        const dir = `${this.app.vault.configDir}/plugins/fangyu/data/terrain`;
+        const doc = JSON.parse(await this.app.vault.adapter.read(`${dir}/tiles.json`));
+        if (!isTerrainTileSet(doc)) throw new Error("tiles.json 结构不对");
+        const parts = (doc.counts ?? []).map((c) => `z${c.zoom} ${c.tiles} 块`).join(" · ");
+        const mb = ((doc.totalBytes ?? 0) / 1048576).toFixed(1);
+        builtinTerrain.setDesc(`${parts || `${doc.tiles.length} 块`}；共 ${mb}MB。`);
+      } catch {
+        builtinTerrain.setDesc("内置清单缺失（data/terrain/tiles.json），请重新部署插件。");
+      }
+    })();
+
+    const availTerrain = new Setting(containerEl).setName("可下载区域");
+    void availableTerrainPacks(this.app).then((list: AvailableTerrainPack[]) => {
+      availTerrain.setDesc(
+        list.length
+          ? list.map((r) => `${r.name} ${(r.bytes / 1048576).toFixed(1)}MB`).join(" · ") +
+              "。下载后在下方「导入数据包」安装。"
+          : "区域清单缺失（data/terrain/regions.json），请重新部署插件。"
+      );
+    });
+
+    const terrainPackBox = containerEl.createDiv({ cls: "fy-set-terrainpacks" });
+    const paintTerrainPacks = async () => {
+      terrainPackBox.empty();
+      let installed: Awaited<ReturnType<typeof listInstalledTerrainPacks>> = [];
+      try {
+        installed = await listInstalledTerrainPacks(this.app);
+      } catch (e) {
+        console.warn("[fangyu] 列出地形包失败", e);
+      }
+      if (!installed.length) {
+        terrainPackBox.createEl("p", {
+          cls: "setting-item-description",
+          text: "尚未安装可选的 z9 大洲包。",
+        });
+        return;
+      }
+      for (const p of installed) {
+        new Setting(terrainPackBox)
+          .setName(p.name)
+          .setDesc(`${p.tiles} 块 · ${(p.bytes / 1048576).toFixed(1)}MB`)
+          .addButton((b) =>
+            b
+              .setButtonText("卸载")
+              .setWarning()
+              .onClick(async () => {
+                if (!window.confirm(`卸载「${p.name}」地形包？卸载后该区域回到 z7。`)) return;
+                try {
+                  await removeInstalledTerrainPack(this.app, p.id);
+                  this.refreshTerrainPacks();
+                  await paintTerrainPacks();
+                  new Notice(`方舆：已卸载 ${p.name}`);
+                } catch (e) {
+                  new Notice(`方舆：卸载失败\n${e instanceof Error ? e.message : String(e)}`, 9000);
+                }
+              })
+          );
+      }
+    };
+    void paintTerrainPacks();
+
+    const terrainInput = containerEl.createEl("input", {
+      attr: { type: "file", accept: ".fypack,application/octet-stream" },
+    });
+    terrainInput.style.display = "none";
+    terrainInput.addEventListener("change", async () => {
+      const f = terrainInput.files?.[0];
+      if (!f) return;
+      try {
+        const rec = await installTerrainPack(this.app, await f.arrayBuffer(), f.name);
+        this.refreshTerrainPacks();
+        await paintTerrainPacks();
+        new Notice(`方舆：已安装 ${rec.name}（${rec.tiles} 块）`);
+      } catch (e) {
+        new Notice(`方舆：安装失败\n${e instanceof Error ? e.message : String(e)}`, 9000);
+      } finally {
+        terrainInput.value = "";
+      }
+    });
+
+    new Setting(containerEl)
+      .setName("导入地形数据包")
+      .setDesc("支持 .fypack（fangyu-terrain-pack/1），每洲一个文件。")
+      .addButton((b) => b.setButtonText("选择文件…").onClick(() => terrainInput.click()));
+
+    new Setting(containerEl)
+      .setName("打开地形下载页")
+      .setDesc("包与下载页放在库文件夹同级的 fangyu-terrain-packs/ 目录。")
+      .addButton((b) => b.setButtonText("打开下载页").onClick(() => this.openTerrainPackPage()));
+
+    new Setting(containerEl)
+      .setName("地形数据来源与许可")
+      .setDesc("AWS Terrain Tiles（SRTM / GMTED2010 / ETOPO1，公有领域高程）；晕渲图由方舆离线烘焙。");
 
     // ---------- 历史政区 ----------
     containerEl.createEl("h3", { text: "历史政区" });
@@ -1020,6 +1148,34 @@ export class FangyuSettingTab extends PluginSettingTab {
   }
 
   /** 把 h3 之后到下一个 h3 之前的节点收进一个可折叠分节；顶部搜索框按名称/说明过滤。 */
+  /** 地形包安装/卸载后：丢掉瓦片缓存与 GL 纹理，下一帧按新清单重读。 */
+  private refreshTerrainPacks() {
+    for (const leaf of this.app.workspace.getLeavesOfType("fangyu-map-view")) {
+      const v = leaf.view as unknown as { refreshTerrainTiles?: () => void };
+      v.refreshTerrainTiles?.();
+    }
+  }
+
+  private openTerrainPackPage() {
+    const base = (this.app.vault.adapter as any).basePath as string | undefined;
+    if (!base) {
+      new Notice("方舆：当前环境没有本地文件系统，无法打开下载页");
+      return;
+    }
+    const root = base.replace(/[\\/][^\\/]+$/, "");
+    const page = `${root}\\fangyu-terrain-packs\\index.html`;
+    try {
+      const req = (window as any).require ?? require;
+      if (!req("fs").existsSync(page)) {
+        new Notice(`方舆：没找到地形下载页\n${page}\n请先运行 tools/build-terrain-packs.py`, 9000);
+        return;
+      }
+      void req("electron").shell.openPath(page);
+    } catch (e) {
+      new Notice(`方舆：打开下载页失败\n${e instanceof Error ? e.message : String(e)}`, 8000);
+    }
+  }
+
   private enhanceSettings(containerEl: HTMLElement, search: HTMLInputElement, countEl: HTMLElement) {
     const searchBar = search.parentElement;
     const blocks = Array.from(containerEl.children).filter(

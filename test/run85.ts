@@ -1,6 +1,14 @@
 // 第 85 组：离线地形晕渲的元数据与屏幕定位。
 import fs from "node:fs";
-import { isTerrainMeta, isTerrainSetMeta, terrainRect, type TerrainMeta, type TerrainSetMeta } from "../src/map/render/terrain";
+import {
+  isTerrainMeta,
+  isTerrainSetMeta,
+  isTerrainTileSet,
+  terrainRect,
+  type TerrainMeta,
+  type TerrainSetMeta,
+  type TerrainTileSet,
+} from "../src/map/render/terrain";
 import { latToWorldY, lngToWorldX } from "../src/geo/mercator";
 
 let pass = 0;
@@ -82,6 +90,22 @@ const meta: TerrainMeta = {
   }
   ok(!isTerrainSetMeta({ version: 1, layers: [] }), "拒绝空图层清单");
   ok(!isTerrainSetMeta({ version: 1, layers: [{ file: "x.webp" }] }), "拒绝缺元数据的图层");
+}
+
+// 分块清单（构建后存在；不存在时视为尚未烘焙，不阻塞其它测试）
+{
+  const p = "data/terrain/tiles.json";
+  if (fs.existsSync(p)) {
+    const doc = JSON.parse(fs.readFileSync(p, "utf8")) as TerrainTileSet;
+    ok(isTerrainTileSet(doc), "tiles.json 合法");
+    ok(doc.tiles.length >= 1, `瓦片数 ${doc.tiles.length}`);
+    ok(doc.tiles.every((t) => t.tile === true && t.feather === 0), "瓦片都带 tile/feather=0");
+    let missing = 0;
+    for (const t of doc.tiles) if (!fs.existsSync(`data/terrain/tiles/${t.file}`)) missing++;
+    ok(missing === 0, "瓦片文件齐全", `缺 ${missing}`);
+    const zs = new Set(doc.tiles.map((t) => t.zoom));
+    ok(zs.size >= 1, `层级 ${[...zs].join(",")}`);
+  }
 }
 
 console.log(`\n地形晕渲：${pass} 项通过，${fail} 项失败`);

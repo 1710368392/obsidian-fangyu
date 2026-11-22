@@ -22,8 +22,34 @@ import math
 import os
 import sys
 import tempfile
+import threading
+import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+try:
+    import requests
+    from requests.adapters import HTTPAdapter
+except Exception:  # noqa: BLE001
+    requests = None
+    HTTPAdapter = None  # type: ignore
+
+_TLS = threading.local()
+
+
+def _session():
+    """每个线程一条 keep-alive 连接；TLS 握手是 1.5s/瓦片的主要来源。"""
+    if requests is None:
+        return None
+    s = getattr(_TLS, "session", None)
+    if s is None:
+        s = requests.Session()
+        adapter = HTTPAdapter(pool_connections=2, pool_maxsize=4, max_retries=0)
+        s.mount("https://", adapter)
+        s.headers.update({"Connection": "keep-alive"})
+        _TLS.session = s
+    return s
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -50,21 +76,28 @@ def tile_bounds(z: int, x0: int, y0: int, tx: int, ty: int) -> dict[str, float]:
     return {"west": west, "east": east, "south": south, "north": north}
 
 
-def download_tile(z: int, x: int, y: int, cache: Path) -> np.ndarray | None:
+def download_tile(z: int, x: int, y: int, cache: Path, attempts: int = 6) -> np.ndarray | None:
     path = cache / str(z) / f"{x}_{y}.png"
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         url = f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
         last = None
-        for _ in range(3):
+        for attempt in range(attempts):
             try:
-                with urllib.request.urlopen(url, timeout=30) as r:
-                    path.write_bytes(r.read())
+                sess = _session()
+                if sess is not None:
+                    r = sess.get(url, timeout=40)
+                    r.raise_for_status()
+                    path.write_bytes(r.content)
+                else:
+                    with urllib.request.urlopen(url, timeout=40) as r:
+                        path.write_bytes(r.read())
                 break
             except Exception as e:  # noqa: BLE001
                 last = e
+                time.sleep(0.4 * (attempt + 1))
         else:
-            print(f"  跳过 {z}/{x}/{y}: {last}", file=sys.stderr)
+            print(f"  下载失败 {z}/{x}/{y}: {last}", file=sys.stderr)
             return None
     try:
         a = np.asarray(Image.open(path).convert("RGB"), dtype=np.float32)
@@ -74,29 +107,65 @@ def download_tile(z: int, x: int, y: int, cache: Path) -> np.ndarray | None:
         return None
 
 
-def build_elevation(z: int, x0: int, y0: int, tx: int, ty: int, cache: Path) -> np.ndarray:
+def build_elevation(z: int, x0: int, y0: int, tx: int, ty: int, cache: Path, workers: int = 10) -> np.ndarray:
     elev = np.zeros((ty * TILE, tx * TILE), dtype=np.float32)
     total = tx * ty
     done = 0
-    for j in range(ty):
-        for i in range(tx):
-            t = download_tile(z, x0 + i, y0 + j, cache)
+    coords = [(i, j) for j in range(ty) for i in range(tx)]
+
+    # 下载是网络等待；AWS 在 8 路并发下会 SSL EOF，4 路更稳。
+    def fetch(ij: tuple[int, int]):
+        i, j = ij
+        return j, i, download_tile(z, x0 + i, y0 + j, cache, attempts=4)
+
+    missing: list[tuple[int, int]] = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for j, i, t in pool.map(fetch, coords):
             if t is not None:
                 elev[j * TILE:(j + 1) * TILE, i * TILE:(i + 1) * TILE] = t
+            else:
+                missing.append((i, j))
             done += 1
             if done % 20 == 0 or done == total:
                 print(f"  高程瓦片 {done}/{total}")
+
+    # 补漏：串行重试，避免把 0 高程烘进图里形成台阶。
+    for round_no in range(1, 4):
+        if not missing:
+            break
+        print(f"  补漏第 {round_no} 轮：{len(missing)} 块")
+        still: list[tuple[int, int]] = []
+        for i, j in missing:
+            t = download_tile(z, x0 + i, y0 + j, cache, attempts=6)
+            if t is None:
+                still.append((i, j))
+            else:
+                elev[j * TILE:(j + 1) * TILE, i * TILE:(i + 1) * TILE] = t
+        missing = still
+    if missing:
+        raise RuntimeError(f"缺少 {len(missing)} 块高程瓦片，停止烘焙：{missing[:6]}")
     return elev
 
 
-def hillshade(elev: np.ndarray, z: int) -> np.ndarray:
+def hillshade(
+    elev: np.ndarray,
+    z: int,
+    norm: tuple[float, float] | None = None,
+    stats: bool = False,
+    row0: int = 0,
+):
     """按 Web Mercator 像素空间计算山体阴影，返回 RGB。
 
     画风（样张 D）：高程分层设色打底，四方向光柔和叠加，再压陡坡与低地。
     分层设色让高原/山地一眼可读，多方向光保证坡向都不断黑，低地回到纸色。
+
+    norm：跨块统一的分位区间；瓦片模式必须先算全局 2/98，避免拼块明暗不一。
+    stats=True 时只返回陆地 hs 抽样值，供第一遍统计使用。
+    row0：这块图在全球 z 层里的起始像素行；不传会把局部行当成北极起算，
+    不同纬度的块会得到不同的坡度缩放，拼起来就是明暗格子。
     """
     n = TILE * (2 ** z)
-    rows = np.arange(elev.shape[0]) + 0.5
+    rows = np.arange(elev.shape[0]) + 0.5 + row0
     lat = np.degrees(np.arctan(np.sinh(math.pi - 2 * math.pi * rows / n)))
     px_m = EARTH_M / n * np.cos(np.radians(lat))
     # 低缩放时地面细节被压平，适度夸大梯度；高缩放保持克制。
@@ -136,7 +205,19 @@ def hillshade(elev: np.ndarray, z: int) -> np.ndarray:
         + 0.22 * shade(225, 40)
     )
     landm = land > 0
-    lo, hi = np.percentile(hs[landm], (2, 98))
+    if stats:
+        vals = hs[landm]
+        if vals.size == 0:
+            return vals
+        step = max(1, vals.size // 200_000)
+        return vals[::step]
+    if not landm.any():
+        # 纯海洋/零高程块：颜色无所谓，遮罩会把它全部丢掉；必须仍是 uint8
+        return np.broadcast_to(LAND_RGB, (*elev.shape, 3)).astype(np.uint8).copy()
+    if norm is None:
+        lo, hi = np.percentile(hs[landm], (2, 98))
+    else:
+        lo, hi = norm
     t = np.clip((hs - lo) / max(1e-6, float(hi - lo)), 0, 1) ** 1.15
     # 低缩放的高程梯度很碎，轻微模糊掉颗粒，近景仍有山脊
     t = (
@@ -163,6 +244,7 @@ def land_mask(
     world_path: Path,
     china_path: Path,
     wrap: bool,
+    edge_fade: bool = True,
 ) -> Image.Image:
     """栅格化陆地遮罩：优先用方舆自己的 10m 世界轮廓，海里透明。
 
@@ -207,6 +289,9 @@ def land_mask(
         return mask
     mask = mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1.2))
     # 图像是有限矩形：四边做线性渐隐，避免在视野里出现一条硬直线接缝。
+    # 瓦片内部块边不能渐隐（相邻块会露透明缝），由调用方传 edge_fade=False。
+    if not edge_fade:
+        return mask
     # 全球图横向要无缝拼接，所以只裁上下边，左右边保持不透明。
     arr = np.asarray(mask, dtype=np.float32)
     h, w = arr.shape
@@ -215,6 +300,254 @@ def land_mask(
     fy = np.clip(np.minimum(np.arange(h), h - 1 - np.arange(h)) / feather, 0, 1)
     arr *= fy[:, None] * fx[None, :]
     return Image.fromarray(arr.astype(np.uint8), "L")
+
+
+def tile_range(bounds: dict[str, float], z: int) -> tuple[int, int, int, int]:
+    n = 2 ** z
+    x0 = max(0, math.floor((bounds["west"] + 180) / 360 * n))
+    x1 = min(n, math.ceil((bounds["east"] + 180) / 360 * n))
+
+    def y_of(lat: float) -> float:
+        lat = max(-85.05112878, min(85.05112878, lat))
+        return (
+            1
+            - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi
+        ) / 2 * n
+
+    y0 = max(0, math.floor(y_of(bounds["north"])))
+    y1 = min(n, math.ceil(y_of(bounds["south"])))
+    return x0, y0, x1, y1
+
+
+def load_land_boxes(world_path: Path) -> list[tuple[float, float, float, float]]:
+    if not world_path.exists():
+        return []
+    doc = json.loads(world_path.read_text(encoding="utf-8"))
+    return [tuple(b) for b in doc.get("landBoxes") or []]
+
+
+def block_has_land(bounds: dict[str, float], boxes: list[tuple[float, float, float, float]]) -> bool:
+    if not boxes:
+        return True
+    w, e, s, n = bounds["west"], bounds["east"], bounds["south"], bounds["north"]
+    return any(not (b[2] < w or b[0] > e or b[3] < s or b[1] > n) for b in boxes)
+
+
+def block_has_land_pixels(bounds: dict[str, float], world_path: Path, china_path: Path) -> bool:
+    """64×64 粗栅格化陆地遮罩，纯海块直接跳过，不下载高程。"""
+    m = land_mask(64, 64, bounds, world_path, china_path, False, edge_fade=False)
+    return m.getextrema()[1] > 0
+
+
+def build_block(
+    z: int,
+    x0: int,
+    y0: int,
+    size: int,
+    halo: int,
+    norm: tuple[float, float],
+    world_path: Path,
+    china_path: Path,
+    cache: Path,
+    fade_bounds: dict[str, float] | None = None,
+    workers: int = 10,
+) -> tuple[np.ndarray, dict[str, float]]:
+    """烘一块：多下载 halo 圈源瓦片做梯度，裁掉后块边无缝。"""
+    n = 2 ** z
+    px0 = max(0, x0 - halo)
+    py0 = max(0, y0 - halo)
+    px1 = min(n, x0 + size + halo)
+    py1 = min(n, y0 + size + halo)
+    tx, ty = px1 - px0, py1 - py0
+    elev = build_elevation(z, px0, py0, tx, ty, cache, workers)
+    rgb = hillshade(elev, z, norm, row0=py0 * TILE)
+    bounds = tile_bounds(z, px0, py0, tx, ty)
+    mask = land_mask(tx * TILE, ty * TILE, bounds, world_path, china_path, False, edge_fade=False)
+    rgba = np.dstack([rgb, np.asarray(mask, dtype=np.uint8)])
+    left = (x0 - px0) * TILE
+    top = (y0 - py0) * TILE
+    out = rgba[top:top + size * TILE, left:left + size * TILE]
+    bb = tile_bounds(z, x0, y0, size, size)
+    # 大洲包/中国 z9 的外框会切在陆地上：只在外框 1.5° 内把 alpha 渐隐到 z7。
+    if fade_bounds:
+        w = size * TILE
+        lngs = bb["west"] + (np.arange(w) + 0.5) / w * (bb["east"] - bb["west"])
+        rows = np.arange(size * TILE) + 0.5 + y0 * TILE
+        npx = TILE * (2 ** z)
+        lats = np.degrees(np.arctan(np.sinh(math.pi - 2 * math.pi * rows / npx)))
+        fb = fade_bounds
+        edge_lng = np.minimum(lngs - fb["west"], fb["east"] - lngs)
+        edge_lat = np.minimum(lats - fb["south"], fb["north"] - lats)
+        edge = np.minimum(edge_lng[None, :], edge_lat[:, None])
+        f = np.clip(edge / 1.5, 0, 1)
+        out = out.copy()
+        out[..., 3] = (out[..., 3].astype(np.float32) * f).astype(np.uint8)
+    return out, bb
+
+
+def run_tiles(args) -> None:
+    z = args.zoom
+    size = args.block_tiles
+    out_dir = Path(args.out_dir)
+    tile_dir = out_dir / "tiles"
+    tile_dir.mkdir(parents=True, exist_ok=True)
+    cache = Path(tempfile.gettempdir()) / "fangyu-terrain"
+    world_path = Path(args.world)
+    china_path = Path(args.mask)
+    bounds = {
+        "west": args.west,
+        "east": args.east,
+        "south": args.south,
+        "north": args.north,
+    }
+    x0, y0, x1, y1 = tile_range(bounds, z)
+    bx0, bx1 = x0 // size, (x1 - 1) // size
+    by0, by1 = y0 // size, (y1 - 1) // size
+    boxes = load_land_boxes(world_path)
+    blocks: list[tuple[int, int, dict[str, float]]] = []
+    for by in range(by0, by1 + 1):
+        for bx in range(bx0, bx1 + 1):
+            b = tile_bounds(z, bx * size, by * size, size, size)
+            if block_has_land(b, boxes) and block_has_land_pixels(b, world_path, china_path):
+                blocks.append((bx, by, b))
+    print(f"z{z} 分块：{len(blocks)} 个候选块（{size}×{size} 源瓦片/块），抽样统计归一化…")
+
+    # 第一遍：分层抽样，得到跨块统一的 2/98 分位；也可用 --norm-lo/--norm-hi
+    # 直接沿用全球 z7 的区间，避免 z7→z9 交接时明暗跳变。
+    if args.norm_lo is not None and args.norm_hi is not None:
+        norm = (float(args.norm_lo), float(args.norm_hi))
+        print(f"沿用指定归一化：{norm[0]:.4f} .. {norm[1]:.4f}")
+    else:
+        stats: list[np.ndarray] = []
+        step = max(1, len(blocks) // 12)
+        for bx, by, _ in blocks[::step][:12]:
+            elev = build_elevation(z, bx * size, by * size, size, size, cache, args.workers)
+            vals = hillshade(elev, z, stats=True, row0=by * size * TILE)
+            if vals.size:
+                stats.append(vals)
+        if stats:
+            allv = np.concatenate(stats)
+            norm = tuple(float(x) for x in np.percentile(allv, (2, 98)))
+        else:
+            norm = (0.0, 1.0)
+        print(f"归一化区间：{norm[0]:.4f} .. {norm[1]:.4f}")
+
+    entries = []
+    skipped = 0
+    fade_bounds = None
+    if not (args.west <= -179 and args.east >= 179 and args.south <= -84 and args.north >= 84):
+        fade_bounds = bounds
+
+    def entry_for(bb: dict[str, float], name: str) -> dict:
+        return {
+            "file": name,
+            "version": 1,
+            "zoom": z,
+            "tileX": bx * size,
+            "tileY": by * size,
+            "tilesX": size,
+            "tilesY": size,
+            "width": size * TILE,
+            "height": size * TILE,
+            "bounds": bb,
+            "minZoom": args.min_zoom if args.min_zoom is not None else max(0, z - 0.4),
+            "maxZoom": args.max_zoom if args.max_zoom is not None else z + 3.8,
+            "tile": True,
+            "feather": 0,
+            "group": args.tag,
+        }
+
+    for i, (bx, by, b) in enumerate(blocks, 1):
+        name = f"{args.tag}-x{bx}-y{by}.webp"
+        out = tile_dir / name
+        if args.resume and out.exists() and out.stat().st_size > 0:
+            entries.append(entry_for(b, name))
+            continue
+        rgba, bb = build_block(
+            z,
+            bx * size,
+            by * size,
+            size,
+            args.halo,
+            norm,
+            world_path,
+            china_path,
+            cache,
+            fade_bounds,
+            args.workers,
+        )
+        if int(np.asarray(rgba)[..., 3].max()) == 0:
+            skipped += 1
+            continue
+        Image.fromarray(rgba, "RGBA").save(out, "WEBP", quality=args.quality, method=6)
+        entries.append(entry_for(bb, name))
+        if i % 10 == 0 or i == len(blocks):
+            print(f"  块 {i}/{len(blocks)}，已写 {len(entries)}（跳过纯海 {skipped}）")
+
+    manifest = out_dir / "tiles.json"
+    doc = {"version": 1, "tiles": [], "source": "AWS Terrain Tiles（公有领域高程）", "license": "hillshade generated for Fangyu"}
+    if manifest.exists():
+        try:
+            old = json.loads(manifest.read_text(encoding="utf-8"))
+            doc["tiles"] = [t for t in old.get("tiles") or [] if t.get("group") != args.tag]
+        except Exception:  # noqa: BLE001
+            doc["tiles"] = []
+    doc["tiles"].extend(entries)
+    doc["tiles"].sort(key=lambda t: (t.get("zoom", 0), t.get("tileY", 0), t.get("tileX", 0)))
+    total = 0
+    counts: dict[int, dict[str, int]] = {}
+    for t in doc["tiles"]:
+        p = out_dir / "tiles" / t["file"]
+        if not p.exists():
+            continue
+        b = p.stat().st_size
+        t["bytes"] = b
+        total += b
+        c = counts.setdefault(int(t.get("zoom", 0)), {"zoom": int(t.get("zoom", 0)), "tiles": 0, "bytes": 0})
+        c["tiles"] += 1
+        c["bytes"] += b
+    doc["totalBytes"] = total
+    doc["counts"] = [counts[k] for k in sorted(counts)]
+    doc["norm"] = [round(norm[0], 4), round(norm[1], 4)]
+    manifest.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    write_pack(out_dir, args, entries)
+    print(f"已写 {len(entries)} 块，跳过纯海 {skipped}；清单 {manifest}（{total / 1024 / 1024:.2f}MB）")
+
+
+def write_pack(out_dir: Path, args, entries: list[dict]) -> None:
+    """把刚烘好的块打成一个 .fypack（单文件导入）。"""
+    if not args.pack_out:
+        return
+    header_tiles = []
+    blobs: list[bytes] = []
+    offset = 0
+    for t in entries:
+        p = out_dir / "tiles" / t["file"]
+        data = p.read_bytes()
+        item = {**t, "offset": offset, "length": len(data)}
+        item.pop("bytes", None)
+        header_tiles.append(item)
+        blobs.append(data)
+        offset += len(data)
+    header = {
+        "format": "fangyu-terrain-pack/1",
+        "id": args.pack_id or args.tag,
+        "name": args.pack_name or args.tag,
+        "zoom": args.zoom,
+        "bytes": offset,
+        "tiles": header_tiles,
+    }
+    h = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    out = Path(args.pack_out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("wb") as f:
+        f.write(b"FYTP")
+        f.write(int(1).to_bytes(2, "little"))
+        f.write(len(h).to_bytes(4, "little"))
+        f.write(h)
+        for b in blobs:
+            f.write(b)
+    print(f"已打包 {out}（{out.stat().st_size / 1024 / 1024:.1f}MB，{len(entries)} 块）")
 
 
 def main() -> None:
@@ -229,7 +562,25 @@ def main() -> None:
     ap.add_argument("--mask", default=str(ROOT / "data" / "china-outline.json"))
     ap.add_argument("--world", default=str(ROOT / "data" / "world-outline-10m.json"))
     ap.add_argument("--out", default=str(ROOT / "data" / "terrain" / "relief.webp"))
+    ap.add_argument("--tiles", action="store_true", help="分块模式：输出 tiles/ 与 tiles.json")
+    ap.add_argument("--block-tiles", type=int, default=8, help="每块多少源瓦片（8 = 2048px）")
+    ap.add_argument("--halo", type=int, default=1, help="每块多下载几圈源瓦片做梯度")
+    ap.add_argument("--tag", default="tiles", help="分块组名，用于合并 tiles.json")
+    ap.add_argument("--out-dir", default=str(ROOT / "data" / "terrain"))
+    ap.add_argument("--min-zoom", type=float, default=None)
+    ap.add_argument("--max-zoom", type=float, default=None)
+    ap.add_argument("--pack-out", default=None, help="同时打成 .fypack")
+    ap.add_argument("--pack-id", default=None)
+    ap.add_argument("--pack-name", default=None)
+    ap.add_argument("--workers", type=int, default=10, help="下载并发（AWS 太高会 SSL EOF）")
+    ap.add_argument("--norm-lo", type=float, default=None)
+    ap.add_argument("--norm-hi", type=float, default=None)
+    ap.add_argument("--resume", action="store_true", help="已有同名瓦片就跳过，补漏后续跑")
     args = ap.parse_args()
+
+    if args.tiles:
+        run_tiles(args)
+        return
 
     z = args.zoom
     n = 2 ** z
@@ -243,8 +594,8 @@ def main() -> None:
     print(f"经纬：{bounds}")
 
     cache = Path(tempfile.gettempdir()) / "fangyu-terrain"
-    elev = build_elevation(z, x0, y0, tx, ty, cache)
-    rgb = hillshade(elev, z)
+    elev = build_elevation(z, x0, y0, tx, ty, cache, args.workers)
+    rgb = hillshade(elev, z, row0=y0 * TILE)
     alpha = np.asarray(land_mask(tx * TILE, ty * TILE, bounds, Path(args.world), Path(args.mask), args.wrap), dtype=np.uint8)
     rgba = np.dstack([rgb, alpha])
 

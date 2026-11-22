@@ -1,0 +1,15 @@
+{
+ "format": "fangyu-terrain-regions/1",
+ "generated": "2026-11-23",
+ "source": "AWS Terrain Tiles（公有领域高程）；晕渲图由方舆离线烘焙",
+ "regions": [
+  {
+   "key": "europe",
+   "name": "欧洲",
+   "zoom": 9,
+   "tiles": 119,
+   "bytes": 9823705,
+   "file": "europe.fypack"
+  }
+ ]
+}

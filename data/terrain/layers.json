@@ -58,7 +58,8 @@
       },
       "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
       "license": "public domain elevation; rendered hillshade generated for Fangyu",
-      "minZoom": 6.2
+      "minZoom": 6.2,
+      "maxZoom": 7.8
     }
   ],
   "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",

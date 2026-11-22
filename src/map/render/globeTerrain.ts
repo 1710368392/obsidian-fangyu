@@ -243,6 +243,8 @@ export function drawGlobeTerrain(
   const details: Detail[] = [];
   for (const l of layers) {
     if (l.meta.wrap || !l.meta.bounds) continue;
+    // CPU 回退不采瓦片：逐像素多图太慢，保持现有三档即可用。
+    if (l.meta.tile) continue;
     const rawAlpha = l.alpha ?? 0.92 * terrainDetailAlpha(cam.zoom);
     if (rawAlpha <= 0) continue;
     const b = l.meta.bounds;

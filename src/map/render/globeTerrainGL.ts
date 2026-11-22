@@ -35,6 +35,7 @@ uniform float u_mode;
 uniform vec4 u_bounds;
 uniform vec2 u_detailY;
 uniform float u_fade;
+uniform float u_feather;
 
 const float PI = 3.141592653589793;
 const float MERC_MIN = -85.05112878;
@@ -67,7 +68,7 @@ void main() {
     );
     c = texture2D(u_tex, uv);
     float edge = min(min(lng - u_bounds.x, u_bounds.y - lng), min(lat - u_bounds.z, u_bounds.w - lat));
-    float t = clamp(edge / FEATHER, 0.0, 1.0);
+    float t = u_feather > 0.0001 ? clamp(edge / u_feather, 0.0, 1.0) : 1.0;
     c.a *= u_fade * t * t * (3.0 - 2.0 * t);
   }
   if (c.a <= 0.0) discard;
@@ -97,9 +98,11 @@ let loc: {
   bounds: WebGLUniformLocation | null;
   detailY: WebGLUniformLocation | null;
   fade: WebGLUniformLocation | null;
+  feather: WebGLUniformLocation | null;
 } | null = null;
 
-const texCache = new WeakMap<CanvasImageSource, GLTex>();
+/** 纹理按稳定 layer id 缓存；瓦片淘汰时显式释放。 */
+const texCache = new Map<string, GLTex>();
 
 /** 运行状态（window.__fyTerrainGL 可读）：排查 GPU 是否真的接管 */
 const diag = { state: "idle" as "idle" | "ok" | "fail", reason: "", passes: 0, cache: false };
@@ -188,6 +191,7 @@ function init(): boolean {
       bounds: g.getUniformLocation(p, "u_bounds"),
       detailY: g.getUniformLocation(p, "u_detailY"),
       fade: g.getUniformLocation(p, "u_fade"),
+      feather: g.getUniformLocation(p, "u_feather"),
     };
     c.addEventListener(
       "webglcontextlost",
@@ -198,6 +202,11 @@ function init(): boolean {
         prog = null;
         vao = null;
         loc = null;
+        texCache.clear();
+        out = null;
+        outCtx = null;
+        outKey = "";
+        outImages = [];
       },
       false
     );
@@ -218,9 +227,10 @@ function upload(
   image: CanvasImageSource,
   meta: { width: number; height: number },
   maxSide: number,
-  wrapX: boolean
+  wrapX: boolean,
+  key: string
 ): GLTex | null {
-  const hit = texCache.get(image);
+  const hit = texCache.get(key);
   if (hit) return hit;
   if (!gl) return null;
   const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
@@ -259,8 +269,20 @@ function upload(
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, max));
   }
   const out = { tex };
-  texCache.set(image, out);
+  texCache.set(key, out);
   return out;
+}
+
+/** 瓦片淘汰时释放对应 GL 纹理（基础层不要调）。 */
+export function releaseTerrainGLTile(id: string): void {
+  const hit = texCache.get(id);
+  if (!hit) return;
+  texCache.delete(id);
+  try {
+    gl?.deleteTexture(hit.tex);
+  } catch {
+    /* 上下文已丢失 */
+  }
 }
 
 const MERC_MIN = -85.05112878;
@@ -303,7 +325,7 @@ export function drawGlobeTerrainGL(
   // 分遍画：全球层 multiply 打底，每张区域细节按自己的 composite 叠上去。
   // 逐层画而不是在着色器里混成一张，是为了和平面（terrain.ts 的逐层 drawImage）
   // 完全一致——以前球面把所有细节混进全球层再 multiply，同一个视角比平面淡一截。
-  const gTex = upload(global.image, global.meta, 4096, true);
+  const gTex = upload(global.image, global.meta, 4096, true, global.id ?? "global");
   if (!gTex) return fail("texture");
   const passes: Array<{ layer: TerrainLayer; tex: GLTex; mode: 0 | 1 }> = [
     { layer: global, tex: gTex, mode: 0 },
@@ -340,14 +362,14 @@ export function drawGlobeTerrainGL(
     if (dlng > 180) dlng = 360 - dlng;
     const d = Math.sqrt((dlng * Math.cos((clat * Math.PI) / 180)) ** 2 + dl ** 2);
     if (d > 100) continue;
-    const tex = upload(l.image, l.meta, 3072, false);
+    const tex = upload(l.image, l.meta, 3072, false, l.id ?? `detail:${i}`);
     if (tex) passes.push({ layer: l, tex, mode: 1 });
   }
 
   // 合成缓存：相机与图层都没变时，多遍结果直接复用。拖拽时每帧仍会走
   // 全部 pass（约 5ms），静止/悬停重绘只付一次 drawImage。
   const key = `${W}x${H}|${cam.zoom.toFixed(4)}|${cam.lng.toFixed(4)}|${cam.lat.toFixed(4)}|${passes
-    .map((p) => `${p.mode}:${(p.layer.alpha ?? 0).toFixed(3)}:${p.layer.composite ?? ""}`)
+    .map((p) => `${p.mode}:${p.layer.id ?? ""}:${(p.layer.alpha ?? 0).toFixed(3)}:${p.layer.composite ?? ""}`)
     .join("|")}`;
   const sameImages =
     passes.length === outImages.length && passes.every((p, i) => p.layer.image === outImages[i]);
@@ -390,6 +412,7 @@ export function drawGlobeTerrainGL(
         const b = pass.layer.meta.bounds!;
         gl.uniform4f(loc.bounds, b.west, b.east, b.south, b.north);
         gl.uniform2f(loc.detailY, latToMy(b.north), latToMy(b.south));
+        gl.uniform1f(loc.feather, pass.layer.meta.feather ?? 1.5);
       }
       gl.uniform1f(loc.fade, 1);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

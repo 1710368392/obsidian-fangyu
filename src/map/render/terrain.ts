@@ -26,9 +26,17 @@ export interface TerrainMeta {
   /** 只在放大到这一级后出现（用于区域高清补丁） */
   minZoom?: number;
   maxZoom?: number;
+  /** 细节层四边羽化（度）；瓦片设 0，避免相邻块互相羽化出透明缝 */
+  feather?: number;
+  /** 瓦片层：按球面视锥懒加载，不随基础图层一次性解码 */
+  tile?: boolean;
+  /** 所属数据包（内置留空） */
+  pack?: string;
 }
 
 export interface TerrainLayer {
+  /** 稳定标识：基础层 base:<file>，瓦片 tile:<pack>:<file> */
+  id?: string;
   image: CanvasImageSource;
   meta: TerrainMeta;
   /** 0..1；纸色主题默认 0.72 */
@@ -44,6 +52,21 @@ export interface TerrainSetLayerMeta extends TerrainMeta {
 export interface TerrainSetMeta {
   version: 1;
   layers: TerrainSetLayerMeta[];
+  source?: string;
+  license?: string;
+}
+
+/** 分块地形清单：每块是一张 WebP，带自己的 zoom/bounds。 */
+export interface TerrainTileMeta extends TerrainMeta {
+  file: string;
+}
+
+export interface TerrainTileSet {
+  version: 1;
+  tiles: TerrainTileMeta[];
+  /** 可选统计，设置页直接显示，不遍历文件 */
+  totalBytes?: number;
+  counts?: { zoom: number; tiles: number; bytes: number }[];
   source?: string;
   license?: string;
 }
@@ -85,6 +108,28 @@ export function isTerrainSetMeta(doc: unknown): doc is TerrainSetMeta {
     Array.isArray(d.layers) &&
     d.layers.length > 0 &&
     d.layers.every((l) => !!l && typeof l.file === "string" && l.file !== "" && isTerrainMeta(l))
+  );
+}
+
+/** 分块清单的严格校验：必须有 bounds，file 只能是无路径的文件名。 */
+export function isTerrainTileSet(doc: unknown): doc is TerrainTileSet {
+  if (!doc || typeof doc !== "object") return false;
+  const d = doc as Partial<TerrainTileSet>;
+  return (
+    d.version === 1 &&
+    Array.isArray(d.tiles) &&
+    d.tiles.length > 0 &&
+    d.tiles.every((t) => {
+      if (!t || typeof t.file !== "string" || t.file === "" || /[\\/]/.test(t.file)) return false;
+      if (!isTerrainMeta(t)) return false;
+      const b = t.bounds;
+      return (
+        !!b &&
+        [b.west, b.east, b.south, b.north].every((v) => Number.isFinite(v)) &&
+        b.west < b.east &&
+        b.south < b.north
+      );
+    })
   );
 }
 
