@@ -186,25 +186,27 @@ export default class FangyuPlugin extends Plugin {
           ui: {
             timebar: document.querySelectorAll(".fy-timebar").length,
             historyRail: document.querySelectorAll(".fy-history-rail").length,
-            periodStrip: document.querySelectorAll(".fy-period-strip").length,
+            periodUnderlay: document.querySelectorAll(".fy-period-underlay").length,
             periodBands: document.querySelectorAll(".fy-period-band").length,
             periodLabels: Array.from(document.querySelectorAll(".fy-period-band")).map((b) => (b.textContent || "").trim()).filter(Boolean),
             periodCurrent: (() => {
               const el = document.querySelector(".fy-period-band.is-current") as HTMLElement | null;
               return el ? el.dataset.period ?? (el.textContent || "").trim() : null;
             })(),
-            periodStripGeom: (() => {
-              const s = document.querySelector(".fy-period-strip") as HTMLElement | null;
-              const b = document.querySelector(".fy-timebar") as HTMLElement | null;
-              if (!s || !b) return null;
-              const sr = s.getBoundingClientRect();
-              const br = b.getBoundingClientRect();
+            periodUnderlayGeom: (() => {
+              const u = document.querySelector(".fy-period-underlay") as HTMLElement | null;
+              const w = document.querySelector(".fy-range-wrap") as HTMLElement | null;
+              const r = document.querySelector(".fy-range") as HTMLElement | null;
+              if (!u || !w || !r) return null;
+              const ur = u.getBoundingClientRect();
+              const wr = w.getBoundingClientRect();
+              const rr = r.getBoundingClientRect();
               return {
-                strip: [Math.round(sr.left), Math.round(sr.top), Math.round(sr.width), Math.round(sr.height)],
-                bar: [Math.round(br.left), Math.round(br.top), Math.round(br.width), Math.round(br.height)],
+                underlay: [Math.round(ur.left), Math.round(ur.top), Math.round(ur.width), Math.round(ur.height)],
+                wrap: [Math.round(wr.left), Math.round(wr.top), Math.round(wr.width), Math.round(wr.height)],
+                range: [Math.round(rr.left), Math.round(rr.top), Math.round(rr.width), Math.round(rr.height)],
               };
             })(),
-            timebarHasPeriods: !!document.querySelector(".fy-timebar.has-periods"),
             historyPlay: (() => {
               const el = document.querySelector(".fy-time-history") as HTMLElement | null;
               if (!el) return null;

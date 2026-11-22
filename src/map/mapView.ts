@@ -456,9 +456,9 @@ export class FangyuMapView extends ItemView {
   private historyYears: Record<string, number> = {};
   /** 时间条右侧的历史播放按钮（历史层开启时才出现） */
   private historyPlayBtn?: HTMLButtonElement;
-  /** 时间条上缘的中国历史时期带（只做分段与跳转，不另起一行） */
-  private periodStrip?: HTMLElement;
-  private periodStripKey = "";
+  /** 滑杆底下垫的时期色带（只显示，不抢拖动；总长与滑杆一致） */
+  private periodUnderlay?: HTMLElement;
+  private periodUnderlayKey = "";
   private historyPlayTimer = 0;
   /** 涂抹蒙版 */
   private historyPaintOn = false;
@@ -2232,8 +2232,6 @@ export class FangyuMapView extends ItemView {
     const bar = this.mapWrap.createDiv({ cls: "fy-timebar" });
     this.timeBar = bar;
 
-    // 时期带：贴在时间条上缘的一条薄带，不占第二行；点一段跳到该时期的第一帧。
-    this.periodStrip = bar.createDiv({ cls: "fy-period-strip is-hidden" });
 
     const all = bar.createEl("button", { cls: "fy-btn fy-time-all", text: "全部" });
     all.title = "不限年代，显示全部地点";
@@ -2274,11 +2272,14 @@ export class FangyuMapView extends ItemView {
     };
 
     this.rangeWrap = bar.createDiv({ cls: "fy-range-wrap" });
+    // 色带是滑杆的底图：先建、垫在 input 下面；左右各内缩半个游标宽（2.5px），
+    // 让游标中心与色带两端严格对齐。只显示，pointer-events: none。
+    this.periodUnderlay = this.rangeWrap.createDiv({ cls: "fy-period-underlay is-hidden" });
     this.timeRange = this.rangeWrap.createEl("input", { cls: "fy-range", type: "range" });
-    this.timeRange.min = "1400";
-    this.timeRange.max = "2026";
+    this.timeRange.min = "-5000";
+    this.timeRange.max = "3000";
     this.timeRange.step = "0.1";
-    this.timeRange.value = "2026";
+    this.timeRange.value = "3000";
     this.rangeBand = this.rangeWrap.createDiv({ cls: "fy-range-band" });
     this.rangeA = this.rangeWrap.createDiv({ cls: "fy-range-handle a" });
     this.rangeB = this.rangeWrap.createDiv({ cls: "fy-range-handle b" });
@@ -2951,13 +2952,21 @@ export class FangyuMapView extends ItemView {
       min = Math.min(min, eff.start ?? t.from);
       max = Math.max(max, eff.end ?? t.to);
     }
-    const hide = withTime === 0;
+    // 时间轴量程：有历史包时固定用包的范围（中国包 -5000..3000），
+    // 色带和滑杆共用同一个 min/max，保证总长与刻度一致。
+    const hist = this.historyPackNow();
+    const hide = withTime === 0 && !hist;
     this.timeBar?.toggleClass("is-hidden", hide);
     if (hide || !this.timeRange) return;
 
-    min = Math.floor((min - 6) / 10) * 10;
-    max = Math.ceil((max + 4) / 10) * 10;
-    if (!(max > min)) max = min + 10;
+    if (hist) {
+      min = hist.range.from;
+      max = hist.range.to;
+    } else {
+      min = Math.floor((min - 6) / 10) * 10;
+      max = Math.ceil((max + 4) / 10) * 10;
+      if (!(max > min)) max = min + 10;
+    }
     this.timeMin = min;
     this.timeMax = max;
     if (this.timeFilter) {
@@ -3234,7 +3243,7 @@ export class FangyuMapView extends ItemView {
   private updateStatus(force = false) {
     this.statusBar?.update(force);
     this.syncHistoryPlayBtn();
-    this.renderPeriodStrip();
+    this.renderPeriodUnderlay();
     this.syncRouteEditBar();
   }
 
@@ -3253,57 +3262,57 @@ export class FangyuMapView extends ItemView {
    *  只负责「现在是哪个时期」和「点一段跳到那一帧」；没有关键帧的时期
    *  半透明并给出提示，不假装有数据。世界包以后补内容即可，不需要改这里。
    */
-  private renderPeriodStrip(): void {
-    const strip = this.periodStrip;
-    if (!strip) return;
+  /** 滑杆底下的时期色带：只显示、不抢鼠标；总长与滑杆一致，按当前年份亮当前段。
+   *
+   *  色带不是独立控件：拖动仍由滑杆负责，这里只更新 is-current。
+   *  量程取当前历史包（中国包 -5000..3000），与滑杆的 min/max 保持一致。
+   */
+  private renderPeriodUnderlay(): void {
+    const underlay = this.periodUnderlay;
+    if (!underlay) return;
     const pack = this.historyPackNow();
     const on = !!pack && !!this.plugin.settings.historyLayer;
-    strip.toggleClass("is-hidden", !on);
-    this.timeBar?.toggleClass("has-periods", on);
+    underlay.toggleClass("is-hidden", !on);
     if (!on || !pack) {
-      if (this.periodStripKey) {
-        strip.empty();
-        this.periodStripKey = "";
+      if (this.periodUnderlayKey) {
+        underlay.empty();
+        this.periodUnderlayKey = "";
       }
       return;
     }
-    const year = this.historyYearOf(pack);
-    const key = `${pack.id}|${year}|${pack.periods.length}`;
-    if (key === this.periodStripKey) return;
-    this.periodStripKey = key;
 
-    const scale = buildPeriodScale(pack);
-    strip.empty();
-    // 长名在窄段里缩成常用简称；其余按字数估宽度，够就显示，不够就只留 tooltip。
-    const shortName: Record<string, string> = { 五代十国: "五代", 晋南北朝: "南北朝" };
-    for (const p of pack.periods) {
-      const seg = scale.segments.find((s) => s.period === p.name);
-      if (!seg) continue;
-      const width = Math.max(0.4, (seg.end - seg.start) * 100);
-      const kfYear = keyframeYearForPeriod(pack, p);
-      const band = strip.createDiv({ cls: "fy-period-band" });
-      band.dataset.period = p.name;
-      band.style.left = `${seg.start * 100}%`;
-      band.style.width = `${width}%`;
-      band.toggleClass("is-current", year >= p.from && year <= p.to);
-      band.toggleClass("is-empty", kfYear == null);
-      band.title =
-        kfYear == null
-          ? `${p.name} ${historyYearLabel(p.from)}..${historyYearLabel(p.to)} · 暂无关键帧`
-          : `${p.name} ${historyYearLabel(p.from)}..${historyYearLabel(p.to)} · 点此跳到 ${historyYearLabel(kfYear)}`;
-      const label = shortName[p.name] ?? p.name;
-      if (width >= label.length * 0.9) band.setText(label);
-      band.onclick = (ev) => {
-        ev.stopPropagation();
-        if (kfYear == null) {
-          new Notice(`方舆：${p.name}还没有关键帧`);
-          return;
-        }
-        this.historyYears[pack.id] = kfYear;
-        this.invalidate();
-        this.updateStatus(true);
-      };
+    const key = `${pack.id}|${pack.periods.length}|${this.timeMin}|${this.timeMax}`;
+    if (key !== this.periodUnderlayKey) {
+      this.periodUnderlayKey = key;
+      // 色带必须和滑杆同一把尺：纯线性按年份切，不做短时期保底。
+      // 短时期会很窄，这是粗调轴的本分；精细定位以后交给侧边的微调轴。
+      const scale = buildPeriodScale(pack, 0);
+      underlay.empty();
+      const shortName: Record<string, string> = { 五代十国: "五代", 晋南北朝: "南北朝" };
+      for (const p of pack.periods) {
+        const seg = scale.segments.find((s) => s.period === p.name);
+        if (!seg) continue;
+        const width = (seg.end - seg.start) * 100;
+        const band = underlay.createDiv({ cls: "fy-period-band" });
+        band.dataset.period = p.name;
+        band.dataset.from = String(p.from);
+        band.dataset.to = String(p.to);
+        band.style.left = `${seg.start * 100}%`;
+        band.style.width = `${Math.max(0.2, width)}%`;
+        const label = shortName[p.name] ?? p.name;
+        if (width >= label.length * 0.9) band.setText(label);
+        if (keyframeYearForPeriod(pack, p) == null) band.addClass("is-empty");
+        band.title = `${p.name} ${historyYearLabel(p.from)}..${historyYearLabel(p.to)}`;
+      }
     }
+
+    // 只改当前段，不重建 DOM：拖动时每帧都走这里，17 个 class 很便宜。
+    const year = this.year;
+    underlay.querySelectorAll<HTMLElement>(".fy-period-band").forEach((band) => {
+      const from = Number(band.dataset.from);
+      const to = Number(band.dataset.to);
+      band.toggleClass("is-current", year != null && year >= from && year <= to);
+    });
   }
 
   /** 状态栏右侧情境样式条：实现搬到 ui/styleBar.ts。 */
@@ -7993,9 +8002,10 @@ private gridBreath(): number {
       return;
     }
     const kf = direction >= 0 ? nextKeyframe(pack, this.historyYearOf(pack)) : prevKeyframe(pack, this.historyYearOf(pack));
+    // 一条时间轴：历史跳帧也把主年份带过去，游标与色带不会各停一处。
     this.historyYears[pack.id] = kf.year;
+    this.setYear(kf.year);
     if (!quiet) new Notice(`方舆：历史政区 → ${kf.label}`);
-    this.invalidate();
     this.updateStatus(true);
   }
 
@@ -8017,9 +8027,10 @@ private gridBreath(): number {
   setHistoryYear(year: number, quiet = false): void {
     const pack = this.historyPackNow();
     if (!pack) return;
-    this.historyYears[pack.id] = clampHistoryYear(pack, year);
-    if (!quiet) new Notice(`方舆：历史政区 → ${historyYearLabel(this.historyYears[pack.id])}`);
-    this.invalidate();
+    const y = clampHistoryYear(pack, year);
+    this.historyYears[pack.id] = y;
+    this.setYear(y);
+    if (!quiet) new Notice(`方舆：历史政区 → ${historyYearLabel(y)}`);
     this.updateStatus(true);
   }
 
@@ -8037,8 +8048,9 @@ private gridBreath(): number {
     }
     // 用户可能把轨道拖到了两帧之间；播放从下一帧起步，而不是立刻停住。
     if (pack.keyframes[start].year !== this.historyYearOf(pack)) {
-      this.historyYears[pack.id] = pack.keyframes[start].year;
-      this.invalidate();
+      const y = pack.keyframes[start].year;
+      this.historyYears[pack.id] = y;
+      this.setYear(y);
     }
     this.historyPlayTimer = window.setInterval(() => {
       const p = this.historyPackNow();

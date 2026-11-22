@@ -1969,21 +1969,20 @@ body.theme-dark .fy-chip-tint {
   display: none;
 }
 
-/* 时期带：贴在同一条时间条的上缘，不另起一行 */
-.fy-timebar.has-periods {
-  padding-top: 19px;
-}
-.fy-period-strip {
+/* 时期色带：垫在滑杆底下，总长与滑杆一致；只显示，不抢鼠标。
+   左右各内缩 2.5px = 游标宽度的一半，保证游标中心与色带两端对齐。 */
+.fy-period-underlay {
   position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 4px;
-  height: 12px;
-  border-radius: 3px;
+  left: 2.5px;
+  right: 2.5px;
+  top: 0;
+  bottom: 0;
   overflow: hidden;
-  background: rgba(120, 110, 94, 0.08);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 0;
 }
-.fy-period-strip.is-hidden {
+.fy-period-underlay.is-hidden {
   display: none;
 }
 .fy-period-band {
@@ -1991,41 +1990,41 @@ body.theme-dark .fy-chip-tint {
   top: 0;
   bottom: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   overflow: hidden;
-  padding: 0 2px;
+  padding: 1px 2px 0;
   border-right: 1px solid rgba(120, 110, 94, 0.22);
-  color: var(--fy-ink-3, #7a7264);
-  font-size: 8px;
+  background: rgba(120, 110, 94, 0.08);
+  color: #5d554c;
+  font-size: 9px;
   line-height: 1;
   white-space: nowrap;
-  cursor: pointer;
+  opacity: 0.8;
 }
 .fy-period-band:nth-child(even) {
-  background: rgba(120, 110, 94, 0.07);
-}
-.fy-period-band:hover {
-  background: rgba(120, 110, 94, 0.18);
+  background: rgba(120, 110, 94, 0.14);
 }
 .fy-period-band.is-current {
-  color: #8c3a2b;
-  background: rgba(176, 74, 53, 0.14);
-  box-shadow: inset 0 -2px 0 rgba(176, 74, 53, 0.75);
+  opacity: 1;
+  color: #7a2f24;
+  background: rgba(176, 74, 53, 0.2);
+  box-shadow: inset 0 -2px 0 rgba(176, 74, 53, 0.85);
 }
 .fy-period-band.is-empty {
-  opacity: 0.5;
-}
-body.theme-dark .fy-period-strip {
-  background: rgba(255, 255, 255, 0.05);
+  opacity: 0.38;
 }
 body.theme-dark .fy-period-band {
-  color: rgba(232, 226, 214, 0.72);
-  border-right-color: rgba(255, 255, 255, 0.12);
+  color: rgba(232, 226, 214, 0.68);
+  border-right-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+body.theme-dark .fy-period-band:nth-child(even) {
+  background: rgba(255, 255, 255, 0.07);
 }
 body.theme-dark .fy-period-band.is-current {
   color: #f0b9a8;
-  background: rgba(176, 74, 53, 0.24);
+  background: rgba(176, 74, 53, 0.26);
 }
 
 .fy-time-all {
@@ -5482,8 +5481,15 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 
 /* 轨道压成一根线 */
 .fangyu-view .fy-timebar .fy-range {
+  position: relative;
+  z-index: 1;
   height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
   background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
 }
 .fangyu-view .fy-timebar .fy-range::-webkit-slider-runnable-track {
   height: 1px;
