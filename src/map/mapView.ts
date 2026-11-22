@@ -148,6 +148,7 @@ import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { isTerrainSetMeta, type TerrainLayer } from "./render/terrain";
 import {
+  buildRailScale,
   clampHistoryYear,
   historyScopeOf,
   historyYearLabel,
@@ -7961,6 +7962,7 @@ private gridBreath(): number {
     this.historyRailScope = scope;
 
     const track = rail.createDiv({ cls: "fy-hr-track" });
+    track.title = "时间轨按时期长短分宽：每个时期至少占 2% 轨宽，短朝代也点得中；拖动定位年份";
     this.historyRailTrack = track;
     this.historyRailPeriods = track.createDiv({ cls: "fy-hr-periods" });
     this.historyRailMarks = track.createDiv({ cls: "fy-hr-marks" });
@@ -7972,7 +7974,7 @@ private gridBreath(): number {
       const rect = track.getBoundingClientRect();
       if (rect.width <= 0) return;
       const t = clamp((ev.clientX - rect.left) / rect.width, 0, 1);
-      this.historyYears[pack.id] = clampHistoryYear(pack, pack.range.from + t * (pack.range.to - pack.range.from));
+      this.historyYears[pack.id] = clampHistoryYear(pack, buildRailScale(pack).yearAt(t));
       this.invalidate();
       this.updateStatus();
     };
@@ -8015,8 +8017,9 @@ private gridBreath(): number {
     if (!force && key === this.historyRailKey) return;
     this.historyRailKey = key;
     rail.removeClass("is-hidden");
-    const span = Math.max(1, pack.range.to - pack.range.from);
-    const pct = (y: number) => clamp(((y - pack.range.from) / span) * 100, 0, 100);
+    // 时期越长占的宽度越大，但每个时期至少留 2% 轨宽（见 buildRailScale）。
+    const scale = buildRailScale(pack);
+    const pct = (y: number) => clamp(scale.progressOf(y) * 100, 0, 100);
 
     if (this.historyRailScope) {
       this.historyRailScope.setText(pack.scope === "world" ? "世界" : "中国");
