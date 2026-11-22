@@ -7956,7 +7956,7 @@ private gridBreath(): number {
     this.updateStatus(true);
   }
 
-  private toggleHistoryPlay(): void {
+  toggleHistoryPlay(): void {
     if (this.historyPlayTimer) {
       this.stopHistoryPlay();
       return;

@@ -462,6 +462,14 @@ export default class FangyuPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "history-play",
+      name: "历史政区：播放 / 暂停关键帧",
+      callback: async () => {
+        const view = await this.mapView();
+        view?.toggleHistoryPlay();
+      },
+    });
+    this.addCommand({
       id: "history-cycle-scope",
       name: "历史政区：切换中国 / 世界 / 自动",
       callback: async () => {
