@@ -28,6 +28,7 @@ import {
   parseEarthBody,
   readEarthSnapshot,
 } from "./store/earthWriter";
+import { createNoteBackup, listNoteBackups, restoreNoteBackup } from "./store/noteBackup";
 import { openQuickJump } from "./ui/quickJump";
 import { buildDeepLink, parseDeepLinkParams } from "./core/deepLink";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
@@ -585,6 +586,12 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "restore-note-backup",
+      name: "数据安全：恢复最近一次批量写入备份",
+      callback: () => void this.restoreLatestNoteBackup(),
+    });
+
+    this.addCommand({
       id: "export-screenshot",
       name: "导出当前地图截图",
       callback: async () => {
@@ -1042,6 +1049,27 @@ export default class FangyuPlugin extends Plugin {
     });
     this.afterIndexChange();
     return stats;
+  }
+
+  /** 一键恢复最近一次批量写入留底；恢复前当前内容也会留底。 */
+  async restoreLatestNoteBackup(): Promise<void> {
+    const list = await listNoteBackups(this.app);
+    const entry = list.find((x) => x.manifest.label !== "恢复前留底") ?? list[0];
+    if (!entry) {
+      new Notice("方舆：还没有批量写入备份");
+      return;
+    }
+    const when = entry.manifest.at.replace("T", " ").slice(0, 19);
+    if (
+      !window.confirm(
+        `确定恢复「${entry.manifest.label}」（${when}，${entry.manifest.files.length} 篇）？\n恢复前当前内容会先留底。`
+      )
+    ) {
+      return;
+    }
+    const r = await restoreNoteBackup(this.app, entry);
+    new Notice(r.message, 12000);
+    if (r.written) await this.rebuildIndex();
   }
 
   /** 图数据扶正：把索引里有、earth.yaml 里没有的标点补进去。
@@ -1531,6 +1559,15 @@ export default class FangyuPlugin extends Plugin {
     const before: Array<{ path: string; raw: string }> = [];
     const after: Array<{ path: string; raw: string }> = [];
     let done = 0;
+    const backup = await createNoteBackup(
+      this.app,
+      rows.map((r) => r.path),
+      "演出写回"
+    );
+    if (!backup) {
+      new Notice("方舆：写前留底失败，已中止写回", 10000);
+      return;
+    }
     for (const row of rows) {
       const f = this.app.vault.getAbstractFileByPath(row.path);
       if (!(f instanceof TFile)) continue;
@@ -2038,6 +2075,16 @@ export default class FangyuPlugin extends Plugin {
     }
 
     new BatchCoordModal(this.app, rows, async (chosen) => {
+      if (!chosen.length) return;
+      const backup = await createNoteBackup(
+        this.app,
+        chosen.map((r) => r.file.path),
+        "批量坐标化"
+      );
+      if (!backup) {
+        new Notice("方舆：写前留底失败，为保证数据安全已中止写入", 10000);
+        return;
+      }
       let n = 0;
       let earthN = 0;
       for (const r of chosen) {

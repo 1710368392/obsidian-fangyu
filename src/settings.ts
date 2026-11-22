@@ -1,5 +1,6 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { listEarthBackups, restoreEarthBackup } from "./store/earthWriter";
+import { listNoteBackups } from "./store/noteBackup";
 import { buildLookPreset, applyLookPreset, readLookPreset, writeLookPreset } from "./store/lookPreset";
 import type FangyuPlugin from "./main";
 import type { GlobeViewMode } from "./map/globe";
@@ -876,6 +877,39 @@ export class FangyuSettingTab extends PluginSettingTab {
           const r = await restoreEarthBackup(this.plugin.app, list[0].path);
           new Notice(r.message);
           if (r.ok) await this.plugin.rebuildIndex();
+        })
+      );
+
+    containerEl.createEl("h3", { text: "数据安全" });
+
+    new Setting(containerEl)
+      .setName("批量写入留底")
+      .setDesc(
+        "批量表、批量坐标化、演出写回会先把原文留到库根隐藏目录；这里可查看或恢复最近一次。恢复前当前内容也会留底，恢复本身可回滚。"
+      )
+      .addButton((b) =>
+        b.setButtonText("查看最近备份").onClick(async () => {
+          const list = await listNoteBackups(this.plugin.app);
+          if (!list.length) {
+            new Notice("方舆：还没有批量写入备份");
+            return;
+          }
+          new Notice(
+            `方舆批量写入备份（${list.length} 份，最近在前）：\n` +
+              list
+                .slice(0, 5)
+                .map((x) => {
+                  const when = x.manifest.at.replace("T", " ").slice(0, 19);
+                  return `${when} · ${x.manifest.label} · ${x.manifest.files.length} 篇`;
+                })
+                .join("\n"),
+            12000
+          );
+        })
+      )
+      .addButton((b) =>
+        b.setButtonText("恢复最近一次").onClick(async () => {
+          await this.plugin.restoreLatestNoteBackup();
         })
       );
 

@@ -43,6 +43,7 @@ import {
 import { styleFangyuModal } from "./modalStyle";
 import { applyBatchToEarth } from "../batch/earthBatch";
 import { EARTH_PATH } from "../store/earthStore";
+import { createNoteBackup } from "../store/noteBackup";
 
 type Tab = "places" | "routes";
 type Mode = "edit" | "preview" | "result";
@@ -834,6 +835,20 @@ export class BatchTableModal extends Modal {
       }
     }
 
+    // 笔记路径：写前先把原文留底；留底失败就中止，保证任何一次批量写都能回到写前。
+    if (this.preview.files.length) {
+      const backup = await createNoteBackup(
+        this.plugin.app,
+        this.preview.files.map((f) => f.path),
+        `批量表 · ${this.tab === "places" ? "点" : "路线"}`
+      );
+      if (!backup) {
+        new Notice("方舆：写前留底失败，为保证数据安全已中止批量写入", 10000);
+        this.mode = "edit";
+        this.renderAll();
+        return;
+      }
+    }
     const result = await applyPreview(this.preview, this.io());
     this.result = result;
     this.mode = "result";
