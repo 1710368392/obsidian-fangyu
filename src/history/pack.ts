@@ -6,7 +6,7 @@
  */
 
 export type HistoryScope = "cn" | "world";
-export type HistoryKind = "state" | "vassal" | "tribe" | "zhou";
+export type HistoryKind = "state" | "vassal" | "tribe" | "zhou" | "region";
 /** 线义：实控 / 藩属 / 部落 / 名义归属（点划线） */
 export type HistoryLine = "solid" | "dashed" | "dotted" | "dashdot";
 
@@ -79,7 +79,7 @@ export interface HistoryPack {
 }
 
 const SCOPES: HistoryScope[] = ["cn", "world"];
-const KINDS: HistoryKind[] = ["state", "vassal", "tribe", "zhou"];
+const KINDS: HistoryKind[] = ["state", "vassal", "tribe", "zhou", "region"];
 const LINES: HistoryLine[] = ["solid", "dashed", "dotted", "dashdot"];
 
 function finite(v: unknown): v is number {
@@ -99,7 +99,11 @@ function isFeature(v: unknown): v is HistoryFeature {
   if (typeof f.name !== "string" || !f.name) return false;
   if (!KINDS.includes(f.kind as HistoryKind)) return false;
   if (typeof f.color !== "string" || !/^#[0-9a-f]{6}$/i.test(f.color)) return false;
-  if (!Array.isArray(f.rings) || f.rings.length === 0) return false;
+  if (!Array.isArray(f.rings)) return false;
+  // region 可以只给名字与落点（rings 为空），用于还没画边界的州 / 道 / 路；
+  // 其他要素必须有环，否则画不出政权面。
+  if (f.kind !== "region" && f.rings.length === 0) return false;
+  if (f.kind === "region" && !f.label) return false;
   for (const ring of f.rings) {
     if (!Array.isArray(ring) || ring.length < 6 || ring.length % 2 !== 0) return false;
     for (const n of ring) if (!finite(n)) return false;
@@ -221,6 +225,123 @@ export function periodAt(pack: HistoryPack, year: number): HistoryPeriod | null 
 /** 把年份夹进包范围并取整。 */
 export function clampHistoryYear(pack: HistoryPack, year: number): number {
   return Math.round(Math.min(pack.range.to, Math.max(pack.range.from, year)));
+}
+
+export const PERIOD_STRIP_MIN_SHARE = 0.02;
+
+export interface PeriodSegment {
+  /** 起止年份（含） */
+  from: number;
+  to: number;
+  /** 在带上的位置，0..1 */
+  start: number;
+  end: number;
+  /** 时期名；空段 = 两个时期之间的空档 */
+  period?: string;
+}
+
+export interface PeriodScale {
+  segments: PeriodSegment[];
+  /** 年份 → 带上位置（0..1） */
+  progressOf(year: number): number;
+  /** 带上位置（0..1） → 年份（四舍五入） */
+  yearAt(t: number): number;
+}
+
+/** 时期带的「按时期长短分宽」比例尺。
+ *
+ *  规则：每个时期先垫一份固定权重，保证至少占 `minShare` 的带宽；
+ *  垫完之后剩余的宽度按实际年数分。空档（两个时期之间没有时期的年份）
+ *  不垫，按实际年数走。这样五代十国这种 52 年的短时期也能点中，
+ *  而汉、唐这类长时期仍然明显更宽。
+ *
+ *  只影响时期带的几何，不改变历史年份本身，也不改任何笔记。
+ */
+export function buildPeriodScale(pack: HistoryPack, minShare = PERIOD_STRIP_MIN_SHARE): PeriodScale {
+  const rangeFrom = Math.round(pack.range.from);
+  const rangeTo = Math.round(pack.range.to);
+  const periods = pack.periods
+    .map((p) => ({
+      name: p.name,
+      from: Math.max(rangeFrom, Math.round(p.from)),
+      to: Math.min(rangeTo, Math.round(p.to)),
+    }))
+    .filter((p) => p.to >= p.from)
+    .sort((a, b) => a.from - b.from);
+
+  const raw: Array<{ from: number; to: number; span: number; period?: string }> = [];
+  let cursor = rangeFrom;
+  for (const p of periods) {
+    // 时期重叠时从后一段里削掉，保证时期带不叠；数据正常时不会走到这里。
+    const from = Math.max(p.from, cursor);
+    if (from > cursor) raw.push({ from: cursor, to: from - 1, span: from - cursor });
+    if (p.to >= from) {
+      raw.push({ from, to: p.to, span: p.to - from, period: p.name });
+      cursor = p.to + 1;
+    }
+  }
+  if (cursor <= rangeTo) raw.push({ from: cursor, to: rangeTo, span: rangeTo - cursor });
+
+  const periodCount = raw.filter((s) => s.period !== undefined).length;
+  const totalSpan = raw.reduce((a, s) => a + Math.max(0, s.span), 0);
+  let boost = 0;
+  if (periodCount > 0 && minShare > 0) {
+    // 设 boost 为每个时期额外垫的年数权重，使最短的时期也占 minShare：
+    // boost / (totalSpan + periodCount * boost) = minShare
+    const denom = 1 - minShare * periodCount;
+    boost = denom > 1e-6 ? (minShare * totalSpan) / denom : totalSpan / Math.max(1, periodCount);
+  }
+  const weights = raw.map((s) => Math.max(0, s.span) + (s.period !== undefined ? boost : 0));
+  const total = weights.reduce((a, b) => a + b, 0);
+
+  const segments: PeriodSegment[] = [];
+  let acc = 0;
+  raw.forEach((s, i) => {
+    const w = total > 0 ? weights[i] / total : raw.length > 0 ? 1 / raw.length : 0;
+    segments.push({ ...s, start: acc, end: acc + w });
+    acc += w;
+  });
+
+  const progressOf = (year: number): number => {
+    if (!Number.isFinite(year)) return 0;
+    const y = Math.round(year);
+    if (y <= rangeFrom) return 0;
+    if (y >= rangeTo) return 1;
+    for (const s of segments) {
+      if (y <= s.to) {
+        const span = s.to - s.from;
+        if (span <= 0) return s.start;
+        return s.start + ((y - s.from) / span) * (s.end - s.start);
+      }
+    }
+    return 1;
+  };
+
+  const yearAt = (t: number): number => {
+    const p = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
+    for (const s of segments) {
+      if (p <= s.end) {
+        const w = s.end - s.start;
+        if (w <= 1e-9) return Math.round(s.from);
+        const local = (p - s.start) / w;
+        return Math.round(s.from + local * (s.to - s.from));
+      }
+    }
+    return rangeTo;
+  };
+
+  return { segments, progressOf, yearAt };
+}
+
+
+/** 时期带上的第一个关键帧年份：没有帧返回 null（近现代这类还没补数据的时期）。
+ *
+ *  点时期带只跳「这个时期里真实存在的第一帧」；没有帧就不假装有，
+ *  由调用方给出提示，避免跳到上一朝代的帧却显示成新时期。
+ */
+export function keyframeYearForPeriod(pack: HistoryPack, period: HistoryPeriod): number | null {
+  const inPeriod = pack.keyframes.find((k) => k.year >= period.from && k.year <= period.to);
+  return inPeriod ? inPeriod.year : null;
 }
 
 /** 状态栏/提示用的短年份：-403 → 前403，2026 → 2026。 */

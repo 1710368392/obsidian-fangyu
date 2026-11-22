@@ -66,6 +66,24 @@ ok(isHistoryPack(dashdot), "接受点划线义");
 const untilPack = { ...minimal, keyframes: [{ ...minimal.keyframes[0], until: -350 }] };
 ok(isHistoryPack(untilPack), "接受 until");
 
+// region：州 / 道 / 路可以只给名字与落点，先不画边界；政权仍然必须有环
+const regionOnly = JSON.parse(JSON.stringify(minimal));
+regionOnly.keyframes[0].features[0] = {
+  id: "youzhou",
+  name: "幽州",
+  kind: "region",
+  color: "#6b6152",
+  rings: [],
+  label: [116.4, 39.9],
+};
+ok(isHistoryPack(regionOnly), "接受只有落点、没有边界的州 / 道");
+const regionNoLabel = JSON.parse(JSON.stringify(regionOnly));
+delete regionNoLabel.keyframes[0].features[0].label;
+ok(!isHistoryPack(regionNoLabel), "州 / 道必须给落点");
+const stateEmpty = JSON.parse(JSON.stringify(minimal));
+stateEmpty.keyframes[0].features[0].rings = [];
+ok(!isHistoryPack(stateEmpty), "政权仍然必须有环");
+
 ok(historyYearLabel(-403) === "前403", "负年份显示", historyYearLabel(-403));
 ok(historyYearLabel(2026) === "2026", "正年份显示", historyYearLabel(2026));
 

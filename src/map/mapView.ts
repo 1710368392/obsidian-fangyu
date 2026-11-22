@@ -148,10 +148,12 @@ import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { isTerrainSetMeta, type TerrainLayer } from "./render/terrain";
 import {
+  buildPeriodScale,
   clampHistoryYear,
   historyScopeOf,
   historyYearLabel,
   isHistoryPack,
+  keyframeYearForPeriod,
   nextKeyframe,
   playStartIndex,
   prevKeyframe,
@@ -454,6 +456,9 @@ export class FangyuMapView extends ItemView {
   private historyYears: Record<string, number> = {};
   /** 时间条右侧的历史播放按钮（历史层开启时才出现） */
   private historyPlayBtn?: HTMLButtonElement;
+  /** 时间条上缘的中国历史时期带（只做分段与跳转，不另起一行） */
+  private periodStrip?: HTMLElement;
+  private periodStripKey = "";
   private historyPlayTimer = 0;
   /** 涂抹蒙版 */
   private historyPaintOn = false;
@@ -2227,6 +2232,9 @@ export class FangyuMapView extends ItemView {
     const bar = this.mapWrap.createDiv({ cls: "fy-timebar" });
     this.timeBar = bar;
 
+    // 时期带：贴在时间条上缘的一条薄带，不占第二行；点一段跳到该时期的第一帧。
+    this.periodStrip = bar.createDiv({ cls: "fy-period-strip is-hidden" });
+
     const all = bar.createEl("button", { cls: "fy-btn fy-time-all", text: "全部" });
     all.title = "不限年代，显示全部地点";
     all.onclick = () => {
@@ -3226,6 +3234,7 @@ export class FangyuMapView extends ItemView {
   private updateStatus(force = false) {
     this.statusBar?.update(force);
     this.syncHistoryPlayBtn();
+    this.renderPeriodStrip();
     this.syncRouteEditBar();
   }
 
@@ -3237,6 +3246,64 @@ export class FangyuMapView extends ItemView {
     btn.style.display = on ? "" : "none";
     btn.setText(this.historyPlayTimer ? "史⏸" : "史▶");
     btn.toggleClass("is-on", !!this.historyPlayTimer);
+  }
+
+  /** 时期带：时间条上缘的薄带，中国 / 世界共用同一份时期数据。
+   *
+   *  只负责「现在是哪个时期」和「点一段跳到那一帧」；没有关键帧的时期
+   *  半透明并给出提示，不假装有数据。世界包以后补内容即可，不需要改这里。
+   */
+  private renderPeriodStrip(): void {
+    const strip = this.periodStrip;
+    if (!strip) return;
+    const pack = this.historyPackNow();
+    const on = !!pack && !!this.plugin.settings.historyLayer;
+    strip.toggleClass("is-hidden", !on);
+    this.timeBar?.toggleClass("has-periods", on);
+    if (!on || !pack) {
+      if (this.periodStripKey) {
+        strip.empty();
+        this.periodStripKey = "";
+      }
+      return;
+    }
+    const year = this.historyYearOf(pack);
+    const key = `${pack.id}|${year}|${pack.periods.length}`;
+    if (key === this.periodStripKey) return;
+    this.periodStripKey = key;
+
+    const scale = buildPeriodScale(pack);
+    strip.empty();
+    // 长名在窄段里缩成常用简称；其余按字数估宽度，够就显示，不够就只留 tooltip。
+    const shortName: Record<string, string> = { 五代十国: "五代", 晋南北朝: "南北朝" };
+    for (const p of pack.periods) {
+      const seg = scale.segments.find((s) => s.period === p.name);
+      if (!seg) continue;
+      const width = Math.max(0.4, (seg.end - seg.start) * 100);
+      const kfYear = keyframeYearForPeriod(pack, p);
+      const band = strip.createDiv({ cls: "fy-period-band" });
+      band.dataset.period = p.name;
+      band.style.left = `${seg.start * 100}%`;
+      band.style.width = `${width}%`;
+      band.toggleClass("is-current", year >= p.from && year <= p.to);
+      band.toggleClass("is-empty", kfYear == null);
+      band.title =
+        kfYear == null
+          ? `${p.name} ${historyYearLabel(p.from)}..${historyYearLabel(p.to)} · 暂无关键帧`
+          : `${p.name} ${historyYearLabel(p.from)}..${historyYearLabel(p.to)} · 点此跳到 ${historyYearLabel(kfYear)}`;
+      const label = shortName[p.name] ?? p.name;
+      if (width >= label.length * 0.9) band.setText(label);
+      band.onclick = (ev) => {
+        ev.stopPropagation();
+        if (kfYear == null) {
+          new Notice(`方舆：${p.name}还没有关键帧`);
+          return;
+        }
+        this.historyYears[pack.id] = kfYear;
+        this.invalidate();
+        this.updateStatus(true);
+      };
+    }
   }
 
   /** 状态栏右侧情境样式条：实现搬到 ui/styleBar.ts。 */

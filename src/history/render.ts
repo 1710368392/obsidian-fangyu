@@ -15,7 +15,7 @@ export interface HistoryFlatView {
   center: { lng: number; lat: number };
 }
 
-const KIND_ORDER: Record<HistoryKind, number> = { state: 0, vassal: 1, zhou: 2, tribe: 3 };
+const KIND_ORDER: Record<HistoryKind, number> = { state: 0, vassal: 1, zhou: 2, tribe: 3, region: 4 };
 const DEG = Math.PI / 180;
 
 function dashOf(f: HistoryFeature, unit: number): number[] {
@@ -26,15 +26,23 @@ function dashOf(f: HistoryFeature, unit: number): number[] {
 }
 
 function fillAlpha(kind: HistoryKind): number {
-  return kind === "tribe" ? 0.18 : kind === "vassal" ? 0.3 : 0.42;
+  return kind === "region" ? 0.06 : kind === "tribe" ? 0.18 : kind === "vassal" ? 0.3 : 0.42;
 }
 
 function lineAlpha(kind: HistoryKind): number {
-  return kind === "tribe" ? 0.42 : kind === "vassal" ? 0.55 : 0.75;
+  return kind === "region" ? 0.5 : kind === "tribe" ? 0.42 : kind === "vassal" ? 0.55 : 0.75;
 }
 
 function lineWidth(kind: HistoryKind, unit: number): number {
-  return (kind === "tribe" || kind === "vassal" ? 0.9 : 1.15) * unit;
+  return (kind === "region" ? 0.75 : kind === "tribe" || kind === "vassal" ? 0.9 : 1.15) * unit;
+}
+
+/** 先画政权面，再把州 / 道 / 路这类细线压在上面；同层内保持数据顺序。 */
+function orderedFeatures(kf: HistoryKeyframe): HistoryFeature[] {
+  return [
+    ...kf.features.filter((f) => f.kind !== "region"),
+    ...kf.features.filter((f) => f.kind === "region"),
+  ];
 }
 
 interface LabelRect {
@@ -71,7 +79,7 @@ function drawLabels(
     const [lng, lat] = f.label as [number, number];
     const p = project(lng, lat);
     if (!p) continue;
-    const size = (f.kind === "tribe" ? 11 : 13) * unit;
+    const size = (f.kind === "region" ? 10 : f.kind === "tribe" ? 11 : 13) * unit;
     ctx.font = `${size}px system-ui, sans-serif`;
     const w = ctx.measureText(f.name).width;
     const h = size * 1.1;
@@ -81,7 +89,7 @@ function drawLabels(
     ctx.strokeStyle = "rgba(250,250,243,0.92)";
     ctx.lineWidth = 3 * unit;
     ctx.strokeText(f.name, p.x, p.y);
-    ctx.fillStyle = f.kind === "tribe" ? "#6b6152" : "#4a443a";
+    ctx.fillStyle = f.kind === "region" ? "#6b6152" : f.kind === "tribe" ? "#6b6152" : "#4a443a";
     ctx.fillText(f.name, p.x, p.y);
   }
   ctx.restore();
@@ -157,7 +165,7 @@ export function drawHistoryGlobe(
   unit: number,
   mask: HistoryMaskStroke[] = []
 ): void {
-  for (const f of kf.features) {
+  for (const f of orderedFeatures(kf)) {
     ctx.save();
     ctx.beginPath();
     for (const ring of f.rings) traceGlobeRing(ctx, ring, cam);
@@ -196,7 +204,7 @@ export function drawHistoryFlat(
   const x = (lng: number) => lngToWorldX(lng, 0) * now - cx + view.w / 2;
   const y = (lat: number) => latToWorldY(lat, 0) * now - cy + view.h / 2;
 
-  for (const f of kf.features) {
+  for (const f of orderedFeatures(kf)) {
     ctx.save();
     ctx.beginPath();
     for (const ring of f.rings) {

@@ -1969,6 +1969,65 @@ body.theme-dark .fy-chip-tint {
   display: none;
 }
 
+/* 时期带：贴在同一条时间条的上缘，不另起一行 */
+.fy-timebar.has-periods {
+  padding-top: 19px;
+}
+.fy-period-strip {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 4px;
+  height: 12px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(120, 110, 94, 0.08);
+}
+.fy-period-strip.is-hidden {
+  display: none;
+}
+.fy-period-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0 2px;
+  border-right: 1px solid rgba(120, 110, 94, 0.22);
+  color: var(--fy-ink-3, #7a7264);
+  font-size: 8px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fy-period-band:nth-child(even) {
+  background: rgba(120, 110, 94, 0.07);
+}
+.fy-period-band:hover {
+  background: rgba(120, 110, 94, 0.18);
+}
+.fy-period-band.is-current {
+  color: #8c3a2b;
+  background: rgba(176, 74, 53, 0.14);
+  box-shadow: inset 0 -2px 0 rgba(176, 74, 53, 0.75);
+}
+.fy-period-band.is-empty {
+  opacity: 0.5;
+}
+body.theme-dark .fy-period-strip {
+  background: rgba(255, 255, 255, 0.05);
+}
+body.theme-dark .fy-period-band {
+  color: rgba(232, 226, 214, 0.72);
+  border-right-color: rgba(255, 255, 255, 0.12);
+}
+body.theme-dark .fy-period-band.is-current {
+  color: #f0b9a8;
+  background: rgba(176, 74, 53, 0.24);
+}
+
 .fy-time-all {
   flex: 0 0 auto;
   padding: 3px 8px;

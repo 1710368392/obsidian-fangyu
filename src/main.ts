@@ -186,6 +186,14 @@ export default class FangyuPlugin extends Plugin {
           ui: {
             timebar: document.querySelectorAll(".fy-timebar").length,
             historyRail: document.querySelectorAll(".fy-history-rail").length,
+            periodStrip: document.querySelectorAll(".fy-period-strip").length,
+            periodBands: document.querySelectorAll(".fy-period-band").length,
+            periodLabels: Array.from(document.querySelectorAll(".fy-period-band")).map((b) => (b.textContent || "").trim()).filter(Boolean),
+            periodCurrent: (() => {
+              const el = document.querySelector(".fy-period-band.is-current") as HTMLElement | null;
+              return el ? el.dataset.period ?? (el.textContent || "").trim() : null;
+            })(),
+            timebarHasPeriods: !!document.querySelector(".fy-timebar.has-periods"),
             historyPlay: (() => {
               const el = document.querySelector(".fy-time-history") as HTMLElement | null;
               if (!el) return null;
