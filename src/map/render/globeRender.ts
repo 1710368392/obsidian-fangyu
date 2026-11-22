@@ -36,6 +36,8 @@ export interface GlobeRenderCtx {
   readonly focus: { country: string; admin1: string };
   /** 离线地形晕渲；null/空 = 不画 */
   readonly terrain?: TerrainLayer[] | null;
+  /** 地形高清缓冲分块绘制时，请求下一帧 */
+  readonly refineTerrain?: () => void;
   readonly labelsOn: boolean;
   readonly rotating: boolean;
   readonly gridFade: number;
@@ -342,7 +344,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
 
   // 地形晕渲：陆地填充之后、经纬网/省界/海岸线之前；聚焦时不画
   if (p.terrain && !fc && !fa && anyBoundaryLevel(lv)) {
-    drawGlobeTerrain(ctx, p.terrain, cam, p.w, p.h, p.rotating);
+    drawGlobeTerrain(ctx, p.terrain, cam, p.w, p.h, p.rotating, p.refineTerrain);
   }
 
   // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰

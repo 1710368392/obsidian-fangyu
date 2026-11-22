@@ -32,9 +32,9 @@ ROOT = Path(__file__).resolve().parent.parent
 TILE = 256
 EARTH_M = 40075016.686
 
-# 纸色：亮部接近 LAND，暗部是暖灰褐。色值由方舆自己的纸面调色板决定。
-LIGHT = np.array([250, 244, 232], dtype=np.float32)
-SHADOW = np.array([166, 146, 118], dtype=np.float32)
+# 纸色：低地接近 LAND，陡坡用暖褐压一档。色值由方舆自己的纸面调色板决定。
+LAND_RGB = np.array([250, 250, 243], dtype=np.float32)
+ACCENT = np.array([132, 110, 82], dtype=np.float32)
 
 
 def merc_y(lat: float) -> float:
@@ -90,7 +90,11 @@ def build_elevation(z: int, x0: int, y0: int, tx: int, ty: int, cache: Path) -> 
 
 
 def hillshade(elev: np.ndarray, z: int) -> np.ndarray:
-    """按 Web Mercator 像素空间计算山体阴影，返回 RGB。"""
+    """按 Web Mercator 像素空间计算山体阴影，返回 RGB。
+
+    画风（样张 D）：高程分层设色打底，四方向光柔和叠加，再压陡坡与低地。
+    分层设色让高原/山地一眼可读，多方向光保证坡向都不断黑，低地回到纸色。
+    """
     n = TILE * (2 ** z)
     rows = np.arange(elev.shape[0]) + 0.5
     lat = np.degrees(np.arctan(np.sinh(math.pi - 2 * math.pi * rows / n)))
@@ -108,11 +112,47 @@ def hillshade(elev: np.ndarray, z: int) -> np.ndarray:
         az, alt = math.radians(az_deg), math.radians(alt_deg)
         return np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
 
-    hs = 0.6 * shade(315, 40) + 0.2 * shade(270, 40) + 0.2 * shade(0, 40)
-    t = np.clip(hs / math.sin(math.radians(40)), 0, 1) ** 1.55
-    mass = 1 - 0.30 * np.clip(slope / math.radians(38), 0, 1)
-    hyp = 1 - 0.14 * np.clip((land - 400) / 2600, 0, 1)
-    rgb = (SHADOW + (LIGHT - SHADOW) * t[..., None]) * (mass * hyp)[..., None]
+    # 分层设色：低地留白，越高越暖；色阶与方舆纸面主题对齐
+    stops_e = np.array([0, 180, 700, 1600, 3000, 5000], dtype=np.float32)
+    stops_c = np.array(
+        [
+            [250, 250, 243],
+            [247, 241, 228],
+            [240, 230, 211],
+            [230, 214, 188],
+            [215, 195, 165],
+            [198, 176, 144],
+        ],
+        dtype=np.float32,
+    )
+    e = np.clip(land, 0, 5000)
+    rgb = np.stack([np.interp(e, stops_e, stops_c[:, i]) for i in range(3)], axis=-1)
+
+    # 四方向光：单方向会有一半山坡死黑，四盏叠起来山形完整
+    hs = (
+        0.34 * shade(315, 45)
+        + 0.22 * shade(45, 40)
+        + 0.22 * shade(135, 35)
+        + 0.22 * shade(225, 40)
+    )
+    landm = land > 0
+    lo, hi = np.percentile(hs[landm], (2, 98))
+    t = np.clip((hs - lo) / max(1e-6, float(hi - lo)), 0, 1) ** 1.15
+    # 低缩放的高程梯度很碎，轻微模糊掉颗粒，近景仍有山脊
+    t = (
+        np.asarray(
+            Image.fromarray((t * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(1.1)),
+            dtype=np.float32,
+        )
+        / 255.0
+    )
+    rgb *= (0.70 + 0.30 * t)[..., None]
+
+    # 陡坡压一档暖褐；平地进一步回到纸色，避免整块陆地发灰
+    steep = np.clip((slope - math.radians(16)) / math.radians(22), 0, 1)
+    rgb = rgb * (1 - 0.14 * steep[..., None]) + ACCENT * (0.14 * steep[..., None])
+    flat = np.clip((math.radians(3) - slope) / math.radians(3), 0, 1)
+    rgb = rgb * (1 - 0.22 * flat[..., None]) + LAND_RGB * (0.22 * flat[..., None])
     return np.clip(rgb, 0, 255).astype(np.uint8)
 
 

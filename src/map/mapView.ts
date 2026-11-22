@@ -5783,6 +5783,7 @@ private gridBreath(): number {
       levels: this.plugin.settings.outlineLevels,
       focus: this.plugin.effectiveFocus,
       terrain: this.terrainSet(),
+      refineTerrain: () => this.invalidate(),
       labelsOn: this.plugin.settings.outlineLabels,
       rotating: this.rotating,
       gridFade: this.gridFade,
@@ -7647,7 +7648,7 @@ private gridBreath(): number {
           const image = await createImageBitmap(new Blob([buf], { type: "image/webp" }));
           loaded.push(
             meta.wrap
-              ? { image, meta, alpha: 0.68, composite: "multiply" }
+              ? { image, meta, alpha: 0.95, composite: "multiply" }
               : { image, meta, alpha: 0.92, composite: "source-over" }
           );
         }
