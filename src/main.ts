@@ -193,6 +193,17 @@ export default class FangyuPlugin extends Plugin {
               const el = document.querySelector(".fy-period-band.is-current") as HTMLElement | null;
               return el ? el.dataset.period ?? (el.textContent || "").trim() : null;
             })(),
+            periodStripGeom: (() => {
+              const s = document.querySelector(".fy-period-strip") as HTMLElement | null;
+              const b = document.querySelector(".fy-timebar") as HTMLElement | null;
+              if (!s || !b) return null;
+              const sr = s.getBoundingClientRect();
+              const br = b.getBoundingClientRect();
+              return {
+                strip: [Math.round(sr.left), Math.round(sr.top), Math.round(sr.width), Math.round(sr.height)],
+                bar: [Math.round(br.left), Math.round(br.top), Math.round(br.width), Math.round(br.height)],
+              };
+            })(),
             timebarHasPeriods: !!document.querySelector(".fy-timebar.has-periods"),
             historyPlay: (() => {
               const el = document.querySelector(".fy-time-history") as HTMLElement | null;
