@@ -1,0 +1,1290 @@
+{
+ "format": "fangyu-admin2-manifest/1",
+ "generated": "2026-11-22",
+ "countries": 183,
+ "totalUnits": 49035,
+ "totalBytes": 62007639,
+ "packs": [
+  {
+   "i": "AFG",
+   "n": "Afghanistan",
+   "level": 2,
+   "units": 398,
+   "bytes": 430391
+  },
+  {
+   "i": "ALB",
+   "n": "Albania",
+   "level": 2,
+   "units": 37,
+   "bytes": 25116
+  },
+  {
+   "i": "DZA",
+   "n": "Algeria",
+   "level": 2,
+   "units": 48,
+   "bytes": 21348
+  },
+  {
+   "i": "ASM",
+   "n": "American Samoa",
+   "level": 3,
+   "units": 15,
+   "bytes": 4912
+  },
+  {
+   "i": "AGO",
+   "n": "Angola",
+   "level": 3,
+   "units": 558,
+   "bytes": 450133
+  },
+  {
+   "i": "ARG",
+   "n": "Argentina",
+   "level": 2,
+   "units": 525,
+   "bytes": 832276
+  },
+  {
+   "i": "ARM",
+   "n": "Armenia",
+   "level": 2,
+   "units": 39,
+   "bytes": 37846
+  },
+  {
+   "i": "AUS",
+   "n": "Australia",
+   "level": 2,
+   "units": 547,
+   "bytes": 1661948
+  },
+  {
+   "i": "AUT",
+   "n": "Austria",
+   "level": 2,
+   "units": 94,
+   "bytes": 169394
+  },
+  {
+   "i": "AZE",
+   "n": "Azerbaijan",
+   "level": 2,
+   "units": 79,
+   "bytes": 66088
+  },
+  {
+   "i": "BHS",
+   "n": "Bahamas",
+   "level": 2,
+   "units": 33,
+   "bytes": 127816
+  },
+  {
+   "i": "BGD",
+   "n": "Bangladesh",
+   "level": 2,
+   "units": 64,
+   "bytes": 226417
+  },
+  {
+   "i": "BLR",
+   "n": "Belarus",
+   "level": 2,
+   "units": 118,
+   "bytes": 207432
+  },
+  {
+   "i": "BEL",
+   "n": "Belgium",
+   "level": 3,
+   "units": 43,
+   "bytes": 71729
+  },
+  {
+   "i": "BLZ",
+   "n": "Belize",
+   "level": 2,
+   "units": 31,
+   "bytes": 34375
+  },
+  {
+   "i": "BEN",
+   "n": "Benin",
+   "level": 2,
+   "units": 77,
+   "bytes": 46153
+  },
+  {
+   "i": "BTN",
+   "n": "Bhutan",
+   "level": 2,
+   "units": 205,
+   "bytes": 102501
+  },
+  {
+   "i": "BOL",
+   "n": "Bolivia",
+   "level": 3,
+   "units": 339,
+   "bytes": 626239
+  },
+  {
+   "i": "BIH",
+   "n": "Bosnia and Herz.",
+   "level": 2,
+   "units": 12,
+   "bytes": 30296
+  },
+  {
+   "i": "BWA",
+   "n": "Botswana",
+   "level": 2,
+   "units": 25,
+   "bytes": 35064
+  },
+  {
+   "i": "BRA",
+   "n": "Brazil",
+   "level": 2,
+   "units": 5570,
+   "bytes": 6620060
+  },
+  {
+   "i": "BRN",
+   "n": "Brunei",
+   "level": 2,
+   "units": 38,
+   "bytes": 11811
+  },
+  {
+   "i": "BGR",
+   "n": "Bulgaria",
+   "level": 2,
+   "units": 265,
+   "bytes": 136957
+  },
+  {
+   "i": "BFA",
+   "n": "Burkina Faso",
+   "level": 2,
+   "units": 45,
+   "bytes": 94702
+  },
+  {
+   "i": "BDI",
+   "n": "Burundi",
+   "level": 2,
+   "units": 119,
+   "bytes": 71992
+  },
+  {
+   "i": "CPV",
+   "n": "Cabo Verde",
+   "level": 2,
+   "units": 32,
+   "bytes": 18142
+  },
+  {
+   "i": "KHM",
+   "n": "Cambodia",
+   "level": 2,
+   "units": 197,
+   "bytes": 194794
+  },
+  {
+   "i": "CMR",
+   "n": "Cameroon",
+   "level": 2,
+   "units": 60,
+   "bytes": 69387
+  },
+  {
+   "i": "CAN",
+   "n": "Canada",
+   "level": 2,
+   "units": 76,
+   "bytes": 3265341
+  },
+  {
+   "i": "CAF",
+   "n": "Central African Rep.",
+   "level": 2,
+   "units": 72,
+   "bytes": 115469
+  },
+  {
+   "i": "TCD",
+   "n": "Chad",
+   "level": 2,
+   "units": 70,
+   "bytes": 59708
+  },
+  {
+   "i": "CHL",
+   "n": "Chile",
+   "level": 2,
+   "units": 56,
+   "bytes": 1010698
+  },
+  {
+   "i": "COL",
+   "n": "Colombia",
+   "level": 2,
+   "units": 1122,
+   "bytes": 1288880
+  },
+  {
+   "i": "COM",
+   "n": "Comoros",
+   "level": 3,
+   "units": 55,
+   "bytes": 13930
+  },
+  {
+   "i": "COG",
+   "n": "Congo",
+   "level": 2,
+   "units": 46,
+   "bytes": 58547
+  },
+  {
+   "i": "CRI",
+   "n": "Costa Rica",
+   "level": 2,
+   "units": 83,
+   "bytes": 74651
+  },
+  {
+   "i": "CIV",
+   "n": "Côte d'Ivoire",
+   "level": 2,
+   "units": 33,
+   "bytes": 101287
+  },
+  {
+   "i": "HRV",
+   "n": "Croatia",
+   "level": 2,
+   "units": 560,
+   "bytes": 323739
+  },
+  {
+   "i": "CUB",
+   "n": "Cuba",
+   "level": 2,
+   "units": 168,
+   "bytes": 217936
+  },
+  {
+   "i": "CYP",
+   "n": "Cyprus",
+   "level": 2,
+   "units": 610,
+   "bytes": 149551
+  },
+  {
+   "i": "CZE",
+   "n": "Czechia",
+   "level": 2,
+   "units": 77,
+   "bytes": 138460
+  },
+  {
+   "i": "COD",
+   "n": "Dem. Rep. Congo",
+   "level": 2,
+   "units": 189,
+   "bytes": 494048
+  },
+  {
+   "i": "DNK",
+   "n": "Denmark",
+   "level": 2,
+   "units": 98,
+   "bytes": 99421
+  },
+  {
+   "i": "DJI",
+   "n": "Djibouti",
+   "level": 2,
+   "units": 11,
+   "bytes": 5846
+  },
+  {
+   "i": "DOM",
+   "n": "Dominican Rep.",
+   "level": 2,
+   "units": 155,
+   "bytes": 108181
+  },
+  {
+   "i": "ECU",
+   "n": "Ecuador",
+   "level": 2,
+   "units": 224,
+   "bytes": 366523
+  },
+  {
+   "i": "EGY",
+   "n": "Egypt",
+   "level": 2,
+   "units": 365,
+   "bytes": 233046
+  },
+  {
+   "i": "SLV",
+   "n": "El Salvador",
+   "level": 2,
+   "units": 271,
+   "bytes": 97741
+  },
+  {
+   "i": "GNQ",
+   "n": "Eq. Guinea",
+   "level": 2,
+   "units": 28,
+   "bytes": 16467
+  },
+  {
+   "i": "ERI",
+   "n": "Eritrea",
+   "level": 2,
+   "units": 58,
+   "bytes": 80611
+  },
+  {
+   "i": "EST",
+   "n": "Estonia",
+   "level": 2,
+   "units": 214,
+   "bytes": 205142
+  },
+  {
+   "i": "SWZ",
+   "n": "eSwatini",
+   "level": 2,
+   "units": 53,
+   "bytes": 37763
+  },
+  {
+   "i": "ETH",
+   "n": "Ethiopia",
+   "level": 2,
+   "units": 74,
+   "bytes": 162439
+  },
+  {
+   "i": "FJI",
+   "n": "Fiji",
+   "level": 2,
+   "units": 15,
+   "bytes": 50132
+  },
+  {
+   "i": "FIN",
+   "n": "Finland",
+   "level": 2,
+   "units": 70,
+   "bytes": 334238
+  },
+  {
+   "i": "FRA",
+   "n": "France",
+   "level": 3,
+   "units": 320,
+   "bytes": 866803
+  },
+  {
+   "i": "GUF",
+   "n": "French Guiana",
+   "level": 3,
+   "units": 2,
+   "bytes": 19327
+  },
+  {
+   "i": "GAB",
+   "n": "Gabon",
+   "level": 2,
+   "units": 49,
+   "bytes": 51303
+  },
+  {
+   "i": "GMB",
+   "n": "Gambia",
+   "level": 3,
+   "units": 118,
+   "bytes": 39277
+  },
+  {
+   "i": "GEO",
+   "n": "Georgia",
+   "level": 2,
+   "units": 68,
+   "bytes": 58266
+  },
+  {
+   "i": "DEU",
+   "n": "Germany",
+   "level": 2,
+   "units": 38,
+   "bytes": 274719
+  },
+  {
+   "i": "GHA",
+   "n": "Ghana",
+   "level": 2,
+   "units": 260,
+   "bytes": 275192
+  },
+  {
+   "i": "GRC",
+   "n": "Greece",
+   "level": 2,
+   "units": 14,
+   "bytes": 103400
+  },
+  {
+   "i": "GUM",
+   "n": "Guam",
+   "level": 2,
+   "units": 19,
+   "bytes": 5051
+  },
+  {
+   "i": "GTM",
+   "n": "Guatemala",
+   "level": 2,
+   "units": 342,
+   "bytes": 187995
+  },
+  {
+   "i": "GIN",
+   "n": "Guinea",
+   "level": 2,
+   "units": 34,
+   "bytes": 77303
+  },
+  {
+   "i": "GNB",
+   "n": "Guinea-Bissau",
+   "level": 2,
+   "units": 39,
+   "bytes": 51057
+  },
+  {
+   "i": "GUY",
+   "n": "Guyana",
+   "level": 2,
+   "units": 27,
+   "bytes": 38807
+  },
+  {
+   "i": "HTI",
+   "n": "Haiti",
+   "level": 3,
+   "units": 140,
+   "bytes": 94716
+  },
+  {
+   "i": "HND",
+   "n": "Honduras",
+   "level": 2,
+   "units": 298,
+   "bytes": 207373
+  },
+  {
+   "i": "HUN",
+   "n": "Hungary",
+   "level": 2,
+   "units": 198,
+   "bytes": 207207
+  },
+  {
+   "i": "ISL",
+   "n": "Iceland",
+   "level": 2,
+   "units": 74,
+   "bytes": 142681
+  },
+  {
+   "i": "IND",
+   "n": "India",
+   "level": 2,
+   "units": 735,
+   "bytes": 2114027
+  },
+  {
+   "i": "IDN",
+   "n": "Indonesia",
+   "level": 2,
+   "units": 519,
+   "bytes": 1454464
+  },
+  {
+   "i": "IRN",
+   "n": "Iran",
+   "level": 3,
+   "units": 1062,
+   "bytes": 742675
+  },
+  {
+   "i": "IRQ",
+   "n": "Iraq",
+   "level": 2,
+   "units": 101,
+   "bytes": 91842
+  },
+  {
+   "i": "IRL",
+   "n": "Ireland",
+   "level": 2,
+   "units": 166,
+   "bytes": 248635
+  },
+  {
+   "i": "ISR",
+   "n": "Israel",
+   "level": 2,
+   "units": 15,
+   "bytes": 16723
+  },
+  {
+   "i": "ITA",
+   "n": "Italy",
+   "level": 2,
+   "units": 20,
+   "bytes": 152347
+  },
+  {
+   "i": "JAM",
+   "n": "Jamaica",
+   "level": 3,
+   "units": 820,
+   "bytes": 208223
+  },
+  {
+   "i": "JPN",
+   "n": "Japan",
+   "level": 2,
+   "units": 1740,
+   "bytes": 1394674
+  },
+  {
+   "i": "JOR",
+   "n": "Jordan",
+   "level": 2,
+   "units": 52,
+   "bytes": 26110
+  },
+  {
+   "i": "KAZ",
+   "n": "Kazakhstan",
+   "level": 2,
+   "units": 174,
+   "bytes": 243854
+  },
+  {
+   "i": "KEN",
+   "n": "Kenya",
+   "level": 2,
+   "units": 290,
+   "bytes": 272276
+  },
+  {
+   "i": "KIR",
+   "n": "Kiribati",
+   "level": 2,
+   "units": 24,
+   "bytes": 12373
+  },
+  {
+   "i": "XKX",
+   "n": "Kosovo",
+   "level": 2,
+   "units": 38,
+   "bytes": 38286
+  },
+  {
+   "i": "KWT",
+   "n": "Kuwait",
+   "level": 2,
+   "units": 136,
+   "bytes": 26410
+  },
+  {
+   "i": "KGZ",
+   "n": "Kyrgyzstan",
+   "level": 2,
+   "units": 41,
+   "bytes": 68607
+  },
+  {
+   "i": "LAO",
+   "n": "Laos",
+   "level": 2,
+   "units": 148,
+   "bytes": 188378
+  },
+  {
+   "i": "LVA",
+   "n": "Latvia",
+   "level": 2,
+   "units": 589,
+   "bytes": 396332
+  },
+  {
+   "i": "LBN",
+   "n": "Lebanon",
+   "level": 2,
+   "units": 26,
+   "bytes": 21926
+  },
+  {
+   "i": "LSO",
+   "n": "Lesotho",
+   "level": 2,
+   "units": 78,
+   "bytes": 94037
+  },
+  {
+   "i": "LBR",
+   "n": "Liberia",
+   "level": 2,
+   "units": 136,
+   "bytes": 101884
+  },
+  {
+   "i": "LTU",
+   "n": "Lithuania",
+   "level": 2,
+   "units": 60,
+   "bytes": 123610
+  },
+  {
+   "i": "LUX",
+   "n": "Luxembourg",
+   "level": 3,
+   "units": 102,
+   "bytes": 37614
+  },
+  {
+   "i": "MDG",
+   "n": "Madagascar",
+   "level": 2,
+   "units": 119,
+   "bytes": 366952
+  },
+  {
+   "i": "MWI",
+   "n": "Malawi",
+   "level": 2,
+   "units": 28,
+   "bytes": 61324
+  },
+  {
+   "i": "MYS",
+   "n": "Malaysia",
+   "level": 2,
+   "units": 159,
+   "bytes": 196327
+  },
+  {
+   "i": "MDV",
+   "n": "Maldives",
+   "level": 2,
+   "units": 21,
+   "bytes": 10914
+  },
+  {
+   "i": "MLI",
+   "n": "Mali",
+   "level": 2,
+   "units": 50,
+   "bytes": 100830
+  },
+  {
+   "i": "MTQ",
+   "n": "Martinique",
+   "level": 3,
+   "units": 4,
+   "bytes": 6645
+  },
+  {
+   "i": "MRT",
+   "n": "Mauritania",
+   "level": 2,
+   "units": 57,
+   "bytes": 39550
+  },
+  {
+   "i": "MEX",
+   "n": "Mexico",
+   "level": 2,
+   "units": 2457,
+   "bytes": 2622326
+  },
+  {
+   "i": "FSM",
+   "n": "Micronesia",
+   "level": 2,
+   "units": 68,
+   "bytes": 16664
+  },
+  {
+   "i": "MCO",
+   "n": "Monaco",
+   "level": 2,
+   "units": 6,
+   "bytes": 952
+  },
+  {
+   "i": "MNG",
+   "n": "Mongolia",
+   "level": 2,
+   "units": 339,
+   "bytes": 360283
+  },
+  {
+   "i": "MAR",
+   "n": "Morocco",
+   "level": 2,
+   "units": 75,
+   "bytes": 149275
+  },
+  {
+   "i": "MOZ",
+   "n": "Mozambique",
+   "level": 3,
+   "units": 411,
+   "bytes": 545451
+  },
+  {
+   "i": "MMR",
+   "n": "Myanmar",
+   "level": 2,
+   "units": 74,
+   "bytes": 371086
+  },
+  {
+   "i": "MNP",
+   "n": "N. Mariana Is.",
+   "level": 2,
+   "units": 4,
+   "bytes": 3180
+  },
+  {
+   "i": "NAM",
+   "n": "Namibia",
+   "level": 2,
+   "units": 109,
+   "bytes": 101239
+  },
+  {
+   "i": "NPL",
+   "n": "Nepal",
+   "level": 2,
+   "units": 75,
+   "bytes": 44485
+  },
+  {
+   "i": "NLD",
+   "n": "Netherlands",
+   "level": 2,
+   "units": 344,
+   "bytes": 145488
+  },
+  {
+   "i": "NZL",
+   "n": "New Zealand",
+   "level": 3,
+   "units": 245,
+   "bytes": 462886
+  },
+  {
+   "i": "NIC",
+   "n": "Nicaragua",
+   "level": 2,
+   "units": 153,
+   "bytes": 138671
+  },
+  {
+   "i": "NER",
+   "n": "Niger",
+   "level": 3,
+   "units": 266,
+   "bytes": 145844
+  },
+  {
+   "i": "NGA",
+   "n": "Nigeria",
+   "level": 2,
+   "units": 774,
+   "bytes": 609745
+  },
+  {
+   "i": "PRK",
+   "n": "North Korea",
+   "level": 2,
+   "units": 179,
+   "bytes": 140251
+  },
+  {
+   "i": "MKD",
+   "n": "North Macedonia",
+   "level": 2,
+   "units": 84,
+   "bytes": 67437
+  },
+  {
+   "i": "NOR",
+   "n": "Norway",
+   "level": 2,
+   "units": 430,
+   "bytes": 804163
+  },
+  {
+   "i": "OMN",
+   "n": "Oman",
+   "level": 2,
+   "units": 61,
+   "bytes": 79667
+  },
+  {
+   "i": "PAK",
+   "n": "Pakistan",
+   "level": 2,
+   "units": 126,
+   "bytes": 203647
+  },
+  {
+   "i": "PLW",
+   "n": "Palau",
+   "level": 2,
+   "units": 75,
+   "bytes": 15939
+  },
+  {
+   "i": "PSE",
+   "n": "Palestine",
+   "level": 2,
+   "units": 16,
+   "bytes": 16390
+  },
+  {
+   "i": "PAN",
+   "n": "Panama",
+   "level": 2,
+   "units": 76,
+   "bytes": 190996
+  },
+  {
+   "i": "PNG",
+   "n": "Papua New Guinea",
+   "level": 3,
+   "units": 326,
+   "bytes": 338671
+  },
+  {
+   "i": "PRY",
+   "n": "Paraguay",
+   "level": 2,
+   "units": 246,
+   "bytes": 328496
+  },
+  {
+   "i": "PER",
+   "n": "Peru",
+   "level": 2,
+   "units": 196,
+   "bytes": 599711
+  },
+  {
+   "i": "PHL",
+   "n": "Philippines",
+   "level": 2,
+   "units": 87,
+   "bytes": 375734
+  },
+  {
+   "i": "POL",
+   "n": "Poland",
+   "level": 2,
+   "units": 380,
+   "bytes": 706117
+  },
+  {
+   "i": "PRT",
+   "n": "Portugal",
+   "level": 2,
+   "units": 311,
+   "bytes": 103896
+  },
+  {
+   "i": "PRI",
+   "n": "Puerto Rico",
+   "level": 2,
+   "units": 78,
+   "bytes": 41574
+  },
+  {
+   "i": "QAT",
+   "n": "Qatar",
+   "level": 2,
+   "units": 78,
+   "bytes": 24265
+  },
+  {
+   "i": "REU",
+   "n": "Réunion",
+   "level": 3,
+   "units": 4,
+   "bytes": 3535
+  },
+  {
+   "i": "ROU",
+   "n": "Romania",
+   "level": 2,
+   "units": 3228,
+   "bytes": 1605977
+  },
+  {
+   "i": "RUS",
+   "n": "Russia",
+   "level": 2,
+   "units": 2327,
+   "bytes": 7342915
+  },
+  {
+   "i": "RWA",
+   "n": "Rwanda",
+   "level": 2,
+   "units": 30,
+   "bytes": 34120
+  },
+  {
+   "i": "SSD",
+   "n": "S. Sudan",
+   "level": 2,
+   "units": 78,
+   "bytes": 59727
+  },
+  {
+   "i": "LCA",
+   "n": "Saint Lucia",
+   "level": 2,
+   "units": 417,
+   "bytes": 64790
+  },
+  {
+   "i": "WSM",
+   "n": "Samoa",
+   "level": 2,
+   "units": 43,
+   "bytes": 15008
+  },
+  {
+   "i": "STP",
+   "n": "São Tomé and Principe",
+   "level": 2,
+   "units": 7,
+   "bytes": 3681
+  },
+  {
+   "i": "SAU",
+   "n": "Saudi Arabia",
+   "level": 2,
+   "units": 147,
+   "bytes": 340490
+  },
+  {
+   "i": "SEN",
+   "n": "Senegal",
+   "level": 3,
+   "units": 121,
+   "bytes": 102035
+  },
+  {
+   "i": "SRB",
+   "n": "Serbia",
+   "level": 2,
+   "units": 145,
+   "bytes": 158866
+  },
+  {
+   "i": "SYC",
+   "n": "Seychelles",
+   "level": 2,
+   "units": 8,
+   "bytes": 8758
+  },
+  {
+   "i": "SLE",
+   "n": "Sierra Leone",
+   "level": 2,
+   "units": 14,
+   "bytes": 44136
+  },
+  {
+   "i": "SGP",
+   "n": "Singapore",
+   "level": 2,
+   "units": 55,
+   "bytes": 13390
+  },
+  {
+   "i": "SVK",
+   "n": "Slovakia",
+   "level": 2,
+   "units": 79,
+   "bytes": 112909
+  },
+  {
+   "i": "SVN",
+   "n": "Slovenia",
+   "level": 2,
+   "units": 212,
+   "bytes": 127341
+  },
+  {
+   "i": "SLB",
+   "n": "Solomon Is.",
+   "level": 2,
+   "units": 50,
+   "bytes": 102612
+  },
+  {
+   "i": "SOM",
+   "n": "Somalia",
+   "level": 2,
+   "units": 118,
+   "bytes": 35415
+  },
+  {
+   "i": "ZAF",
+   "n": "South Africa",
+   "level": 2,
+   "units": 52,
+   "bytes": 281035
+  },
+  {
+   "i": "KOR",
+   "n": "South Korea",
+   "level": 2,
+   "units": 228,
+   "bytes": 190002
+  },
+  {
+   "i": "ESP",
+   "n": "Spain",
+   "level": 2,
+   "units": 52,
+   "bytes": 276577
+  },
+  {
+   "i": "LKA",
+   "n": "Sri Lanka",
+   "level": 2,
+   "units": 25,
+   "bytes": 49124
+  },
+  {
+   "i": "SDN",
+   "n": "Sudan",
+   "level": 2,
+   "units": 189,
+   "bytes": 160529
+  },
+  {
+   "i": "SUR",
+   "n": "Suriname",
+   "level": 2,
+   "units": 59,
+   "bytes": 48325
+  },
+  {
+   "i": "SWE",
+   "n": "Sweden",
+   "level": 2,
+   "units": 290,
+   "bytes": 231063
+  },
+  {
+   "i": "CHE",
+   "n": "Switzerland",
+   "level": 2,
+   "units": 169,
+   "bytes": 116813
+  },
+  {
+   "i": "SYR",
+   "n": "Syria",
+   "level": 2,
+   "units": 61,
+   "bytes": 74295
+  },
+  {
+   "i": "TJK",
+   "n": "Tajikistan",
+   "level": 2,
+   "units": 58,
+   "bytes": 69021
+  },
+  {
+   "i": "TZA",
+   "n": "Tanzania",
+   "level": 2,
+   "units": 170,
+   "bytes": 361460
+  },
+  {
+   "i": "THA",
+   "n": "Thailand",
+   "level": 2,
+   "units": 928,
+   "bytes": 983922
+  },
+  {
+   "i": "TLS",
+   "n": "Timor-Leste",
+   "level": 2,
+   "units": 65,
+   "bytes": 41355
+  },
+  {
+   "i": "TGO",
+   "n": "Togo",
+   "level": 2,
+   "units": 37,
+   "bytes": 25083
+  },
+  {
+   "i": "TON",
+   "n": "Tonga",
+   "level": 2,
+   "units": 23,
+   "bytes": 11167
+  },
+  {
+   "i": "TUN",
+   "n": "Tunisia",
+   "level": 2,
+   "units": 264,
+   "bytes": 181954
+  },
+  {
+   "i": "TUR",
+   "n": "Turkey",
+   "level": 2,
+   "units": 973,
+   "bytes": 943182
+  },
+  {
+   "i": "TKM",
+   "n": "Turkmenistan",
+   "level": 2,
+   "units": 59,
+   "bytes": 47108
+  },
+  {
+   "i": "TUV",
+   "n": "Tuvalu",
+   "level": 3,
+   "units": 12,
+   "bytes": 1901
+  },
+  {
+   "i": "UGA",
+   "n": "Uganda",
+   "level": 3,
+   "units": 137,
+   "bytes": 113199
+  },
+  {
+   "i": "UKR",
+   "n": "Ukraine",
+   "level": 2,
+   "units": 495,
+   "bytes": 193839
+  },
+  {
+   "i": "GBR",
+   "n": "United Kingdom",
+   "level": 3,
+   "units": 216,
+   "bytes": 269438
+  },
+  {
+   "i": "USA",
+   "n": "United States of America",
+   "level": 2,
+   "units": 3233,
+   "bytes": 2100045
+  },
+  {
+   "i": "VIR",
+   "n": "United States Virgin Islands",
+   "level": 3,
+   "units": 20,
+   "bytes": 7106
+  },
+  {
+   "i": "URY",
+   "n": "Uruguay",
+   "level": 2,
+   "units": 124,
+   "bytes": 122892
+  },
+  {
+   "i": "UZB",
+   "n": "Uzbekistan",
+   "level": 2,
+   "units": 198,
+   "bytes": 180917
+  },
+  {
+   "i": "VUT",
+   "n": "Vanuatu",
+   "level": 2,
+   "units": 65,
+   "bytes": 45443
+  },
+  {
+   "i": "VEN",
+   "n": "Venezuela",
+   "level": 2,
+   "units": 335,
+   "bytes": 438970
+  },
+  {
+   "i": "VNM",
+   "n": "Vietnam",
+   "level": 2,
+   "units": 708,
+   "bytes": 734577
+  },
+  {
+   "i": "YEM",
+   "n": "Yemen",
+   "level": 2,
+   "units": 335,
+   "bytes": 205848
+  },
+  {
+   "i": "ZMB",
+   "n": "Zambia",
+   "level": 2,
+   "units": 116,
+   "bytes": 311101
+  },
+  {
+   "i": "ZWE",
+   "n": "Zimbabwe",
+   "level": 2,
+   "units": 91,
+   "bytes": 166674
+  }
+ ]
+}

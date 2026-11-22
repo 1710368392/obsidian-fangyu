@@ -1,19 +1,11 @@
-﻿// 第 96 组：G4 外国二级区数据包（GeoJSON 转换 / 校验 / 目录）。
+// 第 96 组：G4 外国二级区高清内置包。
 //
-//  ① geoBoundaries GeoJSON → fangyu-admin2/1（名字、父级、包围盒、抽稀）；
-//  ② 数据包校验与错误信息；
-//  ③ ISO→NE 国名目录完整、关键映射正确。
-import { readFileSync } from "node:fs";
-import {
-  ADMIN_PACK_FORMAT,
-  DEFAULT_EPS,
-  buildAdminPackFromGeoJSON,
-  installAdminPack,
-  listAdminPacks,
-  parseAdminPack,
-  removeAdminPack,
-  rdp,
-} from "../src/map/adminPack";
+//  ① manifest / index / 文件三者一致；
+//  ② 每国取最细可用层级（ADM3 优先），排中国、台湾；
+//  ③ 抽查越南（ADM2）、捷克（ADM3）的字段与环；
+//  ④ 总体积与单元数在合理区间。
+import { readFileSync, statSync, existsSync } from "node:fs";
+import path from "node:path";
 
 let pass = 0;
 let fail = 0;
@@ -25,172 +17,92 @@ function ok(cond: boolean, msg: string, detail?: string) {
   }
 }
 
-// ① GeoJSON → 数据包
-const feature = (name: string, coords: unknown, parent = "") => ({
-  type: "Feature",
-  properties: { shapeName: name, shapeGroup: "TST", shapeType: "ADM2", NAME_0: parent },
-  geometry: coords,
-});
-const square = (x: number, y: number, s: number) => [
-  [x, y],
-  [x + s, y],
-  [x + s, y + s],
-  [x, y + s],
-  [x, y],
-];
-const gj = {
-  type: "FeatureCollection",
-  features: [
-    feature("Alpha", {
-      type: "Polygon",
-      coordinates: [square(0, 0, 10), square(2, 2, 2).reverse()],
-    }),
-    feature("Beta", {
-      type: "MultiPolygon",
-      coordinates: [[square(20, 20, 4)], [square(30, 30, 2)]],
-    }),
-  ],
-};
-
-const pack = buildAdminPackFromGeoJSON(gj);
-ok(pack.format === ADMIN_PACK_FORMAT, "输出格式正确");
-ok(pack.iso === "TST", "从 shapeGroup 取 ISO", pack.iso);
-ok(pack.level === 2, "从 shapeType 取层级", String(pack.level));
-ok(pack.units.length === 2, `单元数 ${pack.units.length}`);
-ok(pack.units[0].n === "Alpha" && pack.units[1].n === "Beta", "单元名字保留");
-ok(pack.units[0].b.join(",") === "0,0,10,10", "包围盒覆盖外环", pack.units[0].b.join(","));
-ok(pack.units[0].rings.length === 2, "洞的环也保留（evenodd 用）", String(pack.units[0].rings.length));
-ok(pack.units[1].rings.length === 2, "MultiPolygon 两个环都在", String(pack.units[1].rings.length));
-ok(pack.units[0].rings.every((r) => r.length % 2 === 0 && r.length >= 8), "环是扁平偶数坐标");
-ok(
-  pack.units[0].rings.every((r) => r.every((x) => Math.abs(x * 1000 - Math.round(x * 1000)) < 1e-6)),
-  "坐标保留三位小数"
-);
-
-// 抽稀：同一组点，eps 越大保留越少
-const pts = Array.from({ length: 101 }, (_, i) => [i, Math.sin(i / 10)]);
-ok(rdp(pts, 0.001).length > rdp(pts, 0.2).length, "RDP 随 eps 增大而变少");
-const line = [
-  [0, 0],
-  [1, 0],
-  [2, 0],
-  [3, 0],
-];
-ok(rdp(line, 0.001).length === 2, "共线点抽成两端", String(rdp(line, 0.001).length));
-
-// ② 校验
-const rt = parseAdminPack(JSON.parse(JSON.stringify(pack)));
-ok(rt.units.length === 2 && rt.iso === "TST", "数据包可往返");
-let threw = "";
-try {
-  parseAdminPack({ format: "other", iso: "TST", units: [] });
-} catch (e) {
-  threw = e instanceof Error ? e.message : String(e);
-}
-ok(!!threw, "拒绝非本格式");
-threw = "";
-try {
-  parseAdminPack({ format: ADMIN_PACK_FORMAT, iso: "TST", units: [] });
-} catch (e) {
-  threw = e instanceof Error ? e.message : String(e);
-}
-ok(/units/.test(threw), "拒绝空 units", threw);
-threw = "";
-try {
-  buildAdminPackFromGeoJSON({ type: "FeatureCollection", features: [] });
-} catch (e) {
-  threw = e instanceof Error ? e.message : String(e);
-}
-ok(/要素/.test(threw), "拒绝空 FeatureCollection", threw);
-threw = "";
-try {
-  buildAdminPackFromGeoJSON({
-    type: "FeatureCollection",
-    features: [
-      {
-        type: "Feature",
-        properties: { shapeName: "NoIso", shapeType: "ADM2" },
-        geometry: { type: "Polygon", coordinates: [square(0, 0, 1)] },
-      },
-    ],
-  });
-} catch (e) {
-  threw = e instanceof Error ? e.message : String(e);
-}
-ok(/国家代码/.test(threw), "拒绝无 shapeGroup 的要素", threw);
-ok(DEFAULT_EPS === 0.005, "默认抽稀 eps 0.005", String(DEFAULT_EPS));
-
-// ③ 目录
-const cat = JSON.parse(readFileSync("data/world-admin2/catalog.json", "utf8")) as {
+const DIR = "data/world-admin2";
+type PackMeta = { i: string; n: string; level: number; units: number; bytes: number };
+type Manifest = {
   format?: string;
-  source?: string;
-  license?: string;
-  countries?: Array<{ i: string; n: string; a2: number; a3: number }>;
+  countries?: number;
+  totalUnits?: number;
+  totalBytes?: number;
+  packs?: PackMeta[];
 };
-const rows = cat.countries ?? [];
-ok(cat.format === "fangyu-admin2-catalog/1", "目录格式");
-ok(/geoBoundaries/.test(cat.source ?? ""), "目录来源");
-ok(/CC BY|PDDL/i.test(cat.license ?? ""), "目录许可");
-ok(rows.length >= 180, `目录国家数 ${rows.length}`);
-const by = new Map(rows.map((r) => [r.i, r]));
-ok(by.get("VNM")?.n === "Vietnam", "VNM → Vietnam", by.get("VNM")?.n);
-ok(by.get("KOR")?.n === "South Korea", "KOR → South Korea", by.get("KOR")?.n);
-ok(by.get("FRA")?.n === "France", "FRA → France", by.get("FRA")?.n);
-ok((by.get("JPN")?.a2 ?? 0) > 0, "日本有 ADM2 单元", String(by.get("JPN")?.a2));
-ok((by.get("CHN")?.a3 ?? 0) > 0, "中国有 ADM3 单元", String(by.get("CHN")?.a3));
-ok(rows.every((r) => /^[A-Z]{2,4}$/.test(r.i) && !!r.n), "目录条目字段完整");
+const manifest = JSON.parse(readFileSync(`${DIR}/manifest.json`, "utf8")) as Manifest;
+const index = JSON.parse(readFileSync(`${DIR}/index.json`, "utf8")) as Record<string, string>;
+const packs = manifest.packs ?? [];
 
-// ④ 导入 / 列出 / 移除（内存 adapter，不碰真库）
-const files = new Map<string, string>();
-const fakeApp = {
-  vault: {
-    configDir: ".obsidian",
-    adapter: {
-      async exists(p: string) {
-        return files.has(p);
-      },
-      async mkdir() {},
-      async read(p: string) {
-        const v = files.get(p);
-        if (v == null) throw new Error("missing " + p);
-        return v;
-      },
-      async write(p: string, t: string) {
-        files.set(p, t);
-      },
-      async remove(p: string) {
-        files.delete(p);
-      },
-    },
-  },
-} as any;
-// 预置一份内置包（模拟 data/world-admin2 的法国示例）
-files.set(".obsidian/plugins/fangyu/data/world-admin2/index.json", JSON.stringify({ France: "FRA" }));
-files.set(
-  ".obsidian/plugins/fangyu/data/world-admin2/FRA.json",
-  JSON.stringify({ ...pack, iso: "FRA", country: "France" })
+ok(manifest.format === "fangyu-admin2-manifest/1", "manifest 格式");
+ok(packs.length === manifest.countries, "manifest 国家数与条目一致");
+ok(packs.length >= 170, `内置国家数 ${packs.length}`);
+ok((manifest.totalUnits ?? 0) > 40_000, `总单元 ${manifest.totalUnits}`);
+ok(
+  (manifest.totalBytes ?? 0) > 20 * 1024 * 1024 && (manifest.totalBytes ?? 0) < 100 * 1024 * 1024,
+  `总体积 ${((manifest.totalBytes ?? 0) / 1024 / 1024).toFixed(1)}MB 在合理区间`
 );
+ok(!packs.some((p) => p.i === "CHN" || p.i === "TWN"), "不含中国/台湾（中国另有内置包）");
+ok(packs.every((p) => p.level === 2 || p.level === 3), "层级只有 2/3");
+ok(packs.every((p) => p.units > 0 && p.bytes > 0), "每国单元与体积为正");
 
-const installed = await installAdminPack(fakeApp, JSON.stringify(gj), "TST.json");
-ok(installed.iso === "TST" && installed.units === 2, "导入返回信息", JSON.stringify(installed));
-ok(installed.builtin === false, "导入包标记为用户包");
-const packFile = ".obsidian/plugins/fangyu/user-admin2/TST.json";
-const idxFile = ".obsidian/plugins/fangyu/user-admin2/index.json";
-ok(files.has(packFile), "数据包写入用户目录");
-ok(![...files.keys()].some((p) => p.includes("/data/world-admin2/TST.json")), "不写内置目录");
-ok(JSON.parse(files.get(packFile)!).units[0].rings?.length === 2, "写盘用 rings（兼容既有外国包）");
-ok(JSON.parse(files.get(idxFile)!).TST === "TST", "index 更新");
-const listed = await listAdminPacks(fakeApp);
-const userPack = listed.find((x) => x.iso === "TST");
-const builtinPack = listed.find((x) => x.iso === "FRA");
-ok(listed.length === 2, `列出内置 + 用户包（${listed.length}）`, JSON.stringify(listed));
-ok(userPack?.units === 2 && userPack.builtin === false, "用户包来源标记");
-ok(builtinPack?.units === 2 && builtinPack.builtin === true, "内置包来源标记");
-await removeAdminPack(fakeApp, "TST");
-ok(!files.has(packFile), "移除删除用户数据包");
-ok(Object.keys(JSON.parse(files.get(idxFile)!)).length === 0, "移除清理用户 index");
-ok(files.has(".obsidian/plugins/fangyu/data/world-admin2/FRA.json"), "移除不动内置包");
+const isos = new Set(packs.map((p) => p.i));
+const idxIsos = new Set(Object.values(index));
+ok(idxIsos.size === isos.size, `index 覆盖所有包（${idxIsos.size}/${isos.size}）`);
+ok([...isos].every((i) => idxIsos.has(i)), "每个包都能按国名查到");
 
-console.log(`第 96 组：外国二级区数据包（${pass} 项通过，${fail} 项失败）`);
+let missing = 0;
+let badSize = 0;
+for (const p of packs) {
+  const f = path.join(DIR, `${p.i}.json`);
+  if (!existsSync(f)) {
+    missing++;
+    continue;
+  }
+  if (statSync(f).size !== p.bytes) badSize++;
+}
+ok(missing === 0, "包文件齐全", `缺 ${missing}`);
+ok(badSize === 0, "manifest 体积与文件一致", `不一致 ${badSize}`);
+
+const readPack = (iso: string) => {
+  const d = JSON.parse(readFileSync(`${DIR}/${iso}.json`, "utf8")) as {
+    format?: string;
+    iso?: string;
+    country?: string;
+    level?: number;
+    units?: Array<{ n?: string; p?: string; b?: number[]; rings?: number[][] }>;
+  };
+  return d;
+};
+const vn = readPack("VNM");
+ok(vn.format === "fangyu-admin2/1" && vn.iso === "VNM" && vn.country === "Vietnam", "越南包头");
+ok(vn.level === 2, "越南用 ADM2（无更细）", String(vn.level));
+ok(vn.units?.length === 708, `越南单元 ${vn.units?.length}`);
+ok(
+  !!vn.units?.every((u) => Array.isArray(u.b) && u.b.length === 4 && Array.isArray(u.rings) && u.rings.length > 0),
+  "越南单元包围盒与环完整"
+);
+const cz = readPack("CZE");
+ok(cz.level === 2, "捷克用 ADM2（ADM3 过密）", String(cz.level));
+ok(cz.units?.length === 77, `捷克单元 ${cz.units?.length}`);
+const fr = readPack("FRA");
+ok(fr.level === 3, "法国用 ADM3（ADM2 与一级区重复）", String(fr.level));
+ok((fr.units?.length ?? 0) > 300, `法国单元 ${fr.units?.length}`);
+const sampleRing = cz.units?.[0]?.rings?.[0] ?? [];
+ok(sampleRing.length >= 8 && sampleRing.length % 2 === 0, "环是扁平偶数坐标");
+ok(
+  sampleRing.every((x) => Number.isFinite(x)),
+  "环坐标都是数字"
+);
+// 坐标范围（WGS84）：抽查全部包的首环，防投影/单位写错
+let outOfRange = 0;
+for (const p of packs) {
+  const d = readPack(p.i);
+  const r = d.units?.[0]?.rings?.[0] ?? [];
+  for (let i = 0; i + 1 < r.length; i += 2) {
+    if (!(r[i] >= -180 && r[i] <= 180 && r[i + 1] >= -90 && r[i + 1] <= 90)) {
+      outOfRange++;
+      break;
+    }
+  }
+}
+ok(outOfRange === 0, "所有包坐标在经纬度范围内", `${outOfRange} 国越界`);
+
+console.log(`第 96 组：外国二级区高清内置包（${pass} 项通过，${fail} 项失败）`);
 if (fail) process.exit(1);
-

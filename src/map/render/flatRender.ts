@@ -1,4 +1,4 @@
-﻿import { clamp, latToWorldY, lngToWorldX, TILE, worldYToLat } from "../../geo/mercator";
+﻿import { clamp, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../../geo/mercator";
 import { lngBoxVisible, visibleWorldCopies } from "../../geo/wrap";
 import { OutlineLevels } from "../../settings";
 import { Outline } from "../outline";
@@ -197,16 +197,35 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
           ctx.stroke(fc1.path);
           ctx.restore();
         }
-        // 外国二级区：平面走合并 Path2D，一次 stroke
+        // 外国二级区：按单元路径画，视口粗筛掉大半（加拿大/俄罗斯这类大包）
         if (lv.admin2 && p.zoom >= 5.5) {
           p.ensureWorldAdmin2(fc);
           const a2 = p.worldAdmin2For === fc ? p.worldAdmin2 : null;
-          if (a2) {
+          // ADM3 包（欧洲小国等）单元很密，放大到 z7.2 再画，避免中等缩放的头发丝
+          const minZ = a2?.level === 3 ? 7.2 : 5.5;
+          if (a2 && p.zoom >= minZ) {
             ctx.save();
             ctx.clip(shell, "evenodd");
             ctx.strokeStyle = BORDER_ADMIN2;
             ctx.lineWidth = 0.6 * p.unit / scale;
-            ctx.stroke(a2.path);
+            if (copies.length === 1) {
+              // 视口经纬度粗筛（多拷贝时几何会平移，直接画全量，不省这点）
+              const cw = p.w / 2 / scale;
+              const ch = p.h / 2 / scale;
+              const cx = lngToWorldX(p.center.lng, 0);
+              const cy = latToWorldY(p.center.lat, 0);
+              const west = worldXToLng(cx - cw, 0) - 2;
+              const east = worldXToLng(cx + cw, 0) + 2;
+              const north = worldYToLat(cy - ch, 0) + 2;
+              const south = worldYToLat(cy + ch, 0) - 2;
+              for (const u of a2.units) {
+                const b = u.box;
+                if (b[2] < west || b[0] > east || b[3] < south || b[1] > north) continue;
+                ctx.stroke(u.path);
+              }
+            } else {
+              ctx.stroke(a2.path);
+            }
             ctx.restore();
           }
         }

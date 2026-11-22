@@ -6100,14 +6100,6 @@ private gridBreath(): number {
     });
   }
 
-  /** 外国二级区数据包变动后：丢掉当前缓存，下一帧按新索引重读 */
-  refreshWorldAdmin2() {
-    this.worldAdmin2 = null;
-    this.worldAdmin2For = "";
-    this.worldAdmin2Loading = false;
-    this.invalidate();
-  }
-
   /** 注记 / 经纬网 / 比例尺：实现搬到 render/labels.ts，这里只装当前帧上下文。 */
   private labelCtx(): LabelRenderCtx {
     const globe = this.globeActive;

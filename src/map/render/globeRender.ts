@@ -215,13 +215,19 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
       if (lv.admin2 && p.zoom >= 5.5) {
         p.ensureWorldAdmin2(fc);
         const a2 = p.worldAdmin2For === fc ? p.worldAdmin2 : null;
-        if (a2) {
+        // ADM3 包（欧洲小国等）单元很密，放大到 z7.2 再画，避免中等缩放的头发丝
+        const minZ = a2?.level === 3 ? 7.2 : 5.5;
+        if (a2 && p.zoom >= minZ) {
           ctx.save();
           ctx.beginPath();
           for (const ring of shell) traceGlobeRing(ctx, ring, cam);
           ctx.clip();
           ctx.beginPath();
-          for (const ring of a2.rings) traceGlobeRing(ctx, ring, cam);
+          // 按单元粗筛：大包只投影屏幕上的几块，别把整个加拿大逐帧 trace
+          for (const u of a2.units) {
+            if (!globeBoxOnScreen(cam, u.box, undefined, p.w, p.h)) continue;
+            for (const ring of u.rings) traceGlobeRing(ctx, ring, cam);
+          }
           ctx.strokeStyle = BORDER_ADMIN2;
           ctx.lineWidth = 0.6 * p.unit;
           ctx.stroke();

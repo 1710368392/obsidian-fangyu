@@ -1777,6 +1777,25 @@ export default class FangyuPlugin extends Plugin {
     return this.builtinDataInfo("china-admin3.json");
   }
 
+  /** 外国二级区内置包状态（G4 起高清全量内置；只读 manifest，不解析包体） */
+  async foreignAdminInfo(): Promise<{ countries: number; units: number; size: number } | null> {
+    const p = `${this.app.vault.configDir}/plugins/fangyu/data/world-admin2/manifest.json`;
+    try {
+      const d = JSON.parse(await this.app.vault.adapter.read(p)) as {
+        countries?: number;
+        totalUnits?: number;
+        totalBytes?: number;
+      };
+      return {
+        countries: Number(d.countries) || 0,
+        units: Number(d.totalUnits) || 0,
+        size: Number(d.totalBytes) || 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private async builtinDataInfo(file: string): Promise<{ cached: boolean; size: number }> {
     const p = `${this.app.vault.configDir}/plugins/fangyu/data/${file}`;
     try {

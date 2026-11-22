@@ -18,8 +18,10 @@ export interface Admin2Unit {
   name: string;
   parent: string;
   box: [number, number, number, number];
-  /** GCJ-02 度坐标环（与 world-admin1 同坐标系：球面逐顶点投影、平面走 path） */
+  /** GCJ-02 度坐标环（与 world-admin1 同坐标系：球面逐顶点投影） */
   rings: number[][];
+  /** 单元自己的平面路径：大包按视口粗筛后只 stroke 看得见的单元 */
+  path: Path2D;
 }
 
 export interface WorldAdmin2 {
@@ -27,7 +29,7 @@ export interface WorldAdmin2 {
   country: string;
   /** 数据来源层级（GADM 的 level 号，仅诊断用） */
   level: number;
-  /** 合并路径（平面模式一次 stroke） */
+  /** 合并路径（诊断/兜底；平面主路径按单元走） */
   path: Path2D;
   /** 合并环（球面模式逐顶点 trace） */
   rings: number[][];
@@ -35,22 +37,11 @@ export interface WorldAdmin2 {
 }
 
 const DIR = "data/world-admin2";
-const USER_DIR = "user-admin2";
 let index: Record<string, string> | null = null;
 const cache = new Map<string, WorldAdmin2>();
 
-/** 导入/移除数据包后调用：下次按国名读取时重读 index 与文件 */
-export function clearWorldAdmin2Cache(): void {
-  index = null;
-  cache.clear();
-}
-
 function pluginDir(app: App): string {
   return `${app.vault.configDir}/plugins/fangyu/${DIR}`;
-}
-
-function userDir(app: App): string {
-  return `${app.vault.configDir}/plugins/fangyu/${USER_DIR}`;
 }
 
 /** 索引文件允许两种形状：`{"France":"FRA"}`（构建脚本默认）或 `[{"France":"FRA"}]`（历史打包/工具误包）。
@@ -74,20 +65,13 @@ export function normalizeAdmin2Index(raw: unknown): Record<string, string> {
   return out;
 }
 
-async function readOneIndex(app: App, dir: string): Promise<Record<string, string>> {
-  try {
-    return normalizeAdmin2Index(JSON.parse(await app.vault.adapter.read(`${dir}/index.json`)));
-  } catch {
-    return {};
-  }
-}
-
-/** 内置 + 用户导入两份索引；用户包覆盖同名国家 */
 async function readIndex(app: App): Promise<Record<string, string>> {
   if (index) return index;
-  const builtin = await readOneIndex(app, pluginDir(app));
-  const user = await readOneIndex(app, userDir(app));
-  index = { ...builtin, ...user };
+  try {
+    index = normalizeAdmin2Index(JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/index.json`)));
+  } catch {
+    index = {};
+  }
   return index;
 }
 
@@ -99,9 +83,7 @@ export async function loadWorldAdmin2(app: App, country: string): Promise<WorldA
   const hit = cache.get(iso);
   if (hit) return hit;
   try {
-    const userPack = `${userDir(app)}/${iso}.json`;
-    const file = (await app.vault.adapter.exists(userPack)) ? userPack : `${pluginDir(app)}/${iso}.json`;
-    const doc = JSON.parse(await app.vault.adapter.read(file)) as {
+    const doc = JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/${iso}.json`)) as {
       iso: string;
       country: string;
       level: number;
@@ -119,6 +101,7 @@ export async function loadWorldAdmin2(app: App, country: string): Promise<WorldA
     const units: Admin2Unit[] = [];
     for (const u of doc.units || []) {
       const conv: number[][] = [];
+      const unitPath = new Path2D();
       for (const ring of u.rings ?? u.r ?? []) {
         const out: number[] = [];
         for (let i = 0; i + 1 < ring.length; i += 2) {
@@ -126,15 +109,21 @@ export async function loadWorldAdmin2(app: App, country: string): Promise<WorldA
           out.push(lng, lat);
           const x = lngToWorldX(lng, 0);
           const y = latToWorldY(lat, 0);
-          if (i === 0) path.moveTo(x, y);
-          else path.lineTo(x, y);
+          if (i === 0) {
+            path.moveTo(x, y);
+            unitPath.moveTo(x, y);
+          } else {
+            path.lineTo(x, y);
+            unitPath.lineTo(x, y);
+          }
         }
         if (out.length < 8) continue;
         path.closePath();
+        unitPath.closePath();
         conv.push(out);
         rings.push(out);
       }
-      units.push({ name: u.n, parent: u.p, box: u.b, rings: conv });
+      units.push({ name: u.n, parent: u.p, box: u.b, rings: conv, path: unitPath });
     }
     const w: WorldAdmin2 = { iso: doc.iso, country: doc.country, level: doc.level, path, rings, units };
     cache.set(iso, w);
