@@ -10,7 +10,6 @@ import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
 import { WorldAdmin2 } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
-import { anyLevel } from "./plan";
 import { drawTerrainLayers, type TerrainLayer } from "./terrain";
 
 /** 平面渲染的只读入口：与 GlobeRenderCtx 同构，只是几何后端换成 Path2D + 世界坐标平移。 */
@@ -168,16 +167,13 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.translate(ox + k * TILE * scale, oy);
         ctx.scale(scale, scale);
         ctx.lineJoin = "round";
-        // 国土填充与最外那圈国界分开受开关管（同球模式，见那边注释）：
-        // 关「国」= 不画最外层那圈线；两级全关 = 空白地图
-        if (lv.country || lv.admin1) {
-          ctx.fillStyle = LAND;
-          ctx.fill(shell, "evenodd");
-          if (lv.country) {
-            ctx.strokeStyle = COAST_CN;
-            ctx.lineWidth = 1.6 * p.unit / scale;
-            ctx.stroke(shell);
-          }
+        // 国土填充常驻（关档只关界线）；最外那圈国界只受「国」管
+        ctx.fillStyle = LAND;
+        ctx.fill(shell, "evenodd");
+        if (lv.country) {
+          ctx.strokeStyle = COAST_CN;
+          ctx.lineWidth = 1.6 * p.unit / scale;
+          ctx.stroke(shell);
         }
         if (fc1 && lv.admin1) {
           ctx.save();
@@ -245,15 +241,14 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     ctx.clip();
   }
 
-  // 详细度全关 = 真正的空白地图：只留底色，点和路线照画
+  // 详细度只控制界线：全关时陆地与地形仍要铺底
   const lv0 = p.levels;
-  const hasAnyLevel = anyLevel(lv0);
 
   // 世界底：洲（陆地轮廓）与国（国界）。中国另有更精确的一套，画在它上面。
   // 不设 zoom 上限：z>7 原来整层关掉（默认放大只看中国，外国交给空白），
   // 2026-10-24 用户反馈外国深层缩放「渲染失效」——视口逐环裁剪让深层缩放
   // 只 trace 画得见的几环，10m 底图全程跟着画
-  if (!p.currentWorld && !fc && (lv0.continent || lv0.country)) {
+  if (!p.currentWorld && !fc) {
     if (!p.world && !p.worldLoading) p.ensureWorld();
     const wd = p.world;
     if (wd) {
@@ -356,8 +351,8 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     }
   }
 
-  if (hasAnyLevel) {
-    // 陆地
+  {
+    // 陆地（中国轮廓更准，压在世界底上）
     for (const k of copies) {
       ctx.save();
       ctx.translate(ox + k * TILE * scale, oy);
@@ -370,7 +365,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
   }
 
   // 地形晕渲压在陆地填充之上、经纬网/边界/注记之下；图自带陆地遮罩，海里透明。
-  if (hasAnyLevel && p.terrain) drawTerrainLayers(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
+  if (p.terrain) drawTerrainLayers(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
 
   if (p.graticuleOn) p.drawGraticule(ctx);
 

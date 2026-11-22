@@ -37,32 +37,33 @@ export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
 ];
 
 /** 边界档位的名字，下标 = depth + 1（depth -1 = 关）。顺序就是点击循环的顺序。
- *  第一档叫「陆」不叫「洲」：它画的是**世界陆地轮廓/海岸线**，不是大洲界线。 */
-const DEPTH_NAMES = ["关", "陆", "国", "省", "市", "县"] as const;
+ *  2026-11-22 重排：省是第一个显示档（海岸+国界+省界），市/县继续往下细分；
+ *  「关」不再等于空白地图，只关界线，陆地与地形照常。 */
+const DEPTH_NAMES = ["关", "省", "市", "县"] as const;
 export const DEPTH_MIN = -1;
-export const DEPTH_MAX = 4;
+export const DEPTH_MAX = 2;
 
 /** depth → 五个布尔。
- *  `outlineLevels` 是派生值：绘制、导出、图面面板都还在读它，所以层级判断一处都不用改。 */
+ *  `outlineLevels` 是派生值：绘制、导出、图面面板都还在读它，所以层级判断一处都不用改。
+ *  「省」档同时打开海岸/国界/省界；关档只关界线，陆地和地形由渲染层单独决定。 */
 export function levelsFromDepth(depth: number): OutlineLevels {
-  const d = Math.max(DEPTH_MIN, Math.min(DEPTH_MAX, Math.round(Number.isFinite(depth) ? depth : 2)));
+  const d = Math.max(DEPTH_MIN, Math.min(DEPTH_MAX, Math.round(Number.isFinite(depth) ? depth : -1)));
+  const on = d >= 0;
   return {
-    continent: d >= 0,
-    country: d >= 1,
-    admin1: d >= 2,
-    admin2: d >= 3,
-    admin3: d >= 4,
+    continent: on,
+    country: on,
+    admin1: on,
+    admin2: d >= 1,
+    admin3: d >= 2,
   };
 }
 
 /** 由五个布尔反推 depth（旧档迁移）：取最深的那个 true；全关 = -1 */
 export function depthFromLevels(lv: Partial<OutlineLevels> | undefined): number {
   const a = lv || {};
-  if (a.admin3) return 4;
-  if (a.admin2) return 3;
-  if (a.admin1) return 2;
-  if (a.country) return 1;
-  if (a.continent) return 0;
+  if (a.admin3) return 2;
+  if (a.admin2) return 1;
+  if (a.admin1 || a.country || a.continent) return 0;
   return -1;
 }
 
@@ -211,9 +212,11 @@ export interface FangyuSettings {
   outlineInset: boolean;
   /** 简图详细度：哪些层级的边界参与绘制 */
   outlineLevels: OutlineLevels;
-  /** 边界深度：-1 关 / 0 洲 / 1 国 / 2 省 / 3 市 / 4 县。
+  /** 边界深度：-1 关 / 0 省 / 1 市 / 2 县。
    *  这是**唯一真源**；outlineLevels 由它展开（绘制和导出仍读那份，判断一行没改）。 */
   outlineDepth?: number;
+  /** 档位重排（2026-11-22）的一次性迁移标记：旧档自动落回「关」 */
+  outlineDepthV2?: boolean;
   /**
    * 球体视图：2026-10-28 起固定「始终球体」，不再提供自动/平面。
    * 字段保留给旧档迁移与导出序列化；引擎的 auto/flat 分支仅为兼容旧数据。
@@ -323,9 +326,9 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   provinceLabelTiers: true,
   outlineScaleBar: true,
   outlineInset: true,
-  outlineLevels: { continent: false, country: true, admin1: true, admin2: false, admin3: false },
-  // 默认「省」：老默认就是 国 + 省，depth 2 展开正好是「洲国省」
-  outlineDepth: 2,
+  outlineLevels: { continent: false, country: false, admin1: false, admin2: false, admin3: false },
+  // 默认「关」：只留陆地与地形底图，不带任何界线（2026-11-22 用户定的）
+  outlineDepth: -1,
   globeView: "globe",
   focus: { country: "", admin1: "" },
   toolDock: {

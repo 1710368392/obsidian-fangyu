@@ -1596,11 +1596,11 @@ export class FangyuMapView extends ItemView {
     this.timeBar?.toggleClass("is-hidden", !this.showMode && !!this.tracks?.visible);
   }
 
-  /** 边界档位循环：关 → 洲 → 国 → 省 → 市 → 县 → 关。
+  /** 边界档位循环：关 → 省 → 市 → 县 → 关。
    *  顶栏按钮和图面面板共用这一个出口，免得两处各写一遍又漂移。 */
   cycleOutlineDepth(): void {
     const s = this.plugin.settings;
-    const next = (s.outlineDepth ?? 2) + 1;
+    const next = (s.outlineDepth ?? -1) + 1;
     s.outlineDepth = next > DEPTH_MAX ? DEPTH_MIN : next;
     // 展开成五个布尔：绘制、导出、图面面板读的都是这一份
     s.outlineLevels = levelsFromDepth(s.outlineDepth);
@@ -3033,7 +3033,7 @@ export class FangyuMapView extends ItemView {
       model: () => this.statusModel(),
       // 顶栏的边界档位按钮（2026-10-28 改成单档位循环）：
       // depth 是真源，outlineLevels 是它的展开——绘制/导出读后者，判断一处没改
-      depth: () => this.plugin.settings.outlineDepth ?? 2,
+      depth: () => this.plugin.settings.outlineDepth ?? -1,
       cycleDepth: () => this.cycleOutlineDepth(),
       setBasemap: (mode) => this.setBasemap(mode),
       toggleTerrainRelief: () => void this.toggleTerrainRelief(),

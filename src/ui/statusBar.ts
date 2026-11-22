@@ -76,9 +76,9 @@ export interface StatusBarHost {
   openSettings(): void;
   /** 打开预置素材包浏览器 */
   openPresets(): void;
-  /** 当前边界档位：-1 关 / 0 洲 / 1 国 / 2 省 / 3 市 / 4 县 */
+  /** 当前边界档位：-1 关 / 0 省 / 1 市 / 2 县 */
   depth(): number;
-  /** 循环下一档：关 → 洲 → 国 → 省 → 市 → 县 → 关 */
+  /** 循环下一档：关 → 省 → 市 → 县 → 关 */
   cycleDepth(): void;
 }
 
@@ -442,7 +442,7 @@ export class StatusBar {
 
   /** 边界档位按钮（2026-10-28 改成单按钮循环）。
    *  以前是五个独立开关，能点出「只开县、不开省」这种没意义的状态；
-   *  现在只有一个档位：点一下换一档，关 → 陆 → 国 → 省 → 市 → 县 → 关。 */
+   *  现在只有一个档位：点一下换一档，关 → 省 → 市 → 县 → 关。 */
   private renderLevels(): void {
     if (!this.levelsEl) return;
     this.levelsEl.empty();
@@ -452,7 +452,7 @@ export class StatusBar {
       cls: "fy-chip fy-sb-depth" + (d < 0 ? " off" : ""),
       text: `边界：${depthName(d)}`,
     });
-    b.title = "点一下换一档：关 → 陆 → 国 → 省 → 市 → 县 → 关";
+    b.title = "点一下换一档：关 → 省 → 市 → 县 → 关（关只关界线，陆地与地形仍在）";
     b.onclick = (ev) => {
       ev.stopPropagation();
       b.blur(); // 点完不留在焦点上，否则空格/方向键会被这个按钮吃掉

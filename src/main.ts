@@ -47,7 +47,6 @@ import { formatSpansField, isMultiLife, spansOf } from "./core/geo/year";
 import { fmtInterval } from "./ui/timeTracks";
 import {
   DEFAULT_SETTINGS,
-  depthFromLevels,
   FangyuSettings,
   FangyuSettingTab,
   levelsFromDepth,
@@ -2006,12 +2005,20 @@ export default class FangyuPlugin extends Plugin {
     }
     // 层级开关改成单档位（2026-10-28）：旧档没 outlineDepth 就从五个布尔反推一次。
     // 之后 depth 是真源，outlineLevels 只是它的展开——两边必须一致，否则按钮和画面会打架。
+    // 2026-11-22 档位重排（关/省/市/县）：旧档一次性落到「关」，避免旧的「国」被当成「市」。
     const before = this.settings.outlineDepth;
-    this.settings.outlineDepth = this.settings.outlineDepth == null
-      ? depthFromLevels(this.settings.outlineLevels)
-      : Math.round(this.settings.outlineDepth);
+    let migratedDepth = false;
+    if (this.settings.outlineDepthV2 !== true) {
+      this.settings.outlineDepth = -1;
+      this.settings.outlineDepthV2 = true;
+      migratedDepth = true;
+    } else {
+      this.settings.outlineDepth = this.settings.outlineDepth == null
+        ? -1
+        : Math.max(-1, Math.min(2, Math.round(this.settings.outlineDepth)));
+    }
     this.settings.outlineLevels = levelsFromDepth(this.settings.outlineDepth);
-    if (before !== this.settings.outlineDepth) await this.saveData(this.settings);
+    if (migratedDepth || before !== this.settings.outlineDepth) await this.saveData(this.settings);
     // 球体视图固定「始终球体」（2026-10-28）：旧档的 auto / flat 一次性迁过来
     if (this.settings.globeView !== "globe") {
       this.settings.globeView = "globe";

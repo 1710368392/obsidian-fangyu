@@ -12,7 +12,6 @@ import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
 import { WorldAdmin2 } from "../worldAdmin2";
-import { anyBoundaryLevel } from "./plan";
 
 /** 球面渲染的只读入口：字段每帧由视图组装，**不传视图实例**。
  *  异步加载用回调触发；绘制结果通过 reportTile 回写诊断。 */
@@ -173,19 +172,16 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     if (c && shell) {
       ctx.save();
       ctx.lineJoin = "round";
-      // 国土填充与最外那圈国界分开受开关管（用户 2026-10-24 的需求：法国最外层
-      // 那层直来直去的线想关掉）——关「国」= 不画国界；两级全关 = 空白地图
-      if (lv.country || lv.admin1) {
-        ctx.fillStyle = LAND;
-        ctx.beginPath();
-        for (const ring of shell) traceGlobeRing(ctx, ring, cam);
-        ctx.fill("evenodd");
-        if (lv.country) {
-          ctx.strokeStyle = COAST_CN;
-          ctx.lineWidth = 1.6 * p.unit;
-          // 只描外轮廓：内界随后由一级区那一遍用更轻的线盖上去
-          ctx.stroke();
-        }
+      // 国土填充常驻（关档只关界线）；最外那圈国界只受「国」管
+      ctx.fillStyle = LAND;
+      ctx.beginPath();
+      for (const ring of shell) traceGlobeRing(ctx, ring, cam);
+      ctx.fill("evenodd");
+      if (lv.country) {
+        ctx.strokeStyle = COAST_CN;
+        ctx.lineWidth = 1.6 * p.unit;
+        // 只描外轮廓：内界随后由一级区那一遍用更轻的线盖上去
+        ctx.stroke();
       }
       if (fc1 && lv.admin1) {
         // 一级区内界裁在国土里画：沿岸区的环就是海岸线，不裁的话国界上会
@@ -232,7 +228,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   // 世界陆地（洲/国两级）：中国那套更精确，盖在上面。不设 zoom 上限——
   // z>7 关掉后外国深层缩放只剩 admin1 描边的悬空岸线（2026-10-24 用户反馈），
   // 视口逐环裁剪让深层缩放的开销可忽略
-  if (lv.continent || lv.country) {
+  // 世界陆地：任何时候都铺底——「关」只关界线，陆地和地形仍要在
+  {
     if (!p.world && !p.worldLoading) p.ensureWorld();
     const wd = p.world;
     if (wd) {
@@ -333,8 +330,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     }
   }
 
-  // 中国陆地（国界环 evenodd：大陆 + 岛屿 + 南海诸岛）
-  if (anyBoundaryLevel(lv)) {
+  // 中国陆地（国界环 evenodd：大陆 + 岛屿 + 南海诸岛）：同样常驻，不随界线档关掉
+  {
     ctx.save();
     ctx.fillStyle = LAND;
     ctx.beginPath();
@@ -345,7 +342,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
 
   // 地形晕渲：陆地填充之后、经纬网/省界/海岸线之前；聚焦时不画。
   // 优先 GPU（拖拽也是全分辨率），WebGL 不可用时退回 CPU 分块版。
-  if (p.terrain && !fc && !fa && anyBoundaryLevel(lv)) {
+  if (p.terrain && !fc && !fa) {
     if (!drawGlobeTerrainGL(ctx, p.terrain, cam, p.w, p.h)) {
       drawGlobeTerrain(ctx, p.terrain, cam, p.w, p.h, p.rotating, p.refineTerrain);
     }
