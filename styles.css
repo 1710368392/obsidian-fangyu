@@ -10347,3 +10347,48 @@ body.theme-dark .prompt.fangyu-modal {
   background: none;
   cursor: pointer;
 }
+
+/* 设置页：搜索 + 分节折叠（2026-11-22） */
+.fy-set-search {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2, 8px);
+  padding: 8px 0 12px;
+  background: var(--background-primary);
+}
+.fy-set-search input {
+  flex: 1;
+  min-width: 0;
+}
+.fy-set-search-count {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+.fy-set-section > h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  user-select: none;
+}
+.fy-set-section > h3:hover {
+  color: var(--text-normal);
+}
+.fy-set-chevron {
+  color: var(--text-muted);
+  font-size: 12px;
+  transition: transform 120ms ease;
+}
+.fy-set-section.is-collapsed > h3 .fy-set-chevron {
+  transform: rotate(-90deg);
+}
+.fy-set-section.is-collapsed > :not(h3) {
+  display: none;
+}
+.fy-set-hidden {
+  display: none !important;
+}

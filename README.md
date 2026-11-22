@@ -64,7 +64,7 @@
 1. **自己有这个库**：`npm install && npm run deploy`（打包 + 同步 `main.js`/`styles.css`/`data/` 到 `D:/Obsidian/one`，可用 `FANGYU_VAULT` 覆盖目标库），然后在 Obsidian 里启用插件
 2. **拿到仓库源码**：`npm install && npm run build`，把 `main.js`、`manifest.json`、`styles.css`、`data/` 一起放进 `<你的库>/.obsidian/plugins/fangyu/`
 
-> `data/gazetteer.json`（约 1.2MB，3.6 万条中国地名）是批量坐标化的数据源，**必须一起拷过去**，否则「AI：批量识别地名并写坐标」不可用。
+> `data/gazetteer.json`（约 1.2MB，3.6 万条中国地名）是批量坐标化的数据源，**必须一起拷过去**，否则「地名：批量识别地名并写坐标」不可用。
 >
 > `data/presets/三国.fangyu/` 是内置素材包；一起拷过去，才能在 ⋯ → 预置素材包 里浏览/导入。缺了它插件其他功能不受影响，只是浏览器会提示找不到预置包。
 >

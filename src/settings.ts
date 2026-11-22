@@ -403,6 +403,8 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
 
 export class FangyuSettingTab extends PluginSettingTab {
   plugin: FangyuPlugin;
+  /** 折叠状态只记在本次设置页实例里，不写 settings、不落盘。 */
+  private collapsedSections = new Set<string>();
 
   constructor(app: App, plugin: FangyuPlugin) {
     super(app, plugin);
@@ -412,6 +414,13 @@ export class FangyuSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
+
+    const searchBar = containerEl.createDiv({ cls: "fy-set-search" });
+    const search = searchBar.createEl("input", {
+      type: "search",
+      placeholder: "搜索设置…（名称 / 说明）",
+    });
+    const searchCount = searchBar.createSpan({ cls: "fy-set-search-count" });
 
     new Setting(containerEl)
       .setName("底图模式")
@@ -1015,6 +1024,91 @@ export class FangyuSettingTab extends PluginSettingTab {
         ? `当前索引：${st.total} 个地点 · ${st.layers.length} 个图层 · 耗时 ${st.lastBuildMs}ms`
         : "索引尚未建立"
     );
+
+    this.enhanceSettings(containerEl, search, searchCount);
+  }
+
+  /** 把 h3 之后到下一个 h3 之前的节点收进一个可折叠分节；顶部搜索框按名称/说明过滤。 */
+  private enhanceSettings(containerEl: HTMLElement, search: HTMLInputElement, countEl: HTMLElement) {
+    const searchBar = search.parentElement;
+    const blocks = Array.from(containerEl.children).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && el !== searchBar
+    );
+    const sections: Array<{ root: HTMLElement; title: string }> = [];
+
+    const makeSection = (
+      title: string,
+      before: HTMLElement,
+      nodes: HTMLElement[],
+      titleEl?: HTMLElement
+    ) => {
+      const root = containerEl.createDiv({ cls: "fy-set-section" });
+      containerEl.insertBefore(root, before);
+      const h = titleEl ?? root.createEl("h3", { cls: "fy-set-title", text: title });
+      root.appendChild(h);
+      h.addClass("fy-set-title");
+      h.setAttribute("role", "button");
+      h.setAttribute("tabindex", "0");
+      h.createSpan({ cls: "fy-set-chevron", text: "▾" });
+      for (const n of nodes) root.appendChild(n);
+      const toggle = () => {
+        const collapsed = !root.hasClass("is-collapsed");
+        root.toggleClass("is-collapsed", collapsed);
+        if (collapsed) this.collapsedSections.add(title);
+        else this.collapsedSections.delete(title);
+      };
+      h.addEventListener("click", toggle);
+      h.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggle();
+        }
+      });
+      if (this.collapsedSections.has(title)) root.addClass("is-collapsed");
+      sections.push({ root, title });
+      return root;
+    };
+
+    const intro: HTMLElement[] = [];
+    let current: HTMLElement | null = null;
+    for (const el of blocks) {
+      if (el.tagName === "H3") {
+        const title = (el.textContent ?? "").trim();
+        current = makeSection(title, el, [], el);
+      } else if (current) {
+        current.appendChild(el);
+      } else {
+        intro.push(el);
+      }
+    }
+    if (intro.length) {
+      current = makeSection("基础", intro[0], []);
+      for (const n of intro) current.appendChild(n);
+    }
+
+    const apply = () => {
+      const q = search.value.trim().toLowerCase();
+      let total = 0;
+      for (const s of sections) {
+        const titleHit = !!q && s.title.toLowerCase().includes(q);
+        const items = Array.from(s.root.querySelectorAll<HTMLElement>(".setting-item"));
+        let visible = 0;
+        for (const item of items) {
+          const hit = !q || titleHit || (item.textContent ?? "").toLowerCase().includes(q);
+          item.toggleClass("fy-set-hidden", !hit);
+          if (hit) visible++;
+        }
+        if (!items.length) visible = q ? (titleHit ? 1 : 0) : 1;
+        s.root.toggleClass("fy-set-hidden", !!q && !visible);
+        // 搜索时临时展开，清空搜索后回到用户原来的折叠状态。
+        if (q) s.root.removeClass("is-collapsed");
+        else s.root.toggleClass("is-collapsed", this.collapsedSections.has(s.title));
+        total += visible;
+      }
+      countEl.setText(q ? `${total} 项匹配` : "");
+    };
+    search.addEventListener("input", apply);
+    apply();
   }
 
   private renderWorlds(list: HTMLElement) {

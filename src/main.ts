@@ -720,7 +720,7 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "batch-geocode",
-      name: "AI：批量识别地名并写坐标",
+      name: "地名：批量识别地名并写坐标",
       callback: () => void this.runBatchGeocode(),
     });
 
