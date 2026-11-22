@@ -24,21 +24,23 @@ void main() {
 
 const FRAG = `
 precision highp float;
-uniform sampler2D u_global;
-uniform sampler2D u_detail;
+uniform sampler2D u_tex;
 uniform vec2 u_res;
 uniform float u_R;
 uniform float u_camLng;
 uniform float u_sinLat0;
 uniform float u_cosLat0;
-uniform vec4 u_detailBounds;
+/** 0 = 全球 wrap 层；1 = 矩形细节层 */
+uniform float u_mode;
+uniform vec4 u_bounds;
 uniform vec2 u_detailY;
-uniform float u_detailFade;
-uniform float u_hasDetail;
+uniform float u_fade;
 
 const float PI = 3.141592653589793;
 const float MERC_MIN = -85.05112878;
 const float MERC_MAX = 85.05112878;
+/** 细节层四边羽化（度）：与 CPU 版同一个值，避免矩形接缝 */
+const float FEATHER = 1.5;
 
 float mercY(float lat) {
   float l = clamp(lat, MERC_MIN, MERC_MAX);
@@ -54,16 +56,19 @@ void main() {
   float lng = u_camLng + degrees(atan(p.x, u_cosLat0 * z - u_sinLat0 * p.y));
   lng = mod(lng + 180.0, 360.0) - 180.0;
   float my = mercY(lat);
-  vec2 guv = vec2((lng + 180.0) / 360.0, my);
-  vec4 c = texture2D(u_global, guv);
-  if (u_hasDetail > 0.5 && lng >= u_detailBounds.x && lng <= u_detailBounds.y && lat >= u_detailBounds.z && lat <= u_detailBounds.w) {
-    vec2 duv = vec2(
-      (lng - u_detailBounds.x) / (u_detailBounds.y - u_detailBounds.x),
+  vec4 c;
+  if (u_mode < 0.5) {
+    c = texture2D(u_tex, vec2((lng + 180.0) / 360.0, my));
+  } else {
+    if (lng < u_bounds.x || lng > u_bounds.y || lat < u_bounds.z || lat > u_bounds.w) discard;
+    vec2 uv = vec2(
+      (lng - u_bounds.x) / (u_bounds.y - u_bounds.x),
       (my - u_detailY.x) / (u_detailY.y - u_detailY.x)
     );
-    vec4 d = texture2D(u_detail, duv);
-    float da = d.a * u_detailFade;
-    c = vec4(mix(c.rgb, d.rgb, da), max(c.a, da));
+    c = texture2D(u_tex, uv);
+    float edge = min(min(lng - u_bounds.x, u_bounds.y - lng), min(lat - u_bounds.z, u_bounds.w - lat));
+    float t = clamp(edge / FEATHER, 0.0, 1.0);
+    c.a *= u_fade * t * t * (3.0 - 2.0 * t);
   }
   if (c.a <= 0.0) discard;
   gl_FragColor = vec4(c.rgb * c.a, c.a);
@@ -75,27 +80,29 @@ let gl: GL | null = null;
 let prog: WebGLProgram | null = null;
 let vao: WebGLVertexArrayObject | null = null;
 let failed = false;
-let lastImage: CanvasImageSource | null = null;
-let lastDetail: CanvasImageSource | null = null;
-let lastKey = "";
+/** 多遍合成的缓存：相机/图层不变时直接复用，静止帧只付一次 drawImage。
+ *  按 2 倍屏封顶（纹理本身也到不了 3 倍屏的细节），控制离屏内存。 */
+let out: HTMLCanvasElement | null = null;
+let outCtx: CanvasRenderingContext2D | null = null;
+let outKey = "";
+let outImages: CanvasImageSource[] = [];
 let loc: {
-  global: WebGLUniformLocation | null;
-  detail: WebGLUniformLocation | null;
+  tex: WebGLUniformLocation | null;
   res: WebGLUniformLocation | null;
   R: WebGLUniformLocation | null;
   camLng: WebGLUniformLocation | null;
   sinLat0: WebGLUniformLocation | null;
   cosLat0: WebGLUniformLocation | null;
-  detailBounds: WebGLUniformLocation | null;
+  mode: WebGLUniformLocation | null;
+  bounds: WebGLUniformLocation | null;
   detailY: WebGLUniformLocation | null;
-  detailFade: WebGLUniformLocation | null;
-  hasDetail: WebGLUniformLocation | null;
+  fade: WebGLUniformLocation | null;
 } | null = null;
 
 const texCache = new WeakMap<CanvasImageSource, GLTex>();
 
 /** 运行状态（window.__fyTerrainGL 可读）：排查 GPU 是否真的接管 */
-const diag = { state: "idle" as "idle" | "ok" | "fail", reason: "" };
+const diag = { state: "idle" as "idle" | "ok" | "fail", reason: "", passes: 0, cache: false };
 if (typeof window !== "undefined") (window as any).__fyTerrainGL = diag;
 
 function fail(reason: string): false {
@@ -171,17 +178,16 @@ function init(): boolean {
     g.bindVertexArray(null);
 
     loc = {
-      global: g.getUniformLocation(p, "u_global"),
-      detail: g.getUniformLocation(p, "u_detail"),
+      tex: g.getUniformLocation(p, "u_tex"),
       res: g.getUniformLocation(p, "u_res"),
       R: g.getUniformLocation(p, "u_R"),
       camLng: g.getUniformLocation(p, "u_camLng"),
       sinLat0: g.getUniformLocation(p, "u_sinLat0"),
       cosLat0: g.getUniformLocation(p, "u_cosLat0"),
-      detailBounds: g.getUniformLocation(p, "u_detailBounds"),
+      mode: g.getUniformLocation(p, "u_mode"),
+      bounds: g.getUniformLocation(p, "u_bounds"),
       detailY: g.getUniformLocation(p, "u_detailY"),
-      detailFade: g.getUniformLocation(p, "u_detailFade"),
-      hasDetail: g.getUniformLocation(p, "u_hasDetail"),
+      fade: g.getUniformLocation(p, "u_fade"),
     };
     c.addEventListener(
       "webglcontextlost",
@@ -286,14 +292,7 @@ export function drawGlobeTerrainGL(
   if (!global) return false;
   if (!init() || !gl || !glCanvas || !prog || !vao || !loc) return fail("init");
 
-  const detailLayer = layers.find((l) => !l.meta.wrap) ?? null;
-  const detailFade = detailLayer ? terrainDetailAlpha(cam.zoom) : 0;
-  const gTex = upload(global.image, global.meta, 4096, true);
-  if (!gTex) return fail("texture");
-  const dTex = detailLayer && detailFade > 0 ? upload(detailLayer.image, detailLayer.meta, 3072, false) : null;
-
-  // 按画布物理像素渲染，等比放大；导出时也走同一套
-  const scale = Math.max(1, Math.min(3, ctx.canvas.width / w));
+  const scale = Math.max(1, Math.min(2, ctx.canvas.width / w));
   const W = Math.max(1, Math.round(w * scale));
   const H = Math.max(1, Math.round(h * scale));
   if (glCanvas.width !== W || glCanvas.height !== H) {
@@ -301,58 +300,118 @@ export function drawGlobeTerrainGL(
     glCanvas.height = H;
   }
 
-  const key = `${W}x${H}|${cam.zoom.toFixed(4)}|${cam.lng.toFixed(4)}|${cam.lat.toFixed(4)}|${detailFade.toFixed(3)}`;
-  if (key !== lastKey || lastImage !== global.image || lastDetail !== (detailLayer?.image ?? null)) {
-    lastKey = key;
-    lastImage = global.image;
-    lastDetail = detailLayer?.image ?? null;
+  // 分遍画：全球层 multiply 打底，每张区域细节按自己的 composite 叠上去。
+  // 逐层画而不是在着色器里混成一张，是为了和平面（terrain.ts 的逐层 drawImage）
+  // 完全一致——以前球面把所有细节混进全球层再 multiply，同一个视角比平面淡一截。
+  const gTex = upload(global.image, global.meta, 4096, true);
+  if (!gTex) return fail("texture");
+  const passes: Array<{ layer: TerrainLayer; tex: GLTex; mode: 0 | 1 }> = [
+    { layer: global, tex: gTex, mode: 0 },
+  ];
+  // 先收集细节层，再决定哪些真的需要画
+  const details: TerrainLayer[] = [];
+  for (const l of layers) {
+    if (l.meta.wrap || !l.meta.bounds) continue;
+    const a = l.alpha ?? 0.92 * terrainDetailAlpha(cam.zoom);
+    if (a <= 0.004) continue;
+    details.push(l);
+  }
+  // 当前屏幕在球面上覆盖的角半径（度）：高缩放时很小，用来判断「视野是否
+  // 完全落在更细的补丁里」。是则更粗的细节层被完全盖住，整遍省掉。
+  const viewDeg = (Math.atan2(Math.max(w, h) / 2, globeRadius(cam.zoom)) * 180) / Math.PI;
+  const coversView = (l: TerrainLayer): boolean => {
+    const b = l.meta.bounds!;
+    return (
+      cam.lng - viewDeg * 1.05 > b.west &&
+      cam.lng + viewDeg * 1.05 < b.east &&
+      cam.lat - viewDeg * 1.05 > b.south &&
+      cam.lat + viewDeg * 1.05 < b.north
+    );
+  };
+  for (let i = 0; i < details.length; i++) {
+    const l = details[i];
+    if (details.slice(i + 1).some(coversView)) continue;
+    const b = l.meta.bounds!;
+    // 与可视半球粗筛：矩形离相机超过 100° 时整层跳过（球背面，画了也全 discard）
+    const clat = Math.max(b.south, Math.min(b.north, cam.lat));
+    const dl = Math.abs(clat - cam.lat);
+    const clng = Math.max(b.west, Math.min(b.east, cam.lng));
+    let dlng = Math.abs(clng - cam.lng);
+    if (dlng > 180) dlng = 360 - dlng;
+    const d = Math.sqrt((dlng * Math.cos((clat * Math.PI) / 180)) ** 2 + dl ** 2);
+    if (d > 100) continue;
+    const tex = upload(l.image, l.meta, 3072, false);
+    if (tex) passes.push({ layer: l, tex, mode: 1 });
+  }
+
+  // 合成缓存：相机与图层都没变时，多遍结果直接复用。拖拽时每帧仍会走
+  // 全部 pass（约 5ms），静止/悬停重绘只付一次 drawImage。
+  const key = `${W}x${H}|${cam.zoom.toFixed(4)}|${cam.lng.toFixed(4)}|${cam.lat.toFixed(4)}|${passes
+    .map((p) => `${p.mode}:${(p.layer.alpha ?? 0).toFixed(3)}:${p.layer.composite ?? ""}`)
+    .join("|")}`;
+  const sameImages =
+    passes.length === outImages.length && passes.every((p, i) => p.layer.image === outImages[i]);
+  const cacheHit = key === outKey && sameImages && !!out && !!outCtx && out.width === W && out.height === H;
+  diag.passes = passes.length;
+  diag.cache = cacheHit;
+  if (!cacheHit) {
+    if (!out) {
+      out = document.createElement("canvas");
+      outCtx = out.getContext("2d");
+    }
+    if (!outCtx) return false;
+    if (out.width !== W || out.height !== H) {
+      out.width = W;
+      out.height = H;
+    }
+    outCtx.globalCompositeOperation = "source-over";
+    outCtx.globalAlpha = 1;
+    outCtx.clearRect(0, 0, W, H);
+
     gl.viewport(0, 0, W, H);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
     gl.useProgram(prog);
     gl.bindVertexArray(vao);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, gTex.tex);
-    gl.uniform1i(loc.global, 0);
-    if (dTex && detailLayer) {
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, dTex.tex);
-      gl.uniform1i(loc.detail, 1);
-      gl.uniform4f(
-        loc.detailBounds,
-        detailLayer.meta.bounds?.west ?? 0,
-        detailLayer.meta.bounds?.east ?? 0,
-        detailLayer.meta.bounds?.south ?? 0,
-        detailLayer.meta.bounds?.north ?? 0
-      );
-      gl.uniform2f(
-        loc.detailY,
-        latToMy(detailLayer.meta.bounds?.north ?? 0),
-        latToMy(detailLayer.meta.bounds?.south ?? 0)
-      );
-      gl.uniform1f(loc.detailFade, detailFade);
-      gl.uniform1f(loc.hasDetail, 1);
-    } else {
-      gl.uniform1f(loc.hasDetail, 0);
-    }
-    gl.uniform2f(loc.res, W, H);
-    gl.uniform1f(loc.R, globeRadius(cam.zoom) * scale);
-    gl.uniform1f(loc.camLng, cam.lng);
     const lat0 = (cam.lat * Math.PI) / 180;
-    gl.uniform1f(loc.sinLat0, Math.sin(lat0));
-    gl.uniform1f(loc.cosLat0, Math.cos(lat0));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    for (const pass of passes) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, pass.tex.tex);
+      gl.uniform1i(loc.tex, 0);
+      gl.uniform2f(loc.res, W, H);
+      gl.uniform1f(loc.R, globeRadius(cam.zoom) * scale);
+      gl.uniform1f(loc.camLng, cam.lng);
+      gl.uniform1f(loc.sinLat0, Math.sin(lat0));
+      gl.uniform1f(loc.cosLat0, Math.cos(lat0));
+      gl.uniform1f(loc.mode, pass.mode);
+      if (pass.mode === 1) {
+        const b = pass.layer.meta.bounds!;
+        gl.uniform4f(loc.bounds, b.west, b.east, b.south, b.north);
+        gl.uniform2f(loc.detailY, latToMy(b.north), latToMy(b.south));
+      }
+      gl.uniform1f(loc.fade, 1);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      outCtx.save();
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = "high";
+      outCtx.globalCompositeOperation = pass.mode === 0 ? "multiply" : pass.layer.composite ?? "source-over";
+      outCtx.globalAlpha = pass.layer.alpha ?? (pass.mode === 0 ? 0.68 : 0.92);
+      outCtx.drawImage(glCanvas, 0, 0);
+      outCtx.restore();
+    }
     gl.bindVertexArray(null);
+    outKey = key;
+    outImages = passes.map((p) => p.layer.image);
   }
 
+  if (!out) return false;
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.globalCompositeOperation = "multiply";
-  ctx.globalAlpha = global.alpha ?? 0.68;
-  ctx.drawImage(glCanvas, 0, 0, w, h);
+  ctx.drawImage(out, 0, 0, w, h);
   ctx.restore();
   diag.state = "ok";
   diag.reason = "";

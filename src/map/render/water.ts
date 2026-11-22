@@ -42,9 +42,20 @@ export interface WaterFlatView {
   center: { lng: number; lat: number };
 }
 
-const WATER_INK = "#5f93a6";
-const WATER_FILL = "rgba(145, 185, 198, 0.48)";
-const WATER_HALO = "rgba(250, 250, 243, 0.72)";
+/** 纸墨精修（G2）：水色从偏蓝收到灰青，支流按 scalerank 压淡——
+ *  主河仍是深色，rank≥6 退成纸上的淡痕，欧洲 z5.8 不再铺出一层蓝网。 */
+const WATER_INK = "#7f969b";
+const WATER_FILL = "rgba(150,178,182,0.42)";
+const WATER_HALO = "rgba(252,250,244,0.72)";
+
+/** 河流按 scalerank 分档的墨色浓度 */
+function riverAlpha(rank: number): number {
+  if (rank <= 1) return 1;
+  if (rank <= 3) return 0.90;
+  if (rank <= 5) return 0.80;
+  if (rank <= 7) return 0.68;
+  return 0.56;
+}
 
 export function isWaterData(doc: unknown): doc is WaterData {
   if (!doc || typeof doc !== "object") return false;
@@ -149,12 +160,14 @@ export function drawWaterFlat(
         } else ctx.lineTo(px, py);
       }
       if (!started) continue;
+      ctx.globalAlpha = riverAlpha(river.r);
       ctx.strokeStyle = WATER_HALO;
       ctx.lineWidth = width + 1.1 * unit;
       ctx.stroke();
       ctx.strokeStyle = WATER_INK;
       ctx.lineWidth = width;
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
   }
   ctx.restore();
@@ -211,12 +224,15 @@ export function drawWaterGlobe(
         started = true;
       } else ctx.lineTo(p.x, p.y);
     }
+    if (!started) continue;
+    ctx.globalAlpha = riverAlpha(river.r);
     ctx.strokeStyle = WATER_HALO;
     ctx.lineWidth = width + 1.1 * unit;
     ctx.stroke();
     ctx.strokeStyle = WATER_INK;
     ctx.lineWidth = width;
     ctx.stroke();
+    ctx.globalAlpha = 1;
   }
   ctx.restore();
 }

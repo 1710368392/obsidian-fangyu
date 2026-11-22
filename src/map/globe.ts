@@ -13,6 +13,7 @@
  */
 
 import { wrapLng, deltaLng } from "../geo/wrap";
+import { GRATICULE_RGB } from "./palette";
 
 const PI = Math.PI;
 const D2R = PI / 180;
@@ -509,7 +510,7 @@ export function globeGraticule(
     strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, lat], seg * 2);
   }
   ctx.lineWidth = 1 * unit;
-  ctx.strokeStyle = `rgba(112,108,96,${(0.11 * alpha).toFixed(4)})`;
+  ctx.strokeStyle = `rgba(${GRATICULE_RGB},${(0.09 * alpha).toFixed(4)})`;
   ctx.stroke();
 
   // ② 强调线：赤道 + 本初子午线 + 180° 经线
@@ -518,7 +519,7 @@ export function globeGraticule(
   strokeGlobeLine(ctx, cam, (t) => [0, -90 + t * 180], seg);
   strokeGlobeLine(ctx, cam, (t) => [180, -90 + t * 180], seg);
   ctx.lineWidth = Math.max(1.1, R * 0.0022);
-  ctx.strokeStyle = `rgba(88,82,70,${(emphasis * alpha * breath).toFixed(4)})`;
+  ctx.strokeStyle = `rgba(${GRATICULE_RGB},${(emphasis * alpha * breath).toFixed(4)})`;
   ctx.stroke();
 
   // 南北极：极点不是线，画环 + 十字当「顶」的标记
@@ -534,7 +535,7 @@ export function globeGraticule(
     ctx.moveTo(p.x, p.y - pr * 2.1);
     ctx.lineTo(p.x, p.y + pr * 2.1);
     ctx.lineWidth = Math.max(1, R * 0.0018);
-    ctx.strokeStyle = `rgba(88,82,70,${(emphasis * alpha * breath * 1.1).toFixed(4)})`;
+    ctx.strokeStyle = `rgba(${GRATICULE_RGB},${(emphasis * alpha * breath * 1.1).toFixed(4)})`;
     ctx.stroke();
     // 极点注记：只标北极/南极。偏移一律朝球心方向——极点贴到球缘时，
     // 朝外摆的注记会被球盘裁掉；极点转到球心正上方时朝内没有方向了，
@@ -542,7 +543,7 @@ export function globeGraticule(
     ctx.font = `10px system-ui, -apple-system, "PingFang SC", sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = `rgba(88,82,70,${(emphasis * alpha * breath * 1.3).toFixed(4)})`;
+    ctx.fillStyle = `rgba(${GRATICULE_RGB},${(emphasis * alpha * breath * 1.3).toFixed(4)})`;
     const vx = cam.w / 2 - p.x;
     const vy = cam.h / 2 - p.y;
     const vlen = Math.hypot(vx, vy);

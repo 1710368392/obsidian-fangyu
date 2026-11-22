@@ -9,6 +9,7 @@
 import { renderRoute } from "../src/map/render/routes";
 import { SceneRuntime } from "../src/map/sceneRuntime";
 import { countryNe } from "../src/map/countryNames";
+import { ROUTE_CASING } from "../src/map/palette";
 
 let pass = 0;
 let fail = 0;
@@ -146,7 +147,7 @@ async function main() {
     const route = makeRoute();
     const rec = makeRecorder();
     renderRoute(rec.ctx, makeRouteHost(route), route);
-    const marks = rec.fills.filter((f) => f.style !== "rgba(255,255,255,0.75)");
+    const marks = rec.fills.filter((f) => f.style !== ROUTE_CASING);
     ok(marks.length === 3, "三站画出三颗标记", String(marks.length));
     const at = (x: number, y: number) => marks.find((m) => m.x === x && m.y === y);
     ok(!!at(1100, 300) && !!at(1110, 310) && !!at(1120, 320), "标记落在停靠站的屏幕位置上", JSON.stringify(marks));
@@ -157,7 +158,7 @@ async function main() {
 
     // 纸色衬底与实心点两层，衬底比实心大一圈
     ok(rec.fills.length === 6, "每颗标记两层（衬底 + 实心）", String(rec.fills.length));
-    const casing = rec.fills.filter((f) => f.style === "rgba(255,255,255,0.75)");
+    const casing = rec.fills.filter((f) => f.style === ROUTE_CASING);
     ok(casing.length === 3 && casing.every((c) => marks.some((m) => m.x === c.x && m.y === c.y && c.r > m.r)), "衬底垫在实心点下面且更大一圈");
   }
 
@@ -173,7 +174,7 @@ async function main() {
     });
     const rec = makeRecorder();
     renderRoute(rec.ctx, makeGateHost(route, new Set(["有站"])) , route);
-    const marks = rec.fills.filter((f) => f.style !== "rgba(255,255,255,0.75)");
+    const marks = rec.fills.filter((f) => f.style !== ROUTE_CASING);
     ok(marks.length === 2, "内联坐标站与缺站照常画标记", String(marks.length));
     ok(!!marks.find((m) => m.x === 1100 && m.y === 300), "内联坐标站（无 placeId）画了标记");
     ok(!!marks.find((m) => m.x === 1110 && m.y === 310), "缺站（placeId 查不到）画了标记");
@@ -190,7 +191,7 @@ async function main() {
     });
     const rec = makeRecorder();
     renderRoute(rec.ctx, makeGateHost(route, new Set(["p1"])) , route);
-    const marks = rec.fills.filter((f) => f.style !== "rgba(255,255,255,0.75)");
+    const marks = rec.fills.filter((f) => f.style !== ROUTE_CASING);
     ok(marks.length === 2, "没有可见标点的站照常画标记（隐藏层/被过滤走同一条分支）", String(marks.length));
     ok(!!marks.find((m) => m.x === 1100 && m.y === 300) && !!marks.find((m) => m.x === 1120 && m.y === 320), "被排掉的站各自保留标记");
     ok(!marks.find((m) => m.x === 1110 && m.y === 310), "可见标点的站不叠标记");

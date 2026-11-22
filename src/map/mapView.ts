@@ -5826,12 +5826,30 @@ private gridBreath(): number {
       // （贝塞尔鼓包、陈旧画布、模式切换帧）都漏不出去；球外只留纸面底色，
       // 比例尺与出处角标裁完再画。球体盘和球缘不裁——压在裁切边上会细一半
       const R = globeRadius(this.zoom);
+      // 球缘外的大气层（G2）：两圈极淡的灰青，在纸面上把球「托」起来。
+      // 画在落影之前、球盘之外，不参与球面裁切，也不压暗陆地。
+      {
+        const cx = this.w / 2;
+        const cy = this.h / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, R + 3.5 * this.unit, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(128,148,152,0.08)";
+        ctx.lineWidth = 5 * this.unit;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, R + 9 * this.unit, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(128,148,152,0.04)";
+        ctx.lineWidth = 6 * this.unit;
+        ctx.stroke();
+        ctx.restore();
+      }
       // 球盘底色 + 落影（R1.2）：影子画在 clip 之前、落在外缘纸面上，把球从
       // 纸面「抬起来」。不能带进 clip 里那层——否则陆地也带影子
       ctx.save();
-      ctx.shadowColor = "rgba(70,62,50,0.18)";
-      ctx.shadowBlur = 18 * this.unit;
-      ctx.shadowOffsetY = 6 * this.unit;
+      ctx.shadowColor = "rgba(70,62,50,0.15)";
+      ctx.shadowBlur = 16 * this.unit;
+      ctx.shadowOffsetY = 5 * this.unit;
       ctx.beginPath();
       ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
       ctx.fillStyle = SEA;
@@ -8032,13 +8050,15 @@ private gridBreath(): number {
     if (!this.terrainLayers?.length) return null;
     const theme = paletteTheme();
     if (theme === "dark") return null;
-    const factor = theme === "classic" ? 1 : 0.55;
+    const factor = theme === "classic" ? 0.94 : 0.55;
     const detailFade = terrainDetailAlpha(this.zoom);
     const strength = this.plugin.settings.terrainStrength ?? "normal";
     const mul = strength === "soft" ? 0.78 : strength === "strong" ? 1.28 : 1;
-    // 区域高清补丁（minZoom >= 6）不参与近距离淡出；全球层与 z6 区域层在
-    // 放大到 6.8 以后逐步让位，避免把低分辨率晕渲拉成糊。
+    // 区域高清补丁（minZoom >= 6）在自己烘焙级附近全显；放大到超出约 2.5 档
+    // 后开始淡出（z10 归零）——再放大就是把 z7 纹理拉成糊，留给 G3 的
+    // z8/z9 地形。旧版补丁不参与淡出，球面修好多细节层后 z10.4 会露出糊斑。
     const highFade = Math.max(0, Math.min(1, (8.4 - this.zoom) / 1.6));
+    const patchFade = Math.max(0, Math.min(1, (10.0 - this.zoom) / 1.5));
     return this.terrainLayers
       .filter((l) => {
         const z = this.zoom;
@@ -8046,7 +8066,7 @@ private gridBreath(): number {
       })
       .map((l) => {
         const isPatch = (l.meta.minZoom ?? 0) >= 6;
-        const fade = isPatch ? 1 : highFade;
+        const fade = isPatch ? patchFade : highFade;
         // 高清补丁不受主题降权：它就是近距离的主底图，压到 0.65 会重新显糊。
         const themeFactor = isPatch ? 1 : factor;
         return {

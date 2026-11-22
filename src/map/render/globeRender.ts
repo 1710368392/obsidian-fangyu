@@ -4,7 +4,7 @@ import { Admin2Data, Admin3Province } from "../remoteOutline";
 import { Outline } from "../outline";
 import { GlobeCam, globeBoxOnScreen, globeBoxVisible, globeGraticule, globeProject, globeRadius, traceGlobeRing } from "../globe";
 import { MIN_PROVINCE_PX } from "../lod";
-import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
+import { BORDER_ADMIN1, BORDER_ADMIN1_BASE, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
 import { drawGlobeTerrain } from "./globeTerrain";
 import { drawGlobeTerrainGL } from "./globeTerrainGL";
 import type { HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
@@ -386,7 +386,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   if (p.history) drawHistoryLegend(ctx, p.historyLegend ?? undefined, p.unit, p.w, p.h);
 
   // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰
-  if (p.gridFade > 0.004) globeGraticule(ctx, cam, p.gridFade, 0.4, p.gridBreath, p.unit);
+  if (p.gridFade > 0.004) globeGraticule(ctx, cam, p.gridFade, 0.34, p.gridBreath, p.unit);
 
   // 省界（R5.2 拖拽中先不画：松手一帧内补回全量）
   if (lv.admin1 && !p.rotating) {
@@ -425,7 +425,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
         );
         for (let i = 1; i < buckets.length; i++) {
           if (!buckets[i].length) continue;
-          ctx.strokeStyle = admin1Border((0.55 * i) / 5);
+          ctx.strokeStyle = admin1Border((BORDER_ADMIN1_BASE * i) / 5);
           ctx.beginPath();
           for (const ring of buckets[i]) traceGlobeRing(ctx, ring, cam);
           ctx.stroke();
@@ -457,7 +457,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     if (!p.admin3 && !p.admin3Loading) p.ensureAdmin3();
     if (p.admin3) {
       ctx.save();
-      ctx.strokeStyle = admin1Border(0.22);
+      ctx.strokeStyle = admin1Border(0.18);
       ctx.lineWidth = 0.5 * p.unit;
       ctx.lineJoin = "round";
       ctx.beginPath();
@@ -502,9 +502,9 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   // fillRect 铺满画布但被球盘裁住，所以只压在球面边缘那一圈
   {
     const R = globeRadius(p.zoom);
-    const g = ctx.createRadialGradient(p.w / 2, p.h / 2, R * 0.84, p.w / 2, p.h / 2, R);
-    g.addColorStop(0, "rgba(96,110,126,0)");
-    g.addColorStop(1, "rgba(96,110,126,0.16)");
+    const g = ctx.createRadialGradient(p.w / 2, p.h / 2, R * 0.8, p.w / 2, p.h / 2, R);
+    g.addColorStop(0, "rgba(98,110,110,0)");
+    g.addColorStop(1, "rgba(98,110,110,0.12)");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, p.w, p.h);
   }

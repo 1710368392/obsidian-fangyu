@@ -94,6 +94,7 @@ interface Detail {
   north: number;
   myNorth: number;
   mySouth: number;
+  /** 0..1：这一层相对全球层的混合权重（已含主题/强度/细节淡入） */
   fade: number;
 }
 
@@ -113,7 +114,7 @@ let preview: Buf | null = null;
 let hi: Buf | null = null;
 let hiKey = "";
 let cacheImage: CanvasImageSource | null = null;
-let cacheDetail: CanvasImageSource | null = null;
+let cacheDetail = "";
 
 function makeBuf(SW: number, SH: number): Buf | null {
   const canvas = document.createElement("canvas");
@@ -125,13 +126,18 @@ function makeBuf(SW: number, SH: number): Buf | null {
   return { canvas, ctx, data, SW, SH, key: "", rows: 0 };
 }
 
-/** 把 [y0, y1) 行画进缓冲；屏幕坐标始终按完整 h 归一，和缓冲分辨率无关。 */
+/** 细节层四边的羽化宽度（度）：不羽化时亚洲层的矩形边界会在大范围视角
+ *  露出一条直边；1.5° 在 z4 约 17px，看不出接缝，又不吃掉多少有效区域。 */
+const DETAIL_FEATHER_DEG = 1.5;
+
+/** 把 [y0, y1) 行画进缓冲；屏幕坐标始终按完整 h 归一，和缓冲分辨率无关。
+ *  details 按加载顺序叠加：先全球细节（亚洲），再更细的区域层（中国）。 */
 function renderRows(
   buf: Buf,
   y0: number,
   y1: number,
   texG: Tex,
-  detail: Detail | null,
+  details: Detail[],
   cam: GlobeCam,
   w: number,
   h: number
@@ -163,16 +169,26 @@ function renderRows(
       let gg = gpx[1];
       let b = gpx[2];
       let a = gpx[3];
-      if (detail && lng >= detail.west && lng <= detail.east && lat >= detail.south && lat <= detail.north) {
+      for (let di = 0; di < details.length; di++) {
+        const detail = details[di];
+        if (lng < detail.west || lng > detail.east || lat < detail.south || lat > detail.north) continue;
+        // 四边羽化：只在内侧 1.5° 内渐入，避免矩形接缝
+        const edge = Math.min(lng - detail.west, detail.east - lng, lat - detail.south, detail.north - lat);
+        let feather = 1;
+        if (edge < DETAIL_FEATHER_DEG) {
+          const t = Math.max(0, Math.min(1, edge / DETAIL_FEATHER_DEG));
+          feather = t * t * (3 - 2 * t);
+        }
+        if (feather <= 0) continue;
         const tx = ((lng - detail.west) / (detail.east - detail.west)) * detail.tex.w;
         const ty = ((latToMy(lat) - detail.myNorth) / (detail.mySouth - detail.myNorth)) * detail.tex.h;
         sample(detail.tex, tx, ty, false, dpx);
-        const da = (dpx[3] / 255) * detail.fade;
+        const da = (dpx[3] / 255) * detail.fade * feather;
         if (da > 0) {
           r = dpx[0] * da + r * (1 - da);
           gg = dpx[1] * da + gg * (1 - da);
           b = dpx[2] * da + b * (1 - da);
-          a = Math.max(a, dpx[3] * detail.fade);
+          a = Math.max(a, dpx[3] * detail.fade * feather);
         }
       }
       const o = (y * SW + x) * 4;
@@ -203,7 +219,10 @@ function drawBuf(
 
 /** 把球面地形画进当前上下文；调用方必须已经 clip 到球盘。
  *  onRefine：高分辨率缓冲还没补完时，请求调用方再排一帧。
- *  返回是否真的画了。 */
+ *  返回是否真的画了。
+ *
+ *  CPU 回退把细节层合成进全球纹理后统一 multiply（观感比 GL 分遍略软）；
+ *  正常路径优先走 globeTerrainGL，那一版逐层 composite，与平面完全一致。 */
 export function drawGlobeTerrain(
   ctx: CanvasRenderingContext2D,
   layers: TerrainLayer[] | null | undefined,
@@ -216,35 +235,46 @@ export function drawGlobeTerrain(
   if (!layers?.length || w <= 0 || h <= 0) return false;
   const global = layers.find((l) => l.meta.wrap) ?? layers[0];
   if (!global) return false;
-  const detailLayer = layers.find((l) => !l.meta.wrap) ?? null;
   const texG = textureOf(global.image, global.meta);
-  const detailMeta = detailLayer?.meta;
-  const detailFade = detailMeta ? terrainDetailAlpha(cam.zoom) : 0;
-  const detail: Detail | null =
-    detailLayer && detailMeta?.bounds && detailFade > 0
-      ? {
-          tex: textureOf(detailLayer.image, detailMeta),
-          west: detailMeta.bounds.west,
-          east: detailMeta.bounds.east,
-          south: detailMeta.bounds.south,
-          north: detailMeta.bounds.north,
-          myNorth: latToMy(detailMeta.bounds.north),
-          mySouth: latToMy(detailMeta.bounds.south),
-          fade: detailFade,
-        }
-      : null;
+  const globalAlpha = global.alpha ?? 0.68;
+  // 所有非全球层都参与叠加（亚洲 z6 + 中国 z7）。权重取「本层有效 alpha 相对
+  // 全球层」——画到最后统一乘 globalAlpha，这样球面与平面的观感一致。
+  // 旧实现只 find 第一层，relief-cn 在球面永远不生效（G0 §5 问题 1）。
+  const details: Detail[] = [];
+  for (const l of layers) {
+    if (l.meta.wrap || !l.meta.bounds) continue;
+    const rawAlpha = l.alpha ?? 0.92 * terrainDetailAlpha(cam.zoom);
+    if (rawAlpha <= 0) continue;
+    const b = l.meta.bounds;
+    details.push({
+      tex: textureOf(l.image, l.meta),
+      west: b.west,
+      east: b.east,
+      south: b.south,
+      north: b.north,
+      myNorth: latToMy(b.north),
+      mySouth: latToMy(b.south),
+      fade: Math.max(0, Math.min(1, rawAlpha / Math.max(0.05, globalAlpha))),
+    });
+  }
+  const detailKey = layers
+    .filter((l) => !l.meta.wrap)
+    .map((l) => `${l.meta.zoom}:${l.meta.tileX}:${l.meta.tileY}:${l.alpha ?? 0}:${l.meta.minZoom ?? 0}`)
+    .join("|");
 
-  // 换了纹理（设置里重新加载）就把所有缓冲作废
-  if (cacheImage !== global.image || cacheDetail !== (detailLayer?.image ?? null)) {
+  // 换了纹理（设置里重新加载）或细节层增减就把所有缓冲作废
+  if (cacheImage !== global.image || cacheDetail !== detailKey) {
     preview = null;
     hi = null;
     hiKey = "";
     cacheImage = global.image;
-    cacheDetail = detailLayer?.image ?? null;
+    cacheDetail = detailKey;
   }
 
-  const scene = `${cam.zoom.toFixed(3)}|${cam.lng.toFixed(3)}|${cam.lat.toFixed(3)}|${detailFade.toFixed(2)}`;
-  const alpha = global.alpha ?? 0.68;
+  const scene = `${cam.zoom.toFixed(3)}|${cam.lng.toFixed(3)}|${cam.lat.toFixed(3)}|${details
+    .map((d) => d.fade.toFixed(2))
+    .join(",")}`;
+  const alpha = globalAlpha;
 
   // 低分辨率预览：拖拽时 320 保帧率，静止时约屏幕宽度
   const pw = rotating ? 320 : Math.min(1024, Math.max(640, Math.round(w)));
@@ -255,7 +285,7 @@ export function drawGlobeTerrain(
   if (fresh) {
     preview.ctx.clearRect(0, 0, pw, ph);
     preview.data.data.fill(0);
-    renderRows(preview, 0, ph, texG, detail, cam, w, h);
+    renderRows(preview, 0, ph, texG, details, cam, w, h);
     preview.key = scene;
   }
   if (rotating) {
@@ -290,7 +320,7 @@ export function drawGlobeTerrain(
   if (!onRefine) {
     // 导出/一次性绘制：没有下一帧，直接补完
     if (hi.rows < hh) {
-      renderRows(hi, hi.rows, hh, texG, detail, cam, w, h);
+      renderRows(hi, hi.rows, hh, texG, details, cam, w, h);
       hi.rows = hh;
     }
     drawBuf(ctx, hi, alpha, w, h);
@@ -300,7 +330,7 @@ export function drawGlobeTerrain(
     // 每帧只补一块（约 20 万像素），预览继续可见
     const rows = Math.max(24, Math.ceil(200000 / hw));
     const end = Math.min(hh, hi.rows + rows);
-    renderRows(hi, hi.rows, end, texG, detail, cam, w, h);
+    renderRows(hi, hi.rows, end, texG, details, cam, w, h);
     hi.rows = end;
     if (hi.rows >= hh) drawBuf(ctx, hi, alpha, w, h);
     else {

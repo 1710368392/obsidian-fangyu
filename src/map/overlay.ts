@@ -5,7 +5,7 @@
  */
 
 import { clamp } from "../geo/mercator";
-import { HALO_TEXT, labelText } from "./palette";
+import { GRATICULE_RGB, HALO_TEXT, labelText } from "./palette";
 import { markerRadius } from "./markerSpec";
 import { lineUnit } from "./units";
 import type { OutlineProvince } from "./outline";
@@ -230,7 +230,7 @@ export function drawForeignLabels(
 /** 每 10° 一条，极淡 */
 export function drawGraticule(ctx: CanvasRenderingContext2D, f: ViewFrame, step = 10) {
   ctx.save();
-  ctx.strokeStyle = "rgba(118,114,102,0.12)";
+  ctx.strokeStyle = `rgba(${GRATICULE_RGB},0.10)`;
   ctx.lineWidth = 1 * lineUnit(f.w);
   ctx.beginPath();
 

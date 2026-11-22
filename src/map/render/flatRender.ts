@@ -139,7 +139,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
           if (pr) {
             ctx.save();
             ctx.clip(path, "evenodd");
-            ctx.strokeStyle = admin1Border(0.22);
+            ctx.strokeStyle = admin1Border(0.18);
             ctx.lineWidth = 0.5 * p.unit / scale;
             ctx.stroke(pr.path);
             ctx.restore();
@@ -446,7 +446,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         const zs3 = Math.pow(2, p.zoom);
         const maxLat3 = worldYToLat(latToWorldY(p.center.lat, 0) - p.h / 2 / zs3, 0);
         const minLat3 = worldYToLat(latToWorldY(p.center.lat, 0) + p.h / 2 / zs3, 0);
-        ctx.strokeStyle = admin1Border(0.22);
+        ctx.strokeStyle = admin1Border(0.18);
         ctx.lineWidth = 0.5 * p.unit / scale;
         for (const pr of p.admin3) {
           const [, b, , y2] = pr.box;
