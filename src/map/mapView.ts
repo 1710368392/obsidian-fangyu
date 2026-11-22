@@ -3798,6 +3798,9 @@ export class FangyuMapView extends ItemView {
       fitToPlaces: (places, animate) => v.fitToPlaces(places, animate),
       applyCamera: (y) => v.applyCamera(y),
       setYear: (y) => v.setYear(y),
+      syncHistoryToYear: (y) => v.syncHistoryToYear(y),
+      historyYearsSnapshot: () => v.historyYearsSnapshot(),
+      restoreHistoryYears: (snap) => v.restoreHistoryYears(snap),
       visiblePlaces: () => v.visiblePlaces(),
       narrativePlaces: () => v.narrativePlaces(),
       aliveAt: (p, y) => v.aliveAt(p, y),
@@ -8689,6 +8692,22 @@ private gridBreath(): number {
         this.historyYears[pack.id] = clampHistoryYear(pack, y);
       }
     }
+  }
+
+  /** 批量图版：历史层临时对齐到这一张的年份（导出后由调用方还原）。 */
+  syncHistoryToYear(y: number | null): void {
+    if (y == null) return;
+    const pack = this.historyPackNow();
+    if (!pack || y < pack.range.from || y > pack.range.to) return;
+    this.historyYears[pack.id] = clampHistoryYear(pack, y);
+  }
+
+  historyYearsSnapshot(): Record<string, number> {
+    return { ...this.historyYears };
+  }
+
+  restoreHistoryYears(snapshot: Record<string, number>): void {
+    this.historyYears = { ...snapshot };
   }
 
   private applyCamera(y: number) {

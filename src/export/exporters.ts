@@ -127,6 +127,10 @@ export interface ExportHost {
   fitToPlaces(places: Place[], animate?: boolean): void;
   applyCamera(y: number): void;
   setYear(y: number | null): void;
+  /** 批量图版：把历史年份临时对齐到这一张的年份（不写设置） */
+  syncHistoryToYear(y: number | null): void;
+  historyYearsSnapshot(): Record<string, number>;
+  restoreHistoryYears(snapshot: Record<string, number>): void;
   visiblePlaces(): Place[];
   /** 不做演出接管过滤的可见点：叙事导出要列「这一年在场的地点」，不能只看谱面素材 */
   narrativePlaces(): Place[];
@@ -330,9 +334,13 @@ export class Exporters {
       this.host.plugin.settings.outlineScaleBar = false;
       this.host.renderingPlate = true;
       this.host.stillExport = true;
+      // 批量图版每一张有自己的年份：历史层跟着这张走，画完还原，别把屏幕上的年份带走
+      const savedHistoryYears = opts.year !== undefined ? this.host.historyYearsSnapshot() : null;
+      if (opts.year !== undefined) this.host.syncHistoryToYear(opts.year);
       try {
         this.host.draw();
       } finally {
+        if (savedHistoryYears) this.host.restoreHistoryYears(savedHistoryYears);
         this.host.stillExport = false;
         this.host.renderingPlate = false;
         this.host.plugin.settings.outlineScaleBar = savedScaleBar;
