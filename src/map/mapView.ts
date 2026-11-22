@@ -8035,8 +8035,11 @@ private gridBreath(): number {
     if (this.historyRailPeriods) {
       this.historyRailPeriods.empty();
       pack.periods.forEach((p, i) => {
-        const left = pct(Math.max(p.from, pack.range.from));
-        const right = pct(Math.min(p.to, pack.range.to));
+        // 直接取比例尺段的两端：单年时期（from === to）也有保底宽度，
+        // 不会因为 progressOf(to) === progressOf(from) 被画成零宽。
+        const seg = scale.segments.find((s) => s.period === p.name);
+        const left = seg ? seg.start * 100 : pct(p.from);
+        const right = seg ? seg.end * 100 : pct(p.to);
         const w = Math.max(0, right - left);
         const band = this.historyRailPeriods!.createDiv({ cls: "fy-hr-period" });
         band.style.left = `${left}%`;

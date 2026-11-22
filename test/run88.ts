@@ -77,7 +77,20 @@ function packOf(periods: Array<{ name: string; from: number; to: number }>): His
   ok(s.yearAt(1) === 1000, "轨道最右 = 范围终点", String(s.yearAt(1)));
 }
 
-// ---- 2. 合成包：两个时期之间的空档按实际年数走，不享受保底 ----
+// ---- 2. 合成包：单年时期也要有保底宽度，不能被画成零宽 ----
+{
+  const pack = packOf([
+    { name: "单年", from: 0, to: 0 },
+    { name: "后段", from: 1, to: 1000 },
+  ]);
+  const s = buildRailScale(pack);
+  const seg = s.segments.find((x) => x.period === "单年")!;
+  const w = seg.end - seg.start;
+  ok(w >= HISTORY_RAIL_MIN_SHARE - 1e-9, "单年时期至少占 2% 轨宽", `${(w * 100).toFixed(2)}%`);
+  ok(seg.end > seg.start, "单年时期不是零宽");
+}
+
+// ---- 3. 合成包：两个时期之间的空档按实际年数走，不享受保底 ----
 {
   const pack = packOf([
     { name: "前段", from: -1000, to: -900 },
@@ -88,10 +101,10 @@ function packOf(periods: Array<{ name: string; from: number; to: number }>): His
   ok(!!gap && gap.from === -899 && gap.to === -101, "空档范围正确", gap ? `${gap.from}..${gap.to}` : "无空档");
   const gapWidth = gap.end - gap.start;
   ok(gapWidth > 0.2 && gapWidth < 0.5, "空档宽度按 799 年占比分配", `${(gapWidth * 100).toFixed(1)}%`);
-  ok(Math.abs(s.yearAt(s.progressOf(-500)) + 500) <= 1, "空档里的年份可往返");
+  ok(Math.abs(s.yearAt(s.progressOf(-500)) - -500) <= 1, "空档里的年份可往返");
 }
 
-// ---- 3. 真实数据包：每个时期都不小于 2%，秦 / 五代这类短时期真的变宽 ----
+// ---- 4. 真实数据包：每个时期都不小于 2%，秦 / 五代这类短时期真的变宽 ----
 for (const file of ["data/history/china.json", "data/history/world.json"]) {
   if (!fs.existsSync(file)) continue;
   const pack = JSON.parse(fs.readFileSync(file, "utf8")) as HistoryPack;
