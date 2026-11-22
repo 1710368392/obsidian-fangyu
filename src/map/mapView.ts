@@ -147,7 +147,21 @@ import {
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { isTerrainSetMeta, type TerrainLayer } from "./render/terrain";
-import { historyYearLabel, isHistoryPack, resolveKeyframe, type HistoryKeyframe, type HistoryPack } from "../history/pack";
+import {
+  clampHistoryYear,
+  historyScopeOf,
+  historyYearLabel,
+  isHistoryPack,
+  nextKeyframe,
+  prevKeyframe,
+  resolveKeyframe,
+  type HistoryKeyframe,
+  type HistoryPack,
+  type HistoryScope,
+} from "../history/pack";
+import { maskStrokesFor, pushMaskPoint, sanitizeMasks, type HistoryMaskStroke } from "../history/mask";
+import { HistoryColorModal } from "../ui/historyColors";
+import { openHistoryEvents } from "../ui/historyEvents";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../core/scene/lanes";
@@ -431,11 +445,30 @@ export class FangyuMapView extends ItemView {
   /** 地形晕渲：本地预烘焙图像 + 元数据；加载失败保持 null，退回简图 */
   private terrainLayers: TerrainLayer[] | null = null;
   private terrainLoading: Promise<boolean> | null = null;
-  /** 历史政区包（P0：中国战国示意）与当前关键帧年份 */
-  private historyPack: HistoryPack | null = null;
+  /** 历史政区包：中国 / 世界，各自记住年份 */
+  private historyPacks: Record<string, HistoryPack> = {};
+  private historyMissing: string[] = [];
   private historyLoading: Promise<boolean> | null = null;
   private historyFailed = false;
-  private historyYear: number | null = null;
+  private historyYears: Record<string, number> = {};
+  /** 历史时间轨（第二时间轴） */
+  private historyRail?: HTMLElement;
+  private historyRailTrack?: HTMLElement;
+  private historyRailPeriods?: HTMLElement;
+  private historyRailMarks?: HTMLElement;
+  private historyRailThumb?: HTMLElement;
+  private historyRailYear?: HTMLElement;
+  private historyRailScope?: HTMLElement;
+  private historyRailPlay?: HTMLElement;
+  private historyRailKey = "";
+  private historyPlayTimer = 0;
+  /** 涂抹蒙版 */
+  private historyPaintOn = false;
+  private historyPaintColor = "#c0392b";
+  private historyPaintWidth = 28;
+  private historyPaintStroke: HistoryMaskStroke | null = null;
+  private historyPaintLayer?: HTMLElement;
+  private historyMaskBar?: HTMLElement;
   /** 上一次应用的地形开关，设置页切换时决定是否重新取景 */
   private terrainOnLast = false;
   private year: number | null = null;
@@ -608,6 +641,7 @@ export class FangyuMapView extends ItemView {
     this.buildEmptyCta();
 
     this.buildTimeBar();
+    this.buildHistoryRail();
     this.buildTracks();
     this.buildRouteEditBar();
     this.buildConnectBar();
@@ -995,6 +1029,10 @@ export class FangyuMapView extends ItemView {
     // 演出模式：Esc 第一下就退出来，别先去清选中（16 号批 5）
     if (this.showMode) {
       this.toggleShowMode(false);
+      return true;
+    }
+    if (this.historyPaintOn) {
+      void this.toggleHistoryPaint();
       return true;
     }
     if (this.dock!.toolDrag) {
@@ -3010,6 +3048,8 @@ export class FangyuMapView extends ItemView {
     this.tour = undefined;
     this.tracks?.destroy();
     this.stopPlay();
+    if (this.historyPlayTimer) window.clearInterval(this.historyPlayTimer);
+    this.historyPlayTimer = 0;
     this.tiles?.clear();
     this.feedback.dispose();
     this.clearTileErrorState();
@@ -3045,6 +3085,8 @@ export class FangyuMapView extends ItemView {
       setBasemap: (mode) => this.setBasemap(mode),
       toggleTerrainRelief: () => void this.toggleTerrainRelief(),
       cycleHistoryYear: () => this.cycleHistoryYear(),
+      cycleHistoryScope: () => this.cycleHistoryScope(),
+      openHistoryEvents: () => this.openHistoryEvents(),
       toggleGraticule: () => this.toggleGraticule(),
       toggleProvinceTiers: () => this.toggleProvinceTiers(),
       togglePlaceLabels: () => this.togglePlaceLabels(),
@@ -3148,8 +3190,14 @@ export class FangyuMapView extends ItemView {
       basemapMode: s.basemapMode,
       terrainRelief: this.basemap === "outline" && !!s.terrainRelief,
       history:
-        s.historyLayer && this.historyPack && this.historyYear != null
-          ? { label: historyYearLabel(this.historyYear), year: this.historyYear }
+        s.historyLayer && this.historyPackNow() != null
+          ? {
+              label: historyYearLabel(this.historyYearOf(this.historyPackNow()!)),
+              year: this.historyYearOf(this.historyPackNow()!),
+              scope: historyScopeOf(this.historyPackNow()!),
+              scopeLabel: historyScopeOf(this.historyPackNow()!) === "cn" ? "中国" : "世界",
+              events: this.historyEventCount(this.historyPackNow()!, this.historyYearOf(this.historyPackNow()!)),
+            }
           : null,
       globe,
       showText: showTxt,
@@ -3176,6 +3224,7 @@ export class FangyuMapView extends ItemView {
 
   private updateStatus(force = false) {
     this.statusBar?.update(force);
+    this.renderHistoryRail();
     this.syncRouteEditBar();
   }
 
@@ -5732,6 +5781,8 @@ private gridBreath(): number {
       insetOn: this.plugin.settings.outlineInset !== false,
       terrain: this.terrainSet(),
       history: this.historyKeyframe(),
+      historyMask: this.historyMaskStrokes(),
+      historyLegend: this.historyPackNow()?.legend,
       ensureOutline: () => void this.ensureOutline(),
       ensureWorld: () => void this.ensureWorld(),
       ensureWorldAdmin1: () => void this.ensureWorldAdmin1(),
@@ -5797,6 +5848,8 @@ private gridBreath(): number {
       focus: this.plugin.effectiveFocus,
       terrain: this.terrainSet(),
       history: this.historyKeyframe(),
+      historyMask: this.historyMaskStrokes(),
+      historyLegend: this.historyPackNow()?.legend,
       refineTerrain: () => this.invalidate(),
       labelsOn: this.plugin.settings.outlineLabels,
       rotating: this.rotating,
@@ -7703,45 +7756,120 @@ private gridBreath(): number {
     this.invalidate();
   }
 
-  /** 加载历史政区包（P0 固定中国战国示意）；失败返回 false。 */
+  /** 加载历史政区包：中国 + 世界，任一成功即可用。失败返回 false。 */
   private async ensureHistory(): Promise<boolean> {
-    if (this.historyPack) return true;
+    if (this.historyPacks.cn || this.historyPacks.world) return true;
     if (this.historyFailed) return false;
     if (this.historyLoading) return this.historyLoading;
     this.historyLoading = (async () => {
-      try {
-        const dir = `${this.app.vault.configDir}/plugins/fangyu/data/history`;
-        const raw = await this.app.vault.adapter.read(`${dir}/china-warring-states.json`);
-        const doc: unknown = JSON.parse(raw);
-        if (!isHistoryPack(doc)) throw new Error("历史政区包结构不对");
-        this.historyPack = doc;
-        if (this.historyYear == null) this.historyYear = doc.defaultYear;
-        return true;
-      } catch (e) {
-        console.warn("[fangyu] 历史政区包加载失败", e);
-        this.historyPack = null;
-        this.historyFailed = true;
-        return false;
-      } finally {
-        this.historyLoading = null;
-        this.invalidate();
+      const dir = `${this.app.vault.configDir}/plugins/fangyu/data/history`;
+      const files: Array<[string, string]> = [
+        ["cn", "china.json"],
+        ["world", "world.json"],
+      ];
+      const missing: string[] = [];
+      for (const [key, file] of files) {
+        try {
+          const raw = await this.app.vault.adapter.read(`${dir}/${file}`);
+          const doc: unknown = JSON.parse(raw);
+          if (!isHistoryPack(doc)) throw new Error("结构不对");
+          this.historyPacks[key] = doc;
+          if (this.historyYears[doc.id] == null) this.historyYears[doc.id] = doc.defaultYear;
+        } catch (e) {
+          missing.push(file);
+          console.warn(`[fangyu] 历史政区包 ${file} 加载失败`, e);
+        }
       }
+      this.historyMissing = missing;
+      const ok = !!this.historyPacks.cn || !!this.historyPacks.world;
+      if (!ok) this.historyFailed = true;
+      else if (missing.length) console.warn("[fangyu] 历史政区包部分缺失", missing);
+      this.historyRailKey = "";
+      return ok;
     })();
-    return this.historyLoading;
+    try {
+      return await this.historyLoading;
+    } finally {
+      this.historyLoading = null;
+      this.invalidate();
+      this.updateStatus(true);
+    }
   }
 
-  /** 当前帧要画的关键帧；设置在开但包没到位时顺手发起加载。 */
-  private historyKeyframe(): HistoryKeyframe | null {
+  /** 当前视野应使用中国包还是世界包。 */
+  private historyScopeNow(): HistoryScope {
+    const mode = this.plugin.settings.historyScope ?? "auto";
+    if (mode === "cn" || mode === "world") return mode;
+    if (this.zoom <= 2.4) return "world";
+    const b = this.historyPacks.cn?.bounds ?? { west: 70, east: 135, south: 15, north: 55 };
+    return this.center.lng >= b.west &&
+      this.center.lng <= b.east &&
+      this.center.lat >= b.south &&
+      this.center.lat <= b.north
+      ? "cn"
+      : "world";
+  }
+
+  /** 当前范围对应的历史包；历史层关时返回 null。 */
+  private historyPackNow(): HistoryPack | null {
     if (!this.plugin.settings.historyLayer) return null;
-    if (!this.historyPack) {
+    if (!this.historyPacks.cn && !this.historyPacks.world) {
       void this.ensureHistory();
       return null;
     }
-    if (this.historyYear == null) this.historyYear = this.historyPack.defaultYear;
-    return resolveKeyframe(this.historyPack, this.historyYear);
+    const scope = this.historyScopeNow();
+    const pack = this.historyPacks[scope] ?? this.historyPacks.cn ?? this.historyPacks.world ?? null;
+    if (pack && this.historyYears[pack.id] == null) this.historyYears[pack.id] = pack.defaultYear;
+    return pack;
   }
 
-  /** 命令/设置入口：开关历史政区层；打开时把镜头带到数据范围中心。 */
+  private historyYearOf(pack: HistoryPack): number {
+    let y = this.historyYears[pack.id];
+    if (y == null) {
+      y = pack.defaultYear;
+      this.historyYears[pack.id] = y;
+    }
+    return y;
+  }
+
+  /** 当前帧要画的关键帧；应用用户配色覆盖。 */
+  private historyKeyframe(): HistoryKeyframe | null {
+    const pack = this.historyPackNow();
+    if (!pack) return null;
+    const kf = resolveKeyframe(pack, this.historyYearOf(pack));
+    if (!kf) return null;
+    const overrides = this.plugin.settings.historyColors;
+    if (!overrides) return kf;
+    let changed = false;
+    const features = kf.features.map((f) => {
+      const c = overrides[`${pack.id}:${f.id}`];
+      if (c && /^#[0-9a-f]{6}$/i.test(c)) {
+        changed = true;
+        return { ...f, color: c };
+      }
+      return f;
+    });
+    return changed ? { ...kf, features } : kf;
+  }
+
+  /** 当前帧的用户蒙版（含正在拖的临时笔画）。 */
+  private historyMaskStrokes(): HistoryMaskStroke[] {
+    const pack = this.historyPackNow();
+    if (!pack) return [];
+    const list = maskStrokesFor(this.plugin.settings.historyMasks, pack.id, this.historyYearOf(pack));
+    return this.historyPaintStroke ? [...list, this.historyPaintStroke] : list;
+  }
+
+  /** 当前帧覆盖到下一关键帧之间的事件数。 */
+  private historyEventCount(pack: HistoryPack, year: number): number {
+    const kf = resolveKeyframe(pack, year);
+    if (!kf || !pack.events?.length) return 0;
+    const i = pack.keyframes.findIndex((k) => k.year === kf.year);
+    const end = pack.keyframes[i + 1]?.year ?? (kf.until ?? pack.range.to) + 1;
+    return pack.events.filter((e) => e.year >= kf.year && e.year < end).length;
+  }
+
+  /** 命令/设置入口：开关历史政区层；打开时把镜头带到当前范围的包。 */
   async toggleHistoryLayer(): Promise<void> {
     const next = !this.plugin.settings.historyLayer;
     this.plugin.settings.historyLayer = next;
@@ -7750,19 +7878,26 @@ private gridBreath(): number {
       if (this.basemap !== "outline") this.setBasemap("outline");
       this.historyFailed = false;
       const ok = await this.ensureHistory();
-      if (!ok || !this.historyPack) {
+      if (!ok) {
         this.plugin.settings.historyLayer = false;
         await this.plugin.saveSettings();
-        new Notice("方舆：历史政区包缺失（data/history/china-warring-states.json）");
+        new Notice("方舆：历史政区包缺失（data/history/china.json 或 world.json）");
         this.invalidate();
         this.updateStatus(true);
         return;
       }
-      this.historyYear = this.historyPack.defaultYear;
-      const kf = resolveKeyframe(this.historyPack, this.historyYear);
-      new Notice(`方舆：历史政区 → 开（${kf?.label ?? this.historyPack.name}）`);
-      const b = this.historyPack.bounds;
-      this.animateTo({ lng: (b.west + b.east) / 2, lat: (b.south + b.north) / 2 }, 5.2, 320);
+      const scope = this.historyScopeNow();
+      const pack = this.historyPacks[scope] ?? this.historyPacks.cn ?? this.historyPacks.world;
+      if (!pack) return;
+      this.historyYears[pack.id] = pack.defaultYear;
+      const kf = resolveKeyframe(pack, pack.defaultYear);
+      new Notice(`方舆：历史政区 → 开（${scope === "cn" ? "中国" : "世界"} · ${kf?.label ?? pack.name}）`);
+      const b = pack.bounds;
+      this.animateTo(
+        { lng: (b.west + b.east) / 2, lat: (b.south + b.north) / 2 },
+        scope === "cn" ? 5.2 : 2.2,
+        320
+      );
     } else {
       new Notice("方舆：历史政区 → 关");
     }
@@ -7770,16 +7905,375 @@ private gridBreath(): number {
     this.updateStatus(true);
   }
 
-  /** 顶栏「史」章：循环到下一个关键帧。 */
-  cycleHistoryYear(): void {
-    if (!this.historyPack) return;
-    const kfs = this.historyPack.keyframes;
-    const i = kfs.findIndex((k) => k.year === this.historyYear);
-    const next = kfs[(i + 1) % kfs.length];
-    this.historyYear = next.year;
-    new Notice(`方舆：历史政区 → ${next.label}`);
+  /** 顶栏「史」章：循环到下一 / 上一关键帧。 */
+  cycleHistoryYear(direction = 1, quiet = false): void {
+    const pack = this.historyPackNow();
+    if (!pack) {
+      void this.ensureHistory();
+      return;
+    }
+    const kf = direction >= 0 ? nextKeyframe(pack, this.historyYearOf(pack)) : prevKeyframe(pack, this.historyYearOf(pack));
+    this.historyYears[pack.id] = kf.year;
+    if (!quiet) new Notice(`方舆：历史政区 → ${kf.label}`);
     this.invalidate();
     this.updateStatus(true);
+  }
+
+  /** 中国 / 世界 / 自动 三档循环。 */
+  cycleHistoryScope(): void {
+    const order: Array<"auto" | "cn" | "world"> = ["auto", "cn", "world"];
+    const cur = this.plugin.settings.historyScope ?? "auto";
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    this.plugin.settings.historyScope = next;
+    void this.plugin.saveSettings();
+    this.historyRailKey = "";
+    void this.ensureHistory().then(() => {
+      this.invalidate();
+      this.updateStatus(true);
+    });
+    new Notice(`方舆：历史范围 → ${next === "auto" ? "自动（随视野）" : next === "cn" ? "中国" : "世界"}`);
+  }
+
+  /** 历史时间轨 / 外部入口：设定历史年份。 */
+  setHistoryYear(year: number, quiet = false): void {
+    const pack = this.historyPackNow();
+    if (!pack) return;
+    this.historyYears[pack.id] = clampHistoryYear(pack, year);
+    if (!quiet) new Notice(`方舆：历史政区 → ${historyYearLabel(this.historyYears[pack.id])}`);
+    this.invalidate();
+    this.updateStatus(true);
+  }
+
+  // ---------- 历史时间轨（第二时间轴） ----------
+
+  private buildHistoryRail(): void {
+    const rail = this.mapWrap.createDiv({ cls: "fy-history-rail is-hidden" });
+    this.historyRail = rail;
+    const scope = rail.createEl("button", { cls: "fy-btn fy-hr-scope", text: "中国" });
+    scope.title = "历史范围：中国 / 世界 / 自动（随视野切换）";
+    scope.onclick = () => {
+      scope.blur();
+      this.cycleHistoryScope();
+    };
+    this.historyRailScope = scope;
+
+    const track = rail.createDiv({ cls: "fy-hr-track" });
+    this.historyRailTrack = track;
+    this.historyRailPeriods = track.createDiv({ cls: "fy-hr-periods" });
+    this.historyRailMarks = track.createDiv({ cls: "fy-hr-marks" });
+    this.historyRailThumb = track.createDiv({ cls: "fy-hr-thumb" });
+
+    const seek = (ev: PointerEvent) => {
+      const pack = this.historyPackNow();
+      if (!pack) return;
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const t = clamp((ev.clientX - rect.left) / rect.width, 0, 1);
+      this.historyYears[pack.id] = clampHistoryYear(pack, pack.range.from + t * (pack.range.to - pack.range.from));
+      this.invalidate();
+      this.updateStatus();
+    };
+    track.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      track.setPointerCapture(ev.pointerId);
+      seek(ev);
+    });
+    track.addEventListener("pointermove", (ev) => {
+      if (track.hasPointerCapture(ev.pointerId)) seek(ev);
+    });
+    track.addEventListener("pointerup", () => {
+      // no-op：捕获释放由浏览器处理
+    });
+
+    const year = rail.createDiv({ cls: "fy-hr-year", text: "前403" });
+    this.historyRailYear = year;
+    const play = rail.createEl("button", { cls: "fy-btn fy-hr-play", text: "▶" });
+    play.title = "按关键帧播放 / 暂停";
+    play.onclick = () => {
+      play.blur();
+      this.toggleHistoryPlay();
+    };
+    this.historyRailPlay = play;
+  }
+
+  /** 只有内容变了才碰 DOM；每帧调也便宜。 */
+  private renderHistoryRail(force = false): void {
+    const rail = this.historyRail;
+    if (!rail) return;
+    const pack = this.historyPackNow();
+    if (!pack) {
+      rail.addClass("is-hidden");
+      this.historyRailKey = "";
+      return;
+    }
+    const year = this.historyYearOf(pack);
+    const key = `${pack.id}|${year}|${this.plugin.settings.historyScope ?? "auto"}|${!!this.historyPlayTimer}`;
+    if (!force && key === this.historyRailKey) return;
+    this.historyRailKey = key;
+    rail.removeClass("is-hidden");
+    const span = Math.max(1, pack.range.to - pack.range.from);
+    const pct = (y: number) => clamp(((y - pack.range.from) / span) * 100, 0, 100);
+
+    if (this.historyRailScope) {
+      this.historyRailScope.setText(pack.scope === "world" ? "世界" : "中国");
+      const mode = this.plugin.settings.historyScope ?? "auto";
+      this.historyRailScope.setAttr("data-mode", mode);
+      this.historyRailScope.title =
+        mode === "auto" ? "历史范围：自动（随视野）· 点击切换" : `历史范围：${mode === "cn" ? "中国" : "世界"} · 点击切换`;
+    }
+    if (this.historyRailYear) {
+      const period = pack.periods.find((p) => year >= p.from && year <= p.to);
+      this.historyRailYear.setText(period ? `${historyYearLabel(year)} · ${period.name}` : historyYearLabel(year));
+    }
+    if (this.historyRailPeriods) {
+      this.historyRailPeriods.empty();
+      pack.periods.forEach((p, i) => {
+        const left = pct(Math.max(p.from, pack.range.from));
+        const right = pct(Math.min(p.to, pack.range.to));
+        const w = Math.max(0, right - left);
+        const band = this.historyRailPeriods!.createDiv({ cls: "fy-hr-period" });
+        band.style.left = `${left}%`;
+        band.style.width = `${w}%`;
+        band.title = `${p.name} ${historyYearLabel(p.from)}..${historyYearLabel(p.to)}`;
+        band.toggleClass("is-alt", i % 2 === 1);
+        if (w >= 6.5) band.setText(p.name);
+      });
+    }
+    if (this.historyRailMarks) {
+      this.historyRailMarks.empty();
+      for (const k of pack.keyframes) {
+        const mark = this.historyRailMarks.createDiv({ cls: "fy-hr-mark" });
+        mark.style.left = `${pct(k.year)}%`;
+        mark.title = k.label;
+      }
+    }
+    if (this.historyRailThumb) this.historyRailThumb.style.left = `${pct(year)}%`;
+    if (this.historyRailPlay) this.historyRailPlay.setText(this.historyPlayTimer ? "⏸" : "▶");
+  }
+
+  private toggleHistoryPlay(): void {
+    if (this.historyPlayTimer) {
+      this.stopHistoryPlay();
+      return;
+    }
+    const pack = this.historyPackNow();
+    if (!pack) return;
+    this.historyPlayTimer = window.setInterval(() => {
+      const p = this.historyPackNow();
+      if (!p) {
+        this.stopHistoryPlay();
+        return;
+      }
+      const cur = this.historyYearOf(p);
+      const i = p.keyframes.findIndex((k) => k.year === cur);
+      if (i < 0 || i >= p.keyframes.length - 1) {
+        this.stopHistoryPlay();
+        return;
+      }
+      this.cycleHistoryYear(1, true);
+    }, 900);
+    this.updateStatus(true);
+  }
+
+  private stopHistoryPlay(): void {
+    if (this.historyPlayTimer) {
+      window.clearInterval(this.historyPlayTimer);
+      this.historyPlayTimer = 0;
+    }
+    this.updateStatus(true);
+  }
+
+  // ---------- 自由涂抹蒙版 ----------
+
+  private paintPoint(ev: PointerEvent): { lng: number; lat: number } | null {
+    const c = this.canvas;
+    if (!c) return null;
+    const r = c.getBoundingClientRect();
+    return this.unproject(ev.clientX - r.left, ev.clientY - r.top);
+  }
+
+  private paintRadiusDeg(): number {
+    const px = this.historyPaintWidth;
+    if (this.globeActive) {
+      const radius = (256 * Math.pow(2, this.zoom)) / (2 * Math.PI);
+      return px / (this.unit * radius * (Math.PI / 180));
+    }
+    return px / (this.unit * (256 / 360) * Math.pow(2, this.zoom));
+  }
+
+  private ensurePaintLayer(): HTMLElement {
+    if (this.historyPaintLayer) return this.historyPaintLayer;
+    const el = this.mapWrap.createDiv({ cls: "fy-history-paint is-hidden" });
+    el.addEventListener("pointerdown", (ev) => {
+      if (!this.historyPaintOn || ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      el.setPointerCapture(ev.pointerId);
+      const p = this.paintPoint(ev);
+      if (!p) return;
+      this.historyPaintStroke = {
+        color: this.historyPaintColor,
+        width: clamp(this.paintRadiusDeg(), 0.02, 3),
+        pts: [p.lng, p.lat],
+      };
+      this.invalidate();
+    });
+    el.addEventListener("pointermove", (ev) => {
+      if (!this.historyPaintOn || !this.historyPaintStroke) return;
+      const p = this.paintPoint(ev);
+      if (!p) return;
+      if (pushMaskPoint(this.historyPaintStroke.pts, p.lng, p.lat, this.paintRadiusDeg() * 0.22)) this.invalidate();
+    });
+    const end = () => this.commitPaintStroke();
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    this.historyPaintLayer = el;
+    return el;
+  }
+
+  private commitPaintStroke(): void {
+    const stroke = this.historyPaintStroke;
+    if (!stroke) return;
+    this.historyPaintStroke = null;
+    if (stroke.pts.length < 2) return;
+    const pack = this.historyPackNow();
+    if (!pack) return;
+    const y = String(Math.round(this.historyYearOf(pack)));
+    const masks = this.plugin.settings.historyMasks ?? {};
+    masks[pack.id] ??= {};
+    masks[pack.id][y] ??= [];
+    masks[pack.id][y].push(stroke);
+    if (masks[pack.id][y].length > 40) masks[pack.id][y].splice(0, masks[pack.id][y].length - 40);
+    this.plugin.settings.historyMasks = sanitizeMasks(masks);
+    void this.plugin.saveSettings();
+    this.invalidate();
+  }
+
+  private ensureMaskBar(): HTMLElement {
+    if (this.historyMaskBar) return this.historyMaskBar;
+    const bar = this.mapWrap.createDiv({ cls: "fy-maskbar is-hidden" });
+    bar.createSpan({ cls: "fy-mb-title", text: "历史蒙版" });
+    const colors = ["#c0392b", "#d68910", "#7d8f3f", "#2e8b6f", "#3d6fa5", "#7b5ea7", "#a0522d", "#5b5b5b"];
+    const wrap = bar.createDiv({ cls: "fy-mb-colors" });
+    const swatches: HTMLElement[] = [];
+    const pick = (c: string) => {
+      this.historyPaintColor = c;
+      swatches.forEach((s) => s.toggleClass("is-active", s.getAttr("data-color") === c));
+    };
+    for (const c of colors) {
+      const s = wrap.createEl("button", { cls: "fy-mb-swatch" });
+      s.style.background = c;
+      s.setAttr("data-color", c);
+      s.title = c;
+      s.onclick = () => pick(c);
+      swatches.push(s);
+    }
+    pick(this.historyPaintColor);
+    const size = bar.createEl("input", { cls: "fy-mb-size", type: "range" });
+    size.min = "8";
+    size.max = "80";
+    size.value = String(this.historyPaintWidth);
+    size.title = "笔刷大小";
+    size.oninput = () => {
+      this.historyPaintWidth = Number(size.value) || 28;
+    };
+    const undo = bar.createEl("button", { cls: "fy-btn", text: "撤销" });
+    undo.onclick = () => this.undoMaskStroke();
+    const clear = bar.createEl("button", { cls: "fy-btn", text: "清除本帧" });
+    clear.onclick = () => this.clearMaskFrame();
+    const done = bar.createEl("button", { cls: "fy-btn", text: "完成" });
+    done.onclick = () => void this.toggleHistoryPaint();
+    this.historyMaskBar = bar;
+    return bar;
+  }
+
+  private undoMaskStroke(): void {
+    const pack = this.historyPackNow();
+    if (!pack) return;
+    const masks = this.plugin.settings.historyMasks;
+    const y = String(Math.round(this.historyYearOf(pack)));
+    const list = masks?.[pack.id]?.[y];
+    if (!list?.length) return;
+    list.pop();
+    if (!list.length) delete masks![pack.id][y];
+    void this.plugin.saveSettings();
+    this.invalidate();
+  }
+
+  clearMaskFrame(): void {
+    const pack = this.historyPackNow();
+    if (!pack) return;
+    const masks = this.plugin.settings.historyMasks;
+    const y = String(Math.round(this.historyYearOf(pack)));
+    if (masks?.[pack.id]?.[y]) {
+      delete masks[pack.id][y];
+      void this.plugin.saveSettings();
+      this.invalidate();
+    }
+  }
+
+  async toggleHistoryPaint(): Promise<void> {
+    if (!this.plugin.settings.historyLayer) {
+      await this.toggleHistoryLayer();
+      if (!this.plugin.settings.historyLayer) return;
+    }
+    const ok = await this.ensureHistory();
+    if (!ok) return;
+    this.historyPaintOn = !this.historyPaintOn;
+    this.ensurePaintLayer().toggleClass("is-hidden", !this.historyPaintOn);
+    this.ensureMaskBar().toggleClass("is-hidden", !this.historyPaintOn);
+    if (!this.historyPaintOn) this.historyPaintStroke = null;
+    this.invalidate();
+    new Notice(this.historyPaintOn ? "历史蒙版：在图上按住拖动涂抹（Esc 或「完成」退出）" : "历史蒙版：已退出涂抹");
+  }
+
+  openHistoryColors(): void {
+    const pack = this.historyPackNow();
+    if (!pack) {
+      new Notice("方舆：先开启历史政区");
+      return;
+    }
+    const kf = resolveKeyframe(pack, this.historyYearOf(pack));
+    if (!kf) {
+      new Notice("方舆：这一年份没有历史政权可配色");
+      return;
+    }
+    const overrides = this.plugin.settings.historyColors ?? {};
+    new HistoryColorModal(this.app, {
+      title: `${pack.name} · ${kf.label}`,
+      features: kf.features.map((f) => ({
+        id: f.id,
+        name: f.name,
+        color: overrides[`${pack.id}:${f.id}`] ?? f.color,
+      })),
+      onChange: (id, color) => {
+        const key = `${pack.id}:${id}`;
+        this.plugin.settings.historyColors ??= {};
+        if (color) this.plugin.settings.historyColors[key] = color;
+        else delete this.plugin.settings.historyColors[key];
+        void this.plugin.saveSettings();
+        this.invalidate();
+        this.updateStatus(true);
+      },
+      onClear: () => {
+        const colors = this.plugin.settings.historyColors;
+        if (!colors) return;
+        for (const k of Object.keys(colors)) if (k.startsWith(`${pack.id}:`)) delete colors[k];
+        void this.plugin.saveSettings();
+        this.invalidate();
+        this.updateStatus(true);
+      },
+    }).open();
+  }
+
+  openHistoryEvents(): void {
+    const pack = this.historyPackNow();
+    if (!pack) {
+      new Notice("方舆：先开启历史政区");
+      return;
+    }
+    openHistoryEvents(this.app, pack, this.historyYearOf(pack), (e) => this.setHistoryYear(e.year, true));
   }
 
   /** 顶栏「地形」章 / 命令入口：开启后需要图像就绪，并把镜头收回到中国。 */
@@ -8188,6 +8682,13 @@ private gridBreath(): number {
     if (this.timeFilter) this.clearTimeFilter();
     this.sceneRuntime!.setYear(y);
     this.audio?.seek(y);
+    // 历史年份跟随主时间轴（演出 / 播放 / 拖动都走这里）；超出包的年份不动历史层
+    if (y != null && this.plugin.settings.historyLayer && this.plugin.settings.historyFollowYear !== false) {
+      const pack = this.historyPackNow();
+      if (pack && y >= pack.range.from && y <= pack.range.to) {
+        this.historyYears[pack.id] = clampHistoryYear(pack, y);
+      }
+    }
   }
 
   private applyCamera(y: number) {

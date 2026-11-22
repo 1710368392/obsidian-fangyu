@@ -19,6 +19,7 @@ import { lanesEqual } from "./core/scene/lanes";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
 import { presetAvailable } from "./pack/preset";
 import { openPresetBrowser, PresetIntroModal } from "./ui/presetBrowser";
+import { sanitizeMasks } from "./history/mask";
 import { openQuickJump } from "./ui/quickJump";
 import { buildDeepLink, parseDeepLinkParams } from "./core/deepLink";
 import { fetchChinaAdmin2, fetchChinaAdmin3 } from "./map/remoteOutline";
@@ -427,7 +428,7 @@ export default class FangyuPlugin extends Plugin {
     });
     this.addCommand({
       id: "toggle-history-layer",
-      name: "历史政区：开/关（战国示意）",
+      name: "历史政区：开/关",
       callback: async () => {
         const view = await this.mapView();
         await view?.toggleHistoryLayer();
@@ -439,6 +440,54 @@ export default class FangyuPlugin extends Plugin {
       callback: async () => {
         const view = await this.mapView();
         view?.cycleHistoryYear();
+      },
+    });
+    this.addCommand({
+      id: "prev-history-keyframe",
+      name: "历史政区：上一关键帧",
+      callback: async () => {
+        const view = await this.mapView();
+        view?.cycleHistoryYear(-1);
+      },
+    });
+    this.addCommand({
+      id: "history-cycle-scope",
+      name: "历史政区：切换中国 / 世界 / 自动",
+      callback: async () => {
+        const view = await this.mapView();
+        view?.cycleHistoryScope();
+      },
+    });
+    this.addCommand({
+      id: "history-edit-colors",
+      name: "历史政区：编辑当前帧配色",
+      callback: async () => {
+        const view = await this.mapView();
+        view?.openHistoryColors();
+      },
+    });
+    this.addCommand({
+      id: "history-events",
+      name: "历史政区：当前时期事件",
+      callback: async () => {
+        const view = await this.mapView();
+        view?.openHistoryEvents();
+      },
+    });
+    this.addCommand({
+      id: "history-toggle-paint",
+      name: "历史蒙版：涂抹开/关",
+      callback: async () => {
+        const view = await this.mapView();
+        await view?.toggleHistoryPaint();
+      },
+    });
+    this.addCommand({
+      id: "history-clear-mask",
+      name: "历史蒙版：清除本帧",
+      callback: async () => {
+        const view = await this.mapView();
+        view?.clearMaskFrame();
       },
     });
     this.addCommand({
@@ -2004,6 +2053,8 @@ export default class FangyuPlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    // 手写 / 旧版 data.json 里的蒙版先过一道消毒，避免坏色或超长笔画糊住画布
+    this.settings.historyMasks = sanitizeMasks(this.settings.historyMasks);
     // 自定义图标进渲染注册表（Path2D 缓存按它清）
     setCustomIcons(this.settings.customIcons);
     setCustomRouteBrushes(this.settings.customRouteBrushes);

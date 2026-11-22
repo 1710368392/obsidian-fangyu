@@ -6,6 +6,7 @@ import type { GlobeViewMode } from "./map/globe";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
 import { renderBrushLibrary } from "./ui/brushLibrary";
 import { FX_STYLE_OPTIONS } from "./map/fx";
+import type { HistoryMaskStroke } from "./history/mask";
 
 /** 一个可切换的底图世界：真实地理，或一张自有图片 */
 export interface WorldDef {
@@ -169,8 +170,16 @@ export interface FangyuSettings {
   basemapMode: "outline" | "online";
   /** 简图上的离线纸色地形晕渲；球体/平面都生效，全球覆盖。 */
   terrainRelief?: boolean;
-  /** 历史政区层（P0：中国战国示意）；数据在 data/history/ */
+  /** 历史政区层；数据在 data/history/ */
   historyLayer?: boolean;
+  /** 历史范围：auto = 随视野在中国 / 世界之间切换 */
+  historyScope?: "auto" | "cn" | "world";
+  /** 历史年份跟随主时间轴（演出 / 播放 / 拖动） */
+  historyFollowYear?: boolean;
+  /** 政权配色覆盖：`packId:featureId` → #rrggbb */
+  historyColors?: Record<string, string>;
+  /** 自由涂抹蒙版：packId → frameYear → 笔画 */
+  historyMasks?: Record<string, Record<string, HistoryMaskStroke[]>>;
   tileStyle: string;
   center: { lng: number; lat: number };
   zoom: number;
@@ -316,6 +325,8 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   basemapMode: "outline",
   terrainRelief: false,
   historyLayer: false,
+  historyScope: "auto",
+  historyFollowYear: true,
   tileStyle: "8",
   center: { lng: 105, lat: 35 },
   zoom: 4.4,
@@ -416,11 +427,6 @@ export class FangyuSettingTab extends PluginSettingTab {
         "地形晕渲（离线）",
         "纸色山体阴影，来自公共领域高程数据，不联网。球体与平面都生效；全球覆盖，中国及周边更细；深色主题不显示。",
       ],
-      [
-        "historyLayer",
-        "历史政区（战国·示意）",
-        "P0 内置中国战国三个关键帧，政权填色与线义为简化示意，不是学术边界。开启后用顶栏「史」或命令面板切换关键帧。",
-      ],
       ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
       ["outlineGraticule", "经纬网（平面）", "每 10° 一条，极淡。球体模式另用工具栏的「经纬」按钮。"],
       [
@@ -448,6 +454,66 @@ export class FangyuSettingTab extends PluginSettingTab {
           })
         );
     }
+
+    // ---------- 历史政区 ----------
+    containerEl.createEl("h3", { text: "历史政区" });
+    containerEl.createEl("p", {
+      text: "中国历代与世界粗粒度两套数据包，均为简化示意，不是学术边界；现代国界仍按国标底图绘制。",
+      cls: "setting-item-description",
+    });
+    new Setting(containerEl)
+      .setName("开启历史政区")
+      .setDesc("在地形之上叠政权填色与线义。顶栏「史」章可切范围与关键帧；时间条上方会出现历史时间轨。")
+      .addToggle((t) =>
+        t.setValue(!!this.plugin.settings.historyLayer).onChange(async (v) => {
+          this.plugin.settings.historyLayer = v;
+          await this.plugin.saveSettings();
+          this.plugin.refreshViews();
+          void this.plugin.applyBasemap();
+        })
+      );
+    new Setting(containerEl)
+      .setName("历史范围")
+      .setDesc("自动 = 视野落在中国包范围内用中国数据，否则用世界数据；也可手动锁定。")
+      .addDropdown((d) =>
+        d
+          .addOption("auto", "自动（随视野）")
+          .addOption("cn", "中国")
+          .addOption("world", "世界")
+          .setValue(this.plugin.settings.historyScope ?? "auto")
+          .onChange(async (v) => {
+            this.plugin.settings.historyScope = v as "auto" | "cn" | "world";
+            await this.plugin.saveSettings();
+            this.plugin.refreshViews();
+          })
+      );
+    new Setting(containerEl)
+      .setName("跟随主时间轴")
+      .setDesc("拖主时间条或播放演出时，历史年份同步到同一年（超出历史包范围的年份不跟随）。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.historyFollowYear !== false).onChange(async (v) => {
+          this.plugin.settings.historyFollowYear = v;
+          await this.plugin.saveSettings();
+        })
+      );
+    new Setting(containerEl)
+      .setName("配色与蒙版")
+      .setDesc("政权配色按「数据包:政权」保存；蒙版是按帧保存的自由涂抹，只写插件设置，不改笔记。")
+      .addButton((b) =>
+        b.setButtonText("编辑当前帧配色").onClick(() => {
+          void (this.plugin.app as any).commands?.executeCommandById?.("fangyu:history-edit-colors");
+        })
+      )
+      .addButton((b) =>
+        b.setButtonText("涂抹蒙版").onClick(() => {
+          void (this.plugin.app as any).commands?.executeCommandById?.("fangyu:history-toggle-paint");
+        })
+      )
+      .addButton((b) =>
+        b.setButtonText("清除本帧蒙版").onClick(() => {
+          void (this.plugin.app as any).commands?.executeCommandById?.("fangyu:history-clear-mask");
+        })
+      );
 
     // 球体视图固定在「始终球体」，不再给下拉（2026-10-28）
 

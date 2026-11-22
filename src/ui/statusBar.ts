@@ -6,8 +6,14 @@ export interface StatusBarModel {
   basemapMode: "outline" | "online";
   /** 简图地形晕渲开关（只在地形模式/简图下有效） */
   terrainRelief: boolean;
-  /** 历史政区：开时显示当前关键帧，点一下换下一帧 */
-  history: { label: string; year: number } | null;
+  /** 历史政区：范围 + 当前年份 + 本期事件数 */
+  history: {
+    label: string;
+    year: number;
+    scope: "cn" | "world";
+    scopeLabel: string;
+    events: number;
+  } | null;
   /** 图世界 / 球体 / 平面 */
   globe: string;
   showText: string;
@@ -60,6 +66,10 @@ export interface StatusBarHost {
   toggleTerrainRelief(): void;
   /** 历史政区：循环到下一关键帧 */
   cycleHistoryYear(): void;
+  /** 历史政区：中国 / 世界 / 自动 三档循环 */
+  cycleHistoryScope(): void;
+  /** 历史政区：打开本期事件 */
+  openHistoryEvents(): void;
   /** 球面经纬网开关（球体模式） */
   toggleGraticule(): void;
   /** 省名分层显示开关 */
@@ -259,6 +269,8 @@ export class StatusBar {
       m.terrainRelief,
       m.history?.label ?? "",
       m.history?.year ?? "",
+      m.history?.scope ?? "",
+      m.history?.events ?? 0,
       m.globe,
       m.showText,
       m.graticule,
@@ -352,11 +364,25 @@ export class StatusBar {
     }
     if (m.history) {
       toggleChip(
-        `史 ${m.history.label}`,
+        `史 ${m.history.scopeLabel}`,
         true,
-        "历史政区（战国示意）：点一下换到下一关键帧；关闭用命令面板或设置",
+        "历史范围：中国 / 世界 / 自动（随视野）；点一下切换",
+        () => this.host.cycleHistoryScope()
+      );
+      toggleChip(
+        m.history.label,
+        true,
+        "历史政区：点一下换到下一关键帧；拖时间条上方的历史轨可定位",
         () => this.host.cycleHistoryYear()
       );
+      if (m.history.events > 0) {
+        toggleChip(
+          `事 ${m.history.events}`,
+          true,
+          "本期事件：点击选择并跳转",
+          () => this.host.openHistoryEvents()
+        );
+      }
     }
     toggleChip(
       `经纬网 ${m.graticule ? "开" : "关"}`,

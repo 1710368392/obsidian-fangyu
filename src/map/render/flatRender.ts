@@ -11,8 +11,9 @@ import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "
 import { WorldAdmin2 } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
 import { drawTerrainLayers, type TerrainLayer } from "./terrain";
-import { drawHistoryFlat } from "../../history/render";
-import type { HistoryKeyframe } from "../../history/pack";
+import { drawHistoryFlat, drawHistoryLegend } from "../../history/render";
+import type { HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
+import type { HistoryMaskStroke } from "../../history/mask";
 
 /** 平面渲染的只读入口：与 GlobeRenderCtx 同构，只是几何后端换成 Path2D + 世界坐标平移。 */
 export interface FlatRenderCtx {
@@ -44,6 +45,10 @@ export interface FlatRenderCtx {
   readonly terrain?: TerrainLayer[] | null;
   /** 历史政区关键帧；null = 不画 */
   readonly history?: HistoryKeyframe | null;
+  /** 用户涂抹蒙版（当前帧） */
+  readonly historyMask?: HistoryMaskStroke[] | null;
+  /** 线义图例；空 = 不画 */
+  readonly historyLegend?: HistoryLegendEntry[] | null;
   ensureOutline(): void;
   ensureWorld(): void;
   ensureWorldAdmin1(): void;
@@ -380,9 +385,10 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     ctx.beginPath();
     ctx.clip(p.world?.land ?? o.all, "evenodd");
     ctx.setTransform(base);
-    drawHistoryFlat(ctx, p.history, { w: p.w, h: p.h, zoom: p.zoom, center: p.center }, p.unit);
+    drawHistoryFlat(ctx, p.history, { w: p.w, h: p.h, zoom: p.zoom, center: p.center }, p.unit, p.historyMask ?? []);
     ctx.restore();
   }
+  if (p.history) drawHistoryLegend(ctx, p.historyLegend ?? undefined, p.unit, p.w, p.h);
 
   if (p.graticuleOn) p.drawGraticule(ctx);
 

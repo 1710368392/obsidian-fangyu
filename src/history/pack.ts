@@ -1,12 +1,14 @@
-/** 历史政区包（P0）：中国战国示意。
+/** 历史政区包（v2）：中国历代 + 世界粗粒度示意。
  *
- *  数据是**简化示意多边形**，只用于验证「时间 → 关键帧 → 填色/线义」的管线；
+ *  数据是**简化示意多边形**，只用于「时间 → 关键帧 → 填色/线义」；
  *  不是学术边界，也不用于任何现代政治主张。包由 data/history/*.json 提供，
  *  渲染只读，不写笔记。
  */
 
+export type HistoryScope = "cn" | "world";
 export type HistoryKind = "state" | "vassal" | "tribe" | "zhou";
-export type HistoryLine = "solid" | "dashed" | "dotted";
+/** 线义：实控 / 藩属 / 部落 / 名义归属（点划线） */
+export type HistoryLine = "solid" | "dashed" | "dotted" | "dashdot";
 
 export interface HistoryBounds {
   west: number;
@@ -30,6 +32,8 @@ export interface HistoryFeature {
 export interface HistoryKeyframe {
   year: number;
   label: string;
+  /** 有效截止年（含）；超过后不再沿用这一帧。 */
+  until?: number;
   features: HistoryFeature[];
 }
 
@@ -43,7 +47,13 @@ export interface HistoryEvent {
   year: number;
   title: string;
   text?: string;
+  /** 可选：Obsidian 笔记路径；存在则点击打开。 */
   note?: string;
+}
+
+export interface HistoryLegendEntry {
+  line: HistoryLine;
+  label: string;
 }
 
 export interface HistorySource {
@@ -56,18 +66,21 @@ export interface HistorySource {
 export interface HistoryPack {
   id: string;
   name: string;
-  version: 1;
+  version: 1 | 2;
+  scope?: HistoryScope;
   bounds: HistoryBounds;
   range: { from: number; to: number };
   defaultYear: number;
   periods: HistoryPeriod[];
   keyframes: HistoryKeyframe[];
+  legend?: HistoryLegendEntry[];
   events?: HistoryEvent[];
   sources?: HistorySource[];
 }
 
+const SCOPES: HistoryScope[] = ["cn", "world"];
 const KINDS: HistoryKind[] = ["state", "vassal", "tribe", "zhou"];
-const LINES: HistoryLine[] = ["solid", "dashed", "dotted"];
+const LINES: HistoryLine[] = ["solid", "dashed", "dotted", "dashdot"];
 
 function finite(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -101,27 +114,102 @@ function isFeature(v: unknown): v is HistoryFeature {
 export function isHistoryPack(doc: unknown): doc is HistoryPack {
   if (!doc || typeof doc !== "object") return false;
   const p = doc as Partial<HistoryPack>;
-  if (p.version !== 1 || typeof p.id !== "string" || typeof p.name !== "string") return false;
+  if (p.version !== 1 && p.version !== 2) return false;
+  if (typeof p.id !== "string" || typeof p.name !== "string") return false;
+  if (p.scope !== undefined && !SCOPES.includes(p.scope)) return false;
   if (!isBounds(p.bounds)) return false;
   if (!p.range || !finite(p.range.from) || !finite(p.range.to) || p.range.from > p.range.to) return false;
   if (!finite(p.defaultYear)) return false;
   if (!Array.isArray(p.periods) || p.periods.length === 0) return false;
+  for (const per of p.periods) {
+    if (!per || typeof per.name !== "string" || !finite(per.from) || !finite(per.to) || per.from > per.to) return false;
+  }
   if (!Array.isArray(p.keyframes) || p.keyframes.length === 0) return false;
   for (const k of p.keyframes) {
     if (!k || !finite(k.year) || typeof k.label !== "string" || !Array.isArray(k.features)) return false;
+    if (k.until !== undefined && !finite(k.until)) return false;
     if (k.features.length === 0 || !k.features.every(isFeature)) return false;
+  }
+  if (p.legend !== undefined) {
+    if (!Array.isArray(p.legend)) return false;
+    for (const l of p.legend) {
+      if (!l || !LINES.includes(l.line) || typeof l.label !== "string") return false;
+    }
+  }
+  if (p.events !== undefined) {
+    if (!Array.isArray(p.events)) return false;
+    for (const e of p.events) {
+      if (!e || !finite(e.year) || typeof e.title !== "string") return false;
+      if (e.text !== undefined && typeof e.text !== "string") return false;
+      if (e.note !== undefined && typeof e.note !== "string") return false;
+    }
   }
   return true;
 }
 
-/** 年份 → 当年生效的关键帧；超出包范围返回 null。 */
+export function historyScopeOf(pack: HistoryPack): HistoryScope {
+  return pack.scope ?? "cn";
+}
+
+/** 年份 → 当年生效的关键帧；超出包范围、或超过该帧 until 返回 null。 */
 export function resolveKeyframe(pack: HistoryPack, year: number): HistoryKeyframe | null {
   if (!finite(year) || year < pack.range.from || year > pack.range.to) return null;
   let best: HistoryKeyframe | null = null;
   for (const k of pack.keyframes) {
     if (k.year <= year && (!best || k.year > best.year)) best = k;
   }
+  if (!best) return null;
+  if (best.until !== undefined && year > best.until) return null;
   return best;
+}
+
+/** 当前生效帧的索引；无帧返回 -1。 */
+export function frameIndex(pack: HistoryPack, year: number): number {
+  const kf = resolveKeyframe(pack, year);
+  return kf ? pack.keyframes.findIndex((k) => k.year === kf.year) : -1;
+}
+
+/** 循环取下一关键帧（到末尾回第一帧）。 */
+export function nextKeyframe(pack: HistoryPack, year: number): HistoryKeyframe {
+  const kfs = pack.keyframes;
+  let i = frameIndex(pack, year);
+  if (i < 0) {
+    // 落在第一个关键帧之前，或落在 until 之后：按年份找最近的后一帧
+    i = kfs.findIndex((k) => k.year >= year);
+    if (i < 0) i = kfs.length - 1;
+    else return kfs[i];
+  }
+  return kfs[(i + 1) % kfs.length];
+}
+
+/** 循环取上一关键帧（到开头回最后一帧）。 */
+export function prevKeyframe(pack: HistoryPack, year: number): HistoryKeyframe {
+  const kfs = pack.keyframes;
+  let i = frameIndex(pack, year);
+  if (i < 0) {
+    i = kfs.length - 1;
+    for (let j = kfs.length - 1; j >= 0; j--) {
+      if (kfs[j].year <= year) {
+        i = j;
+        break;
+      }
+    }
+    return kfs[i];
+  }
+  return kfs[(i - 1 + kfs.length) % kfs.length];
+}
+
+/** 当前年份所在时期；不在任何时期返回 null。 */
+export function periodAt(pack: HistoryPack, year: number): HistoryPeriod | null {
+  for (const p of pack.periods) {
+    if (year >= p.from && year <= p.to) return p;
+  }
+  return null;
+}
+
+/** 把年份夹进包范围并取整。 */
+export function clampHistoryYear(pack: HistoryPack, year: number): number {
+  return Math.round(Math.min(pack.range.to, Math.max(pack.range.from, year)));
 }
 
 /** 状态栏/提示用的短年份：-403 → 前403，2026 → 2026。 */

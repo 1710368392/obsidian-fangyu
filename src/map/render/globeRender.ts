@@ -7,8 +7,9 @@ import { ADMIN1_LABEL_MIN_ZOOM, MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
 import { drawGlobeTerrain } from "./globeTerrain";
 import { drawGlobeTerrainGL } from "./globeTerrainGL";
-import type { HistoryKeyframe } from "../../history/pack";
-import { drawHistoryGlobe } from "../../history/render";
+import type { HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
+import type { HistoryMaskStroke } from "../../history/mask";
+import { drawHistoryGlobe, drawHistoryLegend } from "../../history/render";
 import type { TerrainLayer } from "./terrain";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
@@ -40,6 +41,10 @@ export interface GlobeRenderCtx {
   readonly terrain?: TerrainLayer[] | null;
   /** 历史政区关键帧；null = 不画 */
   readonly history?: HistoryKeyframe | null;
+  /** 用户涂抹蒙版（当前帧） */
+  readonly historyMask?: HistoryMaskStroke[] | null;
+  /** 线义图例；空 = 不画 */
+  readonly historyLegend?: HistoryLegendEntry[] | null;
   /** 地形高清缓冲分块绘制时，请求下一帧 */
   readonly refineTerrain?: () => void;
   readonly labelsOn: boolean;
@@ -369,9 +374,10 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
       for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
     }
     ctx.clip("evenodd");
-    drawHistoryGlobe(ctx, p.history, cam, p.unit);
+    drawHistoryGlobe(ctx, p.history, cam, p.unit, p.historyMask ?? []);
     ctx.restore();
   }
+  if (p.history) drawHistoryLegend(ctx, p.historyLegend ?? undefined, p.unit, p.w, p.h);
 
   // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰
   if (p.gridFade > 0.004) globeGraticule(ctx, cam, p.gridFade, 0.4, p.gridBreath, p.unit);

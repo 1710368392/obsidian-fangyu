@@ -10216,3 +10216,153 @@ body.theme-dark .prompt.fangyu-modal {
 .fy-bt-rrow .name { font-size: 12px; }
 .fy-bt-rrow .path { color: var(--text-faint); }
 .fy-bt-rrow .reason { color: var(--color-red); overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- 历史政区 v2：时间轨 / 蒙版 / 配色 ---------- */
+.fy-history-rail {
+  position: relative;
+  z-index: 2;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 18px 0 42px;
+  padding: 3px 9px;
+  background: var(--fy-paper, rgba(250, 250, 243, 0.94));
+  border: 1px solid var(--fy-line-weak, rgba(0, 0, 0, 0.1));
+  border-top: 1px solid var(--fy-line, rgba(0, 0, 0, 0.14));
+  z-index: 3;
+  font-size: 11px;
+  color: var(--fy-ink-2, #5b5448);
+}
+.fy-history-rail.is-hidden { display: none; }
+.is-showmode .fy-history-rail { display: none; }
+.fy-hr-scope {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  line-height: 1.2;
+  border: 1px solid var(--fy-line, rgba(0, 0, 0, 0.18));
+  background: transparent;
+  color: var(--fy-ink, #3f3a31);
+  cursor: pointer;
+}
+.fy-hr-scope[data-mode="auto"]::after { content: " · 自动"; opacity: 0.55; }
+.fy-hr-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: 24px;
+  cursor: crosshair;
+  border-left: 1px solid var(--fy-line-weak, rgba(0, 0, 0, 0.12));
+  border-right: 1px solid var(--fy-line-weak, rgba(0, 0, 0, 0.12));
+  overflow: hidden;
+  touch-action: none;
+}
+.fy-hr-periods { position: absolute; inset: 0; }
+.fy-hr-period {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--fy-ink-3, #7a7264);
+  background: rgba(120, 110, 94, 0.06);
+  border-right: 1px solid var(--fy-line-weak, rgba(0, 0, 0, 0.08));
+}
+.fy-hr-period.is-alt { background: rgba(120, 110, 94, 0.12); }
+.fy-hr-marks { position: absolute; inset: 0; pointer-events: none; }
+.fy-hr-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(74, 68, 58, 0.4);
+}
+.fy-hr-mark::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -2px;
+  border-left: 2.5px solid transparent;
+  border-right: 2.5px solid transparent;
+  border-top: 4px solid rgba(74, 68, 58, 0.55);
+}
+.fy-hr-thumb {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: #b03a2e;
+  transform: translateX(-1px);
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(250, 250, 243, 0.65);
+}
+.fy-hr-year {
+  flex: 0 0 auto;
+  min-width: 88px;
+  text-align: right;
+  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--fy-ink, #3f3a31);
+}
+.fy-hr-play {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.fy-maskbar {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--fy-paper, rgba(250, 250, 243, 0.96));
+  border: 1px solid var(--fy-line, rgba(0, 0, 0, 0.16));
+  z-index: 5;
+  font-size: 12px;
+  color: var(--fy-ink, #3f3a31);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+.fy-maskbar.is-hidden { display: none; }
+.is-showmode .fy-maskbar { display: none; }
+.fy-mb-title { font-weight: 600; letter-spacing: 0.04em; }
+.fy-mb-colors { display: flex; gap: 4px; }
+.fy-mb-swatch {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+.fy-mb-swatch.is-active {
+  border-color: var(--fy-ink, #2f2a24);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
+}
+.fy-mb-size { width: 86px; }
+
+.fy-history-paint {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  cursor: crosshair;
+  touch-action: none;
+}
+.fy-history-paint.is-hidden { display: none; }
+.fy-history-color-input {
+  width: 30px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
