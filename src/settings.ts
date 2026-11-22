@@ -4,6 +4,8 @@ import { listNoteBackups } from "./store/noteBackup";
 import { buildLookPreset, applyLookPreset, readLookPreset, writeLookPreset } from "./store/lookPreset";
 import type FangyuPlugin from "./main";
 import type { GlobeViewMode } from "./map/globe";
+import { countryZh } from "./map/countryNames";
+import { installAdminPack, listAdminPacks, removeAdminPack, type AdminPackInfo } from "./map/adminPack";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
 import { renderBrushLibrary } from "./ui/brushLibrary";
 import { FX_STYLE_OPTIONS } from "./map/fx";
@@ -34,8 +36,8 @@ export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
   ["continent", "洲", "陆地与大洲海岸线（世界）"],
   ["country", "国", "国界与海岸线"],
   ["admin1", "省", "一级行政区：中国=省，外国=州/大区"],
-  ["admin2", "市", "二级行政区：中国=地级市（首次使用需联网下载约 4MB）"],
-  ["admin3", "县", "三级行政区：中国=县（首次使用需联网下载约 10MB）"],
+  ["admin2", "市", "二级行政区：中国=地级市；外国=按国家导入数据包"],
+  ["admin3", "县", "三级行政区：中国=区县"],
 ];
 
 /** 边界档位的名字，下标 = depth + 1（depth -1 = 关）。顺序就是点击循环的顺序。
@@ -74,7 +76,7 @@ export function depthName(depth: number): string {
   return DEPTH_NAMES[Math.max(0, Math.min(DEPTH_NAMES.length - 1, depth + 1))];
 }
 
-/** 哪些层级有数据可用（admin2 靠首次使用时下载） */
+/** 哪些层级有数据可用（中国区级随插件内置；外国二级区按国家导入） */
 export const LEVEL_AVAILABLE: Record<keyof OutlineLevels, boolean> = {
   continent: true,
   country: true,
@@ -559,7 +561,7 @@ export class FangyuSettingTab extends PluginSettingTab {
     // ---------- 边界数据 ----------
     containerEl.createEl("h3", { text: "边界数据" });
     containerEl.createEl("p", {
-      text: "简图按层级画边界。全部随插件内置，离线读取，不需要下载或联网。",
+      text: "简图按层级画边界。中国区级随插件内置；外国二级区按国家自选导入，全部离线读取。",
       cls: "setting-item-description",
     });
     const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${(n / 1024).toFixed(0)}KB`);
@@ -592,6 +594,93 @@ export class FangyuSettingTab extends PluginSettingTab {
           : "内置文件缺失（data/china-admin3.json），请重新部署插件。",
       );
     });
+
+    // ---------- 外国二级区（自选） ----------
+    containerEl.createEl("h3", { text: "外国二级区（自选）" });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text:
+        "外国数据不随插件分发，按国家导入、离线读取。导入后聚焦该国并点亮工具栏「市」档即可看到内部界。" +
+        "源文件用 geoBoundaries 的 simplified GeoJSON（ADM2；想更细可用 ADM3），也可以导入已生成的 fangyu-admin2/1 数据包。",
+    });
+
+    const packBox = containerEl.createDiv({ cls: "fy-set-adminpacks" });
+    const paintPacks = async () => {
+      packBox.empty();
+      let packs: AdminPackInfo[] = [];
+      try {
+        packs = await listAdminPacks(this.app);
+      } catch (e) {
+        console.warn("[fangyu] 列出外国二级区数据包失败", e);
+      }
+      if (!packs.length) {
+        packBox.createEl("p", {
+          cls: "setting-item-description",
+          text: "尚未安装外国二级区数据包（内置的法国示例除外）。",
+        });
+        return;
+      }
+      for (const pack of packs) {
+        const s = new Setting(packBox)
+          .setName(`${countryZh(pack.country)}（${pack.iso}）`)
+          .setDesc(
+            `${pack.level === 3 ? "三级" : "二级"} · ${pack.units} 个单元 · ${kb(pack.size)} · ` +
+              `${pack.license || pack.source || "来源未注明"}`,
+          );
+        s.addButton((b) =>
+          b
+            .setButtonText("移除")
+            .setWarning()
+            .onClick(async () => {
+              if (!window.confirm(`移除「${countryZh(pack.country)}」的外国二级区数据包？`)) return;
+              try {
+                await removeAdminPack(this.app, pack.iso);
+                this.refreshForeignPacks();
+                await paintPacks();
+                new Notice(`方舆：已移除 ${countryZh(pack.country)}（${pack.iso}）`);
+              } catch (e) {
+                new Notice(`方舆：移除失败\n${e instanceof Error ? e.message : String(e)}`, 8000);
+              }
+            })
+        );
+      }
+    };
+    void paintPacks();
+
+    const fileInput = containerEl.createEl("input", {
+      attr: { type: "file", accept: ".json,.geojson,application/json" },
+    });
+    fileInput.style.display = "none";
+    fileInput.onchange = async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = "";
+      if (!file) return;
+      new Notice(`方舆：正在导入 ${file.name}…`);
+      try {
+        await new Promise((r) => setTimeout(r, 30));
+        const info = await installAdminPack(this.app, await file.text(), file.name);
+        this.refreshForeignPacks();
+        await paintPacks();
+        new Notice(`方舆：已导入 ${countryZh(info.country)}（${info.iso}）${info.units} 个单元，${kb(info.size)}`);
+      } catch (e) {
+        new Notice(`方舆：导入失败\n${e instanceof Error ? e.message : String(e)}`, 9000);
+      }
+    };
+
+    new Setting(containerEl)
+      .setName("导入外国二级区")
+      .setDesc("选一个 GeoJSON 或 fangyu-admin2/1 数据包。超过约 250 万顶点的国家请用 tools/build-foreign-admin.mjs 预生成。")
+      .addButton((b) => b.setButtonText("选择文件…").onClick(() => fileInput.click()));
+
+    new Setting(containerEl)
+      .setName("数据来源与许可")
+      .setDesc(
+        "geoBoundaries（逐国许可不同，多数 CC BY 4.0 / PDDL）。导入后请保留来源与署名；" +
+          "公开分发数据包前请按来源许可处理。",
+      )
+      .addButton((b) =>
+        b.setButtonText("打开 geoBoundaries").onClick(() => window.open("https://www.geoboundaries.org/", "_blank"))
+      );
 
     containerEl.createEl("h3", { text: "工具坞" });
     containerEl.createEl("p", {
@@ -992,6 +1081,14 @@ export class FangyuSettingTab extends PluginSettingTab {
     );
 
     this.enhanceSettings(containerEl, search, searchCount);
+  }
+
+  /** 外国二级区导入/移除后：清模块缓存，让已打开的地图下一帧重读索引 */
+  private refreshForeignPacks() {
+    for (const leaf of this.app.workspace.getLeavesOfType("fangyu-map-view")) {
+      const v = leaf.view as unknown as { refreshWorldAdmin2?: () => void };
+      v.refreshWorldAdmin2?.();
+    }
   }
 
   /** 把 h3 之后到下一个 h3 之前的节点收进一个可折叠分节；顶部搜索框按名称/说明过滤。 */

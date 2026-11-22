@@ -38,6 +38,12 @@ const DIR = "data/world-admin2";
 let index: Record<string, string> | null = null;
 const cache = new Map<string, WorldAdmin2>();
 
+/** 导入/移除数据包后调用：下次按国名读取时重读 index 与文件 */
+export function clearWorldAdmin2Cache(): void {
+  index = null;
+  cache.clear();
+}
+
 function pluginDir(app: App): string {
   return `${app.vault.configDir}/plugins/fangyu/${DIR}`;
 }
@@ -85,14 +91,21 @@ export async function loadWorldAdmin2(app: App, country: string): Promise<WorldA
       iso: string;
       country: string;
       level: number;
-      units?: Array<{ n: string; p: string; b: [number, number, number, number]; rings: number[][] }>;
+      // 既有包用 rings；新工具可能写紧凑的 r，两种都收
+      units?: Array<{
+        n: string;
+        p: string;
+        b: [number, number, number, number];
+        rings?: number[][];
+        r?: number[][];
+      }>;
     };
     const path = new Path2D();
     const rings: number[][] = [];
     const units: Admin2Unit[] = [];
     for (const u of doc.units || []) {
       const conv: number[][] = [];
-      for (const ring of u.rings || []) {
+      for (const ring of u.rings ?? u.r ?? []) {
         const out: number[] = [];
         for (let i = 0; i + 1 < ring.length; i += 2) {
           const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
