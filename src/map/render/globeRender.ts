@@ -7,6 +7,8 @@ import { ADMIN1_LABEL_MIN_ZOOM, MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
 import { drawGlobeTerrain } from "./globeTerrain";
 import { drawGlobeTerrainGL } from "./globeTerrainGL";
+import type { HistoryKeyframe } from "../../history/pack";
+import { drawHistoryGlobe } from "../../history/render";
 import type { TerrainLayer } from "./terrain";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
@@ -36,6 +38,8 @@ export interface GlobeRenderCtx {
   readonly focus: { country: string; admin1: string };
   /** 离线地形晕渲；null/空 = 不画 */
   readonly terrain?: TerrainLayer[] | null;
+  /** 历史政区关键帧；null = 不画 */
+  readonly history?: HistoryKeyframe | null;
   /** 地形高清缓冲分块绘制时，请求下一帧 */
   readonly refineTerrain?: () => void;
   readonly labelsOn: boolean;
@@ -229,6 +233,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   // z>7 关掉后外国深层缩放只剩 admin1 描边的悬空岸线（2026-10-24 用户反馈），
   // 视口逐环裁剪让深层缩放的开销可忽略
   // 世界陆地：任何时候都铺底——「关」只关界线，陆地和地形仍要在
+  let landClipRings: number[][] | null = null;
   {
     if (!p.world && !p.worldLoading) p.ensureWorld();
     const wd = p.world;
@@ -236,6 +241,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
       ctx.save();
       ctx.fillStyle = LAND;
       ctx.beginPath();
+      const drawn: number[][] = [];
       // 陆地环用「屏幕档」（10m 数据带 RDP 0.035 的 landLod，视口内点数少 40–60%），
       // 逐环包围盒先判「在盘面上」再判「在视口内」，视口外/背面的整条跳过；
       // 屏幕上不足 1.5px 的碎岛环也跳（10m 有几千个这样的礁岛，z5 画了看不见）
@@ -256,10 +262,15 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
             if (Math.max(pxLng, pxLat) < 1.5) continue;
           }
           traceGlobeRing(ctx, landRings[i], cam);
+          drawn.push(landRings[i]);
         }
       } else {
-        for (const ring of landRings) traceGlobeRing(ctx, ring, cam);
+        for (const ring of landRings) {
+          traceGlobeRing(ctx, ring, cam);
+          drawn.push(ring);
+        }
       }
+      landClipRings = drawn;
       ctx.fill("evenodd");
       if (lv.continent) {
         // 世界海岸：和中国同一套「贴纸」待遇，细一档（R4.3 + 2026-10-24 加粗）
@@ -346,6 +357,20 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     if (!drawGlobeTerrainGL(ctx, p.terrain, cam, p.w, p.h)) {
       drawGlobeTerrain(ctx, p.terrain, cam, p.w, p.h, p.rotating, p.refineTerrain);
     }
+  }
+
+  // 历史政区：压在地形之上、经纬网与界线之下；裁在陆地里，避免填色溢到海上
+  if (p.history) {
+    ctx.save();
+    ctx.beginPath();
+    if (landClipRings?.length) {
+      for (const ring of landClipRings) traceGlobeRing(ctx, ring, cam);
+    } else {
+      for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
+    }
+    ctx.clip("evenodd");
+    drawHistoryGlobe(ctx, p.history, cam, p.unit);
+    ctx.restore();
   }
 
   // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰
@@ -472,8 +497,9 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     ctx.fillRect(0, 0, p.w, p.h);
   }
 
-  // 注记三层：大范围国名；放大后中国省名 / 外国一级区名（占位优先级不变）
-  if (p.labelsOn && !p.rotating) {
+  // 注记三层：大范围国名；放大后中国省名 / 外国一级区名（占位优先级不变）。
+  // 历史政区开启时收起现代国名/省名，避免「中国」等现代标签压住战国政权名。
+  if (p.labelsOn && !p.rotating && !p.history) {
     if (p.zoom < ADMIN1_LABEL_MIN_ZOOM) {
       p.drawCountryLabels(ctx);
     } else {

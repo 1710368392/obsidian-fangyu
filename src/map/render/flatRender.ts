@@ -11,6 +11,8 @@ import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "
 import { WorldAdmin2 } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
 import { drawTerrainLayers, type TerrainLayer } from "./terrain";
+import { drawHistoryFlat } from "../../history/render";
+import type { HistoryKeyframe } from "../../history/pack";
 
 /** 平面渲染的只读入口：与 GlobeRenderCtx 同构，只是几何后端换成 Path2D + 世界坐标平移。 */
 export interface FlatRenderCtx {
@@ -40,6 +42,8 @@ export interface FlatRenderCtx {
   readonly insetOn: boolean;
   /** 离线地形晕渲；null/空 = 不画 */
   readonly terrain?: TerrainLayer[] | null;
+  /** 历史政区关键帧；null = 不画 */
+  readonly history?: HistoryKeyframe | null;
   ensureOutline(): void;
   ensureWorld(): void;
   ensureWorldAdmin1(): void;
@@ -367,6 +371,19 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
   // 地形晕渲压在陆地填充之上、经纬网/边界/注记之下；图自带陆地遮罩，海里透明。
   if (p.terrain) drawTerrainLayers(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
 
+  // 历史政区：地形之上、经纬网与界线之下；裁在陆地里
+  if (p.history) {
+    const base = ctx.getTransform();
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    ctx.beginPath();
+    ctx.clip(p.world?.land ?? o.all, "evenodd");
+    ctx.setTransform(base);
+    drawHistoryFlat(ctx, p.history, { w: p.w, h: p.h, zoom: p.zoom, center: p.center }, p.unit);
+    ctx.restore();
+  }
+
   if (p.graticuleOn) p.drawGraticule(ctx);
 
   // 边界：按「详细度」开关决定画哪几层
@@ -458,7 +475,8 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     ctx.restore();
   }
 
-  if (p.labelsOn) {
+  // 历史政区开启时收起现代国名/省名，避免「中国」等现代标签压住战国政权名
+  if (p.labelsOn && !p.history) {
     if (p.zoom < ADMIN1_LABEL_MIN_ZOOM) {
       p.drawCountryLabels(ctx);
     } else {

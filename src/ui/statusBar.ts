@@ -6,6 +6,8 @@ export interface StatusBarModel {
   basemapMode: "outline" | "online";
   /** 简图地形晕渲开关（只在地形模式/简图下有效） */
   terrainRelief: boolean;
+  /** 历史政区：开时显示当前关键帧，点一下换下一帧 */
+  history: { label: string; year: number } | null;
   /** 图世界 / 球体 / 平面 */
   globe: string;
   showText: string;
@@ -56,6 +58,8 @@ export interface StatusBarHost {
   setBasemap(mode: "outline" | "online"): void;
   /** 简图地形晕渲开关 */
   toggleTerrainRelief(): void;
+  /** 历史政区：循环到下一关键帧 */
+  cycleHistoryYear(): void;
   /** 球面经纬网开关（球体模式） */
   toggleGraticule(): void;
   /** 省名分层显示开关 */
@@ -253,6 +257,8 @@ export class StatusBar {
     const key = [
       m.basemapMode,
       m.terrainRelief,
+      m.history?.label ?? "",
+      m.history?.year ?? "",
       m.globe,
       m.showText,
       m.graticule,
@@ -342,6 +348,14 @@ export class StatusBar {
         m.terrainRelief,
         "点一下开关离线纸色地形晕渲（球体 / 平面都生效，全球覆盖）",
         () => this.host.toggleTerrainRelief()
+      );
+    }
+    if (m.history) {
+      toggleChip(
+        `史 ${m.history.label}`,
+        true,
+        "历史政区（战国示意）：点一下换到下一关键帧；关闭用命令面板或设置",
+        () => this.host.cycleHistoryYear()
       );
     }
     toggleChip(

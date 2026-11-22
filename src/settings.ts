@@ -169,6 +169,8 @@ export interface FangyuSettings {
   basemapMode: "outline" | "online";
   /** 简图上的离线纸色地形晕渲；球体/平面都生效，全球覆盖。 */
   terrainRelief?: boolean;
+  /** 历史政区层（P0：中国战国示意）；数据在 data/history/ */
+  historyLayer?: boolean;
   tileStyle: string;
   center: { lng: number; lat: number };
   zoom: number;
@@ -313,6 +315,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   routeOrder: {},
   basemapMode: "outline",
   terrainRelief: false,
+  historyLayer: false,
   tileStyle: "8",
   center: { lng: 105, lat: 35 },
   zoom: 4.4,
@@ -412,6 +415,11 @@ export class FangyuSettingTab extends PluginSettingTab {
         "terrainRelief",
         "地形晕渲（离线）",
         "纸色山体阴影，来自公共领域高程数据，不联网。球体与平面都生效；全球覆盖，中国及周边更细；深色主题不显示。",
+      ],
+      [
+        "historyLayer",
+        "历史政区（战国·示意）",
+        "P0 内置中国战国三个关键帧，政权填色与线义为简化示意，不是学术边界。开启后用顶栏「史」或命令面板切换关键帧。",
       ],
       ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
       ["outlineGraticule", "经纬网（平面）", "每 10° 一条，极淡。球体模式另用工具栏的「经纬」按钮。"],

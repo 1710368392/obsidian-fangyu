@@ -426,6 +426,22 @@ export default class FangyuPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "toggle-history-layer",
+      name: "历史政区：开/关（战国示意）",
+      callback: async () => {
+        const view = await this.mapView();
+        await view?.toggleHistoryLayer();
+      },
+    });
+    this.addCommand({
+      id: "next-history-keyframe",
+      name: "历史政区：下一关键帧",
+      callback: async () => {
+        const view = await this.mapView();
+        view?.cycleHistoryYear();
+      },
+    });
+    this.addCommand({
       id: "open-route-studio",
       name: "打开路线工作室",
       callback: async () => {

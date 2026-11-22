@@ -147,6 +147,7 @@ import {
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { isTerrainSetMeta, type TerrainLayer } from "./render/terrain";
+import { historyYearLabel, isHistoryPack, resolveKeyframe, type HistoryKeyframe, type HistoryPack } from "../history/pack";
 import { Interaction, InteractionHost } from "./interaction";
 import { SceneRuntime, SceneRuntimeHost } from "./sceneRuntime";
 import { compactLanes, flattenLanes, normalizeLaneKeys, normalizeStoryLanes } from "../core/scene/lanes";
@@ -430,6 +431,11 @@ export class FangyuMapView extends ItemView {
   /** 地形晕渲：本地预烘焙图像 + 元数据；加载失败保持 null，退回简图 */
   private terrainLayers: TerrainLayer[] | null = null;
   private terrainLoading: Promise<boolean> | null = null;
+  /** 历史政区包（P0：中国战国示意）与当前关键帧年份 */
+  private historyPack: HistoryPack | null = null;
+  private historyLoading: Promise<boolean> | null = null;
+  private historyFailed = false;
+  private historyYear: number | null = null;
   /** 上一次应用的地形开关，设置页切换时决定是否重新取景 */
   private terrainOnLast = false;
   private year: number | null = null;
@@ -716,6 +722,7 @@ export class FangyuMapView extends ItemView {
         else this.invalidate();
       });
     }
+    if (this.plugin.settings.historyLayer) void this.ensureHistory();
     if (this.currentWorld) {
       this.fitWorld();
       void this.loadWorldImage();
@@ -3037,6 +3044,7 @@ export class FangyuMapView extends ItemView {
       cycleDepth: () => this.cycleOutlineDepth(),
       setBasemap: (mode) => this.setBasemap(mode),
       toggleTerrainRelief: () => void this.toggleTerrainRelief(),
+      cycleHistoryYear: () => this.cycleHistoryYear(),
       toggleGraticule: () => this.toggleGraticule(),
       toggleProvinceTiers: () => this.toggleProvinceTiers(),
       togglePlaceLabels: () => this.togglePlaceLabels(),
@@ -3139,6 +3147,10 @@ export class FangyuMapView extends ItemView {
     return {
       basemapMode: s.basemapMode,
       terrainRelief: this.basemap === "outline" && !!s.terrainRelief,
+      history:
+        s.historyLayer && this.historyPack && this.historyYear != null
+          ? { label: historyYearLabel(this.historyYear), year: this.historyYear }
+          : null,
       globe,
       showText: showTxt,
       activeActName: this.activeAct?.name ?? null,
@@ -5719,6 +5731,7 @@ private gridBreath(): number {
       labelsOn: this.plugin.settings.outlineLabels,
       insetOn: this.plugin.settings.outlineInset !== false,
       terrain: this.terrainSet(),
+      history: this.historyKeyframe(),
       ensureOutline: () => void this.ensureOutline(),
       ensureWorld: () => void this.ensureWorld(),
       ensureWorldAdmin1: () => void this.ensureWorldAdmin1(),
@@ -5783,6 +5796,7 @@ private gridBreath(): number {
       levels: this.plugin.settings.outlineLevels,
       focus: this.plugin.effectiveFocus,
       terrain: this.terrainSet(),
+      history: this.historyKeyframe(),
       refineTerrain: () => this.invalidate(),
       labelsOn: this.plugin.settings.outlineLabels,
       rotating: this.rotating,
@@ -7687,6 +7701,85 @@ private gridBreath(): number {
     this.terrainLayers = null;
     new Notice(`方舆：${msg}`);
     this.invalidate();
+  }
+
+  /** 加载历史政区包（P0 固定中国战国示意）；失败返回 false。 */
+  private async ensureHistory(): Promise<boolean> {
+    if (this.historyPack) return true;
+    if (this.historyFailed) return false;
+    if (this.historyLoading) return this.historyLoading;
+    this.historyLoading = (async () => {
+      try {
+        const dir = `${this.app.vault.configDir}/plugins/fangyu/data/history`;
+        const raw = await this.app.vault.adapter.read(`${dir}/china-warring-states.json`);
+        const doc: unknown = JSON.parse(raw);
+        if (!isHistoryPack(doc)) throw new Error("历史政区包结构不对");
+        this.historyPack = doc;
+        if (this.historyYear == null) this.historyYear = doc.defaultYear;
+        return true;
+      } catch (e) {
+        console.warn("[fangyu] 历史政区包加载失败", e);
+        this.historyPack = null;
+        this.historyFailed = true;
+        return false;
+      } finally {
+        this.historyLoading = null;
+        this.invalidate();
+      }
+    })();
+    return this.historyLoading;
+  }
+
+  /** 当前帧要画的关键帧；设置在开但包没到位时顺手发起加载。 */
+  private historyKeyframe(): HistoryKeyframe | null {
+    if (!this.plugin.settings.historyLayer) return null;
+    if (!this.historyPack) {
+      void this.ensureHistory();
+      return null;
+    }
+    if (this.historyYear == null) this.historyYear = this.historyPack.defaultYear;
+    return resolveKeyframe(this.historyPack, this.historyYear);
+  }
+
+  /** 命令/设置入口：开关历史政区层；打开时把镜头带到数据范围中心。 */
+  async toggleHistoryLayer(): Promise<void> {
+    const next = !this.plugin.settings.historyLayer;
+    this.plugin.settings.historyLayer = next;
+    await this.plugin.saveSettings();
+    if (next) {
+      if (this.basemap !== "outline") this.setBasemap("outline");
+      this.historyFailed = false;
+      const ok = await this.ensureHistory();
+      if (!ok || !this.historyPack) {
+        this.plugin.settings.historyLayer = false;
+        await this.plugin.saveSettings();
+        new Notice("方舆：历史政区包缺失（data/history/china-warring-states.json）");
+        this.invalidate();
+        this.updateStatus(true);
+        return;
+      }
+      this.historyYear = this.historyPack.defaultYear;
+      const kf = resolveKeyframe(this.historyPack, this.historyYear);
+      new Notice(`方舆：历史政区 → 开（${kf?.label ?? this.historyPack.name}）`);
+      const b = this.historyPack.bounds;
+      this.animateTo({ lng: (b.west + b.east) / 2, lat: (b.south + b.north) / 2 }, 5.2, 320);
+    } else {
+      new Notice("方舆：历史政区 → 关");
+    }
+    this.invalidate();
+    this.updateStatus(true);
+  }
+
+  /** 顶栏「史」章：循环到下一个关键帧。 */
+  cycleHistoryYear(): void {
+    if (!this.historyPack) return;
+    const kfs = this.historyPack.keyframes;
+    const i = kfs.findIndex((k) => k.year === this.historyYear);
+    const next = kfs[(i + 1) % kfs.length];
+    this.historyYear = next.year;
+    new Notice(`方舆：历史政区 → ${next.label}`);
+    this.invalidate();
+    this.updateStatus(true);
   }
 
   /** 顶栏「地形」章 / 命令入口：开启后需要图像就绪，并把镜头收回到中国。 */
