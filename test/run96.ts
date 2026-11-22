@@ -1,18 +1,11 @@
-﻿// 第 96 组：G4 外国二级区区域包（内置示例 / 区域元数据 / 安装卸载）。
+// 第 96 组：G4 外国二级区高清内置包。
 //
-//  ① 插件内置只留法国示例，外国主体在 regions.json 元数据里；
-//  ② 区域包/单国包格式校验；
-//  ③ 安装、列出、卸载（内存 adapter，不碰真库），区域卸载不影响单国包。
-import { readFileSync, existsSync } from "node:fs";
-import {
-  PACK_FORMAT,
-  REGION_FORMAT,
-  installAdminFile,
-  listInstalledRegions,
-  parseAdminPack,
-  parseRegionBundle,
-  removeInstalledRegion,
-} from "../src/map/adminPack";
+//  ① manifest / index / 文件三者一致；
+//  ② 每国取最细可用层级（ADM3 优先），排中国、台湾；
+//  ③ 抽查越南（ADM2）、捷克（ADM3）的字段与环；
+//  ④ 总体积与单元数在合理区间。
+import { readFileSync, statSync, existsSync } from "node:fs";
+import path from "node:path";
 
 let pass = 0;
 let fail = 0;
@@ -25,129 +18,91 @@ function ok(cond: boolean, msg: string, detail?: string) {
 }
 
 const DIR = "data/world-admin2";
-const index = JSON.parse(readFileSync(`${DIR}/index.json`, "utf8")) as Record<string, string>;
-const regions = JSON.parse(readFileSync(`${DIR}/regions.json`, "utf8")) as {
+type PackMeta = { i: string; n: string; level: number; units: number; bytes: number };
+type Manifest = {
   format?: string;
-  regions?: Array<{ key: string; name: string; countries: number; units: number; bytes: number; file: string }>;
+  countries?: number;
+  totalUnits?: number;
+  totalBytes?: number;
+  packs?: PackMeta[];
 };
+const manifest = JSON.parse(readFileSync(`${DIR}/manifest.json`, "utf8")) as Manifest;
+const index = JSON.parse(readFileSync(`${DIR}/index.json`, "utf8")) as Record<string, string>;
+const packs = manifest.packs ?? [];
 
-// ① 内置只留法国示例
-ok(!!index.France && index.France === "FRA", "内置索引只保留法国示例");
-ok(Object.keys(index).length === 1, `内置索引条目 ${Object.keys(index).length}`);
-ok(existsSync(`${DIR}/FRA.json`), "法国示例包存在");
-const fra = JSON.parse(readFileSync(`${DIR}/FRA.json`, "utf8")) as { level?: number; units?: unknown[] };
-ok(fra.level === 3 && (fra.units?.length ?? 0) === 320, `法国示例 ${fra.units?.length} 单元 / level ${fra.level}`);
-const others = readFileSync(`${DIR}/catalog.json`, "utf8");
-ok(!!others, "catalog 保留");
-ok(!existsSync(`${DIR}/manifest.json`), "不再随插件分发全量 manifest");
-
-// ② 区域元数据
-ok(regions.format === "fangyu-admin2-regions/1", "regions.json 格式");
-const list = regions.regions ?? [];
-ok(list.length === 6, `区域数 ${list.length}`);
-const totalBytes = list.reduce((n, r) => n + r.bytes, 0);
-const totalCountries = list.reduce((n, r) => n + r.countries, 0);
-ok(totalCountries === 183, `区域国家合计 ${totalCountries}`);
+ok(manifest.format === "fangyu-admin2-manifest/1", "manifest 格式");
+ok(packs.length === manifest.countries, "manifest 国家数与条目一致");
+ok(packs.length >= 170, `内置国家数 ${packs.length}`);
+ok((manifest.totalUnits ?? 0) > 40_000, `总单元 ${manifest.totalUnits}`);
 ok(
-  totalBytes > 55 * 1024 * 1024 && totalBytes < 65 * 1024 * 1024,
-  `区域包总体积 ${(totalBytes / 1048576).toFixed(1)}MB`
+  (manifest.totalBytes ?? 0) > 20 * 1024 * 1024 && (manifest.totalBytes ?? 0) < 100 * 1024 * 1024,
+  `总体积 ${((manifest.totalBytes ?? 0) / 1024 / 1024).toFixed(1)}MB 在合理区间`
 );
-ok(list.every((r) => r.key && r.name && r.bytes > 0 && r.file.startsWith("regions/")), "区域条字段完整");
-ok(list.some((r) => r.key === "europe") && list.some((r) => r.key === "asia"), "欧洲/亚洲区域存在");
+ok(!packs.some((p) => p.i === "CHN" || p.i === "TWN"), "不含中国/台湾（中国另有内置包）");
+ok(packs.every((p) => p.level === 2 || p.level === 3), "层级只有 2/3");
+ok(packs.every((p) => p.units > 0 && p.bytes > 0), "每国单元与体积为正");
 
-// ③ 格式校验 + 安装卸载
-const square = (x: number, y: number, s: number) => [
-  x, y,
-  x + s, y,
-  x + s, y + s,
-  x, y + s,
-  x, y,
-];
-const packOf = (iso: string, country: string, x: number) => ({
-  format: PACK_FORMAT,
-  iso,
-  country,
-  level: 2,
-  units: [{ n: `${country} 1`, p: country, b: [x, x, x + 2, x + 2], rings: [square(x, x, 2)] }],
-});
-const region = {
-  format: REGION_FORMAT,
-  region: "test",
-  name: "测试洲",
-  countries: 2,
-  units: 2,
-  packs: [packOf("TST", "Testland", 0), packOf("TSB", "Testland2", 10)],
+const isos = new Set(packs.map((p) => p.i));
+const idxIsos = new Set(Object.values(index));
+ok(idxIsos.size === isos.size, `index 覆盖所有包（${idxIsos.size}/${isos.size}）`);
+ok([...isos].every((i) => idxIsos.has(i)), "每个包都能按国名查到");
+
+let missing = 0;
+let badSize = 0;
+for (const p of packs) {
+  const f = path.join(DIR, `${p.i}.json`);
+  if (!existsSync(f)) {
+    missing++;
+    continue;
+  }
+  if (statSync(f).size !== p.bytes) badSize++;
+}
+ok(missing === 0, "包文件齐全", `缺 ${missing}`);
+ok(badSize === 0, "manifest 体积与文件一致", `不一致 ${badSize}`);
+
+const readPack = (iso: string) => {
+  const d = JSON.parse(readFileSync(`${DIR}/${iso}.json`, "utf8")) as {
+    format?: string;
+    iso?: string;
+    country?: string;
+    level?: number;
+    units?: Array<{ n?: string; p?: string; b?: number[]; rings?: number[][] }>;
+  };
+  return d;
 };
-const parsed = parseRegionBundle(region);
-ok(parsed.packs.length === 2 && parsed.name === "测试洲", "区域包可解析");
-ok(parseAdminPack(packOf("TST", "Testland", 0)).units.length === 1, "单国包可解析");
-let threw = "";
-try {
-  parseRegionBundle({ format: "other", packs: [] });
-} catch (e) {
-  threw = e instanceof Error ? e.message : String(e);
+const vn = readPack("VNM");
+ok(vn.format === "fangyu-admin2/1" && vn.iso === "VNM" && vn.country === "Vietnam", "越南包头");
+ok(vn.level === 2, "越南用 ADM2（无更细）", String(vn.level));
+ok(vn.units?.length === 708, `越南单元 ${vn.units?.length}`);
+ok(
+  !!vn.units?.every((u) => Array.isArray(u.b) && u.b.length === 4 && Array.isArray(u.rings) && u.rings.length > 0),
+  "越南单元包围盒与环完整"
+);
+const cz = readPack("CZE");
+ok(cz.level === 2, "捷克用 ADM2（ADM3 过密）", String(cz.level));
+ok(cz.units?.length === 77, `捷克单元 ${cz.units?.length}`);
+const fr = readPack("FRA");
+ok(fr.level === 3, "法国用 ADM3（ADM2 与一级区重复）", String(fr.level));
+ok((fr.units?.length ?? 0) > 300, `法国单元 ${fr.units?.length}`);
+const sampleRing = cz.units?.[0]?.rings?.[0] ?? [];
+ok(sampleRing.length >= 8 && sampleRing.length % 2 === 0, "环是扁平偶数坐标");
+ok(
+  sampleRing.every((x) => Number.isFinite(x)),
+  "环坐标都是数字"
+);
+// 坐标范围（WGS84）：抽查全部包的首环，防投影/单位写错
+let outOfRange = 0;
+for (const p of packs) {
+  const d = readPack(p.i);
+  const r = d.units?.[0]?.rings?.[0] ?? [];
+  for (let i = 0; i + 1 < r.length; i += 2) {
+    if (!(r[i] >= -180 && r[i] <= 180 && r[i + 1] >= -90 && r[i + 1] <= 90)) {
+      outOfRange++;
+      break;
+    }
+  }
 }
-ok(/region/.test(threw), "拒绝非区域包", threw);
-threw = "";
-try {
-  parseAdminPack({ format: PACK_FORMAT, iso: "TST", units: [] });
-} catch (e) {
-  threw = e instanceof Error ? e.message : String(e);
-}
-ok(/units/.test(threw), "拒绝空单国包", threw);
+ok(outOfRange === 0, "所有包坐标在经纬度范围内", `${outOfRange} 国越界`);
 
-const files = new Map<string, string>();
-const fakeApp = {
-  vault: {
-    configDir: ".obsidian",
-    adapter: {
-      async exists(p: string) {
-        return files.has(p);
-      },
-      async mkdir() {},
-      async read(p: string) {
-        const v = files.get(p);
-        if (v == null) throw new Error("missing " + p);
-        return v;
-      },
-      async write(p: string, t: string) {
-        files.set(p, t);
-      },
-      async remove(p: string) {
-        files.delete(p);
-      },
-    },
-  },
-} as any;
-const userDir = ".obsidian/plugins/fangyu/user-admin2";
-const builtinFra = ".obsidian/plugins/fangyu/data/world-admin2/FRA.json";
-files.set(builtinFra, JSON.stringify(fra));
-
-const got = await installAdminFile(fakeApp, JSON.stringify(region), "test.json");
-ok(got.kind === "region" && got.countries === 2 && got.units === 2, "安装区域包", JSON.stringify(got));
-ok(files.has(`${userDir}/TST.json`) && files.has(`${userDir}/TSB.json`), "区域包写盘到 user-admin2");
-const idx1 = JSON.parse(files.get(`${userDir}/index.json`)!);
-ok(idx1.Testland === "TST" && idx1.Testland2 === "TSB", "用户索引更新", JSON.stringify(idx1));
-let installed = await listInstalledRegions(fakeApp);
-ok(installed.length === 1 && installed[0].countries === 2, "列出已安装区域", JSON.stringify(installed));
-
-const single = await installAdminFile(fakeApp, JSON.stringify(packOf("TSC", "Testland3", 20)), "TSC.json");
-ok(single.kind === "country" && single.countries === 1, "安装单国包");
-installed = await listInstalledRegions(fakeApp);
-ok(installed.length === 2, `已安装条目 ${installed.length}`);
-
-await removeInstalledRegion(fakeApp, "region:test");
-ok(!files.has(`${userDir}/TST.json`) && !files.has(`${userDir}/TSB.json`), "卸载区域删除其国家包");
-ok(files.has(`${userDir}/TSC.json`), "卸载区域不动单国包");
-const idx2 = JSON.parse(files.get(`${userDir}/index.json`)!);
-ok(!idx2.Testland && idx2.Testland3 === "TSC", "卸载后索引清理正确", JSON.stringify(idx2));
-installed = await listInstalledRegions(fakeApp);
-ok(installed.length === 1 && installed[0].id === "single:TSC", "卸载后只剩单国包");
-
-await removeInstalledRegion(fakeApp, "single:TSC");
-ok(!files.has(`${userDir}/TSC.json`), "卸载单国包");
-ok(files.has(builtinFra), "内置法国不受用户卸载影响");
-
-console.log(`第 96 组：外国二级区区域包（${pass} 项通过，${fail} 项失败）`);
+console.log(`第 96 组：外国二级区高清内置包（${pass} 项通过，${fail} 项失败）`);
 if (fail) process.exit(1);
-
