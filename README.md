@@ -233,25 +233,25 @@
 
 ## 架构
 
-模块全貌、依赖方向、数据流与实测行数见 [`docs/02-架构.md`](docs/02-架构.md)。这里只留一张分层速查表（2026-11-22 实测）：
+模块全貌、依赖方向、数据流与实测行数见 [`docs/02-架构.md`](docs/02-架构.md)。这里只留一张分层速查表（2026-11-23 实测）：
 
 | 层 | 目录 | 文件 | 行数 | 对 obsidian 依赖 |
 |---|---|---|---:|---:|
-| 纯逻辑核 | `src/core` | 18 | 3,524 | **0** |
-| 纯计算/展示 | `src/show`、`geo`、`anim`、`audio` | 20 | 3,222 | 0 |
-| 数据层 | `src/store`、`write`、`scene`、`batch` | 18 | 4,053 | 有 |
-| 索引/路线 | `src/index` | 12 | 3,685 | 有 |
-| 历史政区 | `src/history` | 3 | 718 | 无 |
-| 地图 | `src/map` | 41 | 20,186 | 有 |
-| UI | `src/ui` | 42 | 18,646 | 有 |
-| 导出/包 | `src/export`、`pack` | 8 | 2,812 | 有 |
-| 入口 | `main.ts`、`settings.ts` | 2 | 3,231 | 有 |
-| 其他 | `edit`、`util`、`ai` | 5 | 665 | 部分 |
-| **合计** | `src/` | **169** | **60,742** | |
+| 纯逻辑核 | `src/core` | 18 | 3,541 | **0** |
+| 纯计算/展示 | `src/show`、`geo`、`anim`、`audio` | 20 | 3,242 | 0 |
+| 数据层 | `src/store`、`write`、`scene`、`batch` | 19 | 4,527 | 有 |
+| 索引/路线 | `src/index` | 12 | 3,707 | 有 |
+| 历史政区 | `src/history` | 3 | 721 | 无 |
+| 地图 | `src/map` | 41 | 20,377 | 有 |
+| UI | `src/ui` | 42 | 18,703 | 有 |
+| 导出/包 | `src/export`、`pack` | 8 | 2,820 | 有 |
+| 入口 | `main.ts`、`settings.ts` | 2 | 3,581 | 有 |
+| 其他 | `edit`、`util`、`ai` | 5 | 670 | 部分 |
+| **合计** | `src/` | **170** | **61,889** | |
 
-`test/` 90 文件 / 12,785 行 / 89 组；`data/` 16.5MB；构建产物 `main.js` 4.9MB（gitignored）。
+`test/` 92 文件 / 13,221 行 / 91 组；`data/` 16.5MB；构建产物 `main.js` 5.0MB（gitignored）。
 
-**已知的结构味道**（下次动到时顺手收拾，别专门返工）：`mapView.ts` 8,321 行与 `showEditor.ts` 4,883 行是两个 god file（合计 13,204 行，占 `src` 23.5%）；`map → ui` 29 条、`export → map` 8 条、`show → index` 2 条（type-only）是三条本不该有的反向边；`ui/brushLibrary.ts` 是设置页 UI、`geo/axis.ts` 与地理无关、`ai/` 目录名是历史包袱。
+**已知的结构味道**（下次动到时顺手收拾，别专门返工）：`mapView.ts` 9,060 行与 `showEditor.ts` 5,129 行是两个 god file（合计 14,189 行，占 `src` 22.9%）；`map → ui` 29 条、`export → map` 8 条、`show → index` 2 条（type-only）是三条本不该有的反向边；`ui/brushLibrary.ts` 是设置页 UI、`geo/axis.ts` 与地理无关、`ai/` 目录名是历史包袱。
 
 **文档导航**：数据模型 [`docs/01-数据模型.md`](docs/01-数据模型.md) · 演出 v1 格式 [`docs/schema-v1.md`](docs/schema-v1.md) · 架构 [`docs/02-架构.md`](docs/02-架构.md) · 排期 [`docs/03-路线图.md`](docs/03-路线图.md) · 使用说明 [`docs/04-使用说明.md`](docs/04-使用说明.md) · 视觉规范 [`docs/05-视觉规范.md`](docs/05-视觉规范.md) · 历史决策 [`docs/07-历史决策.md`](docs/07-历史决策.md)。
 
