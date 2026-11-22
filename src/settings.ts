@@ -4,6 +4,15 @@ import { listNoteBackups } from "./store/noteBackup";
 import { buildLookPreset, applyLookPreset, readLookPreset, writeLookPreset } from "./store/lookPreset";
 import type FangyuPlugin from "./main";
 import type { GlobeViewMode } from "./map/globe";
+import { countryZh } from "./map/countryNames";
+import {
+  installAdminFile,
+  listInstalledRegions,
+  removeInstalledRegion,
+  availableRegions,
+  type InstalledRegion,
+  type AvailableRegion,
+} from "./map/adminPack";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
 import { renderBrushLibrary } from "./ui/brushLibrary";
 import { FX_STYLE_OPTIONS } from "./map/fx";
@@ -593,29 +602,106 @@ export class FangyuSettingTab extends PluginSettingTab {
       );
     });
 
-    // ---------- 外国二级区（自选） ----------
-    containerEl.createEl("h3", { text: "外国二级区（高清内置）" });
+    // ---------- 外国二级区（高清 · 可选） ----------
+    containerEl.createEl("h3", { text: "外国二级区（高清 · 可选）" });
     containerEl.createEl("p", {
       cls: "setting-item-description",
       text:
-        "全量随插件内置，离线读取，不需要导入或联网。每国取比现有 NE 一级区更细的一档（多数 ADM2，法国等用 ADM3），" +
-        "几何抽稀 eps 0.003；聚焦该国并点亮工具栏「市」档即可看到内部界。",
+        "中国区级随插件内置；外国 183 国按大洲打包，用户自行下载/安装/卸载，安装后离线读取。" +
+        "每国取比现有 NE 一级区更细的一档（多数 ADM2，法国等用 ADM3），几何抽稀 eps 0.003；" +
+        "聚焦该国并点亮工具栏「市」档即可看到内部界。",
     });
 
-    const foreignSetting = new Setting(containerEl).setName("已内置：外国二级区高清");
-    void this.plugin.foreignAdminInfo().then((info) => {
-      foreignSetting.setDesc(
-        info
-          ? `${info.countries} 国 / ${info.units} 个单元 / ${kb(info.size)}。`
-          : "内置清单缺失（data/world-admin2/manifest.json），请重新部署插件。",
+    const packBox = containerEl.createDiv({ cls: "fy-set-adminpacks" });
+    const paintPacks = async () => {
+      packBox.empty();
+      let installed: InstalledRegion[] = [];
+      try {
+        installed = await listInstalledRegions(this.app);
+      } catch (e) {
+        console.warn("[fangyu] 列出已安装外国区域包失败", e);
+      }
+      new Setting(packBox)
+        .setName("法国（FRA） · 内置示例")
+        .setDesc("三级 320 个单元 · 869KB · 随插件内置，不可卸载；安装「欧洲」区域包后会优先用区域包版本。");
+      if (!installed.length) {
+        packBox.createEl("p", {
+          cls: "setting-item-description",
+          text: "尚未安装外国区域包。点下方「打开下载页」下载大洲包，再用「导入数据包」安装。",
+        });
+        return;
+      }
+      for (const r of installed) {
+        const s = new Setting(packBox)
+          .setName(`${r.name}${r.id.startsWith("single:") ? "" : " · 区域包"}`)
+          .setDesc(`${r.countries} 国 / ${r.units} 个单元 / ${kb(r.bytes)}`);
+        s.addButton((b) =>
+          b
+            .setButtonText("卸载")
+            .setWarning()
+            .onClick(async () => {
+              if (!window.confirm(`卸载「${r.name}」的外国二级区数据包？`)) return;
+              try {
+                await removeInstalledRegion(this.app, r.id);
+                this.refreshForeignPacks();
+                await paintPacks();
+                new Notice(`方舆：已卸载 ${r.name}`);
+              } catch (e) {
+                new Notice(`方舆：卸载失败\n${e instanceof Error ? e.message : String(e)}`, 8000);
+              }
+            })
+        );
+      }
+    };
+    void paintPacks();
+
+    const availSetting = new Setting(containerEl).setName("可下载区域");
+    void availableRegions(this.app).then((list: AvailableRegion[]) => {
+      availSetting.setDesc(
+        list.length
+          ? list.map((r) => `${r.name} ${(r.bytes / 1024 / 1024).toFixed(1)}MB`).join(" · ") +
+              "。下载后在下方「导入数据包」安装。"
+          : "区域清单缺失（data/world-admin2/regions.json），请重新部署插件。",
       );
     });
+
+    const fileInput = containerEl.createEl("input", {
+      attr: { type: "file", accept: ".json,application/json" },
+    });
+    fileInput.style.display = "none";
+    fileInput.onchange = async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = "";
+      if (!file) return;
+      new Notice(`方舆：正在安装 ${file.name}…`);
+      try {
+        await new Promise((r) => setTimeout(r, 30));
+        const info = await installAdminFile(this.app, await file.text(), file.name);
+        this.refreshForeignPacks();
+        await paintPacks();
+        new Notice(
+          `方舆：已安装 ${info.name}（${info.countries} 国 / ${info.units} 单元，${kb(info.bytes)}）`,
+        );
+      } catch (e) {
+        new Notice(`方舆：安装失败\n${e instanceof Error ? e.message : String(e)}`, 9000);
+      }
+    };
+
+    new Setting(containerEl)
+      .setName("导入数据包")
+      .setDesc("支持大洲区域包（fangyu-admin2-region/1）或单国包（fangyu-admin2/1）。")
+      .addButton((b) => b.setButtonText("选择文件…").onClick(() => fileInput.click()));
+
+    new Setting(containerEl)
+      .setName("打开下载页")
+      .setDesc("区域包与下载页放在库外的 fangyu-packs/ 目录（与库文件夹同级）。")
+      .addButton((b) => b.setButtonText("打开下载页").onClick(() => this.openPackPage()));
 
     new Setting(containerEl)
       .setName("数据来源与许可")
       .setDesc(
-        "geoBoundaries gbOpen（逐国许可不同，多数 CC BY 4.0 / PDDL）。随插件分发时保留来源与署名；" +
-          "重新构建用 tools/build-foreign-admin.mjs --all --finest。",
+        "geoBoundaries gbOpen（逐国许可不同，多数 CC BY 4.0 / PDDL）。安装后保留来源与署名；" +
+          "重新构建用 tools/build-foreign-admin.mjs --all --finest，再跑 tools/build-foreign-regions.mjs。",
       );
 
     containerEl.createEl("h3", { text: "工具坞" });
@@ -1017,6 +1103,35 @@ export class FangyuSettingTab extends PluginSettingTab {
     );
 
     this.enhanceSettings(containerEl, search, searchCount);
+  }
+
+  /** 外国区域包安装/卸载后：清模块缓存，让已打开的地图下一帧重读索引 */
+  private refreshForeignPacks() {
+    for (const leaf of this.app.workspace.getLeavesOfType("fangyu-map-view")) {
+      const v = leaf.view as unknown as { refreshWorldAdmin2?: () => void };
+      v.refreshWorldAdmin2?.();
+    }
+  }
+
+  /** 打开库外的区域包下载页（fangyu-packs/index.html） */
+  private openPackPage() {
+    const base = (this.app.vault.adapter as any).basePath as string | undefined;
+    if (!base) {
+      new Notice("方舆：当前环境没有本地文件系统，无法打开下载页");
+      return;
+    }
+    const root = base.replace(/[\\/][^\\/]+$/, "");
+    const page = `${root}\\fangyu-packs\\index.html`;
+    try {
+      const req = (window as any).require ?? require;
+      if (!req("fs").existsSync(page)) {
+        new Notice(`方舆：没找到下载页\n${page}\n请先运行 tools/build-foreign-regions.mjs`, 9000);
+        return;
+      }
+      void req("electron").shell.openPath(page);
+    } catch (e) {
+      new Notice(`方舆：打开下载页失败\n${e instanceof Error ? e.message : String(e)}`, 8000);
+    }
   }
 
   /** 把 h3 之后到下一个 h3 之前的节点收进一个可折叠分节；顶部搜索框按名称/说明过滤。 */
