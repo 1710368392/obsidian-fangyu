@@ -252,6 +252,7 @@ export default class FangyuPlugin extends Plugin {
           },
           layers: st.layers.length,
           focus: st.focus,
+          terrain: (view as unknown as { debugTerrain?: () => unknown })?.debugTerrain?.() ?? null,
         };
         await this.app.vault.adapter.write(
           `${this.app.vault.configDir}/plugins/fangyu/diag.json`,

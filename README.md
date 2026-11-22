@@ -66,6 +66,8 @@
 > `data/gazetteer.json`（约 1.2MB，3.6 万条中国地名）是批量坐标化的数据源，**必须一起拷过去**，否则「AI：批量识别地名并写坐标」不可用。
 >
 > `data/presets/三国.fangyu/` 是内置素材包；一起拷过去，才能在 ⋯ → 预置素材包 里浏览/导入。缺了它插件其他功能不受影响，只是浏览器会提示找不到预置包。
+>
+> `data/water/water.json`（约 2.5MB）与 `data/terrain/`（地形晕渲）是底图数据；缺了只是水系 / 地形不显示，其他功能不受影响。
 
 ---
 
@@ -239,14 +241,14 @@
 | 数据层 | `src/store`、`write`、`scene`、`batch` | 18 | 4,053 | 有 |
 | 索引/路线 | `src/index` | 12 | 3,685 | 有 |
 | 历史政区 | `src/history` | 3 | 718 | 无 |
-| 地图 | `src/map` | 40 | 19,858 | 有 |
-| UI | `src/ui` | 42 | 18,636 | 有 |
+| 地图 | `src/map` | 41 | 20,186 | 有 |
+| UI | `src/ui` | 42 | 18,646 | 有 |
 | 导出/包 | `src/export`、`pack` | 8 | 2,812 | 有 |
-| 入口 | `main.ts`、`settings.ts` | 2 | 3,195 | 有 |
+| 入口 | `main.ts`、`settings.ts` | 2 | 3,231 | 有 |
 | 其他 | `edit`、`util`、`ai` | 5 | 665 | 部分 |
-| **合计** | `src/` | **168** | **60,354** | |
+| **合计** | `src/` | **169** | **60,742** | |
 
-`test/` 89 文件 / 12,727 行 / 88 组；`data/` 13.47MB；构建产物 `main.js` 4.9MB（gitignored）。
+`test/` 90 文件 / 12,785 行 / 89 组；`data/` 16.5MB；构建产物 `main.js` 4.9MB（gitignored）。
 
 **已知的结构味道**（下次动到时顺手收拾，别专门返工）：`mapView.ts` 8,321 行与 `showEditor.ts` 4,883 行是两个 god file（合计 13,204 行，占 `src` 23.5%）；`map → ui` 29 条、`export → map` 8 条、`show → index` 2 条（type-only）是三条本不该有的反向边；`ui/brushLibrary.ts` 是设置页 UI、`geo/axis.ts` 与地理无关、`ai/` 目录名是历史包袱。
 

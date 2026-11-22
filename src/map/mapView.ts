@@ -7895,11 +7895,33 @@ private gridBreath(): number {
       .map((l) => {
         const isPatch = (l.meta.minZoom ?? 0) >= 6;
         const fade = isPatch ? 1 : highFade;
+        // 高清补丁不受主题降权：它就是近距离的主底图，压到 0.65 会重新显糊。
+        const themeFactor = isPatch ? 1 : factor;
         return {
           ...l,
-          alpha: Math.max(0, Math.min(1, (l.alpha ?? 0.6) * factor * (l.meta.wrap ? 1 : detailFade) * mul * fade)),
+          alpha: Math.max(0, Math.min(1, (l.alpha ?? 0.6) * themeFactor * (l.meta.wrap ? 1 : detailFade) * mul * fade)),
         };
       });
+  }
+
+  /** 诊断：当前缩放实际参与绘制的地形层（排查补丁不生效）。 */
+  debugTerrain(): unknown {
+    return {
+      zoom: this.zoom,
+      loaded: (this.terrainLayers ?? []).map((l) => ({
+        file: (l.meta as unknown as { file?: string }).file ?? null,
+        zoom: l.meta.zoom,
+        minZoom: l.meta.minZoom ?? null,
+        alpha: l.alpha ?? null,
+      })),
+      active: (this.terrainSet() ?? []).map((l) => ({
+        file: (l.meta as unknown as { file?: string }).file ?? null,
+        zoom: l.meta.zoom,
+        minZoom: l.meta.minZoom ?? null,
+        alpha: l.alpha ?? null,
+        composite: l.composite ?? null,
+      })),
+    };
   }
 
   private disableTerrain(msg: string): void {

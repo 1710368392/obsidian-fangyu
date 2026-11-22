@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "zoom": 7,
+  "tileX": 97,
+  "tileY": 47,
+  "tilesX": 12,
+  "tilesY": 10,
+  "width": 3072,
+  "height": 2560,
+  "bounds": {
+    "west": 92.8125,
+    "east": 126.5625,
+    "south": 19.31114335506464,
+    "north": 43.06888777416962
+  },
+  "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
+  "license": "public domain elevation; rendered hillshade generated for Fangyu"
+}
