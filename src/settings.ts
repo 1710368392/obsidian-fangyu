@@ -622,11 +622,12 @@ export class FangyuSettingTab extends PluginSettingTab {
       }
       for (const pack of packs) {
         const s = new Setting(packBox)
-          .setName(`${countryZh(pack.country)}（${pack.iso}）`)
+          .setName(`${countryZh(pack.country)}（${pack.iso}）${pack.builtin ? " · 内置示例" : ""}`)
           .setDesc(
             `${pack.level === 3 ? "三级" : "二级"} · ${pack.units} 个单元 · ${kb(pack.size)} · ` +
               `${pack.license || pack.source || "来源未注明"}`,
           );
+        if (pack.builtin) continue;
         s.addButton((b) =>
           b
             .setButtonText("移除")

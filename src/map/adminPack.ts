@@ -1,8 +1,9 @@
 /** 外国二级行政区数据包的导入、列出与移除（G4）。
  *
  *  运行时不联网：用户在设置页选一个 geoBoundaries 的 simplified GeoJSON，
- *  这里在本地抽稀、写成 `data/world-admin2/<ISO>.json`，再更新 index.json。
- *  插件仍由 `worldAdmin2.ts` 按国名读取，导入后即生效。
+ *  这里在本地抽稀、写到插件目录旁的 `user-admin2/<ISO>.json`，再更新同目录 index。
+ *  **不写内置的 `data/world-admin2/`**：升级/重新部署插件时不会冲掉用户导入的包。
+ *  插件由 `worldAdmin2.ts` 先查用户目录、再查内置目录，导入后即生效。
  *
  *  也接受已经生成好的 `fangyu-admin2/1` 数据包（小、导入快），
  *  批量构建用 `tools/build-foreign-admin.mjs`。
@@ -12,6 +13,7 @@ import type { App } from "obsidian";
 import { normalizeAdmin2Index, clearWorldAdmin2Cache } from "./worldAdmin2";
 
 export const ADMIN2_DIR = "data/world-admin2";
+export const USER_ADMIN2_DIR = "user-admin2";
 export const ADMIN_PACK_FORMAT = "fangyu-admin2/1";
 
 export interface AdminPackUnit {
@@ -41,6 +43,8 @@ export interface AdminPackInfo {
   size: number;
   source: string;
   license: string;
+  /** 随插件分发的示例包（不能移除）；false = 用户导入 */
+  builtin: boolean;
 }
 
 export interface AdminCatalogEntry {
@@ -64,20 +68,24 @@ export const DEFAULT_EPS = 0.005;
 
 const round = (n: number, d = 3) => Math.round(n * 10 ** d) / 10 ** d;
 
-function pluginDataDir(app: App): string {
+function builtinDir(app: App): string {
   return `${app.vault.configDir}/plugins/fangyu/${ADMIN2_DIR}`;
 }
 
-function packPath(app: App, iso: string): string {
-  return `${pluginDataDir(app)}/${iso}.json`;
+function userDir(app: App): string {
+  return `${app.vault.configDir}/plugins/fangyu/${USER_ADMIN2_DIR}`;
 }
 
-function indexPath(app: App): string {
-  return `${pluginDataDir(app)}/index.json`;
+function packPath(app: App, iso: string, builtin = false): string {
+  return `${builtin ? builtinDir(app) : userDir(app)}/${iso}.json`;
+}
+
+function indexPath(app: App, builtin = false): string {
+  return `${builtin ? builtinDir(app) : userDir(app)}/index.json`;
 }
 
 function catalogPath(app: App): string {
-  return `${pluginDataDir(app)}/catalog.json`;
+  return `${builtinDir(app)}/catalog.json`;
 }
 
 function localDate(): string {
@@ -357,16 +365,16 @@ async function resolveCountry(app: App, iso: string, fallback: string): Promise<
   return fallback && fallback !== iso ? fallback : iso;
 }
 
-async function readIndex(app: App): Promise<Record<string, string>> {
+async function readIndexAt(app: App, builtin: boolean): Promise<Record<string, string>> {
   try {
-    return normalizeAdmin2Index(JSON.parse(await app.vault.adapter.read(indexPath(app))));
+    return normalizeAdmin2Index(JSON.parse(await app.vault.adapter.read(indexPath(app, builtin))));
   } catch {
     return {};
   }
 }
 
-async function writeIndex(app: App, idx: Record<string, string>): Promise<void> {
-  await app.vault.adapter.write(indexPath(app), JSON.stringify(idx, null, 1));
+async function writeUserIndex(app: App, idx: Record<string, string>): Promise<void> {
+  await app.vault.adapter.write(indexPath(app, false), JSON.stringify(idx, null, 1));
 }
 
 /** 导入一个文件：GeoJSON 或已生成的数据包。返回写入后的信息。 */
@@ -395,15 +403,15 @@ export async function installAdminPack(app: App, text: string, fileName = ""): P
   doc.iso = iso;
   doc.country = country;
 
-  const dir = pluginDataDir(app);
+  const dir = userDir(app);
   if (!(await app.vault.adapter.exists(dir))) await app.vault.adapter.mkdir(dir);
   const textOut = JSON.stringify(doc);
   await app.vault.adapter.write(packPath(app, iso), textOut);
 
-  const idx = await readIndex(app);
+  const idx = await readIndexAt(app, false);
   for (const [k, v] of Object.entries(idx)) if (v === iso) delete idx[k];
   idx[country] = iso;
-  await writeIndex(app, idx);
+  await writeUserIndex(app, idx);
   clearWorldAdmin2Cache();
 
   return {
@@ -414,38 +422,42 @@ export async function installAdminPack(app: App, text: string, fileName = ""): P
     size: new TextEncoder().encode(textOut).length,
     source: doc.source ?? "",
     license: doc.license ?? "",
+    builtin: false,
   };
 }
 
-/** 已安装的外国数据包（读 index 与每个文件；数量通常很少） */
+/** 已安装的外国数据包：内置示例 + 用户导入（同 ISO 用户包优先） */
 export async function listAdminPacks(app: App): Promise<AdminPackInfo[]> {
-  const idx = await readIndex(app);
-  const out: AdminPackInfo[] = [];
-  for (const [country, iso] of Object.entries(idx)) {
-    try {
-      const p = packPath(app, iso);
-      if (!(await app.vault.adapter.exists(p))) continue;
-      const text = await app.vault.adapter.read(p);
-      const doc = parseAdminPack(JSON.parse(text));
-      out.push({
-        iso,
-        country,
-        level: doc.level,
-        units: doc.units.length,
-        size: text.length,
-        source: doc.source ?? "",
-        license: doc.license ?? "",
-      });
-    } catch (e) {
-      console.warn("[fangyu] 读取外国二级区数据包失败", iso, e);
+  const out = new Map<string, AdminPackInfo>();
+  for (const builtin of [true, false]) {
+    const idx = await readIndexAt(app, builtin);
+    for (const [country, iso] of Object.entries(idx)) {
+      try {
+        const p = packPath(app, iso, builtin);
+        if (!(await app.vault.adapter.exists(p))) continue;
+        const text = await app.vault.adapter.read(p);
+        const doc = parseAdminPack(JSON.parse(text));
+        out.set(iso, {
+          iso,
+          country,
+          level: doc.level,
+          units: doc.units.length,
+          size: new TextEncoder().encode(text).length,
+          source: doc.source ?? "",
+          license: doc.license ?? "",
+          builtin,
+        });
+      } catch (e) {
+        console.warn("[fangyu] 读取外国二级区数据包失败", iso, e);
+      }
     }
   }
-  return out.sort((a, b) => a.country.localeCompare(b.country));
+  return [...out.values()].sort((a, b) => a.country.localeCompare(b.country));
 }
 
-/** 移除一个国家的数据包与索引项 */
+/** 移除用户导入的数据包与索引项；内置示例不受影响 */
 export async function removeAdminPack(app: App, iso: string): Promise<void> {
-  const idx = await readIndex(app);
+  const idx = await readIndexAt(app, false);
   let changed = false;
   for (const [k, v] of Object.entries(idx)) {
     if (v === iso) {
@@ -453,7 +465,7 @@ export async function removeAdminPack(app: App, iso: string): Promise<void> {
       changed = true;
     }
   }
-  if (changed) await writeIndex(app, idx);
+  if (changed) await writeUserIndex(app, idx);
   const p = packPath(app, iso);
   if (await app.vault.adapter.exists(p)) await app.vault.adapter.remove(p);
   clearWorldAdmin2Cache();

@@ -164,18 +164,32 @@ const fakeApp = {
     },
   },
 } as any;
+// 预置一份内置包（模拟 data/world-admin2 的法国示例）
+files.set(".obsidian/plugins/fangyu/data/world-admin2/index.json", JSON.stringify({ France: "FRA" }));
+files.set(
+  ".obsidian/plugins/fangyu/data/world-admin2/FRA.json",
+  JSON.stringify({ ...pack, iso: "FRA", country: "France" })
+);
+
 const installed = await installAdminPack(fakeApp, JSON.stringify(gj), "TST.json");
 ok(installed.iso === "TST" && installed.units === 2, "导入返回信息", JSON.stringify(installed));
-const packFile = ".obsidian/plugins/fangyu/data/world-admin2/TST.json";
-const idxFile = ".obsidian/plugins/fangyu/data/world-admin2/index.json";
-ok(files.has(packFile), "数据包写入磁盘");
+ok(installed.builtin === false, "导入包标记为用户包");
+const packFile = ".obsidian/plugins/fangyu/user-admin2/TST.json";
+const idxFile = ".obsidian/plugins/fangyu/user-admin2/index.json";
+ok(files.has(packFile), "数据包写入用户目录");
+ok(![...files.keys()].some((p) => p.includes("/data/world-admin2/TST.json")), "不写内置目录");
 ok(JSON.parse(files.get(packFile)!).units[0].rings?.length === 2, "写盘用 rings（兼容既有外国包）");
 ok(JSON.parse(files.get(idxFile)!).TST === "TST", "index 更新");
 const listed = await listAdminPacks(fakeApp);
-ok(listed.length === 1 && listed[0].iso === "TST" && listed[0].units === 2, "列出已安装包", JSON.stringify(listed));
+const userPack = listed.find((x) => x.iso === "TST");
+const builtinPack = listed.find((x) => x.iso === "FRA");
+ok(listed.length === 2, `列出内置 + 用户包（${listed.length}）`, JSON.stringify(listed));
+ok(userPack?.units === 2 && userPack.builtin === false, "用户包来源标记");
+ok(builtinPack?.units === 2 && builtinPack.builtin === true, "内置包来源标记");
 await removeAdminPack(fakeApp, "TST");
-ok(!files.has(packFile), "移除删除数据包");
-ok(Object.keys(JSON.parse(files.get(idxFile)!)).length === 0, "移除清理 index");
+ok(!files.has(packFile), "移除删除用户数据包");
+ok(Object.keys(JSON.parse(files.get(idxFile)!)).length === 0, "移除清理用户 index");
+ok(files.has(".obsidian/plugins/fangyu/data/world-admin2/FRA.json"), "移除不动内置包");
 
 console.log(`第 96 组：外国二级区数据包（${pass} 项通过，${fail} 项失败）`);
 if (fail) process.exit(1);

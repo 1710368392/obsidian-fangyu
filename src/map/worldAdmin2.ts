@@ -35,6 +35,7 @@ export interface WorldAdmin2 {
 }
 
 const DIR = "data/world-admin2";
+const USER_DIR = "user-admin2";
 let index: Record<string, string> | null = null;
 const cache = new Map<string, WorldAdmin2>();
 
@@ -46,6 +47,10 @@ export function clearWorldAdmin2Cache(): void {
 
 function pluginDir(app: App): string {
   return `${app.vault.configDir}/plugins/fangyu/${DIR}`;
+}
+
+function userDir(app: App): string {
+  return `${app.vault.configDir}/plugins/fangyu/${USER_DIR}`;
 }
 
 /** 索引文件允许两种形状：`{"France":"FRA"}`（构建脚本默认）或 `[{"France":"FRA"}]`（历史打包/工具误包）。
@@ -69,13 +74,20 @@ export function normalizeAdmin2Index(raw: unknown): Record<string, string> {
   return out;
 }
 
+async function readOneIndex(app: App, dir: string): Promise<Record<string, string>> {
+  try {
+    return normalizeAdmin2Index(JSON.parse(await app.vault.adapter.read(`${dir}/index.json`)));
+  } catch {
+    return {};
+  }
+}
+
+/** 内置 + 用户导入两份索引；用户包覆盖同名国家 */
 async function readIndex(app: App): Promise<Record<string, string>> {
   if (index) return index;
-  try {
-    index = normalizeAdmin2Index(JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/index.json`)));
-  } catch {
-    index = {};
-  }
+  const builtin = await readOneIndex(app, pluginDir(app));
+  const user = await readOneIndex(app, userDir(app));
+  index = { ...builtin, ...user };
   return index;
 }
 
@@ -87,7 +99,9 @@ export async function loadWorldAdmin2(app: App, country: string): Promise<WorldA
   const hit = cache.get(iso);
   if (hit) return hit;
   try {
-    const doc = JSON.parse(await app.vault.adapter.read(`${pluginDir(app)}/${iso}.json`)) as {
+    const userPack = `${userDir(app)}/${iso}.json`;
+    const file = (await app.vault.adapter.exists(userPack)) ? userPack : `${pluginDir(app)}/${iso}.json`;
+    const doc = JSON.parse(await app.vault.adapter.read(file)) as {
       iso: string;
       country: string;
       level: number;
