@@ -11,6 +11,7 @@ import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "
 import { WorldAdmin2 } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
 import { drawTerrainLayers, type TerrainLayer } from "./terrain";
+import { drawWaterFlat, type WaterData } from "./water";
 import { drawHistoryFlat, drawHistoryLegend } from "../../history/render";
 import type { HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
 import type { HistoryMaskStroke } from "../../history/mask";
@@ -43,6 +44,8 @@ export interface FlatRenderCtx {
   readonly insetOn: boolean;
   /** 离线地形晕渲；null/空 = 不画 */
   readonly terrain?: TerrainLayer[] | null;
+  /** 离线水系；null = 不画 */
+  readonly water?: WaterData | null;
   /** 历史政区关键帧；null = 不画 */
   readonly history?: HistoryKeyframe | null;
   /** 用户涂抹蒙版（当前帧） */
@@ -388,6 +391,8 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     drawHistoryFlat(ctx, p.history, { w: p.w, h: p.h, zoom: p.zoom, center: p.center }, p.unit, p.historyMask ?? []);
     ctx.restore();
   }
+  // 水系：历史填色之上、边界与注记之下；矢量按屏幕重画，放大不糊
+  if (p.water) drawWaterFlat(ctx, p.water, { w: p.w, h: p.h, zoom: p.zoom, center: p.center }, p.unit);
   if (p.history) drawHistoryLegend(ctx, p.historyLegend ?? undefined, p.unit, p.w, p.h);
 
   if (p.graticuleOn) p.drawGraticule(ctx);

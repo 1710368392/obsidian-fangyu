@@ -12,3 +12,6 @@ tools/ne-data/
 main.js
 # 归档包：verify-*.zip（A/B 证据）、ne-10m-source-*.zip（NE 源数据）
 *.zip
+
+# Natural Earth 原始 GeoJSON（重建水系包用，不进 git）
+.water-src/

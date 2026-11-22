@@ -23,6 +23,9 @@ export interface TerrainMeta {
   license?: string;
   /** 全球图层：横向无缝，渲染时左右各画一份 */
   wrap?: boolean;
+  /** 只在放大到这一级后出现（用于区域高清补丁） */
+  minZoom?: number;
+  maxZoom?: number;
 }
 
 export interface TerrainLayer {

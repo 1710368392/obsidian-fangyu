@@ -147,6 +147,7 @@ import {
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { isTerrainSetMeta, type TerrainLayer } from "./render/terrain";
+import { drawWaterFlat, drawWaterGlobe, isWaterData, type WaterData } from "./render/water";
 import {
   buildPeriodScale,
   clampHistoryYear,
@@ -448,6 +449,9 @@ export class FangyuMapView extends ItemView {
   /** 地形晕渲：本地预烘焙图像 + 元数据；加载失败保持 null，退回简图 */
   private terrainLayers: TerrainLayer[] | null = null;
   private terrainLoading: Promise<boolean> | null = null;
+  /** 离线水系（河流 / 湖泊），只读 */
+  private water: WaterData | null = null;
+  private waterLoading: Promise<boolean> | null = null;
   /** 历史政区包：中国 / 世界，各自记住年份 */
   private historyPacks: Record<string, HistoryPack> = {};
   private historyMissing: string[] = [];
@@ -754,6 +758,7 @@ export class FangyuMapView extends ItemView {
       });
     }
     if (this.plugin.settings.historyLayer) void this.ensureHistory();
+    if (this.plugin.settings.waterLayer !== false) void this.ensureWater();
     if (this.currentWorld) {
       this.fitWorld();
       void this.loadWorldImage();
@@ -3102,6 +3107,7 @@ export class FangyuMapView extends ItemView {
       cycleDepth: () => this.cycleOutlineDepth(),
       setBasemap: (mode) => this.setBasemap(mode),
       toggleTerrainRelief: () => void this.toggleTerrainRelief(),
+      toggleWater: () => void this.toggleWater(),
       cycleHistoryYear: (direction?: number) => this.cycleHistoryYear(direction ?? 1),
       cycleHistoryScope: () => this.cycleHistoryScope(),
       openHistoryEvents: () => this.openHistoryEvents(),
@@ -3207,6 +3213,7 @@ export class FangyuMapView extends ItemView {
     return {
       basemapMode: s.basemapMode,
       terrainRelief: this.basemap === "outline" && !!s.terrainRelief,
+      waterOn: s.waterLayer !== false,
       history:
         s.historyLayer && this.historyPackNow() != null
           ? {
@@ -5870,6 +5877,7 @@ private gridBreath(): number {
       labelsOn: this.plugin.settings.outlineLabels,
       insetOn: this.plugin.settings.outlineInset !== false,
       terrain: this.terrainSet(),
+      water: this.waterData(),
       history: this.historyKeyframe(),
       historyMask: this.historyMaskStrokes(),
       historyLegend: this.historyPackNow()?.legend,
@@ -5937,6 +5945,7 @@ private gridBreath(): number {
       levels: this.plugin.settings.outlineLevels,
       focus: this.plugin.effectiveFocus,
       terrain: this.terrainSet(),
+      water: this.waterData(),
       history: this.historyKeyframe(),
       historyMask: this.historyMaskStrokes(),
       historyLegend: this.historyPackNow()?.legend,
@@ -7823,6 +7832,48 @@ private gridBreath(): number {
     return this.terrainLoading;
   }
 
+  /** 加载离线水系包；失败返回 false，不影响地形与笔记。 */
+  private async ensureWater(): Promise<boolean> {
+    if (this.water) return true;
+    if (this.waterLoading) return this.waterLoading;
+    this.waterLoading = (async () => {
+      try {
+        const path = `${this.app.vault.configDir}/plugins/fangyu/data/water/water.json`;
+        const raw = await this.app.vault.adapter.read(path);
+        const doc: unknown = JSON.parse(raw);
+        if (!isWaterData(doc)) throw new Error("water.json 结构不对");
+        this.water = doc;
+        return true;
+      } catch (e) {
+        console.warn("[fangyu] 水系数据加载失败", e);
+        this.water = null;
+        return false;
+      } finally {
+        this.waterLoading = null;
+        this.invalidate();
+      }
+    })();
+    return this.waterLoading;
+  }
+
+  /** 当前要画的水系；开关关掉或还没加载完时返回 null。 */
+  private waterData(): WaterData | null {
+    return this.plugin.settings.waterLayer === false ? null : this.water;
+  }
+
+  /** 顶栏「水系」章：开关离线河流 / 湖泊。 */
+  async toggleWater(): Promise<void> {
+    const next = this.plugin.settings.waterLayer === false;
+    this.plugin.settings.waterLayer = next;
+    await this.plugin.saveSettings();
+    if (next) {
+      const ok = await this.ensureWater();
+      if (!ok) new Notice("方舆：水系数据缺失（data/water/water.json）");
+    }
+    this.invalidate();
+    this.updateStatus(true);
+  }
+
   /** 当前主题下的地形图层；深色纸上不加纸色晕渲，避免把整张图压黑。
    *  区域细节层只在中近景生效：世界视角只留全球层，避免亚洲出现一块更深的矩形。 */
   private terrainSet(): TerrainLayer[] | null {
@@ -7831,10 +7882,24 @@ private gridBreath(): number {
     if (theme === "dark") return null;
     const factor = theme === "classic" ? 1 : 0.55;
     const detailFade = Math.max(0, Math.min(1, (this.zoom - 3.2) / 1.2));
-    return this.terrainLayers.map((l) => ({
-      ...l,
-      alpha: (l.alpha ?? 0.6) * factor * (l.meta.wrap ? 1 : detailFade),
-    }));
+    const strength = this.plugin.settings.terrainStrength ?? "normal";
+    const mul = strength === "soft" ? 0.78 : strength === "strong" ? 1.28 : 1;
+    // 区域高清补丁（minZoom >= 6）不参与近距离淡出；全球层与 z6 区域层在
+    // 放大到 6.8 以后逐步让位，避免把低分辨率晕渲拉成糊。
+    const highFade = Math.max(0, Math.min(1, (8.4 - this.zoom) / 1.6));
+    return this.terrainLayers
+      .filter((l) => {
+        const z = this.zoom;
+        return (l.meta.minZoom == null || z >= l.meta.minZoom) && (l.meta.maxZoom == null || z <= l.meta.maxZoom);
+      })
+      .map((l) => {
+        const isPatch = (l.meta.minZoom ?? 0) >= 6;
+        const fade = isPatch ? 1 : highFade;
+        return {
+          ...l,
+          alpha: Math.max(0, Math.min(1, (l.alpha ?? 0.6) * factor * (l.meta.wrap ? 1 : detailFade) * mul * fade)),
+        };
+      });
   }
 
   private disableTerrain(msg: string): void {

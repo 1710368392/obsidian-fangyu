@@ -170,6 +170,10 @@ export interface FangyuSettings {
   basemapMode: "outline" | "online";
   /** 简图上的离线纸色地形晕渲；球体/平面都生效，全球覆盖。 */
   terrainRelief?: boolean;
+  /** 地形强度：淡 / 标准 / 强 */
+  terrainStrength?: "soft" | "normal" | "strong";
+  /** 离线河流 / 湖泊（Natural Earth，公有领域） */
+  waterLayer?: boolean;
   /** 历史政区层；数据在 data/history/ */
   historyLayer?: boolean;
   /** 历史范围：auto = 随视野在中国 / 世界之间切换 */
@@ -324,6 +328,8 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   routeOrder: {},
   basemapMode: "outline",
   terrainRelief: false,
+  terrainStrength: "normal",
+  waterLayer: true,
   historyLayer: false,
   historyScope: "auto",
   historyFollowYear: true,
@@ -427,6 +433,11 @@ export class FangyuSettingTab extends PluginSettingTab {
         "地形晕渲（离线）",
         "纸色山体阴影，来自公共领域高程数据，不联网。球体与平面都生效；全球覆盖，中国及周边更细；深色主题不显示。",
       ],
+      [
+        "waterLayer",
+        "河流 / 湖泊（离线）",
+        "Natural Earth 公有领域水系，矢量绘制、放大不糊。全球覆盖，中国更细；顶栏「水系」章同源。",
+      ],
       ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
       ["outlineGraticule", "经纬网（平面）", "每 10° 一条，极淡。球体模式另用工具栏的「经纬」按钮。"],
       [
@@ -454,6 +465,22 @@ export class FangyuSettingTab extends PluginSettingTab {
           })
         );
     }
+
+    new Setting(containerEl)
+      .setName("地形强度")
+      .setDesc("纸色晕渲的对比度；觉得太淡选「强」，太抢选「淡」。")
+      .addDropdown((d) =>
+        d
+          .addOption("soft", "淡")
+          .addOption("normal", "标准")
+          .addOption("strong", "强")
+          .setValue(this.plugin.settings.terrainStrength ?? "normal")
+          .onChange(async (v) => {
+            this.plugin.settings.terrainStrength = v as "soft" | "normal" | "strong";
+            await this.plugin.saveSettings();
+            this.plugin.refreshViews();
+          })
+      );
 
     // ---------- 历史政区 ----------
     containerEl.createEl("h3", { text: "历史政区" });

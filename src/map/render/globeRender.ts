@@ -11,6 +11,7 @@ import type { HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
 import type { HistoryMaskStroke } from "../../history/mask";
 import { drawHistoryGlobe, drawHistoryLegend } from "../../history/render";
 import type { TerrainLayer } from "./terrain";
+import { drawWaterGlobe, type WaterData } from "./water";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
@@ -39,6 +40,8 @@ export interface GlobeRenderCtx {
   readonly focus: { country: string; admin1: string };
   /** 离线地形晕渲；null/空 = 不画 */
   readonly terrain?: TerrainLayer[] | null;
+  /** 离线水系；null = 不画 */
+  readonly water?: WaterData | null;
   /** 历史政区关键帧；null = 不画 */
   readonly history?: HistoryKeyframe | null;
   /** 用户涂抹蒙版（当前帧） */
@@ -377,6 +380,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     drawHistoryGlobe(ctx, p.history, cam, p.unit, p.historyMask ?? []);
     ctx.restore();
   }
+  // 水系：历史填色之上、经纬网与边界之下；矢量按屏幕重画
+  if (p.water) drawWaterGlobe(ctx, p.water, cam, p.unit);
   if (p.history) drawHistoryLegend(ctx, p.historyLegend ?? undefined, p.unit, p.w, p.h);
 
   // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰

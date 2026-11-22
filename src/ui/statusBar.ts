@@ -6,6 +6,8 @@ export interface StatusBarModel {
   basemapMode: "outline" | "online";
   /** 简图地形晕渲开关（只在地形模式/简图下有效） */
   terrainRelief: boolean;
+  /** 离线河流 / 湖泊开关 */
+  waterOn: boolean;
   /** 历史政区：范围 + 当前年份 + 本期事件数 */
   history: {
     label: string;
@@ -64,6 +66,8 @@ export interface StatusBarHost {
   setBasemap(mode: "outline" | "online"): void;
   /** 简图地形晕渲开关 */
   toggleTerrainRelief(): void;
+  /** 离线河流 / 湖泊开关 */
+  toggleWater(): void;
   /** 历史政区：循环到下一 / 上一关键帧（direction 默认 1） */
   cycleHistoryYear(direction?: number): void;
   /** 历史政区：中国 / 世界 / 自动 三档循环 */
@@ -360,6 +364,12 @@ export class StatusBar {
         m.terrainRelief,
         "点一下开关离线纸色地形晕渲（球体 / 平面都生效，全球覆盖）",
         () => this.host.toggleTerrainRelief()
+      );
+      toggleChip(
+        `水系 ${m.waterOn ? "开" : "关"}`,
+        m.waterOn,
+        "点一下开关离线河流 / 湖泊（Natural Earth，公有领域；全球覆盖，中国更细）",
+        () => this.host.toggleWater()
       );
     }
     if (m.history) {

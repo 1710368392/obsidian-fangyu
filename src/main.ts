@@ -459,6 +459,14 @@ export default class FangyuPlugin extends Plugin {
       },
     });
     this.addCommand({
+      id: "toggle-water",
+      name: "河流 / 湖泊：开/关（离线）",
+      callback: async () => {
+        const view = await this.mapView();
+        await view?.toggleWater();
+      },
+    });
+    this.addCommand({
       id: "toggle-history-layer",
       name: "历史政区：开/关",
       callback: async () => {
