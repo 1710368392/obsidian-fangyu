@@ -29,15 +29,24 @@ const MICRO_SKIP = new Set(["香港", "澳门"]);
 
 /** 国名注记（②③）：**一帧里最先占位**的一层——比省名/一级区名都大一号，
  *  带白衬底；够宽（minPx）且中心在视口内才画，放不下就跳过。
- *  中国与外国同一套规则（中国名锚在 boundsMain 中心，外国锚在主集群中心）。 */
+ *  中国与外国同一套规则（中国名锚在 boundsMain 中心，外国锚在主集群中心）。
+ *  dot 项是小国兜底：轮廓小到没有注记空间，画「点 + 小一号的名字」。 */
 export function drawCountryLabels(
   ctx: CanvasRenderingContext2D,
   f: ViewFrame,
   items: CountryLabelItem[],
-  opts: { dim?: number; markers?: LabelMarker[]; placed?: Array<[number, number, number, number]>; minPx?: number } = {}
+  opts: {
+    dim?: number;
+    markers?: LabelMarker[];
+    placed?: Array<[number, number, number, number]>;
+    minPx?: number;
+    /** 缩放交接的整体不透明度（G1：国名 5.4→6.2 淡出） */
+    alpha?: number;
+  } = {}
 ): number {
   const dim = opts.dim ?? 1;
-  if (!items.length || dim <= 0.004) return 0;
+  const fade = clamp(opts.alpha ?? 1, 0, 1);
+  if (!items.length || dim <= 0.004 || fade <= 0.004) return 0;
   const minPx = opts.minPx ?? 120;
 
   ctx.save();
@@ -53,10 +62,47 @@ export function drawCountryLabels(
 
   let drawn = 0;
   for (const it of [...items].sort((a, b) => b.wpx - a.wpx)) {
-    if (it.wpx < minPx) continue;
+    // 小国兜底不看宽度：它本来就没有「够宽」的时候；点与名字必须成对出现，
+    // 单独一个点会被读成用户标点，所以放不下名字时整条跳过。
+    if (!it.dot && it.wpx < minPx) continue;
     const s = f.project(it.lng, it.lat);
     if (s.visible === false) continue;
     if (s.x < 30 || s.x > f.w - 30 || s.y < 22 || s.y > f.h - 22) continue;
+
+    if (it.dot) {
+      const size = 11;
+      ctx.font = `${size}px ${SERIF}`;
+      const tw = ctx.measureText(it.zh).width;
+      const bh = size + 5;
+      const x0 = s.x + 5;
+      const cand: [number, number, number, number] = [s.x - 3, s.y - bh / 2, tw + 11, bh];
+      if (cand[0] < 4 || cand[0] + cand[2] > f.w - 4 || cand[1] < 2 || cand[1] + cand[3] > f.h - 2) continue;
+      if (placed.some((r) => boxesOverlap(cand, r))) continue;
+      placed.push(cand);
+      ctx.save();
+      ctx.globalAlpha = fade;
+      // 点的白圈衬底 + 墨点：和国名同一套「纸墨」语言，不抢标点的视觉重量
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = HALO_TEXT;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = labelText((0.75 * dim).toFixed(3));
+      ctx.fill();
+      ctx.textAlign = "left";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = HALO_TEXT;
+      ctx.strokeText(it.zh, x0, s.y);
+      ctx.fillStyle = labelText((0.8 * dim).toFixed(3));
+      ctx.fillText(it.zh, x0, s.y);
+      ctx.restore();
+      ctx.textAlign = "center";
+      drawn++;
+      continue;
+    }
+
     ctx.font = `600 14px ${SERIF}`;
     const bw = ctx.measureText(it.zh).width + 16;
     const bh = 21;
@@ -76,12 +122,15 @@ export function drawCountryLabels(
       break;
     }
     if (!ok) continue;
+    ctx.save();
+    ctx.globalAlpha = fade;
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
     ctx.strokeStyle = HALO_TEXT;
     ctx.strokeText(it.zh, tx, ty);
     ctx.fillStyle = labelText((0.85 * dim).toFixed(3));
     ctx.fillText(it.zh, tx, ty);
+    ctx.restore();
     drawn++;
   }
   ctx.restore();
@@ -104,6 +153,8 @@ export function drawForeignLabels(
     minAreaPx?: number;
     /** 字号：聚焦态 12，世界视图可降到 11（比国名小一档） */
     size?: number;
+    /** 缩放交接的整体不透明度（G1：一级区名 5.4→6.2 淡入） */
+    alpha?: number;
   } = {}
 ) {
   // 提前退出也要报数：调用方把返回值直接记进 labelInfo.foreign（画了几颗），
@@ -111,7 +162,10 @@ export function drawForeignLabels(
   if (!areas.length) return 0;
   const pxPerDeg = (256 * Math.pow(2, f.zoom)) / 360;
   const dim = opts.dim ?? 1;
-  if (dim <= 0.004) return 0;
+  const fade = clamp(opts.alpha ?? 1, 0, 1);
+  // 淡入初期先不占位：alpha 太低时把位置让给还在淡出的国名，避免「看不见的字
+  // 把看得见的字挤走」。0.16 与省名那一档一致。
+  if (dim <= 0.004 || fade < 0.16) return 0;
 
   ctx.save();
   ctx.textAlign = "center";
@@ -159,11 +213,14 @@ export function drawForeignLabels(
     if (!ok) continue;
 
     // 白描边衬底（R2.3 C4）：压在省界/海岸上也读得清
+    ctx.save();
+    ctx.globalAlpha = fade;
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
     ctx.strokeStyle = HALO_TEXT;
     ctx.strokeText(a.zh, tx, ty);
     ctx.fillText(a.zh, tx, ty);
+    ctx.restore();
     drawn++;
   }
   ctx.restore();
@@ -225,6 +282,8 @@ export interface LabelOptions {
   /** 共享占位表：一帧里「国名 → 中国省名 → 外国一级区名」依次占位，
    *  后来的避开先来的（三者各自调用，但占位是同一张表）。 */
   placed?: Array<[number, number, number, number]>;
+  /** 缩放交接的整体不透明度（G1：一级区名 5.4→6.2 淡入） */
+  alpha?: number;
 }
 
 /** 国名注记条目 */
@@ -234,6 +293,8 @@ export interface CountryLabelItem {
   lat: number;
   /** 屏幕宽度（px）：大的先占位 */
   wpx: number;
+  /** 小国兜底：没有轮廓可画时用「点 + 小一号名字」占位 */
+  dot?: boolean;
 }
 
 /** 小盘省的淡入区间：到这个缩放已全显 */
@@ -266,7 +327,8 @@ export function drawProvinceLabels(
   const pxPerDeg = (256 * Math.pow(2, f.zoom)) / 360;
   const dim = opts.dim ?? 1;
   const mix = clamp(opts.tierMix ?? 1, 0, 1);
-  if (dim <= 0.004) return 0;
+  const fade = clamp(opts.alpha ?? 1, 0, 1);
+  if (dim <= 0.004 || fade <= 0.004) return 0;
   const fadeIn = zoomFadeIn(f.zoom);
 
   ctx.save();
@@ -295,7 +357,7 @@ export function drawProvinceLabels(
     const base = tier === 0 ? 1 : mix + (1 - mix) * fadeIn;
     const alpha = base * dim;
     // 太淡就先让位给常显层，等淡入到看得清再冒出来
-    if (alpha < 0.16) continue;
+    if (alpha * fade < 0.16) continue;
     // 屏幕上太小就不标，避免字挤成一团
     if (Math.sqrt(p.weight) * pxPerDeg < 18) continue;
 
@@ -325,11 +387,14 @@ export function drawProvinceLabels(
     if (!ok) continue;
 
     // 白描边衬底（R2.3 C4）：压在省界/海岸上也读得清（聚合气泡组名早就这么干了）
+    ctx.save();
+    ctx.globalAlpha = fade;
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
     ctx.strokeStyle = HALO_TEXT;
     ctx.strokeText(p.short, tx, ty);
     ctx.fillText(p.short, tx, ty);
+    ctx.restore();
     drawn++;
   }
   ctx.restore();

@@ -5,6 +5,7 @@
  */
 import { latToWorldY, lngToWorldX, TILE } from "../../geo/mercator";
 import { globeProject, traceGlobeRing, type GlobeCam } from "../globe";
+import { waterRankLimit } from "../lod";
 
 export interface WaterRiver {
   n: string;
@@ -63,17 +64,10 @@ export function isWaterData(doc: unknown): doc is WaterData {
   return d.rivers.every(okFeature) && d.lakes.every(okFeature);
 }
 
-/** 当前缩放允许的最大 scalerank：越小越少，先粗后细。 */
-function rankLimit(zoom: number): number {
-  if (zoom < 2.6) return 2;
-  if (zoom < 3.6) return 4;
-  if (zoom < 5.2) return 7;
-  return 10;
-}
-
+/** 当前缩放允许的最大 scalerank 由统一层级表给（见 lod.ts · G1）。 */
 function showAt(f: { r: number; z: number }, zoom: number): boolean {
   // 稍微提前放出下一档细节：中国视角就能看到主要支流，而不是等到很近才出现。
-  return f.z <= zoom + 0.9 && f.r <= rankLimit(zoom);
+  return f.z <= zoom + 0.9 && f.r <= waterRankLimit(zoom);
 }
 
 function riverWidth(rank: number, zoom: number, unit: number): number {

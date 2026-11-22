@@ -1,8 +1,9 @@
 import { Place } from "../../index/placeIndex";
-import { MIN_COUNTRY_LABEL_PX } from "../lod";
+import { MIN_COUNTRY_LABEL_PX, zoomTier } from "../lod";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { Outline } from "../outline";
+import { SmallCountry } from "../smallCountries";
 import { WorldAdmin1, WorldAdmin1Area, WorldOutline } from "../worldOutline";
 import {
   CountryLabelItem,
@@ -26,6 +27,8 @@ export interface LabelRenderCtx {
   readonly outline: Outline | null;
   readonly world: WorldOutline | null;
   readonly worldAdmin1: WorldAdmin1 | null;
+  /** 110m 底图缺收的小国兜底；null = 未加载（不画点，不影响其余注记） */
+  readonly smallCountries: SmallCountry[] | null;
   /** 播放中把注记压暗：player.playing ? 0.3 : 1 */
   readonly dim: number;
   readonly labelMix: number;
@@ -54,18 +57,21 @@ export function renderProvinceLabels(ctx: CanvasRenderingContext2D, p: LabelRend
     markers: p.markers,
     tierMix: p.labelMix,
     placed: p.placed,
+    alpha: zoomTier(p.zoom).admin1Label,
   });
 }
 
 /** 国名注记（③）：中国 + 够宽的在屏外国，锚在各自主集群中心 */
 function countryLabelItems(p: LabelRenderCtx): CountryLabelItem[] {
   const out: CountryLabelItem[] = [];
+  const seen = new Set<string>();
   const pxPerDeg = (256 * Math.pow(2, p.zoom)) / 360;
   const cosAt = (lat: number) => (p.globeActive ? Math.cos((lat * Math.PI) / 180) : 1);
   const b = p.outline?.boundsMain;
   if (b) {
     const midLat = (b.minLat + b.maxLat) / 2;
     const spanLng = b.maxLng - b.minLng;
+    seen.add("中国");
     out.push({
       zh: "中国",
       lng: (b.minLng + b.maxLng) / 2,
@@ -82,8 +88,17 @@ function countryLabelItems(p: LabelRenderCtx): CountryLabelItem[] {
       const midLat = (c.latMin + c.latMax) / 2;
       const wpx = c.halfSpanLng * 2 * pxPerDeg * cosAt(midLat);
       if (wpx < MIN_COUNTRY_LABEL_PX) continue;
+      seen.add(zh);
       out.push({ zh, lng: c.centerLng, lat: midLat, wpx });
     }
+  }
+  // 小国兜底：110m 没有它们，10m 里的轮廓也永远过不了国名宽度门槛。
+  // 已出现过的名字不重复（10m 数据里同一个国家也在 countries 里）。
+  for (const c of p.smallCountries ?? []) {
+    const zh = countryZh(c.n);
+    if (seen.has(zh)) continue;
+    seen.add(zh);
+    out.push({ zh, lng: c.lng, lat: c.lat, wpx: c.w * pxPerDeg * cosAt(c.lat), dot: true });
   }
   return out;
 }
@@ -93,6 +108,9 @@ export function renderCountryLabels(
   p: LabelRenderCtx,
   only?: string
 ): void {
+  const alpha = zoomTier(p.zoom).countryLabel;
+  // 6.2 之后国名已完全退场：先在这里退出，别每帧白遍历两百多个国家
+  if (alpha <= 0.004) return;
   const items = only
     ? countryLabelItems(p).filter((x) => x.zh === only)
     : countryLabelItems(p);
@@ -102,6 +120,7 @@ export function renderCountryLabels(
     markers: p.markers,
     placed: p.placed,
     minPx: MIN_COUNTRY_LABEL_PX,
+    alpha,
   });
 }
 
@@ -111,10 +130,15 @@ export function renderForeignLabels(
   p: LabelRenderCtx,
   areas: WorldAdmin1Area[]
 ): void {
+  const alpha = zoomTier(p.zoom).admin1Label;
   p.labelInfo.foreign = paintForeignLabels(ctx, frameOf(p), areas, {
     dim: p.dim,
     markers: p.markers,
     placed: p.placed,
+    // 交接初期只放行面积大的区：半透明的碎州名会变成一片灰噪点，
+    // 等淡入完成（alpha=1）再回到聚焦态原本的 45px 门槛。
+    minAreaPx: 45 + (1 - alpha) * 60,
+    alpha,
   });
 }
 
@@ -126,6 +150,8 @@ export function renderWorldForeignLabels(ctx: CanvasRenderingContext2D, p: Label
   // 大州（西澳大利亚、昆士兰这类）在大陆尺度就该有名字（2026-10-24 用户反馈
   // 「澳大利亚怎么这么空」：原来 zoom<5 一刀切，z4.6 整个大洋洲没有注记）
   if (!p.worldAdmin1) return;
+  const alpha = zoomTier(p.zoom).admin1Label;
+  if (alpha <= 0.004) return;
   const pxPerDeg = (256 * Math.pow(2, p.zoom)) / 360;
   const list = visibleAdmin1Countries(
     p.worldAdmin1,
@@ -147,8 +173,10 @@ export function renderWorldForeignLabels(ctx: CanvasRenderingContext2D, p: Label
       dim: p.dim,
       markers: p.markers,
       placed: p.placed,
-      minAreaPx: 70,
+      // 同聚焦态：淡入初期只留大区，避免半透明碎名糊成一片
+      minAreaPx: 70 + (1 - alpha) * 80,
       size: 11,
+      alpha,
     });
   }
 }

@@ -58,10 +58,66 @@ export const MIN_PROVINCE_PX = 90;
  *  一屏最多七八个，宁可少标也不挤） */
 export const MIN_COUNTRY_LABEL_PX = 150;
 
-/** 一级区注记（中国省名 / 外国一级区名）开始出现的缩放门槛。
- *  低于它只标国名，达到后只标一级区名——避免国名和一堆省名/州名同屏打架；
- *  这也是用户 2026-10-30 的明确预期：看大范围时认国家，放大后认一级区。 */
-export const ADMIN1_LABEL_MIN_ZOOM = 6.0;
+/** 国名 → 一级区名的交接区间（G1，2026-11-23）。
+ *
+ *  原来是 z6 一刀切：国名整层消失、省名整层出现，中间没有过渡。
+ *  现在两套注记在同一区间交叉淡入淡出：5.4 之前国名全显、一级区名全隐；
+ *  5.4–6.2 两者按 smoothstep 互为补集；6.2 之后国名退场、一级区名接手。
+ *  交接期间共用同一张占位表，后来的避开先来的，不会叠字。 */
+export const LABEL_HANDOFF_FROM = 5.4;
+export const LABEL_HANDOFF_TO = 6.2;
+
+/** 统一缩放层级表：所有「这一档显示什么」的唯一出处（G1）。
+ *
+ *  以前阈值散在 lod / water / terrain / render 各处，改一档要顺着几个文件看；
+ *  现在底图精度、注记交接、水系细节、地形区域层都从这里读。
+ *  底图 110m/10m 的滞回单独走 landPrecision（它需要带上一次的状态）。 */
+export interface ZoomTier {
+  /** 国名注记不透明度 0–1（小国兜底的点/名同档） */
+  countryLabel: number;
+  /** 一级区名不透明度 0–1（中国省名 + 外国一级区名） */
+  admin1Label: number;
+  /** 水系 scalerank 上限：越小越少，先粗后细 */
+  waterRank: number;
+  /** 地形区域细节层（非全球 wrap 层）的 alpha 系数 */
+  terrainDetail: number;
+}
+
+function ramp(from: number, to: number, z: number): number {
+  if (to === from) return z >= to ? 1 : 0;
+  const t = Math.max(0, Math.min(1, (z - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+}
+
+/** 地形细节层淡入：3.2 开始、4.4 全显（全球层不受它影响） */
+export function terrainDetailAlpha(zoom: number): number {
+  return ramp(3.2, 4.4, zoom);
+}
+
+/** 水系细节档：2.6 / 3.6 / 5.2 三档，与注记、底图同一张表 */
+export function waterRankLimit(zoom: number): number {
+  if (zoom < 2.6) return 2;
+  if (zoom < 3.6) return 4;
+  if (zoom < 5.2) return 7;
+  return 10;
+}
+
+export function zoomTier(zoom: number): ZoomTier {
+  const handoff = ramp(LABEL_HANDOFF_FROM, LABEL_HANDOFF_TO, zoom);
+  return {
+    countryLabel: 1 - handoff,
+    admin1Label: handoff,
+    waterRank: waterRankLimit(zoom),
+    terrainDetail: terrainDetailAlpha(zoom),
+  };
+}
+
+/** 世界底图屏幕精度：z≥4.8 换 10m；已经是 10m 时要缩到 4.55 以下才退回
+ *  110m（滞回 0.25 档，防止门槛附近来回缩放反复换底图）。 */
+export function landPrecision(zoom: number, current: 110 | 10): 110 | 10 {
+  if (current === 10) return zoom >= WORLD_HIRES_ZOOM - WORLD_HIRES_HYST ? 10 : 110;
+  return zoom >= WORLD_HIRES_ZOOM ? 10 : 110;
+}
 
 /** 环抽稀：按「离上一个保留点 ≥ eps 度（欧氏，经纬度近似）」保留顶点。
  *  用于把 10m 国界环压到约 1/3 点数（世界层逐帧 trace 的预算）。

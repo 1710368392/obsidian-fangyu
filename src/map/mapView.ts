@@ -61,7 +61,7 @@ import {
 } from "../settings";
 import { BookmarkManagerModal, BookmarkNameModal } from "../ui/bookmarkModal";
 import { isRouteLocked, layerMatches, resolveLayerOf, routeLayerOf } from "./layers";
-import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, WORLD_HIRES_HYST, WORLD_HIRES_ZOOM, WORLD_LOD_MAX_ZOOM, ZOOM_LOD } from "./lod";
+import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, WORLD_LOD_MAX_ZOOM, ZOOM_LOD, landPrecision, terrainDetailAlpha } from "./lod";
 import {
   GRID_COARSE,
   GRID_FINE,
@@ -77,6 +77,7 @@ import { lineUnit } from "./units";
 import { advanceFlowPhase, bboxOnScreen, flowShouldRun } from "./flowGate";
 import { loadOutline, Outline } from "./outline";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, dropWorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
+import { SmallCountry, loadSmallCountries } from "./smallCountries";
 import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
 import { visibleAdmin1Countries } from "./admin1";
 import { countryZh } from "./countryNames";
@@ -386,6 +387,9 @@ export class FangyuMapView extends ItemView {
   /** 世界边界（洲 / 国 两层用），首次需要时才加载 */
   private world: WorldOutline | null = null;
   private worldLoading = false;
+  /** 110m 缺收的小国注记兜底（G1）：和世界边界一样首次需要时才读 */
+  private smallCountries: SmallCountry[] | null = null;
+  private smallCountriesLoading = false;
   /** 世界轮廓的在飞 promise：让 await 能等到真正落地（见 ensureWorld） */
   private worldPromise: Promise<WorldOutline | null> | null = null;
   /** 10m 底图在飞标记：syncWorldPrecision 防止每帧重复触发加载 */
@@ -5814,6 +5818,8 @@ private gridBreath(): number {
     // 世界底图精度随缩放换档（z≥4.8 用 10m，低缩放回 110m）。同步态零开销，
     // 异步切换落地后自己 invalidate 补帧
     void this.syncWorldPrecision();
+    // 小国兜底注记（G1）：110m 没收录的小国至少有点和名字，首次读一次小文件
+    if (this.plugin.settings.outlineLabels) void this.ensureSmallCountries();
 
     if (this.globeActive) {
       // 球模式：整帧地理内容裁进球盘。陆地/经纬网/路线/标记不管因为什么原因
@@ -6088,6 +6094,7 @@ private gridBreath(): number {
       outline: this.outline,
       world: this.world,
       worldAdmin1: this.worldAdmin1,
+      smallCountries: this.smallCountries,
       dim: this.player?.playing ? 0.3 : 1,
       labelMix: this.labelMix,
       placed: this.labelPlaced,
@@ -8026,7 +8033,7 @@ private gridBreath(): number {
     const theme = paletteTheme();
     if (theme === "dark") return null;
     const factor = theme === "classic" ? 1 : 0.55;
-    const detailFade = Math.max(0, Math.min(1, (this.zoom - 3.2) / 1.2));
+    const detailFade = terrainDetailAlpha(this.zoom);
     const strength = this.plugin.settings.terrainStrength ?? "normal";
     const mul = strength === "soft" ? 0.78 : strength === "strong" ? 1.28 : 1;
     // 区域高清补丁（minZoom >= 6）不参与近距离淡出；全球层与 z6 区域层在
@@ -8632,6 +8639,18 @@ private gridBreath(): number {
     await this.worldPromise;
   }
 
+  /** 小国注记兜底（G1）：只读一次，失败不影响其他注记 */
+  private async ensureSmallCountries() {
+    if (this.smallCountries || this.smallCountriesLoading) return;
+    this.smallCountriesLoading = true;
+    const list = await loadSmallCountries(this.app);
+    this.smallCountriesLoading = false;
+    if (list) {
+      this.smallCountries = list;
+      this.invalidate();
+    }
+  }
+
   /** 世界底图精度随缩放同步：z≥WORLD_HIRES_ZOOM 换 10m，低于（滞回）回 110m。
    *
    *  每帧调一次，同步时只比较一次 precision，零开销；切换本身是异步加载，
@@ -8642,7 +8661,7 @@ private gridBreath(): number {
     trace("syncPrec", `zoom=${this.zoom.toFixed(2)}`);
     if (this.renderingPlate || this.stillExport) return;
     if (this.currentWorld || this.basemap !== "outline") return;
-    const want10 = this.zoom >= WORLD_HIRES_ZOOM;
+    const want10 = landPrecision(this.zoom, this.world?.precision === 10 ? 10 : 110) === 10;
     const have10 = this.world?.precision === 10;
     if (want10 === have10) return;
     fyDiag.syncPrecLoad++;
@@ -8655,7 +8674,7 @@ private gridBreath(): number {
       try {
         const w10 = await loadWorldOutline(this.app, 10);
         // 等待期间用户可能已经缩回去（滞回下沿），别把 10m 硬塞给低缩放帧
-        if (w10 && this.zoom >= WORLD_HIRES_ZOOM - WORLD_HIRES_HYST) {
+        if (w10 && landPrecision(this.zoom, 10) === 10) {
           this.world = w10;
           this.worldHiresFailAt = 0;
           this.invalidate();
@@ -8673,7 +8692,7 @@ private gridBreath(): number {
       this.worldLowLoading = true;
       try {
         const w110 = await loadWorldOutline(this.app, 110);
-        if (this.zoom < WORLD_HIRES_ZOOM - WORLD_HIRES_HYST && w110) {
+        if (landPrecision(this.zoom, 110) === 110 && w110) {
           this.world = w110;
           this.worldLowFailAt = 0;
           // 10m 缓存扔掉：常驻会让 GC 抖动（图版导出需要时自己会再要）
@@ -8809,10 +8828,13 @@ private gridBreath(): number {
   }
 
   private async ensureWorldAdmin1() {
-    if (this.worldAdmin1) return;
+    if (this.worldAdmin1 || this.worldAdmin1Loading) return;
     this.worldAdmin1Loading = true;
     try {
       this.worldAdmin1 = await loadWorldAdmin1(this.app);
+      // 数据到位必须补一帧：一级区界与注记都靠它，没有 invalidate 时要等用户
+      // 下一次平移/缩放才长出来（G1 实测：交叉淡入偶尔整段空白）
+      if (this.worldAdmin1) this.invalidate();
       // 聚焦指向某个外国时，取景要等 world（国界包围盒）和 admin1（省包围盒）都到位。
       // 数据晚到一步，取景就早跑一步，结果落在全世界——这里补一次。
       const f = this.plugin.effectiveFocus;

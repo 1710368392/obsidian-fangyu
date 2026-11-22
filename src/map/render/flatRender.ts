@@ -3,7 +3,7 @@ import { lngBoxVisible, visibleWorldCopies } from "../../geo/wrap";
 import { OutlineLevels } from "../../settings";
 import { Outline } from "../outline";
 import { Admin2Data, Admin3Province } from "../remoteOutline";
-import { ADMIN1_LABEL_MIN_ZOOM, MIN_PROVINCE_PX } from "../lod";
+import { MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, SEA, admin1Border } from "../palette";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
@@ -211,10 +211,11 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.restore();
       }
       // 外国一级区中文注记（F5）：大范围先标国名，放大到一级区尺度才换成区名。
-      // 与一级区内界同受「省」开关管，再受「省名」开关管
+      // 与一级区内界同受「省」开关管，再受「省名」开关管。G1 起不是硬切：
+      // 两个注记函数各自按 zoomTier 的 5.4–6.2 交接区间淡入淡出。
       if (p.labelsOn) {
-        if (p.zoom < ADMIN1_LABEL_MIN_ZOOM) p.drawCountryLabels(ctx, countryZh(fc));
-        else if (fc1) p.drawForeignLabels(ctx, fc1.areas);
+        p.drawCountryLabels(ctx, countryZh(fc));
+        if (fc1) p.drawForeignLabels(ctx, fc1.areas);
       }
     }
     if (p.scaleBarOn) p.drawScaleBar(ctx);
@@ -486,14 +487,13 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     ctx.restore();
   }
 
-  // 历史政区开启时收起现代国名/省名，避免「中国」等现代标签压住战国政权名
+  // 历史政区开启时收起现代国名/省名，避免「中国」等现代标签压住战国政权名。
+  // G1 起国名与一级区名在 5.4–6.2 交叉淡入淡出，不再按 z6 硬切；各注记函数
+  // 自己读 zoomTier 决定淡出/淡入，这里只管调用顺序（国名先占位）。
   if (p.labelsOn && !p.history) {
-    if (p.zoom < ADMIN1_LABEL_MIN_ZOOM) {
-      p.drawCountryLabels(ctx);
-    } else {
-      p.drawProvinceLabels(ctx);
-      if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
-    }
+    p.drawCountryLabels(ctx);
+    p.drawProvinceLabels(ctx);
+    if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
   }
 
   if (showInset) ctx.restore();

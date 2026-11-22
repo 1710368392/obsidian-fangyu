@@ -6,6 +6,7 @@
  *  （globeTerrain.ts），功能不受影响。
  */
 import { globeRadius, type GlobeCam } from "../globe";
+import { terrainDetailAlpha } from "../lod";
 import type { TerrainLayer } from "./terrain";
 
 type GL = WebGL2RenderingContext;
@@ -286,7 +287,7 @@ export function drawGlobeTerrainGL(
   if (!init() || !gl || !glCanvas || !prog || !vao || !loc) return fail("init");
 
   const detailLayer = layers.find((l) => !l.meta.wrap) ?? null;
-  const detailFade = detailLayer ? Math.max(0, Math.min(1, (cam.zoom - 3.2) / 1.2)) : 0;
+  const detailFade = detailLayer ? terrainDetailAlpha(cam.zoom) : 0;
   const gTex = upload(global.image, global.meta, 4096, true);
   if (!gTex) return fail("texture");
   const dTex = detailLayer && detailFade > 0 ? upload(detailLayer.image, detailLayer.meta, 3072, false) : null;

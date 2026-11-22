@@ -9,6 +9,7 @@
  *  只在相机/尺寸变化时重算；相机静止时直接复用缓存。
  */
 import { globeRadius, type GlobeCam } from "../globe";
+import { terrainDetailAlpha } from "../lod";
 import type { TerrainLayer } from "./terrain";
 
 const D2R = Math.PI / 180;
@@ -218,7 +219,7 @@ export function drawGlobeTerrain(
   const detailLayer = layers.find((l) => !l.meta.wrap) ?? null;
   const texG = textureOf(global.image, global.meta);
   const detailMeta = detailLayer?.meta;
-  const detailFade = detailMeta ? Math.max(0, Math.min(1, (cam.zoom - 3.2) / 1.2)) : 0;
+  const detailFade = detailMeta ? terrainDetailAlpha(cam.zoom) : 0;
   const detail: Detail | null =
     detailLayer && detailMeta?.bounds && detailFade > 0
       ? {

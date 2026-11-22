@@ -311,7 +311,10 @@ export async function loadWorldOutline(app: App, precision = 110): Promise<World
 
   const job = (async () => {
     try {
-      const file = precision >= 10 ? "world-outline-10m.json" : "world-outline.json";
+      // 精度只有 110 / 10 两档。**别写 `>= 10`**：110 也满足，低缩放会误读
+      // 10m 文件，缓存键 110 里装的是 10m 数据 —— syncWorldPrecision 每帧都
+      // 以为「还是 10m」，反复降档、反复删 10m 缓存，永远退不回 110m（G1 实测）。
+      const file = precision === 10 ? "world-outline-10m.json" : "world-outline.json";
       const path = `${app.vault.configDir}/plugins/fangyu/data/${file}`;
       const data = JSON.parse(await app.vault.adapter.read(path)) as RawFile;
 
