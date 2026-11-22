@@ -675,8 +675,8 @@ export class FangyuSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("数据来源与许可")
       .setDesc(
-        "geoBoundaries（逐国许可不同，多数 CC BY 4.0 / PDDL）。导入后请保留来源与署名；" +
-          "公开分发数据包前请按来源许可处理。",
+        "geoBoundaries（逐国许可不同，多数 CC BY 4.0 / PDDL）。下载路径：选国家 → ADM2 → simplified GeoJSON。" +
+          "导入后请保留来源与署名；公开分发数据包前请按来源许可处理。",
       )
       .addButton((b) =>
         b.setButtonText("打开 geoBoundaries").onClick(() => window.open("https://www.geoboundaries.org/", "_blank"))
