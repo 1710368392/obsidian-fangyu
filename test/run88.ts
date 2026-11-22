@@ -1,6 +1,6 @@
 // 第 88 组：历史轨比例尺（按时期长短分宽、短时期保底、年份往返、空档处理）。
 import fs from "node:fs";
-import { buildRailScale, HISTORY_RAIL_MIN_SHARE, type HistoryPack } from "../src/history/pack";
+import { buildRailScale, HISTORY_RAIL_MIN_SHARE, playStartIndex, type HistoryPack } from "../src/history/pack";
 
 let pass = 0;
 let fail = 0;
@@ -136,6 +136,24 @@ for (const file of ["data/history/china.json", "data/history/world.json"]) {
     if (Math.abs(s.yearAt(s.progressOf(k.year)) - k.year) > 1) rt = false;
   }
   ok(rt, `${file} 关键帧年份可往返`);
+}
+
+// ---- 5. 播放起点：两帧之间要取下一帧，不能返回 -1 ----
+{
+  const pack = packOf([
+    { name: "前段", from: -1000, to: -600 },
+    { name: "后段", from: -599, to: 1000 },
+  ]);
+  // 合成包只有起点 / 终点两帧，直接用真实中国包的帧序更贴近现场
+  const real = fs.existsSync("data/history/china.json")
+    ? (JSON.parse(fs.readFileSync("data/history/china.json", "utf8")) as HistoryPack)
+    : pack;
+  const years = real.keyframes.map((k) => k.year);
+  const idx = (y: number) => years.indexOf(y);
+  ok(playStartIndex(real, -403) === idx(-403), "正好在关键帧上：返回该帧");
+  ok(playStartIndex(real, -500) === idx(-403), "落在两帧之间：返回下一帧", `得到 ${playStartIndex(real, -500)}`);
+  ok(playStartIndex(real, -300) === idx(-221), "落在 386..323 一带：返回其后的第一帧", `得到 ${playStartIndex(real, -300)}`);
+  ok(playStartIndex(real, 3000) === -1, "超过最后一帧：返回 -1");
 }
 
 console.log(`历史轨比例尺：${pass} 项通过，${fail} 项失败`);

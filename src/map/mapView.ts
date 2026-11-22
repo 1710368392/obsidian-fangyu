@@ -154,6 +154,7 @@ import {
   historyYearLabel,
   isHistoryPack,
   nextKeyframe,
+  playStartIndex,
   prevKeyframe,
   resolveKeyframe,
   type HistoryKeyframe,
@@ -8068,14 +8069,23 @@ private gridBreath(): number {
     }
     const pack = this.historyPackNow();
     if (!pack) return;
+    const start = playStartIndex(pack, this.historyYearOf(pack));
+    if (start < 0 || start >= pack.keyframes.length - 1) {
+      this.stopHistoryPlay();
+      return;
+    }
+    // 用户可能把轨道拖到了两帧之间；播放从下一帧起步，而不是立刻停住。
+    if (pack.keyframes[start].year !== this.historyYearOf(pack)) {
+      this.historyYears[pack.id] = pack.keyframes[start].year;
+      this.invalidate();
+    }
     this.historyPlayTimer = window.setInterval(() => {
       const p = this.historyPackNow();
       if (!p) {
         this.stopHistoryPlay();
         return;
       }
-      const cur = this.historyYearOf(p);
-      const i = p.keyframes.findIndex((k) => k.year === cur);
+      const i = playStartIndex(p, this.historyYearOf(p));
       if (i < 0 || i >= p.keyframes.length - 1) {
         this.stopHistoryPlay();
         return;

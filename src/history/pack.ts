@@ -169,6 +169,17 @@ export function frameIndex(pack: HistoryPack, year: number): number {
   return kf ? pack.keyframes.findIndex((k) => k.year === kf.year) : -1;
 }
 
+/** 播放起点：年份正好在关键帧上就用它，否则取下一帧；没有下一帧返回 -1。
+ *
+ *  `frameIndex` 对两帧之间的年份返回 -1；历史播放如果直接拿它找起点，
+ *  用户把轨道拖到「前500」这种非关键帧年份后按播放，会立刻停住。
+ */
+export function playStartIndex(pack: HistoryPack, year: number): number {
+  const exact = pack.keyframes.findIndex((k) => k.year === year);
+  if (exact >= 0) return exact;
+  return pack.keyframes.findIndex((k) => k.year > year);
+}
+
 /** 循环取下一关键帧（到末尾回第一帧）。 */
 export function nextKeyframe(pack: HistoryPack, year: number): HistoryKeyframe {
   const kfs = pack.keyframes;
