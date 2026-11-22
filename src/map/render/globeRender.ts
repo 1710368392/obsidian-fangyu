@@ -6,6 +6,7 @@ import { GlobeCam, globeBoxOnScreen, globeBoxVisible, globeGraticule, globeProje
 import { ADMIN1_LABEL_MIN_ZOOM, MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
 import { drawGlobeTerrain } from "./globeTerrain";
+import { drawGlobeTerrainGL } from "./globeTerrainGL";
 import type { TerrainLayer } from "./terrain";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
@@ -342,9 +343,12 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     ctx.restore();
   }
 
-  // 地形晕渲：陆地填充之后、经纬网/省界/海岸线之前；聚焦时不画
+  // 地形晕渲：陆地填充之后、经纬网/省界/海岸线之前；聚焦时不画。
+  // 优先 GPU（拖拽也是全分辨率），WebGL 不可用时退回 CPU 分块版。
   if (p.terrain && !fc && !fa && anyBoundaryLevel(lv)) {
-    drawGlobeTerrain(ctx, p.terrain, cam, p.w, p.h, p.rotating, p.refineTerrain);
+    if (!drawGlobeTerrainGL(ctx, p.terrain, cam, p.w, p.h)) {
+      drawGlobeTerrain(ctx, p.terrain, cam, p.w, p.h, p.rotating, p.refineTerrain);
+    }
   }
 
   // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰
