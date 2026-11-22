@@ -184,6 +184,17 @@ export default class FangyuPlugin extends Plugin {
           },
           // UI 探针：拆分后用来确认坞/图层行/状态栏真的渲染出来了
           ui: {
+            timebar: document.querySelectorAll(".fy-timebar").length,
+            historyRail: document.querySelectorAll(".fy-history-rail").length,
+            historyPlay: (() => {
+              const el = document.querySelector(".fy-time-history") as HTMLElement | null;
+              if (!el) return null;
+              return {
+                display: el.style.display || getComputedStyle(el).display,
+                text: (el.textContent || "").trim(),
+                title: el.title,
+              };
+            })(),
             railIcons: document.querySelectorAll(".fy-rt").length,
             layerRows: document.querySelectorAll(".fy-layer-row").length,
             layerItems: document.querySelectorAll(".fy-layer-item").length,

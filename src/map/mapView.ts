@@ -148,7 +148,6 @@ import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { isTerrainSetMeta, type TerrainLayer } from "./render/terrain";
 import {
-  buildRailScale,
   clampHistoryYear,
   historyScopeOf,
   historyYearLabel,
@@ -453,16 +452,8 @@ export class FangyuMapView extends ItemView {
   private historyLoading: Promise<boolean> | null = null;
   private historyFailed = false;
   private historyYears: Record<string, number> = {};
-  /** 历史时间轨（第二时间轴） */
-  private historyRail?: HTMLElement;
-  private historyRailTrack?: HTMLElement;
-  private historyRailPeriods?: HTMLElement;
-  private historyRailMarks?: HTMLElement;
-  private historyRailThumb?: HTMLElement;
-  private historyRailYear?: HTMLElement;
-  private historyRailScope?: HTMLElement;
-  private historyRailPlay?: HTMLElement;
-  private historyRailKey = "";
+  /** 时间条右侧的历史播放按钮（历史层开启时才出现） */
+  private historyPlayBtn?: HTMLButtonElement;
   private historyPlayTimer = 0;
   /** 涂抹蒙版 */
   private historyPaintOn = false;
@@ -643,7 +634,6 @@ export class FangyuMapView extends ItemView {
     this.buildEmptyCta();
 
     this.buildTimeBar();
-    this.buildHistoryRail();
     this.buildTracks();
     this.buildRouteEditBar();
     this.buildConnectBar();
@@ -2289,6 +2279,15 @@ export class FangyuMapView extends ItemView {
     this.wireRangeHandle(this.rangeA, "a");
     this.wireRangeHandle(this.rangeB, "b");
 
+    // 历史政区播放：与主播放分开，只在历史层开启时出现
+    const histPlay = bar.createEl("button", { cls: "fy-btn fy-time-history", text: "史▶" });
+    this.historyPlayBtn = histPlay;
+    histPlay.title = "历史政区：按关键帧播放 / 暂停";
+    histPlay.onclick = () => {
+      histPlay.blur();
+      this.toggleHistoryPlay();
+    };
+
     // 轨道面板开关（方案 C）：贴着播放控制——年份轴和轨道是同一个时间域的两层皮
     const trk = bar.createEl("button", { cls: "fy-btn fy-time-tracks", text: "▤ 演出台" });
     this.trkBtn = trk;
@@ -3086,7 +3085,7 @@ export class FangyuMapView extends ItemView {
       cycleDepth: () => this.cycleOutlineDepth(),
       setBasemap: (mode) => this.setBasemap(mode),
       toggleTerrainRelief: () => void this.toggleTerrainRelief(),
-      cycleHistoryYear: () => this.cycleHistoryYear(),
+      cycleHistoryYear: (direction?: number) => this.cycleHistoryYear(direction ?? 1),
       cycleHistoryScope: () => this.cycleHistoryScope(),
       openHistoryEvents: () => this.openHistoryEvents(),
       toggleGraticule: () => this.toggleGraticule(),
@@ -3226,8 +3225,18 @@ export class FangyuMapView extends ItemView {
 
   private updateStatus(force = false) {
     this.statusBar?.update(force);
-    this.renderHistoryRail();
+    this.syncHistoryPlayBtn();
     this.syncRouteEditBar();
+  }
+
+  /** 历史播放按钮：历史层关时收起，播放中显示暂停。 */
+  private syncHistoryPlayBtn(): void {
+    const btn = this.historyPlayBtn;
+    if (!btn) return;
+    const on = !!this.plugin.settings.historyLayer;
+    btn.style.display = on ? "" : "none";
+    btn.setText(this.historyPlayTimer ? "史⏸" : "史▶");
+    btn.toggleClass("is-on", !!this.historyPlayTimer);
   }
 
   /** 状态栏右侧情境样式条：实现搬到 ui/styleBar.ts。 */
@@ -7789,7 +7798,6 @@ private gridBreath(): number {
       const ok = !!this.historyPacks.cn || !!this.historyPacks.world;
       if (!ok) this.historyFailed = true;
       else if (missing.length) console.warn("[fangyu] 历史政区包部分缺失", missing);
-      this.historyRailKey = "";
       return ok;
     })();
     try {
@@ -7931,7 +7939,6 @@ private gridBreath(): number {
     const next = order[(order.indexOf(cur) + 1) % order.length];
     this.plugin.settings.historyScope = next;
     void this.plugin.saveSettings();
-    this.historyRailKey = "";
     void this.ensureHistory().then(() => {
       this.invalidate();
       this.updateStatus(true);
@@ -7939,7 +7946,7 @@ private gridBreath(): number {
     new Notice(`方舆：历史范围 → ${next === "auto" ? "自动（随视野）" : next === "cn" ? "中国" : "世界"}`);
   }
 
-  /** 历史时间轨 / 外部入口：设定历史年份。 */
+  /** 外部入口：设定历史年份。 */
   setHistoryYear(year: number, quiet = false): void {
     const pack = this.historyPackNow();
     if (!pack) return;
@@ -7947,119 +7954,6 @@ private gridBreath(): number {
     if (!quiet) new Notice(`方舆：历史政区 → ${historyYearLabel(this.historyYears[pack.id])}`);
     this.invalidate();
     this.updateStatus(true);
-  }
-
-  // ---------- 历史时间轨（第二时间轴） ----------
-
-  private buildHistoryRail(): void {
-    const rail = this.mapWrap.createDiv({ cls: "fy-history-rail is-hidden" });
-    this.historyRail = rail;
-    const scope = rail.createEl("button", { cls: "fy-btn fy-hr-scope", text: "中国" });
-    scope.title = "历史范围：中国 / 世界 / 自动（随视野切换）";
-    scope.onclick = () => {
-      scope.blur();
-      this.cycleHistoryScope();
-    };
-    this.historyRailScope = scope;
-
-    const track = rail.createDiv({ cls: "fy-hr-track" });
-    track.title = "时间轨按时期长短分宽：每个时期至少占 2% 轨宽，短朝代也点得中；拖动定位年份";
-    this.historyRailTrack = track;
-    this.historyRailPeriods = track.createDiv({ cls: "fy-hr-periods" });
-    this.historyRailMarks = track.createDiv({ cls: "fy-hr-marks" });
-    this.historyRailThumb = track.createDiv({ cls: "fy-hr-thumb" });
-
-    const seek = (ev: PointerEvent) => {
-      const pack = this.historyPackNow();
-      if (!pack) return;
-      const rect = track.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const t = clamp((ev.clientX - rect.left) / rect.width, 0, 1);
-      this.historyYears[pack.id] = clampHistoryYear(pack, buildRailScale(pack).yearAt(t));
-      this.invalidate();
-      this.updateStatus();
-    };
-    track.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0) return;
-      ev.preventDefault();
-      track.setPointerCapture(ev.pointerId);
-      seek(ev);
-    });
-    track.addEventListener("pointermove", (ev) => {
-      if (track.hasPointerCapture(ev.pointerId)) seek(ev);
-    });
-    track.addEventListener("pointerup", () => {
-      // no-op：捕获释放由浏览器处理
-    });
-
-    const year = rail.createDiv({ cls: "fy-hr-year", text: "前403" });
-    this.historyRailYear = year;
-    const play = rail.createEl("button", { cls: "fy-btn fy-hr-play", text: "▶" });
-    play.title = "按关键帧播放 / 暂停";
-    play.onclick = () => {
-      play.blur();
-      this.toggleHistoryPlay();
-    };
-    this.historyRailPlay = play;
-  }
-
-  /** 只有内容变了才碰 DOM；每帧调也便宜。 */
-  private renderHistoryRail(force = false): void {
-    const rail = this.historyRail;
-    if (!rail) return;
-    const pack = this.historyPackNow();
-    if (!pack) {
-      rail.addClass("is-hidden");
-      this.historyRailKey = "";
-      return;
-    }
-    const year = this.historyYearOf(pack);
-    const key = `${pack.id}|${year}|${this.plugin.settings.historyScope ?? "auto"}|${!!this.historyPlayTimer}`;
-    if (!force && key === this.historyRailKey) return;
-    this.historyRailKey = key;
-    rail.removeClass("is-hidden");
-    // 时期越长占的宽度越大，但每个时期至少留 2% 轨宽（见 buildRailScale）。
-    const scale = buildRailScale(pack);
-    const pct = (y: number) => clamp(scale.progressOf(y) * 100, 0, 100);
-
-    if (this.historyRailScope) {
-      this.historyRailScope.setText(pack.scope === "world" ? "世界" : "中国");
-      const mode = this.plugin.settings.historyScope ?? "auto";
-      this.historyRailScope.setAttr("data-mode", mode);
-      this.historyRailScope.title =
-        mode === "auto" ? "历史范围：自动（随视野）· 点击切换" : `历史范围：${mode === "cn" ? "中国" : "世界"} · 点击切换`;
-    }
-    if (this.historyRailYear) {
-      const period = pack.periods.find((p) => year >= p.from && year <= p.to);
-      this.historyRailYear.setText(period ? `${historyYearLabel(year)} · ${period.name}` : historyYearLabel(year));
-    }
-    if (this.historyRailPeriods) {
-      this.historyRailPeriods.empty();
-      pack.periods.forEach((p, i) => {
-        // 直接取比例尺段的两端：单年时期（from === to）也有保底宽度，
-        // 不会因为 progressOf(to) === progressOf(from) 被画成零宽。
-        const seg = scale.segments.find((s) => s.period === p.name);
-        const left = seg ? seg.start * 100 : pct(p.from);
-        const right = seg ? seg.end * 100 : pct(p.to);
-        const w = Math.max(0, right - left);
-        const band = this.historyRailPeriods!.createDiv({ cls: "fy-hr-period" });
-        band.style.left = `${left}%`;
-        band.style.width = `${w}%`;
-        band.title = `${p.name} ${historyYearLabel(p.from)}..${historyYearLabel(p.to)}`;
-        band.toggleClass("is-alt", i % 2 === 1);
-        if (w >= 6.5) band.setText(p.name);
-      });
-    }
-    if (this.historyRailMarks) {
-      this.historyRailMarks.empty();
-      for (const k of pack.keyframes) {
-        const mark = this.historyRailMarks.createDiv({ cls: "fy-hr-mark" });
-        mark.style.left = `${pct(k.year)}%`;
-        mark.title = k.label;
-      }
-    }
-    if (this.historyRailThumb) this.historyRailThumb.style.left = `${pct(year)}%`;
-    if (this.historyRailPlay) this.historyRailPlay.setText(this.historyPlayTimer ? "⏸" : "▶");
   }
 
   private toggleHistoryPlay(): void {

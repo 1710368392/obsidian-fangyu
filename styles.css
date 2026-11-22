@@ -1984,7 +1984,8 @@ body.theme-dark .fy-chip-tint {
 .fy-time-play,
 .fy-time-step,
 .fy-time-speed,
-.fy-time-ghost {
+.fy-time-ghost,
+.fy-time-history {
   flex: 0 0 auto;
   padding: 3px 7px;
   border: 1px solid rgba(0, 0, 0, 0.12);
@@ -2005,6 +2006,19 @@ body.theme-dark .fy-chip-tint {
 .fy-time-play.is-on {
   background: var(--fy-accent);
   border-color: var(--fy-accent);
+  color: #fff;
+}
+
+/* 历史政区：按关键帧播放；与故事播放分开 */
+.fy-time-history {
+  min-width: 40px;
+  text-align: center;
+  color: #8c3a2b;
+  border-color: rgba(176, 74, 53, 0.35);
+}
+.fy-time-history.is-on {
+  background: #b04a35;
+  border-color: #b04a35;
   color: #fff;
 }
 
@@ -10218,104 +10232,6 @@ body.theme-dark .prompt.fangyu-modal {
 .fy-bt-rrow .reason { color: var(--color-red); overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- 历史政区 v2：时间轨 / 蒙版 / 配色 ---------- */
-.fy-history-rail {
-  position: relative;
-  z-index: 2;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 2px 18px 0 42px;
-  padding: 3px 9px;
-  background: var(--fy-paper, rgba(250, 250, 243, 0.94));
-  border: 1px solid var(--fy-line-weak, rgba(0, 0, 0, 0.1));
-  border-top: 1px solid var(--fy-line, rgba(0, 0, 0, 0.14));
-  z-index: 3;
-  font-size: 11px;
-  color: var(--fy-ink-2, #5b5448);
-}
-.fy-history-rail.is-hidden { display: none; }
-.is-showmode .fy-history-rail { display: none; }
-.fy-hr-scope {
-  flex: 0 0 auto;
-  padding: 2px 6px;
-  font-size: 10.5px;
-  line-height: 1.2;
-  border: 1px solid var(--fy-line, rgba(0, 0, 0, 0.18));
-  background: transparent;
-  color: var(--fy-ink, #3f3a31);
-  cursor: pointer;
-}
-.fy-hr-scope[data-mode="auto"]::after { content: " · 自动"; opacity: 0.55; }
-.fy-hr-track {
-  position: relative;
-  flex: 1 1 auto;
-  height: 24px;
-  cursor: crosshair;
-  border-left: 1px solid var(--fy-line-weak, rgba(0, 0, 0, 0.12));
-  border-right: 1px solid var(--fy-line-weak, rgba(0, 0, 0, 0.12));
-  overflow: hidden;
-  touch-action: none;
-}
-.fy-hr-periods { position: absolute; inset: 0; }
-.fy-hr-period {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 2px;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: 9px;
-  line-height: 1;
-  color: var(--fy-ink-3, #7a7264);
-  background: rgba(120, 110, 94, 0.06);
-  border-right: 1px solid var(--fy-line-weak, rgba(0, 0, 0, 0.08));
-}
-.fy-hr-period.is-alt { background: rgba(120, 110, 94, 0.12); }
-.fy-hr-marks { position: absolute; inset: 0; pointer-events: none; }
-.fy-hr-mark {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: rgba(74, 68, 58, 0.4);
-}
-.fy-hr-mark::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: -2px;
-  border-left: 2.5px solid transparent;
-  border-right: 2.5px solid transparent;
-  border-top: 4px solid rgba(74, 68, 58, 0.55);
-}
-.fy-hr-thumb {
-  position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 2px;
-  background: #b03a2e;
-  transform: translateX(-1px);
-  pointer-events: none;
-  box-shadow: 0 0 0 1px rgba(250, 250, 243, 0.65);
-}
-.fy-hr-year {
-  flex: 0 0 auto;
-  min-width: 88px;
-  text-align: right;
-  font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-  font-variant-numeric: tabular-nums;
-  color: var(--fy-ink, #3f3a31);
-}
-.fy-hr-play {
-  flex: 0 0 auto;
-  padding: 2px 7px;
-  font-size: 11px;
-}
-
 .fy-maskbar {
   position: absolute;
   left: 50%;

@@ -64,8 +64,8 @@ export interface StatusBarHost {
   setBasemap(mode: "outline" | "online"): void;
   /** 简图地形晕渲开关 */
   toggleTerrainRelief(): void;
-  /** 历史政区：循环到下一关键帧 */
-  cycleHistoryYear(): void;
+  /** 历史政区：循环到下一 / 上一关键帧（direction 默认 1） */
+  cycleHistoryYear(direction?: number): void;
   /** 历史政区：中国 / 世界 / 自动 三档循环 */
   cycleHistoryScope(): void;
   /** 历史政区：打开本期事件 */
@@ -342,7 +342,7 @@ export class StatusBar {
     if (m.solo) chip("单独查看", "fy-chip-act");
     // 地点数在地图左下角标（fy-hud）里有，状态栏不再重复
     // 注记章兼开关（图面面板那组搬到这里）：关的时候也留着，否则没法再打开
-    const toggleChip = (txt: string, on: boolean, title: string, toggle: () => void) => {
+    const toggleChip = (txt: string, on: boolean, title: string, toggle: (ev: MouseEvent) => void) => {
       const b = chips.createEl("button", {
         cls: "fy-chip fy-sb-toggle" + (on ? "" : " off"),
         text: txt,
@@ -351,7 +351,7 @@ export class StatusBar {
       b.onclick = (ev) => {
         ev.stopPropagation();
         b.blur();
-        toggle();
+        toggle(ev);
       };
     };
     if (m.basemapMode === "outline") {
@@ -372,8 +372,8 @@ export class StatusBar {
       toggleChip(
         m.history.label,
         true,
-        "历史政区：点一下换到下一关键帧；拖时间条上方的历史轨可定位",
-        () => this.host.cycleHistoryYear()
+        "历史政区：点一下换到下一关键帧，Shift+点回上一帧",
+        (ev) => this.host.cycleHistoryYear(ev.shiftKey ? -1 : 1)
       );
       if (m.history.events > 0) {
         toggleChip(
