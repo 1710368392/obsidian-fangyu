@@ -1,8 +1,9 @@
-import { Place } from "../../index/placeIndex";
+﻿import { Place } from "../../index/placeIndex";
 import { MIN_COUNTRY_LABEL_PX, zoomTier } from "../lod";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { Outline } from "../outline";
+import { AdminUnit } from "../remoteOutline";
 import { SmallCountry } from "../smallCountries";
 import { WorldAdmin1, WorldAdmin1Area, WorldOutline } from "../worldOutline";
 import {
@@ -29,13 +30,17 @@ export interface LabelRenderCtx {
   readonly worldAdmin1: WorldAdmin1 | null;
   /** 110m 底图缺收的小国兜底；null = 未加载（不画点，不影响其余注记） */
   readonly smallCountries: SmallCountry[] | null;
+  /** 中国地级市单元（离线包，已按面积降序）；null = 未加载 */
+  readonly admin2Units: AdminUnit[] | null;
+  /** 中国区县单元（离线包，已按面积降序扁平化）；null = 未加载 */
+  readonly admin3Units: AdminUnit[] | null;
   /** 播放中把注记压暗：player.playing ? 0.3 : 1 */
   readonly dim: number;
   readonly labelMix: number;
   readonly placed: Array<[number, number, number, number]>;
   readonly markers: Place[];
   /** 每帧由 drawCore 清零的计数对象，模块直接写回 */
-  readonly labelInfo: { provinces: number; foreign: number };
+  readonly labelInfo: { provinces: number; cities: number; counties: number; foreign: number };
   project(lng: number, lat: number): { x: number; y: number; visible?: boolean };
   centerOnScreen(lng: number, lat: number): boolean;
 }
@@ -52,18 +57,54 @@ export function renderGraticule(ctx: CanvasRenderingContext2D, p: LabelRenderCtx
 export function renderProvinceLabels(ctx: CanvasRenderingContext2D, p: LabelRenderCtx): void {
   const o = p.outline;
   if (!o) return;
+  const tier = zoomTier(p.zoom);
   p.labelInfo.provinces = paintLabels(ctx, frameOf(p), o.provinces, {
     dim: p.dim,
     markers: p.markers,
     tierMix: p.labelMix,
     placed: p.placed,
-    alpha: zoomTier(p.zoom).admin1Label,
+    alpha: tier.admin1Label * tier.chinaAdmin1,
+  });
+}
+
+/** 中国市名 / 区县名：复用一级区名的画法（面积优先 + 碰撞让位），
+ *  只换数据源、字号和淡入区间。 */
+function unitLabelItems(units: AdminUnit[]): Array<{ zh: string; anchor: { lng: number; lat: number }; weight: number }> {
+  return units.map((u) => ({ zh: u.name, anchor: u.anchor, weight: u.weight }));
+}
+
+export function renderChinaAdmin2Labels(ctx: CanvasRenderingContext2D, p: LabelRenderCtx): void {
+  const alpha = zoomTier(p.zoom).admin2Label;
+  if (!p.admin2Units?.length || alpha <= 0.004) return;
+  p.labelInfo.cities = paintForeignLabels(ctx, frameOf(p), unitLabelItems(p.admin2Units), {
+    dim: p.dim,
+    markers: p.markers,
+    placed: p.placed,
+    // 交接初期只放行面积大的市，避免半透明碎名糊成一片；市名本来就比省名多，
+    // 门槛要比一级区名严得多（z7.2 实测 150 条 → 目标 15–30 条）
+    minAreaPx: 100 + (1 - alpha) * 90,
+    size: 11,
+    alpha,
+    sorted: true,
+  });
+}
+
+export function renderChinaAdmin3Labels(ctx: CanvasRenderingContext2D, p: LabelRenderCtx): void {
+  const alpha = zoomTier(p.zoom).admin3Label;
+  if (!p.admin3Units?.length || alpha <= 0.004) return;
+  p.labelInfo.counties = paintForeignLabels(ctx, frameOf(p), unitLabelItems(p.admin3Units), {
+    dim: p.dim,
+    markers: p.markers,
+    placed: p.placed,
+    minAreaPx: 40 + (1 - alpha) * 40,
+    size: 11,
+    alpha,
+    sorted: true,
   });
 }
 
 /** 国名注记（③）：中国 + 够宽的在屏外国，锚在各自主集群中心 */
-function countryLabelItems(p: LabelRenderCtx): CountryLabelItem[] {
-  const out: CountryLabelItem[] = [];
+function countryLabelItems(p: LabelRenderCtx): CountryLabelItem[] {  const out: CountryLabelItem[] = [];
   const seen = new Set<string>();
   const pxPerDeg = (256 * Math.pow(2, p.zoom)) / 360;
   const cosAt = (lat: number) => (p.globeActive ? Math.cos((lat * Math.PI) / 180) : 1);

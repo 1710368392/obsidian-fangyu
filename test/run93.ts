@@ -30,8 +30,19 @@ ok(Math.abs(z58.admin1Label - 0.5) < 0.001, "z5.8 区名半透明", String(z58.a
 ok(Math.abs(z58.countryLabel + z58.admin1Label - 1) < 1e-9, "交接期间两者互补");
 const z62 = zoomTier(6.2);
 ok(z62.countryLabel === 0 && z62.admin1Label === 1, "z6.2 交接完成：国名 0 / 区名 1");
+ok(z62.chinaAdmin1 === 1 && z62.admin2Label === 0, "z6.2 中国省名仍在、市名未出");
+const z72 = zoomTier(7.2);
+ok(Math.abs(z72.chinaAdmin1 - 0.648) < 0.001, "z7.2 中国省名半退", String(z72.chinaAdmin1));
+ok(Math.abs(z72.admin2Label - 0.352) < 0.001, "z7.2 市名半入", String(z72.admin2Label));
+ok(z72.admin1Label === 1, "外国一级区名不受中国市名交接影响");
+const z78 = zoomTier(7.8);
+ok(z78.chinaAdmin1 === 0 && z78.admin2Label === 1, "z7.8 市名完全接手");
+const z9 = zoomTier(9);
+ok(z9.admin2Label > 0.8 && z9.admin3Label > 0 && z9.admin3Label < 0.2, "z9.0 市名将退、区县名开始");
+const z98 = zoomTier(9.8);
+ok(z98.admin2Label === 0 && z98.admin3Label === 1, "z9.8 区县名完全接手");
 const z8 = zoomTier(8);
-ok(z8.countryLabel === 0 && z8.admin1Label === 1, "z8 保持区名");
+ok(z8.countryLabel === 0 && z8.admin1Label === 1, "z8 外国区名仍在");
 
 // ② 水系 / 地形同表
 ok(waterRankLimit(2.0) === 2, "水系 z2 → rank 2");

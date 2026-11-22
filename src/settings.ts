@@ -559,7 +559,7 @@ export class FangyuSettingTab extends PluginSettingTab {
     // ---------- 边界数据 ----------
     containerEl.createEl("h3", { text: "边界数据" });
     containerEl.createEl("p", {
-      text: "简图按层级画边界。内置的随插件分发；市级数据较大，首次使用时联网下载，之后离线。",
+      text: "简图按层级画边界。全部随插件内置，离线读取，不需要下载或联网。",
       cls: "setting-item-description",
     });
     const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${(n / 1024).toFixed(0)}KB`);
@@ -576,56 +576,22 @@ export class FangyuSettingTab extends PluginSettingTab {
       );
 
     const citySetting = new Setting(containerEl).setName("市（中国地级市）");
-    const refreshCityDesc = async () => {
-      const info = await this.plugin.admin2CacheInfo();
+    void this.plugin.admin2CacheInfo().then((info) => {
       citySetting.setDesc(
         info.cached
-          ? `已下载缓存（${kb(info.size)}）。数据源更新后可重新下载。`
-          : "未下载。点亮工具栏的「市」或在下面点「下载」。",
+          ? `已内置离线包：${kb(info.size)}（475 个市/直辖市区）。点亮工具栏的「市」即可显示。`
+          : "内置文件缺失（data/china-admin2.json），请重新部署插件。",
       );
-    };
-    void refreshCityDesc();
-    citySetting
-      .addButton((b) =>
-        b.setButtonText("下载 / 更新").onClick(async () => {
-          b.setDisabled(true);
-          await this.plugin.redownloadAdmin2();
-          b.setDisabled(false);
-          void refreshCityDesc();
-        }),
-      )
-      .addButton((b) =>
-        b.setButtonText("清除缓存").onClick(async () => {
-          await this.plugin.clearAdmin2Cache();
-          void refreshCityDesc();
-        }),
-      );
+    });
 
     const countySetting = new Setting(containerEl).setName("县（中国县级）");
-    const refreshCountyDesc = async () => {
-      const info = await this.plugin.admin3CacheInfo();
+    void this.plugin.admin3CacheInfo().then((info) => {
       countySetting.setDesc(
         info.cached
-          ? `已下载缓存（${kb(info.size)}）。数据源更新后可重新下载。`
-          : "未下载。点亮工具栏的「县」或在下面点「下载」（数据量大，需要几分钟）。",
+          ? `已内置离线包：${kb(info.size)}（2728 个区县）。点亮工具栏的「县」即可显示。`
+          : "内置文件缺失（data/china-admin3.json），请重新部署插件。",
       );
-    };
-    void refreshCountyDesc();
-    countySetting
-      .addButton((b) =>
-        b.setButtonText("下载 / 更新").onClick(async () => {
-          b.setDisabled(true);
-          await this.plugin.redownloadAdmin3();
-          b.setDisabled(false);
-          void refreshCountyDesc();
-        }),
-      )
-      .addButton((b) =>
-        b.setButtonText("清除缓存").onClick(async () => {
-          await this.plugin.clearAdmin3Cache();
-          void refreshCountyDesc();
-        }),
-      );
+    });
 
     containerEl.createEl("h3", { text: "工具坞" });
     containerEl.createEl("p", {

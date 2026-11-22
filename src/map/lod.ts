@@ -67,6 +67,14 @@ export const MIN_COUNTRY_LABEL_PX = 150;
 export const LABEL_HANDOFF_FROM = 5.4;
 export const LABEL_HANDOFF_TO = 6.2;
 
+/** 中国区县名交接（G3）：省名 → 市名 → 区县名，逐档淡入淡出。
+ *  外国没有区县级数据，仍停在 admin1；所以 `admin1Label` 本身不降，
+ *  另给 `chinaAdmin1` 专门管中国省名的退场。 */
+export const ADMIN2_LABEL_FROM = 6.8;
+export const ADMIN2_LABEL_TO = 7.8;
+export const ADMIN3_LABEL_FROM = 8.8;
+export const ADMIN3_LABEL_TO = 9.8;
+
 /** 统一缩放层级表：所有「这一档显示什么」的唯一出处（G1）。
  *
  *  以前阈值散在 lod / water / terrain / render 各处，改一档要顺着几个文件看；
@@ -77,6 +85,12 @@ export interface ZoomTier {
   countryLabel: number;
   /** 一级区名不透明度 0–1（中国省名 + 外国一级区名） */
   admin1Label: number;
+  /** 中国省名自己的退场系数：z6.8–7.8 让位给市名；外国不受影响 */
+  chinaAdmin1: number;
+  /** 中国市名（地级）不透明度：6.8–7.8 淡入，8.8–9.8 让位给区县名 */
+  admin2Label: number;
+  /** 中国区县名不透明度：8.8–9.8 淡入 */
+  admin3Label: number;
   /** 水系 scalerank 上限：越小越少，先粗后细 */
   waterRank: number;
   /** 地形区域细节层（非全球 wrap 层）的 alpha 系数 */
@@ -104,9 +118,14 @@ export function waterRankLimit(zoom: number): number {
 
 export function zoomTier(zoom: number): ZoomTier {
   const handoff = ramp(LABEL_HANDOFF_FROM, LABEL_HANDOFF_TO, zoom);
+  const toCity = ramp(ADMIN2_LABEL_FROM, ADMIN2_LABEL_TO, zoom);
+  const toCounty = ramp(ADMIN3_LABEL_FROM, ADMIN3_LABEL_TO, zoom);
   return {
     countryLabel: 1 - handoff,
     admin1Label: handoff,
+    chinaAdmin1: 1 - toCity,
+    admin2Label: toCity * (1 - toCounty),
+    admin3Label: toCounty,
     waterRank: waterRankLimit(zoom),
     terrainDetail: terrainDetailAlpha(zoom),
   };

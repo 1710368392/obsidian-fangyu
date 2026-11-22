@@ -1,55 +1,80 @@
-/** 按需下载的行政边界（目前：中国地级市 = admin2）。
+﻿/** 中国区级离线包（G3）：地级市（admin2）+ 区县（admin3）随插件内置。
  *
- *  为什么不内置：34 个省拉一遍约 4MB，塞进插件包会让安装体积翻几倍。
- *  策略：第一次点亮「市」时联网拉一次，合并成一份紧凑缓存，
- *  之后从缓存读，全程不再联网。
+ *  数据由 `tools/build-china-admin.mjs` 从阿里云 DataV 构建，含中文名、父级名、
+ *  注记锚点与抽稀环；运行时只读本地文件，不再联网。
+ *
+ *  **许可**：DataV 数据仅适合个人本地使用；公开分发前需换成可分发数据源。
+ *  文件格式：{ format: "fangyu-china-admin/1", level: 2|3, units: [...] }
  */
 
-import { App, requestUrl } from "obsidian";
+import { App } from "obsidian";
 import { wgs84ToGcj02 } from "../geo/gcj02";
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
 
-const DATAV = "https://geo.datav.aliyun.com/areas_v3/bound";
-const CACHE = "world-cache/admin2-cn.json";
+const ADMIN2_FILE = "china-admin2.json";
+const ADMIN3_FILE = "china-admin3.json";
 
-interface GeoFeature {
-  properties?: { name?: string; adcode?: number };
-  geometry?: any;
+/** 一个行政单元：名字 + 父级 + 注记锚点 + 包围盒 + 抽稀环（WGS-84） */
+interface RawUnit {
+  n: string;
+  p?: string;
+  c?: string;
+  a: [number, number];
+  w: number;
+  b: [number, number, number, number];
+  r: number[][];
 }
 
-/** 坐标精度：县级数据量大，用三位小数（约 111m）换体积 */
-function flatRings3(geom: any): number[][] {
-  const out: number[][] = [];
-  const push = (ring: any[]) => {
-    if (!Array.isArray(ring) || ring.length < 4) return;
-    const flat: number[] = [];
-    for (const pt of ring) {
-      flat.push(Math.round(pt[0] * 1000) / 1000, Math.round(pt[1] * 1000) / 1000);
+interface RawPack {
+  format?: string;
+  level?: number;
+  units?: RawUnit[];
+}
+
+/** 注记用的单元（坐标已转 GCJ-02） */
+export interface AdminUnit {
+  name: string;
+  /** 省名（市名/区县名都有） */
+  province: string;
+  /** 所属地级市（仅区县） */
+  city?: string;
+  anchor: { lng: number; lat: number };
+  /** 包围盒面积（度²）：注记优先级 */
+  weight: number;
+  box: [number, number, number, number];
+}
+
+/** 市级：全部单元合并成一条 Path2D（平面）+ 原始环（球面） */
+export interface Admin2Data {
+  path: Path2D;
+  rings: number[][];
+  units: AdminUnit[];
+}
+
+/** 县级：按地级市分块（每块一个市的所有区县），绘制时按视口裁剪。
+ *  按市而不是按省分块：z10 只看得见一两个市，按省会把整省几千个点到都 stroke 一遍。 */
+export interface Admin3Block {
+  name: string;
+  box: [number, number, number, number];
+  path: Path2D;
+  /** GCJ-02 度坐标环：球面模式逐顶点投影用（平面模式走 Path2D，不用它） */
+  rings: number[][];
+  units: AdminUnit[];
+}
+
+/** WGS-84 → GCJ-02（缓存里存的是原始坐标，偏移只在内存里做，不改文件格式） */
+function toGcjRings(rings: number[][]): number[][] {
+  return rings.map((ring) => {
+    const out: number[] = [];
+    for (let i = 0; i < ring.length; i += 2) {
+      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      out.push(lng, lat);
     }
-    if (flat.length >= 8) out.push(flat);
-  };
-  if (!geom) return out;
-  if (geom.type === "Polygon") geom.coordinates.forEach(push);
-  else if (geom.type === "MultiPolygon") geom.coordinates.forEach((poly: any[]) => poly.forEach(push));
-  return out;
+    return out;
+  });
 }
 
-function flatRings(geom: any): number[][] {
-  const out: number[][] = [];
-  const push = (ring: any[]) => {
-    if (!Array.isArray(ring) || ring.length < 4) return;
-    const flat: number[] = [];
-    for (const pt of ring) {
-      flat.push(Math.round(pt[0] * 100) / 100, Math.round(pt[1] * 100) / 100);
-    }
-    if (flat.length >= 8) out.push(flat);
-  };
-  if (!geom) return out;
-  if (geom.type === "Polygon") geom.coordinates.forEach(push);
-  else if (geom.type === "MultiPolygon") geom.coordinates.forEach((poly: any[]) => poly.forEach(push));
-  return out;
-}
-
+/** 把 WGS-84 环加进 Path2D（内部转 GCJ-02，和其余图层同一坐标系） */
 function addRings(path: Path2D, rings: number[][], out?: number[][]) {
   for (const ring of rings) {
     if (ring.length < 8) continue;
@@ -67,208 +92,100 @@ function addRings(path: Path2D, rings: number[][], out?: number[][]) {
   }
 }
 
-async function fetchJson(url: string): Promise<any> {
-  const res = await requestUrl({ url });
-  return res.json ?? JSON.parse(res.text);
-}
-
-function cachePath(app: App): string {
-  return `${app.vault.configDir}/plugins/fangyu/data/${CACHE}`;
-}
-
-/** 市级边界：合并 Path2D（平面用）+ 原始环（球面用）。
- *  环已做 GCJ-02 偏移——缓存文件存 WGS-84，和平面那套预烘焙数据保持同一坐标系。 */
-export interface Admin2Data {
-  path: Path2D;
-  rings: number[][];
-}
-
-/** WGS-84 → GCJ-02（缓存里存的是原始坐标，偏移只在内存里做，不改文件格式） */
-function toGcjRings(rings: number[][]): number[][] {
-  return rings.map((ring) => {
-    const out: number[] = [];
-    for (let i = 0; i < ring.length; i += 2) {
-      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
-      out.push(lng, lat);
+function boxOfRings(rings: number[][]): [number, number, number, number] {
+  let minX = 999, maxX = -999, minY = 999, maxY = -999;
+  for (const r of rings) {
+    for (let i = 0; i < r.length; i += 2) {
+      minX = Math.min(minX, r[i]);
+      maxX = Math.max(maxX, r[i]);
+      minY = Math.min(minY, r[i + 1]);
+      maxY = Math.max(maxY, r[i + 1]);
     }
-    return out;
-  });
-}
-
-/** 读缓存；没有就返回 null */
-export async function readAdmin2Cache(app: App): Promise<Admin2Data | null> {
-  try {
-    const p = cachePath(app);
-    if (!(await app.vault.adapter.exists(p))) return null;
-    const data = JSON.parse(await app.vault.adapter.read(p)) as { rings: number[][] };
-    const rings = data.rings || [];
-    const path = new Path2D();
-    addRings(path, rings);
-    return { path, rings: toGcjRings(rings) };
-  } catch {
-    return null;
   }
+  return [minX, minY, maxX, maxY];
 }
 
-/**
- * 拉取中国地级市边界并合并成一个 Path2D。
- * 只画线时需要的是"所有边界"，不需要每个市单独成形，合并最省。
- */
-export async function fetchChinaAdmin2(
-  app: App,
-  onProgress?: (done: number, total: number) => void
-): Promise<Admin2Data | null> {
+/** 读本地包；失败只警告一次，不联网、不写盘 */
+let warned = new Set<string>();
+async function readPack(app: App, file: string, level: 2 | 3): Promise<RawUnit[] | null> {
   try {
-    const top = await fetchJson(`${DATAV}/100000_full.json`);
-    const provinces = (top.features || []).filter((f: GeoFeature) => f.properties?.adcode);
-    const all: number[][] = [];
-    let done = 0;
-
-    for (const p of provinces) {
-      const code = p.properties!.adcode!;
-      try {
-        const d = await fetchJson(`${DATAV}/${code}_full.json`);
-        for (const f of d.features || []) all.push(...flatRings(f.geometry));
-      } catch {
-        /* 单个省失败就跳过，别让整次下载白费 */
+    const path = `${app.vault.configDir}/plugins/fangyu/data/${file}`;
+    if (!(await app.vault.adapter.exists(path))) return null;
+    const doc = JSON.parse(await app.vault.adapter.read(path)) as RawPack;
+    if (doc.format !== "fangyu-china-admin/1" || doc.level !== level || !Array.isArray(doc.units)) {
+      if (!warned.has(file)) {
+        warned.add(file);
+        console.warn(`[fangyu] ${file} 格式不对`);
       }
-      onProgress?.(++done, provinces.length);
+      return null;
     }
-
-    if (!all.length) return null;
-    const dir = `${app.vault.configDir}/plugins/fangyu/data/world-cache`;
-    if (!(await app.vault.adapter.exists(dir))) await app.vault.adapter.mkdir(dir);
-    await app.vault.adapter.write(cachePath(app), JSON.stringify({ rings: all }));
-
-    const path = new Path2D();
-    addRings(path, all);
-    return { path, rings: toGcjRings(all) };
+    return doc.units.filter((u) => u && typeof u.n === "string" && Array.isArray(u.r) && u.r.length > 0);
   } catch (e) {
-    console.error("[fangyu] 市级边界下载失败", e);
+    if (!warned.has(file)) {
+      warned.add(file);
+      console.error(`[fangyu] ${file} 读取失败`, e);
+    }
     return null;
   }
 }
 
-/** 县级层：按省分块（每块一个省的全部县），绘制时按视口裁剪 */
-export interface Admin3Province {
-  name: string;
-  box: [number, number, number, number];
-  path: Path2D;
-  /** GCJ-02 度坐标环：球面模式逐顶点投影用（平面模式走 Path2D，不用它） */
-  rings: number[][];
+function toUnit(u: RawUnit): AdminUnit {
+  const [lng, lat] = wgs84ToGcj02(u.a[0], u.a[1]);
+  return {
+    name: u.n,
+    province: u.p ?? "",
+    city: u.c,
+    anchor: { lng, lat },
+    weight: Number.isFinite(u.w) ? u.w : 0.01,
+    box: u.b,
+  };
 }
 
-/**
- * 拉取中国县级边界（admin3）。
- * 请求链：省级列表 → 每省的市级列表 → 每市的县级边界，约 1 + 34 + 330 次请求。
- * 按省合并成块，附包围盒。
- */
-export async function fetchChinaAdmin3(
-  app: App,
-  onProgress?: (done: number, total: number) => void
-): Promise<Admin3Province[] | null> {
-  try {
-    const top = await fetchJson(`${DATAV}/100000_full.json`);
-    const provinces = (top.features || []).filter((f: GeoFeature) => f.properties?.adcode);
-    const provData: Array<{ n: string; b: [number, number, number, number]; rings: number[][] }> = [];
-    const failures: string[] = [];
-
-    // 先数总请求数，进度条才有分母
-    let total = 1;
-    const cityLists: Record<number, any> = {};
-    for (const p of provinces) {
-      const code = p.properties!.adcode!;
-      try {
-        cityLists[code] = await fetchJson(`${DATAV}/${code}_full.json`);
-      } catch {
-        failures.push(`省 ${code}`);
-      }
-      total++;
-    }
-    for (const p of provinces) {
-      const list = cityLists[p.properties!.adcode!];
-      for (const f of list?.features || []) {
-        const c = f.properties?.adcode;
-        if (c) total++;
-      }
-    }
-
-    let done = 0;
-    for (const p of provinces) {
-      const pname = p.properties?.name || String(p.properties?.adcode);
-      const code = p.properties!.adcode!;
-      const list = cityLists[code];
-      if (!list) continue;
-      const rings: number[][] = [];
-      for (const f of list.features || []) {
-        const cadcode = f.properties?.adcode;
-        if (!cadcode) continue;
-        try {
-          const d = await fetchJson(`${DATAV}/${cadcode}_full.json`);
-          for (const g of d.features || []) rings.push(...flatRings3(g.geometry));
-        } catch {
-          failures.push(`${pname}/${f.properties?.name || cadcode}`);
-        }
-        onProgress?.(++done, total);
-      }
-      if (!rings.length) continue;
-      let minX = 999, maxX = -999, minY = 999, maxY = -999;
-      for (const r of rings) {
-        for (let i = 0; i < r.length; i += 2) {
-          minX = Math.min(minX, r[i]); maxX = Math.max(maxX, r[i]);
-          minY = Math.min(minY, r[i + 1]); maxY = Math.max(maxY, r[i + 1]);
-        }
-      }
-      const box: [number, number, number, number] = [minX, minY, maxX, maxY];
-      provData.push({ n: pname, b: box, rings });
-    }
-
-    if (!provData.length) return null;
-    if (failures.length) console.warn("[fangyu] 县级边界下载失败的单元：", failures.slice(0, 10));
-
-    // 缓存按省存（含 rings），下次直接读文件
-    const dir = `${app.vault.configDir}/plugins/fangyu/data/world-cache`;
-    if (!(await app.vault.adapter.exists(dir))) await app.vault.adapter.mkdir(dir);
-    await app.vault.adapter.write(
-      cachePath3(app),
-      JSON.stringify({ format: "fangyu-admin3-cache/1", provinces: provData }),
-    );
-
-    const result: Admin3Province[] = [];
-    for (const pr of provData) {
-      const path = new Path2D();
-      const grings: number[][] = [];
-      addRings(path, pr.rings, grings);
-      result.push({ name: pr.n, box: pr.b, path, rings: grings });
-    }
-    return result;
-  } catch (e) {
-    console.error("[fangyu] 县级边界下载失败", e);
-    return null;
+/** 市级：全部单元合并路径 + 单元注记表 */
+export async function loadChinaAdmin2(app: App): Promise<Admin2Data | null> {
+  const raw = await readPack(app, ADMIN2_FILE, 2);
+  if (!raw?.length) return null;
+  const path = new Path2D();
+  const rings: number[][] = [];
+  const units: AdminUnit[] = [];
+  for (const u of raw) {
+    addRings(path, u.r, rings);
+    units.push(toUnit(u));
   }
+  units.sort((a, b) => b.weight - a.weight);
+  return { path, rings, units };
 }
 
-function cachePath3(app: App): string {
-  return `${app.vault.configDir}/plugins/fangyu/data/world-cache/admin3-cn.json`;
-}
-
-/** 读县级缓存；没有就返回 null */
-export async function readAdmin3Cache(app: App): Promise<Admin3Province[] | null> {
-  try {
-    const p = cachePath3(app);
-    if (!(await app.vault.adapter.exists(p))) return null;
-    const data = JSON.parse(await app.vault.adapter.read(p)) as {
-      provinces?: Array<{ n: string; b: [number, number, number, number]; rings: number[][] }>;
-    };
-    const out: Admin3Province[] = [];
-    for (const pr of data.provinces || []) {
-      const path = new Path2D();
-      const grings: number[][] = [];
-      addRings(path, pr.rings, grings);
-      out.push({ name: pr.n, box: pr.b, path, rings: grings });
+/** 县级：按省分块。省内所有区县共用一个 Path2D，便于视口裁剪 */
+export async function loadChinaAdmin3(app: App): Promise<Admin3Block[] | null> {
+  const raw = await readPack(app, ADMIN3_FILE, 3);
+  if (!raw?.length) return null;
+  const byProvince = new Map<string, { rings: number[][]; units: AdminUnit[] }>();
+  for (const u of raw) {
+    // 有地级市就按市分块；直辖市/直管县没有 c，退回按省分块
+    const key = u.c || u.p || "其他";
+    let slot = byProvince.get(key);
+    if (!slot) {
+      slot = { rings: [], units: [] };
+      byProvince.set(key, slot);
     }
-    return out.length ? out : null;
-  } catch {
-    return null;
+    for (const ring of toGcjRings(u.r)) slot.rings.push(ring);
+    slot.units.push(toUnit(u));
   }
+  const out: Admin3Block[] = [];
+  for (const [name, slot] of byProvince) {
+    const path = new Path2D();
+    for (const ring of slot.rings) {
+      for (let i = 0; i < ring.length; i += 2) {
+        const x = lngToWorldX(ring[i], 0);
+        const y = latToWorldY(ring[i + 1], 0);
+        if (i === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
+      }
+      path.closePath();
+    }
+    out.push({ name, box: boxOfRings(slot.rings), path, rings: slot.rings, units: slot.units });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name, "zh"));
+  return out;
 }

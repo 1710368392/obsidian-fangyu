@@ -1,6 +1,6 @@
-import { clamp } from "../../geo/mercator";
+﻿import { clamp } from "../../geo/mercator";
 import { OutlineLevels } from "../../settings";
-import { Admin2Data, Admin3Province } from "../remoteOutline";
+import { Admin2Data, Admin3Block } from "../remoteOutline";
 import { Outline } from "../outline";
 import { GlobeCam, globeBoxOnScreen, globeBoxVisible, globeGraticule, globeProject, globeRadius, traceGlobeRing } from "../globe";
 import { MIN_PROVINCE_PX } from "../lod";
@@ -34,7 +34,7 @@ export interface GlobeRenderCtx {
   readonly worldAdmin2For: string;
   readonly admin2: Admin2Data | null;
   readonly admin2Loading: boolean;
-  readonly admin3: Admin3Province[] | null;
+  readonly admin3: Admin3Block[] | null;
   readonly admin3Loading: boolean;
   readonly levels: OutlineLevels;
   readonly focus: { country: string; admin1: string };
@@ -72,6 +72,8 @@ export interface GlobeRenderCtx {
   foreignArea(country: string, areaName: string): { area: WorldAdmin1Area; path: Path2D } | null;
   drawCountryLabels(ctx: CanvasRenderingContext2D, only?: string): void;
   drawProvinceLabels(ctx: CanvasRenderingContext2D): void;
+  drawChinaAdmin2Labels(ctx: CanvasRenderingContext2D): void;
+  drawChinaAdmin3Labels(ctx: CanvasRenderingContext2D): void;
   drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]): void;
   drawWorldForeignLabels(ctx: CanvasRenderingContext2D): void;
   reportTile(z: number, drawn: number, missing: number): void;
@@ -436,7 +438,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   }
 
   // 市界：与平面同一缩放门槛（5.5），球面深层缩放也不再缺界
-  if (lv.admin2 && p.zoom >= 5.5 && !p.rotating) {
+  if (lv.admin2 && p.zoom >= 5.5 && p.zoom < 9 && !p.rotating) {
     if (!p.admin2 && !p.admin2Loading) p.ensureAdmin2();
     if (p.admin2) {
       ctx.save();
@@ -452,8 +454,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
 
   // 县界（球面，⑥）：与平面同一缩放门槛；逐省按屏幕宽度分层——省窄于
   // MIN_PROVINCE_PX 时县界画了也是一团糊。数据在按需缓存里就有坐标环，
-  // 2026-10-24 起 Admin3Province 保留 rings，球面才画得了（原先只有 Path2D）
-  if (lv.admin3 && p.zoom >= 7 && !p.rotating) {
+  // 2026-10-24 起 Admin3Block 保留 rings，球面才画得了（原先只有 Path2D）
+  if (lv.admin3 && p.zoom >= 7.4 && !p.rotating) {
     if (!p.admin3 && !p.admin3Loading) p.ensureAdmin3();
     if (p.admin3) {
       ctx.save();
@@ -515,6 +517,9 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   if (p.labelsOn && !p.rotating && !p.history) {
     p.drawCountryLabels(ctx);
     p.drawProvinceLabels(ctx);
+    // G3：市名 / 区县名跟着「市」「县」档走，数据是内置离线包
+    if (lv.admin2 && p.zoom >= 5.5) p.drawChinaAdmin2Labels(ctx);
+    if (lv.admin3 && p.zoom >= 7.4) p.drawChinaAdmin3Labels(ctx);
     if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
   }
 

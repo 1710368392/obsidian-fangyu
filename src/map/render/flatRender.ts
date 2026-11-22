@@ -1,8 +1,8 @@
-import { clamp, latToWorldY, lngToWorldX, TILE, worldYToLat } from "../../geo/mercator";
+﻿import { clamp, latToWorldY, lngToWorldX, TILE, worldYToLat } from "../../geo/mercator";
 import { lngBoxVisible, visibleWorldCopies } from "../../geo/wrap";
 import { OutlineLevels } from "../../settings";
 import { Outline } from "../outline";
-import { Admin2Data, Admin3Province } from "../remoteOutline";
+import { Admin2Data, Admin3Block } from "../remoteOutline";
 import { MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, SEA, admin1Border } from "../palette";
 import { visibleAdmin1Countries } from "../admin1";
@@ -33,7 +33,7 @@ export interface FlatRenderCtx {
   readonly worldAdmin2For: string;
   readonly admin2: Admin2Data | null;
   readonly admin2Loading: boolean;
-  readonly admin3: Admin3Province[] | null;
+  readonly admin3: Admin3Block[] | null;
   readonly admin3Loading: boolean;
   readonly levels: OutlineLevels;
   readonly focus: { country: string; admin1: string };
@@ -72,6 +72,8 @@ export interface FlatRenderCtx {
   drawScaleBar(ctx: CanvasRenderingContext2D, alignRight?: boolean): void;
   drawCountryLabels(ctx: CanvasRenderingContext2D, only?: string): void;
   drawProvinceLabels(ctx: CanvasRenderingContext2D): void;
+  drawChinaAdmin2Labels(ctx: CanvasRenderingContext2D): void;
+  drawChinaAdmin3Labels(ctx: CanvasRenderingContext2D): void;
   drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]): void;
   drawWorldForeignLabels(ctx: CanvasRenderingContext2D): void;
   reportTile(z: number, drawn: number, missing: number): void;
@@ -439,7 +441,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     }
 
     // 县级：按省分块 + 视口裁剪，只画看得见的省
-    if (lv.admin3 && p.zoom >= 7 && !p.rotating) {
+    if (lv.admin3 && p.zoom >= 7.4 && !p.rotating) {
       if (!p.admin3 && !p.admin3Loading) p.ensureAdmin3();
       if (p.admin3) {
         const halfLng3 = p.w / 2 / pxPerDeg;
@@ -459,8 +461,8 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
       }
     }
 
-    // 市级：数据按需下载；缩放小于 5.5 时画了也是糊成一团，直接跳过
-    if (lv.admin2 && p.zoom >= 5.5) {
+    // 市级：内置离线包；z<5.5 画了也是糊成一团，z≥9 让位给区县界
+    if (lv.admin2 && p.zoom >= 5.5 && p.zoom < 9) {
       if (!p.admin2 && !p.admin2Loading) p.ensureAdmin2();
       if (p.admin2) {
         ctx.strokeStyle = BORDER_ADMIN2;
@@ -493,6 +495,9 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
   if (p.labelsOn && !p.history) {
     p.drawCountryLabels(ctx);
     p.drawProvinceLabels(ctx);
+    // G3：市名 / 区县名跟着「市」「县」档走，数据是内置离线包
+    if (lv.admin2 && p.zoom >= 5.5) p.drawChinaAdmin2Labels(ctx);
+    if (lv.admin3 && p.zoom >= 7.4) p.drawChinaAdmin3Labels(ctx);
     if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
   }
 

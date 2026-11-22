@@ -65,6 +65,8 @@ export interface TileInfo {
 
 export interface LabelInfo {
   provinces: number;
+  cities: number;
+  counties: number;
   foreign: number;
 }
 

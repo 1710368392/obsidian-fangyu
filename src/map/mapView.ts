@@ -1,4 +1,4 @@
-import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
+﻿import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf, routeStopSlots } from "../index/placeIndex";
 import { routeBrushById } from "../index/routeBrushes";
 import type { PlaceStyle } from "../index/placeIndex";
@@ -81,14 +81,7 @@ import { SmallCountry, loadSmallCountries } from "./smallCountries";
 import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
 import { visibleAdmin1Countries } from "./admin1";
 import { countryZh } from "./countryNames";
-import {
-  Admin2Data,
-  Admin3Province,
-  fetchChinaAdmin2,
-  fetchChinaAdmin3,
-  readAdmin2Cache,
-  readAdmin3Cache,
-} from "./remoteOutline";
+import { Admin2Data, Admin3Block, AdminUnit, loadChinaAdmin2, loadChinaAdmin3 } from "./remoteOutline";
 import { mergeStack, MARKER_BASE } from "./stack";
 import { withAlpha } from "../util/color";
 import {
@@ -109,6 +102,8 @@ import { renderFlat } from "./render/flatRender";
 import { renderTiles, renderWorldImage, tierForZoom } from "./render/tiles";
 import {
   LabelRenderCtx,
+  renderChinaAdmin2Labels,
+  renderChinaAdmin3Labels,
   renderCountryLabels,
   renderForeignLabels,
   renderGraticule,
@@ -410,7 +405,9 @@ export class FangyuMapView extends ItemView {
   private admin2: Admin2Data | null = null;
   private admin2Loading = false;
   /** 县级边界（按需下载，按省分块便于视口裁剪） */
-  private admin3: Admin3Province[] | null = null;
+  private admin3: Admin3Block[] | null = null;
+  /** 区县注记用的扁平表（加载时按面积降序排一次，省掉每帧 sort） */
+  private admin3Units: AdminUnit[] | null = null;
   private admin3Loading = false;
   /** 尺寸为 0 时排一次下一帧重试，避免布局未落定时丢掉这次 resize */
   private resizePending = false;
@@ -572,7 +569,7 @@ export class FangyuMapView extends ItemView {
     alphaHist: [0, 0, 0, 0, 0, 0],
   };
   /** 每帧实际画出的注记数（R2 验收指标：省名数量不许回退） */
-  private lastLabelInfo = { provinces: 0, foreign: 0 };
+  private lastLabelInfo = { provinces: 0, cities: 0, counties: 0, foreign: 0 };
   /** R5.2 拖拽降级：旋转球体期间只画陆地/国界/标记，松手补一帧全量 */
   private rotating = false;
   /** 诊断：最近一帧的 LOD 名单（截图 JSON 的 lod 字段） */
@@ -5810,7 +5807,7 @@ private gridBreath(): number {
     // 纸上的网格（球后面那一层）：一次 stroke 画完所有线，别逐条 beginPath
     this.drawPaperGrid(ctx);
     // 注记计数与占位表每帧清零（在 globe/flat 里画注记时再填）
-    this.lastLabelInfo = { provinces: 0, foreign: 0 };
+    this.lastLabelInfo = { provinces: 0, cities: 0, counties: 0, foreign: 0 };
     this.labelPlaced = [];
     // 标点名字**先占位**：用户数据要赢过装饰注记，所以顺序是 名字 → 国名 → 省名
     this.planPlaceLabels();
@@ -6005,6 +6002,8 @@ private gridBreath(): number {
       drawScaleBar: (c, alignRight) => this.drawScaleBar(c, alignRight),
       drawCountryLabels: (c, only) => this.drawCountryLabels(c, only),
       drawProvinceLabels: (c) => this.drawProvinceLabels(c),
+      drawChinaAdmin2Labels: (c) => this.drawChinaAdmin2Labels(c),
+      drawChinaAdmin3Labels: (c) => this.drawChinaAdmin3Labels(c),
       drawForeignLabels: (c, areas) => this.drawForeignLabels(c, areas),
       drawWorldForeignLabels: (c) => this.drawWorldForeignLabels(c),
       reportTile: (z, drawn, missing) => {
@@ -6076,6 +6075,8 @@ private gridBreath(): number {
       foreignArea: (country, areaName) => this.foreignArea(country, areaName),
       drawCountryLabels: (c, only) => this.drawCountryLabels(c, only),
       drawProvinceLabels: (c) => this.drawProvinceLabels(c),
+      drawChinaAdmin2Labels: (c) => this.drawChinaAdmin2Labels(c),
+      drawChinaAdmin3Labels: (c) => this.drawChinaAdmin3Labels(c),
       drawForeignLabels: (c, areas) => this.drawForeignLabels(c, areas),
       drawWorldForeignLabels: (c) => this.drawWorldForeignLabels(c),
       reportTile: (z, drawn, missing) => {
@@ -6113,6 +6114,8 @@ private gridBreath(): number {
       world: this.world,
       worldAdmin1: this.worldAdmin1,
       smallCountries: this.smallCountries,
+      admin2Units: this.admin2?.units ?? null,
+      admin3Units: this.admin3Units,
       dim: this.player?.playing ? 0.3 : 1,
       labelMix: this.labelMix,
       placed: this.labelPlaced,
@@ -6239,6 +6242,15 @@ private gridBreath(): number {
   }
   private drawProvinceLabels(ctx: CanvasRenderingContext2D) {
     renderProvinceLabels(ctx, this.labelCtx());
+  }
+  private drawChinaAdmin2Labels(ctx: CanvasRenderingContext2D) {
+    // z≥9 不画市界，但市名还要淡出；这里也负责触发离线包加载
+    if (!this.admin2 && !this.admin2Loading) void this.ensureAdmin2();
+    renderChinaAdmin2Labels(ctx, this.labelCtx());
+  }
+  private drawChinaAdmin3Labels(ctx: CanvasRenderingContext2D) {
+    if (!this.admin3 && !this.admin3Loading) void this.ensureAdmin3();
+    renderChinaAdmin3Labels(ctx, this.labelCtx());
   }
   private drawCountryLabels(ctx: CanvasRenderingContext2D, only?: string) {
     renderCountryLabels(ctx, this.labelCtx(), only);
@@ -8572,44 +8584,25 @@ private gridBreath(): number {
     if (want) void this.ensureTerrain();
   }
 
-  /** 设置面板用：注入/清空市级边界（下载或清缓存后调用） */
-  setAdmin2(data: Admin2Data | null) {
-    this.admin2 = data;
-    this.invalidate();
-  }
-
-  /** 设置面板用：注入/清空县级边界 */
-  setAdmin3(list: Admin3Province[] | null) {
-    this.admin3 = list;
-    this.invalidate();
-  }
-
-  /** 首次点亮「县」时联网拉一次（约 1 + 34 + 330 次请求），之后走磁盘缓存 */
+  /** 首次点亮「县」时读内置离线包，之后常驻内存 */
   private async ensureAdmin3() {
     if (this.admin3 || this.admin3Loading) return;
     this.admin3Loading = true;
-    const cached = await readAdmin3Cache(this.app);
-    if (cached) {
-      this.admin3 = cached;
-      this.admin3Loading = false;
-      this.invalidate();
-      return;
-    }
-    const n = new Notice("方舆：首次使用县级边界，正在下载（约 10MB，几分钟）…", 0);
-    const list = await fetchChinaAdmin3(this.app, (d, t) =>
-      n.setMessage(`方舆：下载县级边界 ${d}/${t}`)
-    );
-    n.hide();
+    const list = await loadChinaAdmin3(this.app);
     this.admin3Loading = false;
     if (list) {
       this.admin3 = list;
+      const units: AdminUnit[] = [];
+      for (const block of list) for (const u of block.units) units.push(u);
+      units.sort((a, b) => b.weight - a.weight);
+      this.admin3Units = units;
       this.invalidate();
     } else {
-      new Notice("方舆：县级边界下载失败，检查网络后重试");
+      new Notice("方舆：内置区县数据缺失（data/china-admin3.json）");
     }
   }
 
-  /** 首次点亮「市」时联网拉一次，之后走磁盘缓存 */
+  /** 测试用：预热世界一级区（只读本地包） */
   async ensureWorldAdmin1ForTest() {
     await this.ensureWorldAdmin1();
   }
@@ -8617,22 +8610,13 @@ private gridBreath(): number {
   private async ensureAdmin2() {
     if (this.admin2 || this.admin2Loading) return;
     this.admin2Loading = true;
-    const cached = await readAdmin2Cache(this.app);
-    if (cached) {
-      this.admin2 = cached;
-      this.admin2Loading = false;
-      this.invalidate();
-      return;
-    }
-    const n = new Notice("方舆：首次使用市级边界，正在下载（约 4MB）…", 0);
-    const path = await fetchChinaAdmin2(this.app, (d, t) => n.setMessage(`方舆：下载市级边界 ${d}/${t}`));
-    n.hide();
+    const data = await loadChinaAdmin2(this.app);
     this.admin2Loading = false;
-    if (path) {
-      this.admin2 = path;
+    if (data) {
+      this.admin2 = data;
       this.invalidate();
     } else {
-      new Notice("方舆：市级边界下载失败，检查网络后重试");
+      new Notice("方舆：内置市级数据缺失（data/china-admin2.json）");
     }
   }
 

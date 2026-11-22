@@ -155,6 +155,8 @@ export function drawForeignLabels(
     size?: number;
     /** 缩放交接的整体不透明度（G1：一级区名 5.4→6.2 淡入） */
     alpha?: number;
+    /** 调用方已按面积降序排好（中国市/县包在加载时排一次，省掉每帧 sort） */
+    sorted?: boolean;
   } = {}
 ) {
   // 提前退出也要报数：调用方把返回值直接记进 labelInfo.foreign（画了几颗），
@@ -184,7 +186,7 @@ export function drawForeignLabels(
   const minAreaPx = opts.minAreaPx ?? 45;
   const fontSize = opts.size ?? 12;
   let drawn = 0;
-  const sorted = [...areas].sort((a, b) => b.weight - a.weight);
+  const sorted = opts.sorted ? areas : [...areas].sort((a, b) => b.weight - a.weight);
   for (const a of sorted) {
     // 屏幕上太小不标：一级区在画面上窄于门槛就只会添乱
     if (Math.sqrt(a.weight) * pxPerDeg < minAreaPx) continue;
