@@ -8690,6 +8690,7 @@ private gridBreath(): number {
       const pack = this.historyPackNow();
       if (pack && y >= pack.range.from && y <= pack.range.to) {
         this.historyYears[pack.id] = clampHistoryYear(pack, y);
+        this.updateStatus();
       }
     }
   }
