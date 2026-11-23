@@ -98,7 +98,9 @@ export function selectTerrainTiles(
   h: number,
   cap = 8
 ): TerrainTileRef[] {
-  const view = globeViewRadiusDeg(cam, w, h) + 2;
+  // 预取一圈：按视野半径的 15% 外扩（至少 2°），拖动时边缘不空白
+  const viewDeg = globeViewRadiusDeg(cam, w, h);
+  const view = viewDeg + Math.max(2, viewDeg * 0.15);
   const hits: Array<{ ref: TerrainTileRef; d: number }> = [];
   for (const ref of refs) {
     const m = ref.meta;
