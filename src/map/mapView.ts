@@ -3229,7 +3229,8 @@ export class FangyuMapView extends ItemView {
       selTxt = `选中：${tint.text}`;
       selColor = hex(tint.color);
     }
-    const globe = this.currentWorld ? "图世界" : this.globeActive ? "球体" : "平面";
+    // 非球体只有两种情况：图世界、在线底图（瓦片是平铺的 Mercator）
+    const globe = this.currentWorld ? "图世界" : this.globeActive ? "球体" : "在线";
     return {
       basemapMode: s.basemapMode,
       terrainRelief: this.basemap === "outline" && !!s.terrainRelief,
@@ -8962,9 +8963,9 @@ private gridBreath(): number {
     this.fitWorldView();
   }
 
-  /** 不聚焦 = 显示全世界：球模式整球入画，平面模式铺满世界地图 */
+  /** 不聚焦 = 显示全世界：球模式整球入画，在线底图 / 图片世界铺满墨卡托 */
   fitWorldView() {
-    if (this.basemap !== "outline" || this.currentWorld || this.plugin.settings.globeView === "flat") {
+    if (this.basemap !== "outline" || this.currentWorld) {
       // 在线瓦片 / 图片世界 / 强制平面：按世界经纬范围取景（墨卡托 ±85°）
       this.fitToPlaces(
         [

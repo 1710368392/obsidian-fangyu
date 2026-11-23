@@ -439,12 +439,15 @@ export class FangyuSettingTab extends PluginSettingTab {
     const searchCount = searchBar.createSpan({ cls: "fy-set-search-count" });
 
     new Setting(containerEl)
-      .setName("底图模式")
-      .setDesc("简图只画国界省界，没有道路和注记，完全离线；在线地图用于核对具体位置。")
+      .setName("显示模式")
+      .setDesc(
+        "只有两种：球体（离线简图，可旋转）与在线底图（高德瓦片，平铺）。" +
+          "球体模式不提供平面投影——放大到任何一级都保持球面。"
+      )
       .addDropdown((d) =>
         d
-          .addOption("outline", "简图（轮廓 · 离线）")
-          .addOption("online", "在线地图（高德瓦片）")
+          .addOption("outline", "球体 · 离线简图")
+          .addOption("online", "在线底图（高德瓦片）")
           .setValue(this.plugin.settings.basemapMode)
           .onChange(async (v) => {
             this.plugin.settings.basemapMode = v as "outline" | "online";

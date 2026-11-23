@@ -316,13 +316,14 @@ ok(globeRadius(4.6) > 900, "R(4.6) > 900px（中国视角球体溢出屏幕，�
   const on = { outlineBasemap: true, imageWorld: false };
   const off = { outlineBasemap: false, imageWorld: false };
   const img = { outlineBasemap: true, imageWorld: true };
-  ok(GLOBE_SWITCH_ZOOM === 6.5, "切换阈值 6.5");
+  ok(GLOBE_SWITCH_ZOOM === 6.5, "历史阈值 6.5（已不参与判断）");
+  // 2026-11-24 收紧：离线简图永远球体，auto/flat 成了历史值，传什么都不影响
   ok(shouldUseGlobe(6.4, "auto", on), "auto + 6.4 → 球");
-  ok(!shouldUseGlobe(6.5, "auto", on), "auto + 6.5 → 平面（阈值即平面）");
+  ok(shouldUseGlobe(6.5, "auto", on), "auto + 6.5 → 仍是球（旧阈值不再生效）");
   ok(shouldUseGlobe(2.2, "auto", on), "auto + 2.2 → 球");
-  ok(!shouldUseGlobe(12, "auto", on), "auto + 12 → 平面");
+  ok(shouldUseGlobe(12, "auto", on), "auto + 12 → 仍是球");
   ok(shouldUseGlobe(12, "globe", on), "始终球体 + 12 → 球");
-  ok(!shouldUseGlobe(2, "flat", on), "始终平面 + 2 → 平面");
+  ok(shouldUseGlobe(2, "flat", on), "flat 旧档 + 2 → 也按球体（不再提供平面）");
   ok(!shouldUseGlobe(2, "auto", off), "在线瓦片 → 一律平面");
   ok(!shouldUseGlobe(2, "globe", img), "图片世界 → 一律平面（即使设了始终球体）");
 }

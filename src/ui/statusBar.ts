@@ -16,7 +16,7 @@ export interface StatusBarModel {
     scopeLabel: string;
     events: number;
   } | null;
-  /** 图世界 / 球体 / 平面 */
+  /** 图世界 / 球体 / 在线 */
   globe: string;
   showText: string;
   activeActName: string | null;

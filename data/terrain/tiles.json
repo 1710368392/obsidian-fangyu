@@ -22,7 +22,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 187830
+   "bytes": 187830,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x1-y0.webp",
@@ -45,7 +47,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 408582
+   "bytes": 408582,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x2-y0.webp",
@@ -68,7 +72,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 181762
+   "bytes": 181762,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x3-y0.webp",
@@ -91,7 +97,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 138360
+   "bytes": 138360,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x0-y1.webp",
@@ -114,7 +122,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 224476
+   "bytes": 224476,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x1-y1.webp",
@@ -137,7 +147,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 245922
+   "bytes": 245922,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x2-y1.webp",
@@ -160,7 +172,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 283876
+   "bytes": 283876,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x3-y1.webp",
@@ -183,7 +197,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 350230
+   "bytes": 350230,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x0-y2.webp",
@@ -206,7 +222,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 9862
+   "bytes": 9862,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x1-y2.webp",
@@ -229,7 +247,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 124810
+   "bytes": 124810,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x2-y2.webp",
@@ -252,7 +272,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 56722
+   "bytes": 56722,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x3-y2.webp",
@@ -275,7 +297,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 139214
+   "bytes": 139214,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x0-y3.webp",
@@ -298,7 +322,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 89624
+   "bytes": 89624,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x1-y3.webp",
@@ -321,7 +347,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 131246
+   "bytes": 131246,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x2-y3.webp",
@@ -344,7 +372,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 71742
+   "bytes": 71742,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z5-x3-y3.webp",
@@ -367,7 +397,9 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 99836
+   "bytes": 99836,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x1-y0.webp",
@@ -389,7 +421,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 50234
+   "bytes": 50234,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x2-y0.webp",
@@ -411,7 +445,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 283488
+   "bytes": 283488,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x3-y0.webp",
@@ -433,7 +469,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 121974
+   "bytes": 121974,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x4-y0.webp",
@@ -455,7 +493,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 51124
+   "bytes": 51124,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x5-y0.webp",
@@ -477,7 +517,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 59980
+   "bytes": 59980,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x6-y0.webp",
@@ -499,7 +541,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 33278
+   "bytes": 33278,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x0-y1.webp",
@@ -521,7 +565,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 92962
+   "bytes": 92962,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x1-y1.webp",
@@ -543,7 +589,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 267938
+   "bytes": 267938,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x2-y1.webp",
@@ -565,7 +613,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 373242
+   "bytes": 373242,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x3-y1.webp",
@@ -587,7 +637,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 142102
+   "bytes": 142102,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x4-y1.webp",
@@ -609,7 +661,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 157256
+   "bytes": 157256,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x5-y1.webp",
@@ -631,7 +685,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 135526
+   "bytes": 135526,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x6-y1.webp",
@@ -653,7 +709,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 195716
+   "bytes": 195716,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x7-y1.webp",
@@ -675,7 +733,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 123590
+   "bytes": 123590,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x0-y2.webp",
@@ -697,7 +757,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 226104
+   "bytes": 226104,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x1-y2.webp",
@@ -719,7 +781,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 273156
+   "bytes": 273156,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x2-y2.webp",
@@ -741,7 +805,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 262948
+   "bytes": 262948,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x3-y2.webp",
@@ -763,7 +829,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 151348
+   "bytes": 151348,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x4-y2.webp",
@@ -785,7 +853,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 263432
+   "bytes": 263432,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x5-y2.webp",
@@ -807,7 +877,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 89166
+   "bytes": 89166,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x6-y2.webp",
@@ -829,7 +901,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 310220
+   "bytes": 310220,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x7-y2.webp",
@@ -851,7 +925,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 302924
+   "bytes": 302924,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x0-y3.webp",
@@ -873,7 +949,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 12208
+   "bytes": 12208,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x1-y3.webp",
@@ -895,7 +973,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 123952
+   "bytes": 123952,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x2-y3.webp",
@@ -917,7 +997,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 139360
+   "bytes": 139360,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x3-y3.webp",
@@ -939,7 +1021,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 64360
+   "bytes": 64360,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x4-y3.webp",
@@ -961,7 +1045,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 207044
+   "bytes": 207044,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x5-y3.webp",
@@ -983,7 +1069,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 185238
+   "bytes": 185238,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x6-y3.webp",
@@ -1005,7 +1093,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 359768
+   "bytes": 359768,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x7-y3.webp",
@@ -1027,7 +1117,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 27778
+   "bytes": 27778,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x1-y4.webp",
@@ -1049,7 +1141,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 10960
+   "bytes": 10960,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x2-y4.webp",
@@ -1071,7 +1165,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 127504
+   "bytes": 127504,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x3-y4.webp",
@@ -1093,7 +1189,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 37434
+   "bytes": 37434,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x4-y4.webp",
@@ -1115,7 +1213,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 99854
+   "bytes": 99854,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x5-y4.webp",
@@ -1137,7 +1237,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 27514
+   "bytes": 27514,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x6-y4.webp",
@@ -1159,7 +1261,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 133514
+   "bytes": 133514,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x7-y4.webp",
@@ -1181,7 +1285,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 145644
+   "bytes": 145644,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x2-y5.webp",
@@ -1203,7 +1309,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 156334
+   "bytes": 156334,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x3-y5.webp",
@@ -1225,7 +1333,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 12000
+   "bytes": 12000,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x5-y5.webp",
@@ -1247,7 +1357,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 16156
+   "bytes": 16156,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x6-y5.webp",
@@ -1269,7 +1381,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 19538
+   "bytes": 19538,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x7-y5.webp",
@@ -1291,7 +1405,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 38638
+   "bytes": 38638,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x0-y6.webp",
@@ -1313,7 +1429,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 42676
+   "bytes": 42676,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x1-y6.webp",
@@ -1335,7 +1453,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 59582
+   "bytes": 59582,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x2-y6.webp",
@@ -1357,7 +1477,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 117312
+   "bytes": 117312,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x3-y6.webp",
@@ -1379,7 +1501,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 49330
+   "bytes": 49330,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x4-y6.webp",
@@ -1401,7 +1525,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 58928
+   "bytes": 58928,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x5-y6.webp",
@@ -1423,7 +1549,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 71388
+   "bytes": 71388,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x6-y6.webp",
@@ -1445,7 +1573,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 38472
+   "bytes": 38472,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x7-y6.webp",
@@ -1467,7 +1597,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 94206
+   "bytes": 94206,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x0-y7.webp",
@@ -1489,7 +1621,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 57114
+   "bytes": 57114,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x1-y7.webp",
@@ -1511,7 +1645,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 24942
+   "bytes": 24942,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x2-y7.webp",
@@ -1533,7 +1669,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 63398
+   "bytes": 63398,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x3-y7.webp",
@@ -1555,7 +1693,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 34728
+   "bytes": 34728,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x4-y7.webp",
@@ -1577,7 +1717,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 17726
+   "bytes": 17726,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x5-y7.webp",
@@ -1599,7 +1741,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 22842
+   "bytes": 22842,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x6-y7.webp",
@@ -1621,7 +1765,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 20662
+   "bytes": 20662,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z6-x7-y7.webp",
@@ -1643,7 +1789,9 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 81874
+   "bytes": 81874,
+   "tile": true,
+   "feather": 0
   },
   {
    "file": "world-z7-x4-y0.webp",

@@ -130,6 +130,9 @@ def main() -> None:
             "source": "AWS Terrain Tiles（公有领域高程）",
             "license": "hillshade generated for Fangyu",
             "group": tag,
+            # 与 build-terrain.py 的分块保持一致：按视锥懒加载，且相邻块不互相羽化
+            "tile": True,
+            "feather": 0,
         }
         if args.min_zoom is not None:
             entry["minZoom"] = args.min_zoom

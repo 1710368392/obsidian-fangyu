@@ -101,27 +101,27 @@ export function rotateCamera(
 }
 
 /**
- * 球↔平面自动过渡阈值：zoom < 6.5 用球，≥ 6.5 展成平面。
- * 依据：R = 40.74·2^z，6.5 时 R ≈ 3685px，视口半对角线（约 900px）对应的
- * 角半径 ~14°，球面与 Mercator 在画面内的偏差 ≤1%（且集中在四角），
- * 缩放过程中瞬切无感。6.5 落在「视角：中国 4.6」与「视角：省 7.2」之间：
- * 国家及以上尺度看球，省及以下看平面。
+ * 历史值：曾用于「自动」模式的球↔平面门槛（zoom < 6.5 球，≥ 6.5 平面）。
+ * 2026-11-24 起产品固定球体，此常量不再参与判断，仅留作引擎兼容与旧档读取。
  */
 export const GLOBE_SWITCH_ZOOM = 6.5;
 
-/** 球体视图模式：产品固定 globe（2026-10-28）；auto/flat 只为旧档与引擎兼容保留 */
+/** 球体视图模式：产品只有一个形态（2026-11-24 收紧）；auto/flat 只为旧存档保留，
+ *  不再参与判断——离线简图永远球体。 */
 export type GlobeViewMode = "auto" | "globe" | "flat";
 
-/** 某一刻到底画不画球。在线瓦片与图片世界没有球面形态，一律平面。 */
+/** 某一刻到底画不画球。
+ *
+ *  只有两种情况不是球：在线瓦片（Mercator 平铺）与图片世界（本身就是张图）。
+ *  离线的简图无论缩放到哪一级都保持球面——不再有「放大自动转平面」的规则。
+ */
 export function shouldUseGlobe(
-  zoom: number,
-  mode: GlobeViewMode,
+  _zoom: number,
+  _mode: GlobeViewMode,
   opts: { outlineBasemap: boolean; imageWorld: boolean }
 ): boolean {
   if (!opts.outlineBasemap || opts.imageWorld) return false;
-  if (mode === "globe") return true;
-  if (mode === "flat") return false;
-  return zoom < GLOBE_SWITCH_ZOOM;
+  return true;
 }
 
 /**
