@@ -108,6 +108,7 @@ import {
   renderForeignLabels,
   renderGraticule,
   renderProvinceLabels,
+  renderRegionLabels,
   renderScaleBar,
   renderWorldForeignLabels,
 } from "./render/labels";
@@ -6023,6 +6024,7 @@ private gridBreath(): number {
       drawGraticule: (c) => this.drawGraticule(c),
       drawScaleBar: (c, alignRight) => this.drawScaleBar(c, alignRight),
       drawCountryLabels: (c, only) => this.drawCountryLabels(c, only),
+      drawRegionLabels: (c) => this.drawRegionLabels(c),
       drawProvinceLabels: (c) => this.drawProvinceLabels(c),
       drawChinaAdmin2Labels: (c) => this.drawChinaAdmin2Labels(c),
       drawChinaAdmin3Labels: (c) => this.drawChinaAdmin3Labels(c),
@@ -6100,6 +6102,7 @@ private gridBreath(): number {
       centerOnScreen: (lng, lat) => this.centerOnScreen(lng, lat),
       foreignArea: (country, areaName) => this.foreignArea(country, areaName),
       drawCountryLabels: (c, only) => this.drawCountryLabels(c, only),
+      drawRegionLabels: (c) => this.drawRegionLabels(c),
       drawProvinceLabels: (c) => this.drawProvinceLabels(c),
       drawChinaAdmin2Labels: (c) => this.drawChinaAdmin2Labels(c),
       drawChinaAdmin3Labels: (c) => this.drawChinaAdmin3Labels(c),
@@ -6265,6 +6268,9 @@ private gridBreath(): number {
 
   private drawGraticule(ctx: CanvasRenderingContext2D) {
     renderGraticule(ctx, this.labelCtx());
+  }
+  private drawRegionLabels(ctx: CanvasRenderingContext2D) {
+    renderRegionLabels(ctx, this.labelCtx());
   }
   private drawProvinceLabels(ctx: CanvasRenderingContext2D) {
     renderProvinceLabels(ctx, this.labelCtx());

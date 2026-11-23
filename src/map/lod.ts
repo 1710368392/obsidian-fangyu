@@ -80,17 +80,70 @@ export const ADMIN3_LABEL_TO = 9.8;
  *  以前阈值散在 lod / water / terrain / render 各处，改一档要顺着几个文件看；
  *  现在底图精度、注记交接、水系细节、地形区域层都从这里读。
  *  底图 110m/10m 的滞回单独走 landPrecision（它需要带上一次的状态）。 */
+/** 名字档位：同一时刻只显示一级，避免两级名字各半透明地叠在一起（2026-11-24）。 */
+export type LabelLevel = "ocean" | "continent" | "country" | "admin1" | "admin2" | "admin3";
+
+interface LabelBand {
+  level: LabelLevel;
+  from: number;
+  to: number;
+}
+
+/** 六档：板块（大洋）→ 大洲 → 国家 → 省 → 市 → 区县。
+ *
+ *  切点按「视野每档大约减半」定，不按行政区面积：
+ *    z1–2.8  整球在画面里，只能容纳洋名
+ *    z2.8–4.3 一个洲，标大洲名
+ *    z4.3–5.9 一国或数国，标国名（中国全境 z4.6 落在这档）
+ *    z5.9–7.5 一省，标省名（省视角 z7.2 落在这档）
+ *    z7.5–9.2 一市
+ *    z9.2+   区县
+ */
+const LABEL_BANDS: LabelBand[] = [
+  { level: "ocean", from: 1.0, to: 2.8 },
+  { level: "continent", from: 2.8, to: 4.3 },
+  { level: "country", from: 4.3, to: 5.9 },
+  { level: "admin1", from: 5.9, to: 7.5 },
+  { level: "admin2", from: 7.5, to: 9.2 },
+  { level: "admin3", from: 9.2, to: 14.0 },
+];
+
+/** 交班：旧名在边界前 0.15 档退完，新名在边界后 0.13 档才登场。
+ *  中间留 0.02 档空窗——宁可短暂没有名字，也不让两级名字叠字。 */
+const BAND_FADE_OUT = 0.15;
+const BAND_FADE_IN = 0.13;
+
+function bandAlpha(zoom: number, band: LabelBand): number {
+  const first = band.from <= 1.001;
+  const last = band.to >= 13.999;
+  const inn = first ? 1 : ramp(band.from + 0.02, band.from + 0.02 + BAND_FADE_IN, zoom);
+  const out = last ? 1 : 1 - ramp(band.to - BAND_FADE_OUT, band.to - 0.02, zoom);
+  return Math.max(0, Math.min(1, inn * out));
+}
+
+/** 当前 zoom 落在哪一档（名字互斥的唯一判据）。 */
+export function labelLevelAt(zoom: number): LabelLevel {
+  for (const b of LABEL_BANDS) if (zoom < b.to) return b.level;
+  return "admin3";
+}
+
 export interface ZoomTier {
   /** 国名注记不透明度 0–1（小国兜底的点/名同档） */
   countryLabel: number;
   /** 一级区名不透明度 0–1（中国省名 + 外国一级区名） */
   admin1Label: number;
-  /** 中国省名自己的退场系数：z6.8–7.8 让位给市名；外国不受影响 */
+  /** 中国省名自己的退场系数：档位互斥后恒为 1（保留字段避免调用点大改） */
   chinaAdmin1: number;
-  /** 中国市名（地级）不透明度：6.8–7.8 淡入，8.8–9.8 让位给区县名 */
+  /** 中国市名（地级）不透明度 */
   admin2Label: number;
-  /** 中国区县名不透明度：8.8–9.8 淡入 */
+  /** 中国区县名不透明度 */
   admin3Label: number;
+  /** 大洋名不透明度（z1–2.8 那一档） */
+  oceanLabel: number;
+  /** 大洲名不透明度（z2.8–4.3 那一档） */
+  continentLabel: number;
+  /** 当前档位只显示这一级名字 */
+  labelLevel: LabelLevel;
   /** 水系 scalerank 上限：越小越少，先粗后细 */
   waterRank: number;
   /** 地形区域细节层（非全球 wrap 层）的 alpha 系数 */
@@ -117,15 +170,20 @@ export function waterRankLimit(zoom: number): number {
 }
 
 export function zoomTier(zoom: number): ZoomTier {
-  const handoff = ramp(LABEL_HANDOFF_FROM, LABEL_HANDOFF_TO, zoom);
-  const toCity = ramp(ADMIN2_LABEL_FROM, ADMIN2_LABEL_TO, zoom);
-  const toCounty = ramp(ADMIN3_LABEL_FROM, ADMIN3_LABEL_TO, zoom);
+  const a = (level: LabelLevel): number => {
+    const band = LABEL_BANDS.find((b) => b.level === level);
+    return band ? bandAlpha(zoom, band) : 0;
+  };
   return {
-    countryLabel: 1 - handoff,
-    admin1Label: handoff,
-    chinaAdmin1: 1 - toCity,
-    admin2Label: toCity * (1 - toCounty),
-    admin3Label: toCounty,
+    countryLabel: a("country"),
+    admin1Label: a("admin1"),
+    // 档位互斥后省名不再需要「让位给市名」的额外系数
+    chinaAdmin1: 1,
+    admin2Label: a("admin2"),
+    admin3Label: a("admin3"),
+    oceanLabel: a("ocean"),
+    continentLabel: a("continent"),
+    labelLevel: labelLevelAt(zoom),
     waterRank: waterRankLimit(zoom),
     terrainDetail: terrainDetailAlpha(zoom),
   };

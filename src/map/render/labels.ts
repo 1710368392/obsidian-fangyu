@@ -222,8 +222,67 @@ export function renderWorldForeignLabels(ctx: CanvasRenderingContext2D, p: Label
   }
 }
 
-/** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
-export function renderScaleBar(
+/* ───────────── 大洋 / 大洲：只有 12 条，直接内联，不建 JSON ─────────────
+ *
+ *  锚点取该区域视觉重心并避开主要陆地，免得压住国名。
+ *  字号比国名大一档、颜色更淡——读起来像「区域标题」，不是普通注记。
+ */
+interface RegionLabel {
+  zh: string;
+  anchor: { lng: number; lat: number };
+  weight: number;
+}
+
+const OCEAN_LABELS: RegionLabel[] = [
+  { zh: "太平洋", anchor: { lng: -160, lat: 8 }, weight: 1 },
+  { zh: "大西洋", anchor: { lng: -32, lat: 22 }, weight: 1 },
+  { zh: "印度洋", anchor: { lng: 78, lat: -22 }, weight: 1 },
+  { zh: "北冰洋", anchor: { lng: 0, lat: 84 }, weight: 1 },
+  { zh: "南大洋", anchor: { lng: 20, lat: -60 }, weight: 1 },
+];
+
+const CONTINENT_LABELS: RegionLabel[] = [
+  { zh: "亚洲", anchor: { lng: 92, lat: 46 }, weight: 1 },
+  { zh: "欧洲", anchor: { lng: 16, lat: 53 }, weight: 1 },
+  { zh: "非洲", anchor: { lng: 20, lat: 4 }, weight: 1 },
+  { zh: "北美洲", anchor: { lng: -102, lat: 46 }, weight: 1 },
+  { zh: "南美洲", anchor: { lng: -60, lat: -14 }, weight: 1 },
+  { zh: "大洋洲", anchor: { lng: 134, lat: -25 }, weight: 1 },
+  { zh: "南极洲", anchor: { lng: 0, lat: -80 }, weight: 1 },
+];
+
+/** 区域标题（大洋 / 大洲）：档位互斥，同一时刻只会有一层有 alpha。
+ *
+ *  这两个名字是「地图标题」性质，不是注记——所以字号更大、浓度更淡，
+ *  并且在国名之前占位（不过 alpha 为 0 时 drawForeignLabels 会直接早退，不占位）。
+ */
+export function renderRegionLabels(ctx: CanvasRenderingContext2D, p: LabelRenderCtx): void {
+  const tier = zoomTier(p.zoom);
+  if (tier.oceanLabel > 0.004) {
+    paintForeignLabels(ctx, frameOf(p), OCEAN_LABELS, {
+      dim: p.dim,
+      placed: p.placed,
+      minAreaPx: 0,
+      size: 17,
+      tone: 0.42,
+      alpha: tier.oceanLabel,
+      sorted: true,
+    });
+  }
+  if (tier.continentLabel > 0.004) {
+    paintForeignLabels(ctx, frameOf(p), CONTINENT_LABELS, {
+      dim: p.dim,
+      placed: p.placed,
+      minAreaPx: 0,
+      size: 16,
+      tone: 0.55,
+      alpha: tier.continentLabel,
+      sorted: true,
+    });
+  }
+}
+
+/** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */export function renderScaleBar(
   ctx: CanvasRenderingContext2D,
   p: LabelRenderCtx,
   alignRight = false

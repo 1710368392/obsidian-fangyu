@@ -79,6 +79,8 @@ export interface GlobeRenderCtx {
   ): Set<string>;
   centerOnScreen(lng: number, lat: number): boolean;
   foreignArea(country: string, areaName: string): { area: WorldAdmin1Area; path: Path2D } | null;
+  /** 大洋 / 大洲标题：档位互斥，只有一档有 alpha */
+  drawRegionLabels(ctx: CanvasRenderingContext2D): void;
   drawCountryLabels(ctx: CanvasRenderingContext2D, only?: string): void;
   drawProvinceLabels(ctx: CanvasRenderingContext2D): void;
   drawChinaAdmin2Labels(ctx: CanvasRenderingContext2D): void;
@@ -546,13 +548,17 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   // 注记三层：大范围国名；放大后中国省名 / 外国一级区名（占位优先级不变）。
   // 历史政区开启时收起现代国名/省名，避免「中国」等现代标签压住战国政权名。
   // G1 起国名与一级区名在 5.4–6.2 交叉淡入淡出，不再按 z6 硬切。
-  if (p.labelsOn && !p.rotating && !p.history) {
-    p.drawCountryLabels(ctx);
-    p.drawProvinceLabels(ctx);
-    // G3：市名 / 区县名跟着「市」「县」档走，数据是内置离线包
-    if (lv.admin2 && p.zoom >= 5.5) p.drawChinaAdmin2Labels(ctx);
-    if (lv.admin3 && p.zoom >= 7.4) p.drawChinaAdmin3Labels(ctx);
-    if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
+  if (p.labelsOn && !p.rotating) {
+    // 洋名 / 大洲名是地理名，历史政区开着也照画
+    p.drawRegionLabels(ctx);
+    if (!p.history) {
+      p.drawCountryLabels(ctx);
+      p.drawProvinceLabels(ctx);
+      // G3：市名 / 区县名跟着「市」「县」档走，数据是内置离线包
+      if (lv.admin2 && p.zoom >= 5.5) p.drawChinaAdmin2Labels(ctx);
+      if (lv.admin3 && p.zoom >= 7.4) p.drawChinaAdmin3Labels(ctx);
+      if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
+    }
   }
 
   p.reportTile(p.zoom, 1, 0);

@@ -153,8 +153,10 @@ export function drawForeignLabels(
     minAreaPx?: number;
     /** 字号：聚焦态 12，世界视图可降到 11（比国名小一档） */
     size?: number;
-    /** 缩放交接的整体不透明度（G1：一级区名 5.4→6.2 淡入） */
+    /** 缩放交接的整体不透明度（档位互斥后由 label band 给 0/1） */
     alpha?: number;
+    /** 文字浓度：国名/一级区名 0.8（默认），大洋/大洲名更淡 */
+    tone?: number;
     /** 调用方已按面积降序排好（中国市/县包在加载时排一次，省掉每帧 sort） */
     sorted?: boolean;
   } = {}
@@ -195,7 +197,7 @@ export function drawForeignLabels(
     if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
 
     ctx.font = `${fontSize}px ${SERIF}`;
-    ctx.fillStyle = labelText((0.8 * dim).toFixed(3));
+    ctx.fillStyle = labelText(((opts.tone ?? 0.8) * dim).toFixed(3));
     const bw = ctx.measureText(a.zh).width + 8;
     const bh = fontSize + 5;
     // 撞了别立刻丢：按备选位挪一圈（R2.2 同省名）
