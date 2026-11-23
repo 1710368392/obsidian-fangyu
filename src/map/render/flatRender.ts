@@ -12,9 +12,15 @@ import { WorldAdmin2 } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
 import { drawTerrainLayers, type TerrainLayer } from "./terrain";
 import { drawWaterFlat, type WaterData } from "./water";
-import { drawHistoryFlat, drawHistoryLegend } from "../../history/render";
-import type { HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
+import type { HistoryFeature, HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
 import type { HistoryMaskStroke } from "../../history/mask";
+import {
+  drawHistoryAnnotationsFlat,
+  drawHistoryFillsFlat,
+  drawHistoryGhostFlat,
+  drawHistoryLegend,
+  drawHistoryLinesFlat,
+} from "../../history/render";
 
 /** 平面渲染的只读入口：与 GlobeRenderCtx 同构，只是几何后端换成 Path2D + 世界坐标平移。 */
 export interface FlatRenderCtx {
@@ -50,6 +56,9 @@ export interface FlatRenderCtx {
   readonly history?: HistoryKeyframe | null;
   /** 用户涂抹蒙版（当前帧） */
   readonly historyMask?: HistoryMaskStroke[] | null;
+  /** 旧疆域残影（切帧时短暂显示） */
+  readonly historyGhost?: HistoryFeature[] | null;
+  readonly historyGhostAlpha?: number;
   /** 线义图例；空 = 不画 */
   readonly historyLegend?: HistoryLegendEntry[] | null;
   ensureOutline(): void;
@@ -401,7 +410,8 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
   // 地形晕渲压在陆地填充之上、经纬网/边界/注记之下；图自带陆地遮罩，海里透明。
   if (p.terrain) drawTerrainLayers(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
 
-  // 历史政区：地形之上、经纬网与界线之下；裁在陆地里
+  // 历史政区：地形之上、经纬网与界线之下；裁在陆地里。
+  // 填色与界线拆两遍，水系插在中间。
   if (p.history) {
     const base = ctx.getTransform();
     ctx.save();
@@ -410,11 +420,38 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     ctx.beginPath();
     ctx.clip(p.world?.land ?? o.all, "evenodd");
     ctx.setTransform(base);
-    drawHistoryFlat(ctx, p.history, { w: p.w, h: p.h, zoom: p.zoom, center: p.center }, p.unit, p.historyMask ?? []);
+    drawHistoryFillsFlat(ctx, p.history, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
     ctx.restore();
   }
-  // 水系：历史填色之上、边界与注记之下；矢量按屏幕重画，放大不糊
+  // 水系：历史填色之上、历史界线/边界与注记之下；矢量按屏幕重画，放大不糊
   if (p.water) drawWaterFlat(ctx, p.water, { w: p.w, h: p.h, zoom: p.zoom, center: p.center }, p.unit);
+  if (p.history) {
+    const base = ctx.getTransform();
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    ctx.beginPath();
+    ctx.clip(p.world?.land ?? o.all, "evenodd");
+    ctx.setTransform(base);
+    drawHistoryLinesFlat(ctx, p.history, { w: p.w, h: p.h, zoom: p.zoom, center: p.center }, p.unit);
+    if (p.historyGhost?.length) {
+      drawHistoryGhostFlat(
+        ctx,
+        p.historyGhost,
+        { w: p.w, h: p.h, zoom: p.zoom, center: p.center },
+        p.unit,
+        p.historyGhostAlpha ?? 1
+      );
+    }
+    drawHistoryAnnotationsFlat(
+      ctx,
+      p.history,
+      { w: p.w, h: p.h, zoom: p.zoom, center: p.center },
+      p.unit,
+      p.historyMask ?? []
+    );
+    ctx.restore();
+  }
   if (p.history) drawHistoryLegend(ctx, p.historyLegend ?? undefined, p.unit, p.w, p.h);
 
   if (p.graticuleOn) p.drawGraticule(ctx);

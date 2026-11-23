@@ -45,7 +45,6 @@ export interface WaterFlatView {
 /** 纸墨精修（G2）：水色从偏蓝收到灰青，支流按 scalerank 压淡——
  *  主河仍是深色，rank≥6 退成纸上的淡痕，欧洲 z5.8 不再铺出一层蓝网。 */
 const WATER_INK = "#7f969b";
-const WATER_FILL = "rgba(150,178,182,0.42)";
 const WATER_HALO = "rgba(252,250,244,0.72)";
 
 /** 河流按 scalerank 分档的墨色浓度 */
@@ -90,6 +89,172 @@ function lakeWidth(rank: number, unit: number): number {
   return (rank <= 2 ? 0.95 : 0.7) * unit;
 }
 
+/* ───────────────────────── 湖面质感（R12.1） ─────────────────────────
+ *
+ *  做法：把湖形画进小离屏画布 → 模糊两次 → 用亮度当「离岸距离」，
+ *  source-in 上深水色，就得到「湖心深、近岸浅」且完全贴合湖形的渐变。
+ *  比径向渐变好在：太湖这种不规则形状不会在 bbox 中心点出一块墨斑。
+ *
+ *  成本控制：
+ *    ① 只对屏幕上够大的湖做（<14px 直接平填），小湖不会碎；
+ *    ② 离屏尺寸封顶 240px，模糊半径按尺寸给；
+ *    ③ 结果按「湖 + 尺寸档」缓存，缩放微调不每帧重算；
+ *    ④ 关闭开关时整表清空，不留内存。
+ */
+const WATER_DEEP = "rgba(86,122,132,1)";
+const WATER_FLAT = "rgba(158,184,187,0.28)";
+const WATER_SHORE = "rgba(96,126,133,0.66)";
+
+let waterTextureOn = true;
+const depthCache = new Map<string, LakeDepthCanvas>();
+const DEPTH_CACHE_MAX = 160;
+
+/** 湖面质感总开关（设置里「水域纹理」）；关掉立即回落到纯平填。 */
+export function setWaterTexture(on: boolean): void {
+  if (on === waterTextureOn) return;
+  waterTextureOn = on;
+  depthCache.clear();
+}
+
+interface LakeDepthCanvas {
+  canvas: HTMLCanvasElement;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface ScreenPt {
+  x: number;
+  y: number;
+  visible: boolean;
+}
+type LakeProjector = (lng: number, lat: number) => ScreenPt;
+
+function buildLakeDepth(
+  lake: WaterLake,
+  project: LakeProjector,
+  keyPrefix: string
+): LakeDepthCanvas | null {
+  const n = lake.p.length / 2;
+  const xs = new Float64Array(n);
+  const ys = new Float64Array(n);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const p = project(lake.p[i * 2], lake.p[i * 2 + 1]);
+    // 跨半球的湖不做距离场：正交投影会把背面折到正面，形状不可信
+    if (!p.visible) return null;
+    xs[i] = p.x;
+    ys[i] = p.y;
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const bw = maxX - minX;
+  const bh = maxY - minY;
+  const side = Math.max(bw, bh);
+  if (side < 14 || side > 2600) return null;
+
+  // 尺寸按 20px 量化：轻微缩放复用同一张，避免拖动时每帧重算
+  const quant = Math.round(side / 20) * 20;
+  const key = `${keyPrefix}|${lake.n}|${quant}`;
+  const hit = depthCache.get(key);
+  if (hit) return hit;
+
+  const pad = 6;
+  const x0 = minX - pad;
+  const y0 = minY - pad;
+  const w = bw + pad * 2;
+  const h = bh + pad * 2;
+  const k = Math.min(1, 240 / Math.max(w, h));
+  const ww = Math.max(2, Math.round(w * k));
+  const hh = Math.max(2, Math.round(h * k));
+
+  const mask = document.createElement("canvas");
+  mask.width = ww;
+  mask.height = hh;
+  const gm = mask.getContext("2d");
+  if (!gm) return null;
+  gm.scale(k, k);
+  gm.translate(-x0, -y0);
+  gm.beginPath();
+  for (let i = 0; i < n; i++) {
+    if (i === 0) gm.moveTo(xs[i], ys[i]);
+    else gm.lineTo(xs[i], ys[i]);
+  }
+  gm.closePath();
+  gm.fillStyle = "#ffffff";
+  gm.fill("evenodd");
+
+  const rad = Math.max(1.5, Math.max(ww, hh) / 13);
+  const blurred = document.createElement("canvas");
+  blurred.width = ww;
+  blurred.height = hh;
+  const gb = blurred.getContext("2d");
+  if (!gb) return null;
+  gb.filter = `blur(${rad}px)`;
+  gb.drawImage(mask, 0, 0);
+  gb.filter = "none";
+
+  const out = document.createElement("canvas");
+  out.width = ww;
+  out.height = hh;
+  const go = out.getContext("2d");
+  if (!go) return null;
+  go.filter = `blur(${rad}px)`;
+  go.drawImage(blurred, 0, 0);
+  go.filter = "none";
+  go.globalCompositeOperation = "source-in";
+  go.fillStyle = WATER_DEEP;
+  go.fillRect(0, 0, ww, hh);
+
+  const item: LakeDepthCanvas = { canvas: out, x: x0, y: y0, w, h };
+  if (depthCache.size >= DEPTH_CACHE_MAX) {
+    const oldest = depthCache.keys().next().value;
+    if (oldest != null) depthCache.delete(oldest);
+  }
+  depthCache.set(key, item);
+  return item;
+}
+
+/** 画一个湖：底色 →（可选）距离场深浅 → 岸线。trace 回调负责把湖形放进当前路径。 */
+function paintLake(
+  ctx: CanvasRenderingContext2D,
+  lake: WaterLake,
+  project: LakeProjector,
+  trace: () => void,
+  keyPrefix: string,
+  unit: number
+): void {
+  trace();
+  ctx.fillStyle = WATER_FLAT;
+  ctx.fill("evenodd");
+
+  if (waterTextureOn) {
+    const depth = buildLakeDepth(lake, project, keyPrefix);
+    if (depth) {
+      ctx.save();
+      trace();
+      ctx.clip("evenodd");
+      // 小湖渐变本来就弱，需要更浓；大湖自身层次够，压低避免发脏
+      const side = Math.max(depth.w, depth.h);
+      ctx.globalAlpha = 0.42 + 0.16 * (1 - Math.min(1, side / 180));
+      ctx.drawImage(depth.canvas, depth.x, depth.y, depth.w, depth.h);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  trace();
+  ctx.strokeStyle = WATER_SHORE;
+  ctx.lineWidth = lakeWidth(lake.r, unit);
+  ctx.stroke();
+}
+
 function boxHit(b: [number, number, number, number], w: number, s: number, e: number, n: number): boolean {
   return b[0] <= e && b[2] >= w && b[1] <= n && b[3] >= s;
 }
@@ -124,21 +289,23 @@ export function drawWaterFlat(
     for (let c = -copies; c <= copies; c++) {
       const shift = c * 360;
       if (!boxHit(lake.b, west - shift, south, east - shift, north)) continue;
-      ctx.beginPath();
-      for (let i = 0; i + 1 < lake.p.length; i += 2) {
-        const px = x(lake.p[i] + shift);
-        const py = y(lake.p[i + 1]);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fillStyle = WATER_FILL;
-      ctx.fill("evenodd");
-      ctx.strokeStyle = WATER_INK;
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = lakeWidth(lake.r, unit);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
+      const trace = () => {
+        ctx.beginPath();
+        for (let i = 0; i + 1 < lake.p.length; i += 2) {
+          const px = x(lake.p[i] + shift);
+          const py = y(lake.p[i + 1]);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      };
+      const project: LakeProjector = (lng, lat) => ({
+        x: x(lng + shift),
+        y: y(lat),
+        visible: true,
+      });
+      // keyPrefix 带 shift：环绕副本各画各的，不复用错位缓存
+      paintLake(ctx, lake, project, trace, `flat${shift}`, unit);
     }
   }
 
@@ -197,15 +364,15 @@ export function drawWaterGlobe(
 
   for (const lake of data.lakes) {
     if (!showAt(lake, cam.zoom) || !near(lake.b)) continue;
-    ctx.beginPath();
-    traceGlobeRing(ctx, lake.p, cam);
-    ctx.fillStyle = WATER_FILL;
-    ctx.fill("evenodd");
-    ctx.strokeStyle = WATER_INK;
-    ctx.globalAlpha = 0.55;
-    ctx.lineWidth = lakeWidth(lake.r, unit);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
+    const trace = () => {
+      ctx.beginPath();
+      traceGlobeRing(ctx, lake.p, cam);
+    };
+    const project: LakeProjector = (lng, lat) => {
+      const p = globeProject(lng, lat, cam);
+      return { x: p.x, y: p.y, visible: p.visible };
+    };
+    paintLake(ctx, lake, project, trace, "globe", unit);
   }
 
   for (const river of data.rivers) {

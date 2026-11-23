@@ -10,6 +10,16 @@ export type HistoryKind = "state" | "vassal" | "tribe" | "zhou" | "region";
 /** 线义：实控 / 藩属 / 部落 / 名义归属（点划线） */
 export type HistoryLine = "solid" | "dashed" | "dotted" | "dashdot";
 
+/** 关键帧的变化类型：播放时可跳过 none，残影只看真正变了的帧。 */
+export type HistoryChange = "expand" | "shrink" | "split" | "merge" | "rename" | "none";
+
+/** 同一要素在一帧有效期内的改名分段（from 含、to 不含；省略 = 无界）。 */
+export interface HistoryNameSpan {
+  name: string;
+  from?: number;
+  to?: number;
+}
+
 export interface HistoryBounds {
   west: number;
   east: number;
@@ -27,6 +37,8 @@ export interface HistoryFeature {
   /** 政权名的落点 [lng, lat] */
   label?: [number, number];
   line?: HistoryLine;
+  /** 同一要素随年份改名（如唐→周→唐）；不影响几何与 id。 */
+  names?: HistoryNameSpan[];
 }
 
 export interface HistoryKeyframe {
@@ -34,6 +46,12 @@ export interface HistoryKeyframe {
   label: string;
   /** 有效截止年（含）；超过后不再沿用这一帧。 */
   until?: number;
+  /** 阶段名（如「盛唐」），历史面板显示用。 */
+  stage?: string;
+  /** 本帧相对上一帧的变化类型；缺省按 unknown 处理，不跳过。 */
+  change?: HistoryChange;
+  /** 本帧出处；只展示，不参与渲染。 */
+  sources?: HistorySource[];
   features: HistoryFeature[];
 }
 
@@ -81,6 +99,7 @@ export interface HistoryPack {
 const SCOPES: HistoryScope[] = ["cn", "world"];
 const KINDS: HistoryKind[] = ["state", "vassal", "tribe", "zhou", "region"];
 const LINES: HistoryLine[] = ["solid", "dashed", "dotted", "dashdot"];
+const CHANGES: HistoryChange[] = ["expand", "shrink", "split", "merge", "rename", "none"];
 
 function finite(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -90,6 +109,26 @@ function isBounds(v: unknown): v is HistoryBounds {
   if (!v || typeof v !== "object") return false;
   const b = v as Partial<HistoryBounds>;
   return finite(b.west) && finite(b.east) && finite(b.south) && finite(b.north) && b.west < b.east && b.south < b.north;
+}
+
+function isSource(v: unknown): v is HistorySource {
+  if (!v || typeof v !== "object") return false;
+  const s = v as Partial<HistorySource>;
+  if (typeof s.name !== "string" || !s.name) return false;
+  if (typeof s.license !== "string" || !s.license) return false;
+  if (s.url !== undefined && typeof s.url !== "string") return false;
+  if (s.note !== undefined && typeof s.note !== "string") return false;
+  return true;
+}
+
+function isNameSpan(v: unknown): v is HistoryNameSpan {
+  if (!v || typeof v !== "object") return false;
+  const n = v as Partial<HistoryNameSpan>;
+  if (typeof n.name !== "string" || !n.name) return false;
+  if (n.from !== undefined && !finite(n.from)) return false;
+  if (n.to !== undefined && !finite(n.to)) return false;
+  if (n.from !== undefined && n.to !== undefined && n.from > n.to) return false;
+  return true;
 }
 
 function isFeature(v: unknown): v is HistoryFeature {
@@ -112,6 +151,9 @@ function isFeature(v: unknown): v is HistoryFeature {
     if (!Array.isArray(f.label) || f.label.length !== 2 || !finite(f.label[0]) || !finite(f.label[1])) return false;
   }
   if (f.line !== undefined && !LINES.includes(f.line)) return false;
+  if (f.names !== undefined) {
+    if (!Array.isArray(f.names) || !f.names.every(isNameSpan)) return false;
+  }
   return true;
 }
 
@@ -132,6 +174,9 @@ export function isHistoryPack(doc: unknown): doc is HistoryPack {
   for (const k of p.keyframes) {
     if (!k || !finite(k.year) || typeof k.label !== "string" || !Array.isArray(k.features)) return false;
     if (k.until !== undefined && !finite(k.until)) return false;
+    if (k.stage !== undefined && typeof k.stage !== "string") return false;
+    if (k.change !== undefined && !CHANGES.includes(k.change)) return false;
+    if (k.sources !== undefined && (!Array.isArray(k.sources) || !k.sources.every(isSource))) return false;
     if (k.features.length === 0 || !k.features.every(isFeature)) return false;
   }
   if (p.legend !== undefined) {
@@ -348,4 +393,58 @@ export function keyframeYearForPeriod(pack: HistoryPack, period: HistoryPeriod):
 export function historyYearLabel(year: number): string {
   const y = Math.round(year);
   return y < 0 ? `前${-y}` : String(y);
+}
+
+/** 要素在指定年份的显示名：names 命中就用分段名，否则回落 name。
+ *  区间语义：from 含、to 不含；省略端点表示无界。 */
+export function historyFeatureNameAt(f: HistoryFeature, year: number): string {
+  if (!f.names?.length || !finite(year)) return f.name;
+  for (const n of f.names) {
+    if (n.from !== undefined && year < n.from) continue;
+    if (n.to !== undefined && year >= n.to) continue;
+    return n.name;
+  }
+  return f.name;
+}
+
+/** 两帧之间按 feature id 粗判出的差异；changed 返回的是**旧帧**的要素，
+ *  残影需要旧几何，新增要素不需要残影。 */
+export interface HistoryFrameDiff {
+  added: HistoryFeature[];
+  removed: HistoryFeature[];
+  changed: HistoryFeature[];
+}
+
+function sameRings(a: number[][], b: number[][]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ra = a[i];
+    const rb = b[i];
+    if (ra.length !== rb.length) return false;
+    for (let j = 0; j < ra.length; j++) if (ra[j] !== rb[j]) return false;
+  }
+  return true;
+}
+
+/** 帧差异：id 消失=removed，id 新增=added，同 id 但环变了=changed（给旧几何）。
+ *  名字/颜色变化不算几何变化，不出残影。 */
+export function diffKeyframes(prev: HistoryKeyframe, next: HistoryKeyframe): HistoryFrameDiff {
+  const prevById = new Map(prev.features.map((f) => [f.id, f]));
+  const nextById = new Map(next.features.map((f) => [f.id, f]));
+  const added: HistoryFeature[] = [];
+  const removed: HistoryFeature[] = [];
+  const changed: HistoryFeature[] = [];
+  for (const f of next.features) if (!prevById.has(f.id)) added.push(f);
+  for (const f of prev.features) {
+    const n = nextById.get(f.id);
+    if (!n) removed.push(f);
+    else if (!sameRings(f.rings, n.rings)) changed.push(f);
+  }
+  return { added, removed, changed };
+}
+
+/** 残影要画的旧要素：消失的 + 形状变化的。 */
+export function ghostFeaturesOf(diff: HistoryFrameDiff): HistoryFeature[] {
+  return [...diff.removed, ...diff.changed];
 }

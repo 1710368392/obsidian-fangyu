@@ -2,7 +2,10 @@
 import fs from "node:fs";
 import {
   clampHistoryYear,
+  diffKeyframes,
   frameIndex,
+  ghostFeaturesOf,
+  historyFeatureNameAt,
   historyScopeOf,
   historyYearLabel,
   isHistoryPack,
@@ -10,6 +13,8 @@ import {
   periodAt,
   prevKeyframe,
   resolveKeyframe,
+  type HistoryFeature,
+  type HistoryKeyframe,
   type HistoryPack,
 } from "../src/history/pack";
 import { pushMaskPoint, sanitizeMaskStroke, sanitizeMasks } from "../src/history/mask";
@@ -65,6 +70,63 @@ dashdot.keyframes[0].features[0].line = "dashdot";
 ok(isHistoryPack(dashdot), "接受点划线义");
 const untilPack = { ...minimal, keyframes: [{ ...minimal.keyframes[0], until: -350 }] };
 ok(isHistoryPack(untilPack), "接受 until");
+
+// v3 可选元数据：阶段 / 变化类型 / 出处 / 要素分段名；旧包不受影响。
+const metaPack = JSON.parse(JSON.stringify(minimal));
+metaPack.keyframes[0].stage = "测试阶段";
+metaPack.keyframes[0].change = "expand";
+metaPack.keyframes[0].sources = [{ name: "《测试志》", license: "公版", note: "示意" }];
+ok(isHistoryPack(metaPack), "接受 stage / change / sources");
+const badChange = JSON.parse(JSON.stringify(metaPack));
+badChange.keyframes[0].change = "war";
+ok(!isHistoryPack(badChange), "拒绝未知 change");
+const badSource = JSON.parse(JSON.stringify(metaPack));
+badSource.keyframes[0].sources = [{ name: "无许可" }];
+ok(!isHistoryPack(badSource), "出处必须有 name 与 license");
+const namedPack = JSON.parse(JSON.stringify(minimal));
+namedPack.keyframes[0].features[0].names = [
+  { name: "甲", from: -500, to: -400 },
+  { name: "乙", from: -400, to: -300 },
+];
+ok(isHistoryPack(namedPack), "接受要素分段名");
+const named = namedPack.keyframes[0].features[0];
+ok(historyFeatureNameAt(named, -450) === "甲", "分段名：区间内取甲");
+ok(historyFeatureNameAt(named, -400) === "乙", "分段名：to 不含，-400 取乙");
+ok(historyFeatureNameAt(named, -300) === "甲", "分段名：无命中回落 name");
+const badNames = JSON.parse(JSON.stringify(namedPack));
+badNames.keyframes[0].features[0].names = [{ name: "甲", from: -300, to: -400 }];
+ok(!isHistoryPack(badNames), "拒绝反向分段名");
+
+// 帧差异：+新增 / -消失 / ~变形（返回旧几何），残影只取消失与变形。
+const oldA: HistoryFeature = {
+  id: "a",
+  name: "甲",
+  kind: "state",
+  color: "#aabbcc",
+  rings: [[100, 30, 110, 30, 110, 40]],
+};
+const oldB: HistoryFeature = {
+  id: "b",
+  name: "乙",
+  kind: "state",
+  color: "#aabbcc",
+  rings: [[90, 20, 95, 20, 95, 25]],
+};
+const newA: HistoryFeature = { ...oldA, rings: [[100, 30, 112, 30, 112, 42]] };
+const newC: HistoryFeature = {
+  id: "c",
+  name: "丙",
+  kind: "state",
+  color: "#aabbcc",
+  rings: [[70, 10, 75, 10, 75, 15]],
+};
+const prevKf: HistoryKeyframe = { year: -400, label: "旧", features: [oldA, oldB] };
+const nextKf: HistoryKeyframe = { year: -300, label: "新", features: [newA, newC] };
+const d = diffKeyframes(prevKf, nextKf);
+ok(d.added.length === 1 && d.added[0].id === "c", "差异：新增 c");
+ok(d.removed.length === 1 && d.removed[0].id === "b", "差异：消失 b");
+ok(d.changed.length === 1 && d.changed[0].id === "a" && d.changed[0].rings[0][2] === 110, "差异：a 返回旧几何");
+ok(ghostFeaturesOf(d).length === 2, "残影只取消失 + 变形");
 
 // region：州 / 道 / 路可以只给名字与落点，先不画边界；政权仍然必须有环
 const regionOnly = JSON.parse(JSON.stringify(minimal));

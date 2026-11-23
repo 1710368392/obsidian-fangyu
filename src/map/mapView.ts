@@ -146,10 +146,12 @@ import { isTerrainSetMeta, isTerrainTileSet, type TerrainLayer } from "./render/
 import { TerrainTileStore, tileFade, type TerrainTileSource } from "./terrainTiles";
 import { terrainPackSources } from "./terrainPack";
 import { releaseTerrainGLTile } from "./render/globeTerrainGL";
-import { drawWaterFlat, drawWaterGlobe, isWaterData, type WaterData } from "./render/water";
+import { drawWaterFlat, drawWaterGlobe, isWaterData, setWaterTexture, type WaterData } from "./render/water";
 import {
   buildPeriodScale,
   clampHistoryYear,
+  diffKeyframes,
+  ghostFeaturesOf,
   historyScopeOf,
   historyYearLabel,
   isHistoryPack,
@@ -158,6 +160,7 @@ import {
   playStartIndex,
   prevKeyframe,
   resolveKeyframe,
+  type HistoryFeature,
   type HistoryKeyframe,
   type HistoryPack,
   type HistoryScope,
@@ -481,6 +484,10 @@ export class FangyuMapView extends ItemView {
   private historyPaintStroke: HistoryMaskStroke | null = null;
   private historyPaintLayer?: HTMLElement;
   private historyMaskBar?: HTMLElement;
+  /** 切帧残影：旧疆域虚线短促淡出，相机一动立即作废 */
+  private historyGhost: { features: HistoryFeature[]; startedAt: number; camKey: string } | null = null;
+  private historyGhostRaf = 0;
+  private lastHistoryFrameRef: { packId: string; year: number } | null = null;
   /** 上一次应用的地形开关，设置页切换时决定是否重新取景 */
   private terrainOnLast = false;
   private year: number | null = null;
@@ -3060,6 +3067,9 @@ export class FangyuMapView extends ItemView {
     this.ro?.disconnect();
     if (this.sizeWatch) window.clearInterval(this.sizeWatch);
     if (this.raf) cancelAnimationFrame(this.raf);
+    if (this.historyGhostRaf) cancelAnimationFrame(this.historyGhostRaf);
+    this.historyGhostRaf = 0;
+    this.historyGhost = null;
     if (this.actFxRaf) cancelAnimationFrame(this.actFxRaf);
     if (this.actBarTimer) window.clearTimeout(this.actBarTimer);
     if (this.userYearSaveTimer) {
@@ -5965,6 +5975,7 @@ private gridBreath(): number {
   /** 简图：实现搬到 render/flatRender.ts，这里只装当前帧上下文。 */
   private drawOutline(ctx: CanvasRenderingContext2D) {
     this.syncTerrainTiles();
+    const historyGhost = this.historyGhostView();
     renderFlat(ctx, {
       w: this.w,
       h: this.h,
@@ -5994,6 +6005,8 @@ private gridBreath(): number {
       water: this.waterData(),
       history: this.historyKeyframe(),
       historyMask: this.historyMaskStrokes(),
+      historyGhost: historyGhost?.features ?? null,
+      historyGhostAlpha: historyGhost?.alpha ?? 1,
       historyLegend: this.historyPackNow()?.legend,
       ensureOutline: () => void this.ensureOutline(),
       ensureWorld: () => void this.ensureWorld(),
@@ -6042,6 +6055,7 @@ private gridBreath(): number {
    *  这里只负责把当前帧状态装成只读上下文。 */
   private drawGlobe(ctx: CanvasRenderingContext2D) {
     this.syncTerrainTiles();
+    const historyGhost = this.historyGhostView();
     renderGlobe(ctx, {
       w: this.w,
       h: this.h,
@@ -6065,6 +6079,8 @@ private gridBreath(): number {
       water: this.waterData(),
       history: this.historyKeyframe(),
       historyMask: this.historyMaskStrokes(),
+      historyGhost: historyGhost?.features ?? null,
+      historyGhostAlpha: historyGhost?.alpha ?? 1,
       historyLegend: this.historyPackNow()?.legend,
       refineTerrain: () => this.invalidate(),
       labelsOn: this.plugin.settings.outlineLabels,
@@ -8106,9 +8122,18 @@ private gridBreath(): number {
     return this.waterLoading;
   }
 
-  /** 当前要画的水系；开关关掉或还没加载完时返回 null。 */
-  private waterData(): WaterData | null {
-    return this.plugin.settings.waterLayer === false ? null : this.water;
+  /** 调试：直接跳到指定经纬/缩放（截图定位用，命令里触发）。 */
+  debugJump(lng: number, lat: number, zoom: number): void {
+    this.center = { lng: wrapLng(lng), lat: Math.max(-85, Math.min(85, lat)) };
+    this.zoom = Math.max(1, Math.min(14, zoom));
+    this.invalidate();
+  }
+
+  /** 当前要画的水系；开关关掉或还没加载完时返回 null。 */  private waterData(): WaterData | null {
+    if (this.plugin.settings.waterLayer === false) return null;
+    // 湖面质感开关：每帧一次，值没变时是纯比较，开销可忽略
+    setWaterTexture(this.plugin.settings.waterTexture !== false);
+    return this.water;
   }
 
   /** 顶栏「水系」章：开关离线河流 / 湖泊。 */
@@ -8270,9 +8295,18 @@ private gridBreath(): number {
   /** 当前帧要画的关键帧；应用用户配色覆盖。 */
   private historyKeyframe(): HistoryKeyframe | null {
     const pack = this.historyPackNow();
-    if (!pack) return null;
+    if (!pack) {
+      this.historyGhost = null;
+      this.lastHistoryFrameRef = null;
+      return null;
+    }
     const kf = resolveKeyframe(pack, this.historyYearOf(pack));
-    if (!kf) return null;
+    if (!kf) {
+      this.historyGhost = null;
+      this.lastHistoryFrameRef = null;
+      return null;
+    }
+    this.noteHistoryFrame(pack, kf);
     const overrides = this.plugin.settings.historyColors;
     if (!overrides) return kf;
     let changed = false;
@@ -8285,6 +8319,54 @@ private gridBreath(): number {
       return f;
     });
     return changed ? { ...kf, features } : kf;
+  }
+
+  /** 相机指纹：残影是屏幕空间的，相机一动就不再有效。 */
+  private historyCamKey(): string {
+    if (this.globeActive) {
+      const c = this.globeCam();
+      return `g:${c.lng.toFixed(3)}:${c.lat.toFixed(3)}:${c.zoom.toFixed(3)}:${this.w}x${this.h}`;
+    }
+    return `f:${this.center.lng.toFixed(3)}:${this.center.lat.toFixed(3)}:${this.zoom.toFixed(3)}:${this.w}x${this.h}`;
+  }
+
+  /** 切帧时取旧帧的消失/变形要素，短暂画成朱砂虚线。 */
+  private noteHistoryFrame(pack: HistoryPack, kf: HistoryKeyframe): void {
+    const prev = this.lastHistoryFrameRef;
+    if (!prev || prev.packId !== pack.id) {
+      this.lastHistoryFrameRef = { packId: pack.id, year: kf.year };
+      this.historyGhost = null;
+      return;
+    }
+    if (prev.year === kf.year) return;
+    const oldKf = resolveKeyframe(pack, prev.year);
+    this.lastHistoryFrameRef = { packId: pack.id, year: kf.year };
+    if (!oldKf || this.plugin.settings.historyGhost === false) return;
+    const features = ghostFeaturesOf(diffKeyframes(oldKf, kf));
+    if (!features.length) return;
+    this.historyGhost = { features, startedAt: performance.now(), camKey: this.historyCamKey() };
+    this.scheduleHistoryGhostFrame();
+  }
+
+  private scheduleHistoryGhostFrame(): void {
+    if (this.historyGhostRaf) return;
+    this.historyGhostRaf = requestAnimationFrame(() => {
+      this.historyGhostRaf = 0;
+      if (this.historyGhost) this.invalidate();
+    });
+  }
+
+  /** 当前残影与透明度；过期或相机移动就作废。 */
+  private historyGhostView(): { features: HistoryFeature[]; alpha: number } | null {
+    const g = this.historyGhost;
+    if (!g) return null;
+    const age = performance.now() - g.startedAt;
+    if (age >= 900 || g.camKey !== this.historyCamKey()) {
+      this.historyGhost = null;
+      return null;
+    }
+    this.scheduleHistoryGhostFrame();
+    return { features: g.features, alpha: 1 - age / 900 };
   }
 
   /** 当前帧的用户蒙版（含正在拖的临时笔画）。 */

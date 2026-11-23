@@ -7,9 +7,15 @@ import { MIN_PROVINCE_PX } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN1_BASE, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
 import { drawGlobeTerrain } from "./globeTerrain";
 import { drawGlobeTerrainGL } from "./globeTerrainGL";
-import type { HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
+import type { HistoryFeature, HistoryKeyframe, HistoryLegendEntry } from "../../history/pack";
 import type { HistoryMaskStroke } from "../../history/mask";
-import { drawHistoryGlobe, drawHistoryLegend } from "../../history/render";
+import {
+  drawHistoryAnnotationsGlobe,
+  drawHistoryFillsGlobe,
+  drawHistoryGhostGlobe,
+  drawHistoryLegend,
+  drawHistoryLinesGlobe,
+} from "../../history/render";
 import type { TerrainLayer } from "./terrain";
 import { drawWaterGlobe, type WaterData } from "./water";
 import { visibleAdmin1Countries } from "../admin1";
@@ -46,6 +52,9 @@ export interface GlobeRenderCtx {
   readonly history?: HistoryKeyframe | null;
   /** 用户涂抹蒙版（当前帧） */
   readonly historyMask?: HistoryMaskStroke[] | null;
+  /** 旧疆域残影（切帧时短暂显示） */
+  readonly historyGhost?: HistoryFeature[] | null;
+  readonly historyGhostAlpha?: number;
   /** 线义图例；空 = 不画 */
   readonly historyLegend?: HistoryLegendEntry[] | null;
   /** 地形高清缓冲分块绘制时，请求下一帧 */
@@ -376,7 +385,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     }
   }
 
-  // 历史政区：压在地形之上、经纬网与界线之下；裁在陆地里，避免填色溢到海上
+  // 历史政区：压在地形之上、经纬网与界线之下；裁在陆地里，避免填色溢到海上。
+  // 填色与界线拆两遍：水系插在中间，河流不会盖住政权边界。
   if (p.history) {
     ctx.save();
     ctx.beginPath();
@@ -386,11 +396,27 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
       for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
     }
     ctx.clip("evenodd");
-    drawHistoryGlobe(ctx, p.history, cam, p.unit, p.historyMask ?? []);
+    drawHistoryFillsGlobe(ctx, p.history, cam);
     ctx.restore();
   }
-  // 水系：历史填色之上、经纬网与边界之下；矢量按屏幕重画
+  // 水系：历史填色之上、历史界线/经纬网与边界之下；矢量按屏幕重画
   if (p.water) drawWaterGlobe(ctx, p.water, cam, p.unit);
+  if (p.history) {
+    ctx.save();
+    ctx.beginPath();
+    if (landClipRings?.length) {
+      for (const ring of landClipRings) traceGlobeRing(ctx, ring, cam);
+    } else {
+      for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
+    }
+    ctx.clip("evenodd");
+    drawHistoryLinesGlobe(ctx, p.history, cam, p.unit);
+    if (p.historyGhost?.length) {
+      drawHistoryGhostGlobe(ctx, p.historyGhost, cam, p.unit, p.historyGhostAlpha ?? 1);
+    }
+    drawHistoryAnnotationsGlobe(ctx, p.history, cam, p.unit, p.historyMask ?? []);
+    ctx.restore();
+  }
   if (p.history) drawHistoryLegend(ctx, p.historyLegend ?? undefined, p.unit, p.w, p.h);
 
   // 经纬网：压在陆地之上、边界之下，边界与标记始终清晰

@@ -185,8 +185,12 @@ export interface FangyuSettings {
   terrainStrength?: "soft" | "normal" | "strong";
   /** 离线河流 / 湖泊（Natural Earth，公有领域） */
   waterLayer?: boolean;
+  /** 湖面质感：距离场深浅（湖心深、近岸浅）；默认开，关掉回落纯平填 */
+  waterTexture?: boolean;
   /** 历史政区层；数据在 data/history/ */
   historyLayer?: boolean;
+  /** 切帧残影：旧疆域朱砂虚线短暂淡出（默认开） */
+  historyGhost?: boolean;
   /** 历史范围：auto = 随视野在中国 / 世界之间切换 */
   historyScope?: "auto" | "cn" | "world";
   /** 历史年份跟随主时间轴（演出 / 播放 / 拖动） */
@@ -344,6 +348,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   terrainTiles: true,
   terrainStrength: "normal",
   waterLayer: true,
+  waterTexture: true,
   historyLayer: false,
   historyScope: "auto",
   historyFollowYear: true,
@@ -460,6 +465,11 @@ export class FangyuSettingTab extends PluginSettingTab {
         "waterLayer",
         "河流 / 湖泊（离线）",
         "Natural Earth 公有领域水系，矢量绘制、放大不糊。全球覆盖，中国更细；顶栏「水系」章同源。",
+      ],
+      [
+        "waterTexture",
+        "湖面质感（距离场）",
+        "湖心略深、近岸渐浅，深浅贴合湖形；小湖自动回落纯平填。关掉则所有湖都是均匀平色，最省性能。",
       ],
       ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
       ["outlineGraticule", "经纬网（平面）", "每 10° 一条，极淡。球体模式另用工具栏的「经纬」按钮。"],
@@ -660,6 +670,15 @@ export class FangyuSettingTab extends PluginSettingTab {
       .addToggle((t) =>
         t.setValue(this.plugin.settings.historyFollowYear !== false).onChange(async (v) => {
           this.plugin.settings.historyFollowYear = v;
+          await this.plugin.saveSettings();
+        })
+      );
+    new Setting(containerEl)
+      .setName("切帧残影")
+      .setDesc("跳到下一个关键帧时，上一帧消失或变形的疆域以朱砂虚线短暂残影（约 0.9 秒）。")
+      .addToggle((t) =>
+        t.setValue(this.plugin.settings.historyGhost !== false).onChange(async (v) => {
+          this.plugin.settings.historyGhost = v;
           await this.plugin.saveSettings();
         })
       );

@@ -165,6 +165,17 @@ export function drawHistoryGlobe(
   unit: number,
   mask: HistoryMaskStroke[] = []
 ): void {
+  drawHistoryFillsGlobe(ctx, kf, cam);
+  drawHistoryLinesGlobe(ctx, kf, cam, unit);
+  drawHistoryAnnotationsGlobe(ctx, kf, cam, unit, mask);
+}
+
+/** 只画填色：水系要插在填色与界线之间，所以拆成独立 pass。 */
+export function drawHistoryFillsGlobe(
+  ctx: CanvasRenderingContext2D,
+  kf: HistoryKeyframe,
+  cam: GlobeCam
+): void {
   for (const f of orderedFeatures(kf)) {
     ctx.save();
     ctx.beginPath();
@@ -172,6 +183,21 @@ export function drawHistoryGlobe(
     ctx.globalAlpha = fillAlpha(f.kind);
     ctx.fillStyle = f.color;
     ctx.fill("evenodd");
+    ctx.restore();
+  }
+}
+
+/** 只画界线：压在填色与水系之上。 */
+export function drawHistoryLinesGlobe(
+  ctx: CanvasRenderingContext2D,
+  kf: HistoryKeyframe,
+  cam: GlobeCam,
+  unit: number
+): void {
+  for (const f of orderedFeatures(kf)) {
+    ctx.save();
+    ctx.beginPath();
+    for (const ring of f.rings) traceGlobeRing(ctx, ring, cam);
     ctx.globalAlpha = lineAlpha(f.kind);
     ctx.strokeStyle = f.color;
     ctx.lineWidth = lineWidth(f.kind, unit);
@@ -179,6 +205,16 @@ export function drawHistoryGlobe(
     ctx.stroke();
     ctx.restore();
   }
+}
+
+/** 蒙版与政权名：压在水系与界线之上。 */
+export function drawHistoryAnnotationsGlobe(
+  ctx: CanvasRenderingContext2D,
+  kf: HistoryKeyframe,
+  cam: GlobeCam,
+  unit: number,
+  mask: HistoryMaskStroke[] = []
+): void {
   // 半径（px）= 角度 × 球的像素半径；unit 跟画布宽度走
   const pxPerDeg = DEG * globeRadiusOf(cam) * unit;
   drawMask(ctx, mask, unit, pxPerDeg, (lng, lat) => {
@@ -198,25 +234,68 @@ export function drawHistoryFlat(
   unit: number,
   mask: HistoryMaskStroke[] = []
 ): void {
+  drawHistoryFillsFlat(ctx, kf, view);
+  drawHistoryLinesFlat(ctx, kf, view, unit);
+  drawHistoryAnnotationsFlat(ctx, kf, view, unit, mask);
+}
+
+interface FlatProjector {
+  x(lng: number): number;
+  y(lat: number): number;
+  pxPerDeg: number;
+}
+
+function flatProjector(view: HistoryFlatView): FlatProjector {
   const now = Math.pow(2, view.zoom);
   const cx = lngToWorldX(view.center.lng, 0) * now;
   const cy = latToWorldY(view.center.lat, 0) * now;
-  const x = (lng: number) => lngToWorldX(lng, 0) * now - cx + view.w / 2;
-  const y = (lat: number) => latToWorldY(lat, 0) * now - cy + view.h / 2;
+  return {
+    x: (lng) => lngToWorldX(lng, 0) * now - cx + view.w / 2,
+    y: (lat) => latToWorldY(lat, 0) * now - cy + view.h / 2,
+    pxPerDeg: (256 / 360) * now,
+  };
+}
 
+export function drawHistoryFillsFlat(
+  ctx: CanvasRenderingContext2D,
+  kf: HistoryKeyframe,
+  view: HistoryFlatView
+): void {
+  const p = flatProjector(view);
   for (const f of orderedFeatures(kf)) {
     ctx.save();
     ctx.beginPath();
     for (const ring of f.rings) {
       for (let i = 0; i < ring.length; i += 2) {
-        if (i === 0) ctx.moveTo(x(ring[i]), y(ring[i + 1]));
-        else ctx.lineTo(x(ring[i]), y(ring[i + 1]));
+        if (i === 0) ctx.moveTo(p.x(ring[i]), p.y(ring[i + 1]));
+        else ctx.lineTo(p.x(ring[i]), p.y(ring[i + 1]));
       }
       ctx.closePath();
     }
     ctx.globalAlpha = fillAlpha(f.kind);
     ctx.fillStyle = f.color;
     ctx.fill("evenodd");
+    ctx.restore();
+  }
+}
+
+export function drawHistoryLinesFlat(
+  ctx: CanvasRenderingContext2D,
+  kf: HistoryKeyframe,
+  view: HistoryFlatView,
+  unit: number
+): void {
+  const p = flatProjector(view);
+  for (const f of orderedFeatures(kf)) {
+    ctx.save();
+    ctx.beginPath();
+    for (const ring of f.rings) {
+      for (let i = 0; i < ring.length; i += 2) {
+        if (i === 0) ctx.moveTo(p.x(ring[i]), p.y(ring[i + 1]));
+        else ctx.lineTo(p.x(ring[i]), p.y(ring[i + 1]));
+      }
+      ctx.closePath();
+    }
     ctx.globalAlpha = lineAlpha(f.kind);
     ctx.strokeStyle = f.color;
     ctx.lineWidth = lineWidth(f.kind, unit);
@@ -224,14 +303,81 @@ export function drawHistoryFlat(
     ctx.stroke();
     ctx.restore();
   }
-  const pxPerDeg = (256 / 360) * now * unit;
-  drawMask(ctx, mask, unit, pxPerDeg, (lng, lat) => ({ x: x(lng), y: y(lat) }));
-  drawLabels(ctx, kf, unit, (lng, lat) => ({ x: x(lng), y: y(lat) }));
+}
+
+export function drawHistoryAnnotationsFlat(
+  ctx: CanvasRenderingContext2D,
+  kf: HistoryKeyframe,
+  view: HistoryFlatView,
+  unit: number,
+  mask: HistoryMaskStroke[] = []
+): void {
+  const p = flatProjector(view);
+  drawMask(ctx, mask, unit, p.pxPerDeg * unit, (lng, lat) => ({ x: p.x(lng), y: p.y(lat) }));
+  drawLabels(ctx, kf, unit, (lng, lat) => ({ x: p.x(lng), y: p.y(lat) }));
 }
 
 /** globeRadius 在 globe.ts 里；这里避免再引一次名字，按同一公式算。 */
 function globeRadiusOf(cam: GlobeCam): number {
   return (256 * Math.pow(2, cam.zoom)) / (2 * Math.PI);
+}
+
+/** 旧疆域残影：只描虚线，不填色；alpha 由调用方按时间衰减。 */
+const GHOST_STROKE = "rgba(181,69,47,0.88)";
+
+export function drawHistoryGhostGlobe(
+  ctx: CanvasRenderingContext2D,
+  features: HistoryFeature[],
+  cam: GlobeCam,
+  unit: number,
+  alpha = 1
+): void {
+  if (!features.length || alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = GHOST_STROKE;
+  ctx.lineWidth = 1.25 * unit;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.setLineDash([5 * unit, 4 * unit]);
+  for (const f of features) {
+    if (!f.rings.length) continue;
+    ctx.beginPath();
+    for (const ring of f.rings) traceGlobeRing(ctx, ring, cam);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function drawHistoryGhostFlat(
+  ctx: CanvasRenderingContext2D,
+  features: HistoryFeature[],
+  view: HistoryFlatView,
+  unit: number,
+  alpha = 1
+): void {
+  if (!features.length || alpha <= 0) return;
+  const p = flatProjector(view);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = GHOST_STROKE;
+  ctx.lineWidth = 1.25 * unit;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.setLineDash([5 * unit, 4 * unit]);
+  for (const f of features) {
+    if (!f.rings.length) continue;
+    ctx.beginPath();
+    for (const ring of f.rings) {
+      for (let i = 0; i < ring.length; i += 2) {
+        if (i === 0) ctx.moveTo(p.x(ring[i]), p.y(ring[i + 1]));
+        else ctx.lineTo(p.x(ring[i]), p.y(ring[i + 1]));
+      }
+      ctx.closePath();
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** 图例：画布左下角，供屏幕与图版共用。 */

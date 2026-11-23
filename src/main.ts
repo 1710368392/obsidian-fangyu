@@ -124,6 +124,29 @@ export default class FangyuPlugin extends Plugin {
     // 诊断命令：把地图视图的渲染计数器写成 diag.json（卡死排查用）。
     // 主线程被卡死时这个命令不会被执行 → REST API 调它超时本身就是卡死的客观证据。
     this.addCommand({
+      id: "debug-jump",
+      name: "调试：跳到 data.json 里的 debugJump",
+      callback: async () => {
+        const view = await this.mapView();
+        if (!view) return;
+        try {
+          const path = `${this.app.vault.configDir}/plugins/fangyu/data.json`;
+          const raw = await this.app.vault.adapter.read(path);
+          const doc = JSON.parse(raw) as { debugJump?: { lng?: number; lat?: number; zoom?: number } };
+          const j = doc.debugJump;
+          if (!j || !Number.isFinite(j.lng) || !Number.isFinite(j.lat) || !Number.isFinite(j.zoom)) {
+            new Notice("方舆：data.json 缺少 debugJump {lng,lat,zoom}");
+            return;
+          }
+          view.debugJump(j.lng as number, j.lat as number, j.zoom as number);
+          new Notice(`方舆：已跳到 ${j.lng},${j.lat} · z${j.zoom}`);
+        } catch (e) {
+          new Notice(`方舆：调试跳转失败 ${String(e)}`);
+        }
+      },
+    });
+
+    this.addCommand({
       id: "diag-dump",
       name: "诊断：导出渲染计数器",
       callback: async () => {
