@@ -8149,8 +8149,27 @@ private gridBreath(): number {
     this.updateStatus(true);
   }
 
-  /** 当前主题下的地形图层；深色纸上不加纸色晕渲，避免把整张图压黑。
-   *  区域细节层只在中近景生效：世界视角只留全球层，避免亚洲出现一块更深的矩形。 */
+  /** 屏幕每度对应多少像素：平面按 Mercator，球面按可见半球直径。 */
+  private screenPxPerDeg(): number {
+    if (this.globeActive) return (2 * globeRadius(this.zoom)) / 180;
+    return (256 * Math.pow(2, this.zoom)) / 360;
+  }
+
+  /** 图层自身的像素密度（px/度）：宽 ÷ 经度跨度。 */
+  private layerPxPerDeg(l: TerrainLayer): number {
+    const b = l.meta.bounds;
+    const span = b ? b.east - b.west : 0;
+    return span > 0 ? l.meta.width / span : 0;
+  }
+
+  /** 当前主题下的地形图层。
+   *
+   *  不按写死的 minZoom/maxZoom 分档（那正是「阶梯」的来源），改成按密度自动匹配：
+   *  ① 全球打底层（wrap）永远留，负责海洋、极地与最低缩放的底色；
+   *  ② 其余层按**自身像素密度**分组，挑「刚好不低于屏幕需求」的那一组；
+   *  ③ 同一密度里瓦片优先于整层（瓦片按视锥懒加载，覆盖更广、不会整块出现）；
+   *  ④ 过采样超过 10 倍就不用细节层——那是球很小的时候，world 打底已够。
+   */
   private terrainSet(): TerrainLayer[] | null {
     const base = this.terrainLayers ?? [];
     const tiles = this.plugin.settings.terrainTiles === false ? [] : this.terrainTiles?.loadedLayers() ?? [];
@@ -8158,33 +8177,45 @@ private gridBreath(): number {
     const theme = paletteTheme();
     if (theme === "dark") return null;
     const factor = theme === "classic" ? 0.94 : 0.55;
-    const detailFade = terrainDetailAlpha(this.zoom);
     const strength = this.plugin.settings.terrainStrength ?? "normal";
     const mul = strength === "soft" ? 0.78 : strength === "strong" ? 1.28 : 1;
-    // 区域高清补丁（minZoom >= 6）在自己烘焙级附近全显；放大到超出约 2.5 档
-    // 后开始淡出（z10 归零）——再放大就是把 z7 纹理拉成糊，留给 z8/z9 地形。
-    const highFade = Math.max(0, Math.min(1, (8.4 - this.zoom) / 1.6));
-    const patchFade = Math.max(0, Math.min(1, (10.0 - this.zoom) / 1.5));
-    return [...base, ...tiles]
-      .filter((l) => {
-        const z = this.zoom;
-        return (l.meta.minZoom == null || z >= l.meta.minZoom) && (l.meta.maxZoom == null || z <= l.meta.maxZoom);
-      })
-      .map((l) => {
-        // 瓦片：按自己的 zoom/minZoom/maxZoom 做交班淡入淡出；不叠主题降权，
-        // 它就是近景主底图，压暗会重新显糊。
-        if (l.meta.tile) {
-          return { ...l, alpha: Math.max(0, Math.min(1, 0.92 * tileFade(this.zoom, l.meta) * mul)) };
-        }
-        const isPatch = (l.meta.minZoom ?? 0) >= 6;
-        const fade = isPatch ? patchFade : highFade;
-        // 高清补丁不受主题降权：它就是近距离的主底图，压到 0.65 会重新显糊。
-        const themeFactor = isPatch ? 1 : factor;
-        return {
-          ...l,
-          alpha: Math.max(0, Math.min(1, (l.alpha ?? 0.6) * themeFactor * (l.meta.wrap ? 1 : detailFade) * mul * fade)),
-        };
-      });
+
+    const all = [...base, ...tiles];
+    const globals = all.filter((l) => l.meta.wrap);
+
+    // 屏幕需求（留 15% 余量，避免正好卡在门槛上来回跳）
+    const need = this.screenPxPerDeg() * 0.85;
+    const groups = new Map<number, TerrainLayer[]>();
+    for (const l of all) {
+      if (l.meta.wrap) continue;
+      const d = Math.round(this.layerPxPerDeg(l) * 4) / 4;
+      if (d <= 0) continue;
+      const arr = groups.get(d);
+      if (arr) arr.push(l);
+      else groups.set(d, [l]);
+    }
+    // 同密度里瓦片优先：有了全球瓦片，亚洲 relief / 中国补丁这类整层就不必再叠
+    for (const [d, arr] of groups) {
+      if (arr.some((l) => l.meta.tile)) groups.set(d, arr.filter((l) => l.meta.tile));
+    }
+
+    const keys = [...groups.keys()].sort((a, b) => a - b);
+    let pick = keys.find((k) => k >= need);
+    if (pick == null) pick = keys[keys.length - 1];
+    // 过采样太多说明球很小，没必要上细节层
+    if (pick != null && pick > need * 10) pick = undefined;
+    const detail = pick != null ? groups.get(pick) ?? [] : [];
+
+    return [...globals, ...detail].map((l) => {
+      if (l.meta.tile) {
+        return { ...l, alpha: Math.max(0, Math.min(1, 0.92 * mul)) };
+      }
+      const themeFactor = l.meta.wrap ? factor : 1;
+      return {
+        ...l,
+        alpha: Math.max(0, Math.min(1, (l.alpha ?? 0.6) * themeFactor * mul)),
+      };
+    });
   }
 
   /** 诊断：当前缩放实际参与绘制的地形层（排查补丁不生效）。 */
