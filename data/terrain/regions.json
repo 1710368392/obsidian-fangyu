@@ -12,6 +12,14 @@
    "file": "europe.fypack"
   },
   {
+   "key": "africa",
+   "name": "非洲",
+   "zoom": 9,
+   "tiles": 145,
+   "bytes": 9493289,
+   "file": "africa.fypack"
+  },
+  {
    "key": "south-america",
    "name": "南美",
    "zoom": 9,
