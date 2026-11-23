@@ -294,6 +294,9 @@ export default class FangyuPlugin extends Plugin {
           `${this.app.vault.configDir}/plugins/fangyu/diag.json`,
           JSON.stringify(snap)
         );
+        // 快照取完清零，下一次 dump 拿到的是「这之间最慢的一帧」——
+        // 排查换档卡顿时要知道单次峰值，而不是历史最大值。
+        if (d) d.drawMsMax = 0;
       },
     });
 

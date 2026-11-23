@@ -132,7 +132,10 @@ export function planTileEviction(
   return victims.slice(0, excess);
 }
 
-const MAX_TILES = 4;
+/** 同时在册的瓦片上限。4 只够当前视野；换档后旧块立刻被淘汰，
+ *  来回缩放要重新解码 + 上传（一块 2048² ≈ 16MB，肉眼可见的卡）。
+ *  6 = 当前档 4 块 + 上一档留 2 块兜底，显存约 96MB。 */
+const MAX_TILES = 6;
 const CONCURRENT = 2;
 
 /** 瓦片运行期缓存：只解码可见块，失败不重试，淘汰即释放。 */
