@@ -101,6 +101,7 @@ def main() -> None:
             name,
             "--workers",
             "10",
+            "--resume",
         ]
         if norm and len(norm) == 2:
             cmd += ["--norm-lo", str(norm[0]), "--norm-hi", str(norm[1])]
