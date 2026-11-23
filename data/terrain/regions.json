@@ -10,6 +10,22 @@
    "tiles": 119,
    "bytes": 9823705,
    "file": "europe.fypack"
+  },
+  {
+   "key": "south-america",
+   "name": "南美",
+   "zoom": 9,
+   "tiles": 84,
+   "bytes": 7644789,
+   "file": "south-america.fypack"
+  },
+  {
+   "key": "oceania",
+   "name": "大洋洲",
+   "zoom": 9,
+   "tiles": 75,
+   "bytes": 4154445,
+   "file": "oceania.fypack"
   }
  ]
 }
