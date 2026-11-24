@@ -501,9 +501,9 @@ export function globeGraticule(
   ctx.save();
   ctx.lineCap = "round";
 
-  // ① 常规网格：赤道仍是强调线，经线全部走常规层（含 0° / 180°）
+  // ① 常规网格：0° 经线与赤道留给强调层，这里跳过
   ctx.beginPath();
-  for (let lng = -180; lng < 180; lng += 30) {
+  for (let lng = -150; lng < 180; lng += 30) {
     strokeGlobeLine(ctx, cam, (t) => [lng, -90 + t * 180], seg);
   }
   for (const lat of [-60, -30, 30, 60]) {
@@ -513,10 +513,11 @@ export function globeGraticule(
   ctx.strokeStyle = `rgba(${GRATICULE_RGB},${(0.09 * alpha).toFixed(4)})`;
   ctx.stroke();
 
-  // ② 强调线：只留赤道。本初子午线与 180° 经线暂时不做强调（2026-11-24）——
-  // 球心正好压在某条经线上时，那条竖线会粗一档，看着像瑕疵。
+  // ② 强调线：赤道 + 本初子午线 + 180° 经线
   ctx.beginPath();
   strokeGlobeLine(ctx, cam, (t) => [-180 + t * 360, 0], seg * 2);
+  strokeGlobeLine(ctx, cam, (t) => [0, -90 + t * 180], seg);
+  strokeGlobeLine(ctx, cam, (t) => [180, -90 + t * 180], seg);
   ctx.lineWidth = Math.max(1.1, R * 0.0022);
   ctx.strokeStyle = `rgba(${GRATICULE_RGB},${(emphasis * alpha * breath).toFixed(4)})`;
   ctx.stroke();
