@@ -3,7 +3,7 @@ import { OutlineLevels } from "../../settings";
 import { Admin2Data, Admin3Block } from "../remoteOutline";
 import { Outline } from "../outline";
 import { GlobeCam, globeBoxOnScreen, globeBoxVisible, globeGraticule, globeProject, globeRadius, traceGlobeRing } from "../globe";
-import { MIN_PROVINCE_PX } from "../lod";
+import { MIN_PROVINCE_PX, MODERN_YEAR } from "../lod";
 import { BORDER_ADMIN1, BORDER_ADMIN1_BASE, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, admin1Border } from "../palette";
 import { drawGlobeTerrain } from "./globeTerrain";
 import { drawGlobeTerrainGL } from "./globeTerrainGL";
@@ -50,6 +50,8 @@ export interface GlobeRenderCtx {
   readonly water?: WaterData | null;
   /** 历史政区关键帧；null = 不画 */
   readonly history?: HistoryKeyframe | null;
+  /** 用户拨到的历史年份（不是关键帧年份）：name 档判断用 */
+  readonly historyYear?: number | null;
   /** 用户涂抹蒙版（当前帧） */
   readonly historyMask?: HistoryMaskStroke[] | null;
   /** 旧疆域残影（切帧时短暂显示） */
@@ -548,10 +550,12 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
   // 注记三层：大范围国名；放大后中国省名 / 外国一级区名（占位优先级不变）。
   // 历史政区开启时收起现代国名/省名，避免「中国」等现代标签压住战国政权名。
   // G1 起国名与一级区名在 5.4–6.2 交叉淡入淡出，不再按 z6 硬切。
+  // 现代国名 / 省名：历史年份拨到 1900 之后才放出来
+  const modernOk = !p.history || (p.historyYear ?? 0) >= MODERN_YEAR;
   if (p.labelsOn && !p.rotating) {
-    // 洋名 / 大洲名是地理名，历史政区开着也照画
+    // 洋名 / 大洲名是地理名，任何年份都照画
     p.drawRegionLabels(ctx);
-    if (!p.history) {
+    if (modernOk) {
       p.drawCountryLabels(ctx);
       p.drawProvinceLabels(ctx);
       // G3：市名 / 区县名跟着「市」「县」档走，数据是内置离线包

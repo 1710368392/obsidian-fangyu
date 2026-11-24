@@ -6006,6 +6006,7 @@ private gridBreath(): number {
       terrain: this.terrainSet(),
       water: this.waterData(),
       history: this.historyKeyframe(),
+      historyYear: this.historyPackNow() ? this.historyYearOf(this.historyPackNow()!) : null,
       historyMask: this.historyMaskStrokes(),
       historyGhost: historyGhost?.features ?? null,
       historyGhostAlpha: historyGhost?.alpha ?? 1,
@@ -6081,6 +6082,7 @@ private gridBreath(): number {
       terrain: this.terrainSet(),
       water: this.waterData(),
       history: this.historyKeyframe(),
+      historyYear: this.historyPackNow() ? this.historyYearOf(this.historyPackNow()!) : null,
       historyMask: this.historyMaskStrokes(),
       historyGhost: historyGhost?.features ?? null,
       historyGhostAlpha: historyGhost?.alpha ?? 1,
@@ -8129,6 +8131,14 @@ private gridBreath(): number {
     return this.waterLoading;
   }
 
+  /** 调试：把历史年份直接拨到某一年（截图验证用）。 */
+  debugSetYear(year: number): void {
+    const pack = this.historyPackNow();
+    if (!pack) return;
+    this.historyYears[pack.id] = year;
+    this.invalidate();
+  }
+
   /** 调试：直接跳到指定经纬/缩放（截图定位用，命令里触发）。 */
   debugJump(lng: number, lat: number, zoom: number): void {
     this.center = { lng: wrapLng(lng), lat: Math.max(-85, Math.min(85, lat)) };
@@ -8136,7 +8146,8 @@ private gridBreath(): number {
     this.invalidate();
   }
 
-  /** 当前要画的水系；开关关掉或还没加载完时返回 null。 */  private waterData(): WaterData | null {
+  /** 当前要画的水系；开关关掉或还没加载完时返回 null。 */
+  private waterData(): WaterData | null {
     if (this.plugin.settings.waterLayer === false) return null;
     // 湖面质感开关：每帧一次，值没变时是纯比较，开销可忽略
     setWaterTexture(this.plugin.settings.waterTexture !== false);
@@ -8338,7 +8349,16 @@ private gridBreath(): number {
       this.lastHistoryFrameRef = null;
       return null;
     }
-    const kf = resolveKeyframe(pack, this.historyYearOf(pack));
+    const year = this.historyYearOf(pack);
+    // 超出数据范围：古代政权面就不该再画了。拨到 2026 还盖着清朝疆域，
+    // 比没有更糟——这时应该让现代国界 / 省界 / 国名接管。
+    const last = pack.keyframes[pack.keyframes.length - 1];
+    if (last && year > last.year) {
+      this.historyGhost = null;
+      this.lastHistoryFrameRef = null;
+      return null;
+    }
+    const kf = resolveKeyframe(pack, year);
     if (!kf) {
       this.historyGhost = null;
       this.lastHistoryFrameRef = null;

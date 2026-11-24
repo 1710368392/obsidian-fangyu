@@ -132,7 +132,11 @@ export default class FangyuPlugin extends Plugin {
         try {
           const path = `${this.app.vault.configDir}/plugins/fangyu/data.json`;
           const raw = await this.app.vault.adapter.read(path);
-          const doc = JSON.parse(raw) as { debugJump?: { lng?: number; lat?: number; zoom?: number } };
+          const doc = JSON.parse(raw) as {
+            debugJump?: { lng?: number; lat?: number; zoom?: number };
+            debugYear?: number;
+          };
+          if (Number.isFinite(doc.debugYear)) view.debugSetYear(doc.debugYear as number);
           const j = doc.debugJump;
           if (!j || !Number.isFinite(j.lng) || !Number.isFinite(j.lat) || !Number.isFinite(j.zoom)) {
             new Notice("方舆：data.json 缺少 debugJump {lng,lat,zoom}");

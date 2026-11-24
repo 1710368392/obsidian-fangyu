@@ -80,6 +80,10 @@ export const ADMIN3_LABEL_TO = 9.8;
  *  以前阈值散在 lod / water / terrain / render 各处，改一档要顺着几个文件看；
  *  现在底图精度、注记交接、水系细节、地形区域层都从这里读。
  *  底图 110m/10m 的滞回单独走 landPrecision（它需要带上一次的状态）。 */
+/** 历史年份拨到这一年之后，才允许现代国名 / 省名出现。
+ *  古代没有「河北省」，硬叠上去只会压住当时的政权名（战国七雄、宋辽金…）。 */
+export const MODERN_YEAR = 1900;
+
 /** 名字档位：同一时刻只显示一级，避免两级名字各半透明地叠在一起（2026-11-24）。 */
 export type LabelLevel = "ocean" | "continent" | "country" | "admin1" | "admin2" | "admin3";
 
