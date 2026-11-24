@@ -1,0 +1,150 @@
+{
+  "format": "fangyu-terrain-cube/1",
+  "version": 1,
+  "faces": [
+    {
+      "face": "px",
+      "file": "cube-px-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 394702
+    },
+    {
+      "face": "px",
+      "file": "cube-px-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 14.0,
+      "bytes": 1236812
+    },
+    {
+      "face": "nx",
+      "file": "cube-nx-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 88640
+    },
+    {
+      "face": "nx",
+      "file": "cube-nx-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 14.0,
+      "bytes": 272764
+    },
+    {
+      "face": "py",
+      "file": "cube-py-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 650114
+    },
+    {
+      "face": "py",
+      "file": "cube-py-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 14.0,
+      "bytes": 2267462
+    },
+    {
+      "face": "ny",
+      "file": "cube-ny-2048.webp",
+      "size": 2048,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 365452
+    },
+    {
+      "face": "ny",
+      "file": "cube-ny-4096.webp",
+      "size": 4096,
+      "minZoom": 5.4,
+      "maxZoom": 14.0,
+      "bytes": 863288
+    },
+    {
+      "face": "pz",
+      "file": "cube-pz-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 431188
+    },
+    {
+      "face": "pz",
+      "file": "cube-pz-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 14.0,
+      "bytes": 1398186
+    },
+    {
+      "face": "nz",
+      "file": "cube-nz-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 302640
+    },
+    {
+      "face": "nz",
+      "file": "cube-nz-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 14.0,
+      "bytes": 950068
+    }
+  ],
+  "source": "AWS Terrain Tiles / Joerd legacy z7 + Bedmap3 surface 500 m (Antarctica, EPSG:3031)",
+  "license": "Mixed: Bedmap3 CC BY 4.0; AWS/Joerd upstream terms retained; modified Fangyu renderings",
+  "attribution": "Bedmap3: Pritchard et al. (2025), NERC Environmental Data Service, UK Polar Data Centre, Version 1.0, data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2, paper DOI 10.1038/s41597-025-04672-y, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Modified by Fangyu: EPSG:3031 reprojection, hillshade, blending and WebP encoding. Legacy terrain: AWS Terrain Tiles and Joerd (https://github.com/tilezen/joerd); upstream attribution retained.",
+  "sourceDetails": {
+    "legacy": {
+      "name": "AWS Terrain Tiles / Joerd",
+      "input": "data/terrain/tiles.json (world-z7 WebPs)",
+      "usage": "RGB and alpha north of -58 degrees plus the -62..-58 blend; no Antarctic polar sector is sampled",
+      "sha256": "e198a2d7eda722b587da6db1f51672bd41ce6d27cb254dee26ec9af4695e2330",
+      "tileCount": 125,
+      "urls": [
+        "https://registry.opendata.aws/terrain-tiles/",
+        "https://github.com/tilezen/joerd",
+        "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+      ],
+      "license": "AWS/Joerd and upstream dataset terms retained; these cube WebPs are modified renderings"
+    },
+    "bedmap3": {
+      "name": "Bedmap3 surface, 500 m, EPSG:3031",
+      "file": "bm3_surface.tif",
+      "usage": "Real Antarctic ice-surface elevation, hillshade and validity mask",
+      "publisher": "NERC Environmental Data Service, UK Polar Data Centre",
+      "version": "1.0",
+      "dataDoi": "https://doi.org/10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
+      "paperDoi": "https://doi.org/10.1038/s41597-025-04672-y",
+      "license": "CC BY 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "modifications": "Correct EPSG:3031 +Y projection; bilinear resampling to cube directions; DEM-validity alpha; four-light hillshade with one Antarctic 2/98 normalization; -62 to -58 degree legacy blend; WebP encoding"
+    }
+  },
+  "norm": [
+    0.6476568,
+    0.65031649
+  ],
+  "generatedAt": "2026-11-24T20:05:50Z",
+  "sourceSha256": "9f729c341708c1ad9af53ccc57738f63798202191711d26c7d2cb02eee49cc8a",
+  "sourceSha256Algorithm": "SHA-256 of the Bedmap3 bm3_surface.tif bytes",
+  "legacySourceSha256": "e198a2d7eda722b587da6db1f51672bd41ce6d27cb254dee26ec9af4695e2330",
+  "legacySourceSha256Algorithm": "SHA-256 of tiles.json plus every selected world-z7 WebP SHA-256",
+  "faceOrder": [
+    "px",
+    "nx",
+    "py",
+    "ny",
+    "pz",
+    "nz"
+  ],
+  "legacyCutLat": -58.0
+}

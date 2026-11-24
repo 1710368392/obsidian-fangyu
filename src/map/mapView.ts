@@ -144,7 +144,15 @@ import {
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { isTerrainSetMeta, isTerrainTileSet, type TerrainLayer } from "./render/terrain";
-import { TerrainTileStore, tileFade, type TerrainTileSource } from "./terrainTiles";
+import { isCubeManifest, type GlobeTerrainLayer } from "./render/cubeTerrain";
+import { CubeTerrainStore } from "./cubeTerrainTiles";
+import {
+  TerrainTileStore,
+  pickTerrainDensity,
+  terrainDensity,
+  tileFade,
+  type TerrainTileSource,
+} from "./terrainTiles";
 import { terrainPackSources } from "./terrainPack";
 import { releaseTerrainGLTile } from "./render/globeTerrainGL";
 import { drawWaterFlat, drawWaterGlobe, isWaterData, setWaterTexture, type WaterData } from "./render/water";
@@ -463,6 +471,11 @@ export class FangyuMapView extends ItemView {
   private terrainTiles: TerrainTileStore | null = null;
   private terrainTileLoading: Promise<void> | null = null;
   private terrainTileGen = 0;
+  private terrainCube: CubeTerrainStore | null = null;
+  private terrainCubeLoading: Promise<void> | null = null;
+  private terrainCubeGen = 0;
+  private terrainCubeActive = false;
+  private terrainCubeFailed = false;
   /** 离线水系（河流 / 湖泊），只读 */
   private water: WaterData | null = null;
   private waterLoading: Promise<boolean> | null = null;
@@ -6003,7 +6016,7 @@ private gridBreath(): number {
       scaleBarOn: this.plugin.settings.outlineScaleBar,
       labelsOn: this.plugin.settings.outlineLabels,
       insetOn: this.plugin.settings.outlineInset !== false,
-      terrain: this.terrainSet(),
+      terrain: (this.terrainSet() ?? []).filter((l): l is TerrainLayer => "version" in l.meta),
       water: this.waterData(),
       history: this.historyKeyframe(),
       historyYear: this.historyPackNow() ? this.historyYearOf(this.historyPackNow()!) : null,
@@ -8036,6 +8049,7 @@ private gridBreath(): number {
         }
         this.terrainLayers = loaded;
         void this.ensureTerrainTiles();
+        void this.ensureTerrainCube();
         return true;
       } catch (e) {
         console.warn("[fangyu] 地形数据加载失败", e);
@@ -8047,6 +8061,42 @@ private gridBreath(): number {
       }
     })();
     return this.terrainLoading;
+  }
+
+  /** Cube 地形：六面体投影，南极中心只加载 -Y 面，不再同时抢一圈 Mercator 扇区。 */
+  private async ensureTerrainCube(): Promise<void> {
+    if (this.terrainCube) return;
+    if (this.terrainCubeFailed) return;
+    if (this.terrainCubeLoading) return this.terrainCubeLoading;
+    const gen = ++this.terrainCubeGen;
+    this.terrainCubeLoading = (async () => {
+      const dir = `${this.app.vault.configDir}/plugins/fangyu/data/terrain`;
+      try {
+        const raw = await this.app.vault.adapter.read(`${dir}/cube.json`);
+        const doc: unknown = JSON.parse(raw);
+        if (!isCubeManifest(doc)) throw new Error("cube.json 结构不对");
+        if (gen !== this.terrainCubeGen) return;
+        this.terrainCube = new CubeTerrainStore(dir, {
+          readBinary: (p) => this.app.vault.adapter.readBinary(p),
+          invalidate: () => this.invalidate(),
+          onEvict: (id) => releaseTerrainGLTile(id),
+        });
+        this.terrainCube.setManifest(doc);
+        this.terrainTileGen++;
+        this.terrainTiles?.clear();
+        this.terrainTiles = null;
+        this.terrainTileLoading = null;
+        this.invalidate();
+      } catch (e) {
+        console.warn("[fangyu] Cube 地形清单缺失或损坏，保持旧地形", e);
+        this.terrainCubeFailed = true;
+      }
+    })();
+    try {
+      await this.terrainCubeLoading;
+    } finally {
+      this.terrainCubeLoading = null;
+    }
   }
 
   /** 读取地形分块清单（内置 + 用户安装包）；失败时静默只用现有三档。 */
@@ -8061,7 +8111,10 @@ private gridBreath(): number {
         const raw = await this.app.vault.adapter.read(`${dir}/tiles.json`);
         const doc: unknown = JSON.parse(raw);
         if (!isTerrainTileSet(doc)) throw new Error("tiles.json 结构不对");
-        sources.push({ dir, tiles: doc.tiles });
+        const tiles = this.terrainCubeActive
+          ? doc.tiles.filter((t) => !String((t as typeof t & { group?: string }).group || "").startsWith("world-z"))
+          : doc.tiles;
+        sources.push({ dir, tiles });
       } catch (e) {
         console.warn("[fangyu] 地形分块清单缺失或损坏，保持现有三档", e);
       }
@@ -8091,11 +8144,25 @@ private gridBreath(): number {
   private syncTerrainTiles(): void {
     if (this.plugin.settings.terrainRelief === false || this.plugin.settings.terrainTiles === false) return;
     if (this.basemap !== "outline" || this.currentWorld) return;
+    if (this.globeActive) {
+      if (!this.terrainCube) void this.ensureTerrainCube();
+      else this.terrainCube.sync(this.globeCam());
+    }
+    const cubeActive = this.globeActive && (this.terrainCube?.hasBaseCoverage() ?? false);
+    if (cubeActive !== this.terrainCubeActive) {
+      this.terrainCubeActive = cubeActive;
+      this.terrainTileGen++;
+      this.terrainTiles?.clear();
+      this.terrainTiles = null;
+      this.terrainTileLoading = null;
+    }
     if (!this.terrainTiles) {
       void this.ensureTerrainTiles();
       return;
     }
-    this.terrainTiles.sync(this.globeCam(), this.w, this.h);
+    // preferPxPerDeg 必须和 terrainSet() 的 pick 同源：队列里先加载的那层，
+    // 就是这一帧真正要画的那层，否则拖动时它永远慢半拍。
+    this.terrainTiles.sync(this.globeCam(), this.w, this.h, !this.rotating, this.screenPxPerDeg() * 0.85);
   }
 
   /** 安装/卸载地形包后：丢掉全部瓦片与 GL 纹理，下一帧按新清单重读。 */
@@ -8104,6 +8171,12 @@ private gridBreath(): number {
     this.terrainTiles?.clear();
     this.terrainTiles = null;
     this.terrainTileLoading = null;
+    this.terrainCubeGen++;
+    this.terrainCube?.clear();
+    this.terrainCube = null;
+    this.terrainCubeLoading = null;
+    this.terrainCubeActive = false;
+    this.terrainCubeFailed = false;
     this.invalidate();
   }
 
@@ -8173,11 +8246,9 @@ private gridBreath(): number {
     return (256 * Math.pow(2, this.zoom)) / 360;
   }
 
-  /** 图层自身的像素密度（px/度）：宽 ÷ 经度跨度。 */
+  /** 图层自身的像素密度（px/度）：宽 ÷ 经度跨度，与瓦片选档共用。 */
   private layerPxPerDeg(l: TerrainLayer): number {
-    const b = l.meta.bounds;
-    const span = b ? b.east - b.west : 0;
-    return span > 0 ? l.meta.width / span : 0;
+    return terrainDensity(l.meta);
   }
 
   /** 当前主题下的地形图层。
@@ -8188,17 +8259,29 @@ private gridBreath(): number {
    *  ③ 同一密度里瓦片优先于整层（瓦片按视锥懒加载，覆盖更广、不会整块出现）；
    *  ④ 过采样超过 10 倍就不用细节层——那是球很小的时候，world 打底已够。
    */
-  private terrainSet(): TerrainLayer[] | null {
-    const base = this.terrainLayers ?? [];
-    const tiles = this.plugin.settings.terrainTiles === false ? [] : this.terrainTiles?.loadedLayers() ?? [];
-    if (!base.length && !tiles.length) return null;
+  private terrainSet(): GlobeTerrainLayer[] | null {
     const theme = paletteTheme();
     if (theme === "dark") return null;
     const factor = theme === "classic" ? 0.94 : 0.55;
     const strength = this.plugin.settings.terrainStrength ?? "normal";
     const mul = strength === "soft" ? 0.78 : strength === "strong" ? 1.28 : 1;
+    const legacyTiles = this.plugin.settings.terrainTiles === false ? [] : this.terrainTiles?.loadedLayers() ?? [];
 
-    const all = [...base, ...tiles];
+    if (this.globeActive && this.terrainCube?.hasBaseCoverage()) {
+      const cube = this.terrainCube.loadedLayers(this.globeCam());
+      const regional = legacyTiles.filter((l) => {
+        const meta = l.meta as unknown as { group?: string; pack?: string };
+        return String(meta.group || "").startsWith("china-z") || !!meta.pack;
+      });
+      return [...cube, ...regional].map((l) => ({
+        ...l,
+        alpha: Math.max(0, Math.min(1, 0.92 * mul)),
+      }));
+    }
+
+    const base = this.terrainLayers ?? [];
+    if (!base.length && !legacyTiles.length) return null;
+    const all = [...base, ...legacyTiles];
     const globals = all.filter((l) => l.meta.wrap);
 
     // 屏幕需求（留 15% 余量，避免正好卡在门槛上来回跳）
@@ -8206,7 +8289,7 @@ private gridBreath(): number {
     const groups = new Map<number, TerrainLayer[]>();
     for (const l of all) {
       if (l.meta.wrap) continue;
-      const d = Math.round(this.layerPxPerDeg(l) * 4) / 4;
+      const d = this.layerPxPerDeg(l);
       if (d <= 0) continue;
       const arr = groups.get(d);
       if (arr) arr.push(l);
@@ -8217,11 +8300,7 @@ private gridBreath(): number {
       if (arr.some((l) => l.meta.tile)) groups.set(d, arr.filter((l) => l.meta.tile));
     }
 
-    const keys = [...groups.keys()].sort((a, b) => a - b);
-    let pick = keys.find((k) => k >= need);
-    if (pick == null) pick = keys[keys.length - 1];
-    // 过采样太多说明球很小，没必要上细节层
-    if (pick != null && pick > need * 10) pick = undefined;
+    const pick = pickTerrainDensity(need, groups.keys());
     const detail = pick != null ? groups.get(pick) ?? [] : [];
 
     return [...globals, ...detail].map((l) => {
@@ -8240,6 +8319,7 @@ private gridBreath(): number {
   debugTerrain(): unknown {
     return {
       zoom: this.zoom,
+      cube: this.terrainCube?.debug() ?? null,
       tiles: this.terrainTiles?.debug() ?? null,
       loaded: (this.terrainLayers ?? []).map((l) => ({
         file: (l.meta as unknown as { file?: string }).file ?? null,
@@ -8248,8 +8328,10 @@ private gridBreath(): number {
         alpha: l.alpha ?? null,
       })),
       active: (this.terrainSet() ?? []).map((l) => ({
-        file: (l.meta as unknown as { file?: string }).file ?? null,
-        zoom: l.meta.zoom,
+        file: "file" in l.meta ? l.meta.file : null,
+        face: "face" in l.meta ? l.meta.face : null,
+        size: "size" in l.meta ? l.meta.size : null,
+        zoom: "zoom" in l.meta ? l.meta.zoom : null,
         minZoom: l.meta.minZoom ?? null,
         alpha: l.alpha ?? null,
         composite: l.composite ?? null,
@@ -8262,6 +8344,7 @@ private gridBreath(): number {
     this.plugin.settings.terrainRelief = false;
     void this.plugin.saveSettings();
     this.terrainLayers = null;
+    this.refreshTerrainTiles();
     new Notice(`方舆：${msg}`);
     this.invalidate();
   }
@@ -8770,6 +8853,11 @@ private gridBreath(): number {
       new Notice("方舆：地形晕渲 → 开");
     } else {
       this.terrainOnLast = false;
+      // 关掉要真关：terrainSet() 是从 this.terrainLayers 与瓦片缓存里取层的，
+      // 只把开关置 false 不丢缓存的话，这一帧还会照原样把地形画回来
+      //（2026-11-24 实测：关「地形」后整幅画面几乎无变化，diff 均值 0.02）。
+      this.terrainLayers = null;
+      this.refreshTerrainTiles();
       new Notice("方舆：地形晕渲 → 关");
     }
     this.invalidate();

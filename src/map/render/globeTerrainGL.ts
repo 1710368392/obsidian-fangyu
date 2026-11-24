@@ -7,9 +7,14 @@
  */
 import { globeRadius, type GlobeCam } from "../globe";
 import { terrainDetailAlpha } from "../lod";
+import { cubeFaceIndex, type CubeLayer, type GlobeTerrainLayer } from "./cubeTerrain";
 import type { TerrainLayer } from "./terrain";
 
 type GL = WebGL2RenderingContext;
+
+function isTerrainLayer(layer: GlobeTerrainLayer): layer is TerrainLayer {
+  return "version" in layer.meta;
+}
 
 interface GLTex {
   tex: WebGLTexture;
@@ -30,10 +35,13 @@ uniform float u_R;
 uniform float u_camLng;
 uniform float u_sinLat0;
 uniform float u_cosLat0;
-/** 0 = 全球 wrap 层；1 = 矩形细节层 */
+/** 0 = 全球 wrap 层；1 = 矩形细节层；2 = 带极区扇区的南极瓦片；3 = Cube 面 */
 uniform float u_mode;
+uniform float u_cubeFace;
 uniform vec4 u_bounds;
 uniform vec2 u_detailY;
+uniform float u_polarEdgeLat;
+uniform float u_polarEdgeY;
 uniform float u_fade;
 uniform float u_feather;
 
@@ -48,6 +56,19 @@ float mercY(float lat) {
   return (1.0 - log(tan(PI * 0.25 + radians(l) * 0.5)) / PI) * 0.5;
 }
 
+vec2 cubeUV(float face, vec3 d) {
+  float ax = abs(d.x), ay = abs(d.y), az = abs(d.z);
+  float m = max(ax, max(ay, az));
+  float s, t;
+  if (face < 0.5) { s = -d.z; t = -d.y; }
+  else if (face < 1.5) { s = d.z; t = -d.y; }
+  else if (face < 2.5) { s = d.x; t = d.z; }
+  else if (face < 3.5) { s = d.x; t = -d.z; }
+  else if (face < 4.5) { s = d.x; t = -d.y; }
+  else { s = -d.x; t = -d.y; }
+  return vec2((s / m + 1.0) * 0.5, (t / m + 1.0) * 0.5);
+}
+
 void main() {
   vec2 p = (gl_FragCoord.xy - u_res * 0.5) / u_R;
   float r2 = dot(p, p);
@@ -59,17 +80,37 @@ void main() {
   float my = mercY(lat);
   vec4 c;
   if (u_mode < 0.5) {
+    if (lat < -85.05112878 || lat > 85.05112878) discard;
     c = texture2D(u_tex, vec2((lng + 180.0) / 360.0, my));
-  } else {
+  } else if (u_mode < 2.5) {
     if (lng < u_bounds.x || lng > u_bounds.y || lat < u_bounds.z || lat > u_bounds.w) discard;
-    vec2 uv = vec2(
-      (lng - u_bounds.x) / (u_bounds.y - u_bounds.x),
-      (my - u_detailY.x) / (u_detailY.y - u_detailY.x)
-    );
+    vec2 uv;
+    if (u_mode > 1.5) {
+      float v;
+      if (lat >= u_polarEdgeLat) {
+        v = (my - u_detailY.x) / (u_detailY.y - u_detailY.x) * u_polarEdgeY;
+      } else {
+        float r = (lat + 90.0) / (u_polarEdgeLat + 90.0);
+        v = u_polarEdgeY + (1.0 - r) * (1.0 - u_polarEdgeY);
+      }
+      uv = vec2((lng - u_bounds.x) / (u_bounds.y - u_bounds.x), v);
+    } else {
+      uv = vec2(
+        (lng - u_bounds.x) / (u_bounds.y - u_bounds.x),
+        (my - u_detailY.x) / (u_detailY.y - u_detailY.x)
+      );
+    }
     c = texture2D(u_tex, uv);
     float edge = min(min(lng - u_bounds.x, u_bounds.y - lng), min(lat - u_bounds.z, u_bounds.w - lat));
     float t = u_feather > 0.0001 ? clamp(edge / u_feather, 0.0, 1.0) : 1.0;
     c.a *= u_fade * t * t * (3.0 - 2.0 * t);
+  } else {
+    float lr = radians(lat), lo = radians(lng);
+    vec3 d = vec3(cos(lr) * cos(lo), sin(lr), cos(lr) * sin(lo));
+    vec2 uv = cubeUV(u_cubeFace, d);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+    c = texture2D(u_tex, uv);
+    c.a *= u_fade;
   }
   if (c.a <= 0.0) discard;
   gl_FragColor = vec4(c.rgb * c.a, c.a);
@@ -95,8 +136,11 @@ let loc: {
   sinLat0: WebGLUniformLocation | null;
   cosLat0: WebGLUniformLocation | null;
   mode: WebGLUniformLocation | null;
+  cubeFace: WebGLUniformLocation | null;
   bounds: WebGLUniformLocation | null;
   detailY: WebGLUniformLocation | null;
+  polarEdgeLat: WebGLUniformLocation | null;
+  polarEdgeY: WebGLUniformLocation | null;
   fade: WebGLUniformLocation | null;
   feather: WebGLUniformLocation | null;
 } | null = null;
@@ -188,8 +232,11 @@ function init(): boolean {
       sinLat0: g.getUniformLocation(p, "u_sinLat0"),
       cosLat0: g.getUniformLocation(p, "u_cosLat0"),
       mode: g.getUniformLocation(p, "u_mode"),
+      cubeFace: g.getUniformLocation(p, "u_cubeFace"),
       bounds: g.getUniformLocation(p, "u_bounds"),
       detailY: g.getUniformLocation(p, "u_detailY"),
+      polarEdgeLat: g.getUniformLocation(p, "u_polarEdgeLat"),
+      polarEdgeY: g.getUniformLocation(p, "u_polarEdgeY"),
       fade: g.getUniformLocation(p, "u_fade"),
       feather: g.getUniformLocation(p, "u_feather"),
     };
@@ -304,14 +351,12 @@ function latToMy(lat: number): number {
 /** 把球面地形画进 2D 上下文；失败返回 false，由调用方走 CPU 版。 */
 export function drawGlobeTerrainGL(
   ctx: CanvasRenderingContext2D,
-  layers: TerrainLayer[] | null | undefined,
+  layers: GlobeTerrainLayer[] | null | undefined,
   cam: GlobeCam,
   w: number,
   h: number
 ): boolean {
   if (!layers?.length || w <= 0 || h <= 0) return false;
-  const global = layers.find((l) => l.meta.wrap) ?? layers[0];
-  if (!global) return false;
   if (!init() || !gl || !glCanvas || !prog || !vao || !loc) return fail("init");
 
   const scale = Math.max(1, Math.min(2, ctx.canvas.width / w));
@@ -322,37 +367,33 @@ export function drawGlobeTerrainGL(
     glCanvas.height = H;
   }
 
-  // 分遍画：全球层 multiply 打底，每张区域细节按自己的 composite 叠上去。
-  // 逐层画而不是在着色器里混成一张，是为了和平面（terrain.ts 的逐层 drawImage）
-  // 完全一致——以前球面把所有细节混进全球层再 multiply，同一个视角比平面淡一截。
-  const gTex = upload(global.image, global.meta, 4096, true, global.id ?? "global");
-  if (!gTex) return fail("texture");
-  const passes: Array<{ layer: TerrainLayer; tex: GLTex; mode: 0 | 1 }> = [
-    { layer: global, tex: gTex, mode: 0 },
-  ];
+  // 全球打底层：只有 meta.wrap 的才是「一整张地球」。以前这里写
+  // `?? layers[0]` 兜底，一旦哪天只装了瓦片包、没有 layers.json 的全球图，
+  // 第一块瓦片就会被当成全球图铺满整颗球（0° 经度起算的 4096 网格全错位）。
+  // 没有全球层就不铺底，剩下每块各按自己的 bounds 画。
+  const global = layers.find((l): l is TerrainLayer => isTerrainLayer(l) && !!l.meta.wrap);
+  const passes: Array<{ layer: GlobeTerrainLayer; tex: GLTex; mode: 0 | 1 | 2 | 3 }> = [];
+  if (global) {
+    const gTex = upload(global.image, global.meta, 4096, true, global.id ?? "global");
+    if (!gTex) return fail("texture");
+    passes.push({ layer: global, tex: gTex, mode: 0 });
+  }
   // 先收集细节层，再决定哪些真的需要画
   const details: TerrainLayer[] = [];
   for (const l of layers) {
+    if (!isTerrainLayer(l)) continue;
     if (l.meta.wrap || !l.meta.bounds) continue;
     const a = l.alpha ?? 0.92 * terrainDetailAlpha(cam.zoom);
     if (a <= 0.004) continue;
     details.push(l);
   }
-  // 当前屏幕在球面上覆盖的角半径（度）：高缩放时很小，用来判断「视野是否
-  // 完全落在更细的补丁里」。是则更粗的细节层被完全盖住，整遍省掉。
+  // 当前屏幕在球面上覆盖的角半径（度）：只用来做「层离得太远」的粗筛。
+  // 以前这里还有一条 coversView：视野被更细的层几何覆盖时，整层跳过。已删——
+  // bounds 覆盖不等于内容覆盖（一块 z7 可能 88% 是海、alpha≈0），拿它当依据
+  // 会把底下的 z6/z5 也一起省掉，那片区域就直接露出全球底图。
   const viewDeg = (Math.atan2(Math.max(w, h) / 2, globeRadius(cam.zoom)) * 180) / Math.PI;
-  const coversView = (l: TerrainLayer): boolean => {
-    const b = l.meta.bounds!;
-    return (
-      cam.lng - viewDeg * 1.05 > b.west &&
-      cam.lng + viewDeg * 1.05 < b.east &&
-      cam.lat - viewDeg * 1.05 > b.south &&
-      cam.lat + viewDeg * 1.05 < b.north
-    );
-  };
   for (let i = 0; i < details.length; i++) {
     const l = details[i];
-    if (details.slice(i + 1).some(coversView)) continue;
     const b = l.meta.bounds!;
     // 与可视半球粗筛：矩形离相机超过 100° 时整层跳过（球背面，画了也全 discard）
     const clat = Math.max(b.south, Math.min(b.north, cam.lat));
@@ -363,8 +404,18 @@ export function drawGlobeTerrainGL(
     const d = Math.sqrt((dlng * Math.cos((clat * Math.PI) / 180)) ** 2 + dl ** 2);
     if (d > 100) continue;
     const tex = upload(l.image, l.meta, 3072, false, l.id ?? `detail:${i}`);
-    if (tex) passes.push({ layer: l, tex, mode: 1 });
+    const mode = l.meta.polarEdgeLat != null && l.meta.polarEdgeY != null ? 2 : 1;
+    if (tex) passes.push({ layer: l, tex, mode });
   }
+  for (const l of layers) {
+    if (!("face" in l.meta)) continue;
+    const a = l.alpha ?? 0.92;
+    if (a <= 0.004) continue;
+    const tex = upload(l.image, { width: l.meta.size, height: l.meta.size }, 4096, false, (l as CubeLayer).id);
+    if (tex) passes.push({ layer: l, tex, mode: 3 });
+  }
+  // 一层都没绑上（只有纯海块 / 纹理超限）：这一帧不画地形，交给下一帧
+  if (!passes.length) return false;
 
   // 合成缓存：相机与图层都没变时，多遍结果直接复用。拖拽时每帧仍会走
   // 全部 pass（约 5ms），静止/悬停重绘只付一次 drawImage。
@@ -408,11 +459,23 @@ export function drawGlobeTerrainGL(
       gl.uniform1f(loc.sinLat0, Math.sin(lat0));
       gl.uniform1f(loc.cosLat0, Math.cos(lat0));
       gl.uniform1f(loc.mode, pass.mode);
+      gl.uniform1f(loc.cubeFace, pass.mode === 3 ? cubeFaceIndex((pass.layer as CubeLayer).meta.face) : 0);
       if (pass.mode === 1) {
-        const b = pass.layer.meta.bounds!;
+        const meta = (pass.layer as TerrainLayer).meta;
+        const b = meta.bounds!;
         gl.uniform4f(loc.bounds, b.west, b.east, b.south, b.north);
         gl.uniform2f(loc.detailY, latToMy(b.north), latToMy(b.south));
-        gl.uniform1f(loc.feather, pass.layer.meta.feather ?? 1.5);
+        gl.uniform1f(loc.feather, meta.feather ?? 1.5);
+      } else if (pass.mode === 2) {
+        const meta = (pass.layer as TerrainLayer).meta;
+        const b = meta.bounds!;
+        const edgeLat = meta.polarEdgeLat!;
+        const edgeY = meta.polarEdgeY!;
+        gl.uniform4f(loc.bounds, b.west, b.east, b.south, b.north);
+        gl.uniform2f(loc.detailY, latToMy(b.north), latToMy(edgeLat));
+        gl.uniform1f(loc.polarEdgeLat, edgeLat);
+        gl.uniform1f(loc.polarEdgeY, edgeY / meta.height);
+        gl.uniform1f(loc.feather, meta.feather ?? 0);
       }
       gl.uniform1f(loc.fade, 1);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

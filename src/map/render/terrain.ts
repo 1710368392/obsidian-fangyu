@@ -18,6 +18,9 @@ export interface TerrainMeta {
   /** 图像像素尺寸（烘焙级别的瓦片像素） */
   width: number;
   height: number;
+  /** 南极瓦片：极区扇区起点纬度与源图行号；平面模式只画 Mercator 部分。 */
+  polarEdgeLat?: number;
+  polarEdgeY?: number;
   bounds?: { west: number; east: number; south: number; north: number };
   source?: string;
   license?: string;
@@ -88,6 +91,7 @@ export interface TerrainRect {
 export function isTerrainMeta(meta: unknown): meta is TerrainMeta {
   if (!meta || typeof meta !== "object") return false;
   const m = meta as Partial<TerrainMeta>;
+  const hasPolar = m.polarEdgeLat != null || m.polarEdgeY != null;
   return (
     m.version === 1 &&
     Number.isFinite(m.zoom) &&
@@ -96,7 +100,14 @@ export function isTerrainMeta(meta: unknown): meta is TerrainMeta {
     Number.isFinite(m.width) &&
     Number.isFinite(m.height) &&
     (m.width ?? 0) > 0 &&
-    (m.height ?? 0) > 0
+    (m.height ?? 0) > 0 &&
+    (!hasPolar ||
+      (Number.isFinite(m.polarEdgeLat) &&
+        (m.polarEdgeLat ?? 0) > -90 &&
+        (m.polarEdgeLat ?? 0) < 0 &&
+        Number.isFinite(m.polarEdgeY) &&
+        (m.polarEdgeY ?? 0) > 0 &&
+        (m.polarEdgeY ?? 0) <= (m.height ?? 0)))
   );
 }
 
@@ -133,17 +144,29 @@ export function isTerrainTileSet(doc: unknown): doc is TerrainTileSet {
   );
 }
 
+export function terrainMercHeight(meta: TerrainMeta): number {
+  return meta.polarEdgeY ?? meta.height;
+}
+
 /** 图像在屏幕上的目标矩形；完全在视口外时返回 null。dx 用于全球图横向复制。 */
 export function terrainRect(meta: TerrainMeta, view: TerrainView, dx = 0): TerrainRect | null {
   if (!isTerrainMeta(meta) || !Number.isFinite(view.zoom) || view.w <= 0 || view.h <= 0) return null;
   const now = Math.pow(2, view.zoom);
   const k = Math.pow(2, view.zoom - meta.zoom);
   const sw = meta.width * k;
-  const sh = meta.height * k;
+  const sh = terrainMercHeight(meta) * k;
   const sx = meta.tileX * TILE * k - lngToWorldX(view.center.lng, 0) * now + view.w / 2 + dx;
   const sy = meta.tileY * TILE * k - latToWorldY(view.center.lat, 0) * now + view.h / 2;
   if (sx + sw < 0 || sy + sh < 0 || sx > view.w || sy > view.h) return null;
   return { sx, sy, sw, sh };
+}
+
+function terrainImageSize(image: CanvasImageSource, meta: TerrainMeta): { width: number; height: number } {
+  const src = image as CanvasImageSource & { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number };
+  return {
+    width: src.width ?? src.naturalWidth ?? meta.width,
+    height: src.height ?? src.naturalHeight ?? meta.height,
+  };
 }
 
 /** 把一层晕渲乘到纸面陆地上；返回是否真的画了。 */
@@ -168,10 +191,12 @@ export function drawTerrainLayer(
     const dw = x1 - x0;
     const dh = y1 - y0;
     if (dw <= 0 || dh <= 0) continue;
-    const sx = ((x0 - rect.sx) / rect.sw) * layer.meta.width;
-    const sy = ((y0 - rect.sy) / rect.sh) * layer.meta.height;
-    const sw = (dw / rect.sw) * layer.meta.width;
-    const sh = (dh / rect.sh) * layer.meta.height;
+    const imageSize = terrainImageSize(layer.image, layer.meta);
+    const sourceH = imageSize.height * (terrainMercHeight(layer.meta) / layer.meta.height);
+    const sx = ((x0 - rect.sx) / rect.sw) * imageSize.width;
+    const sy = ((y0 - rect.sy) / rect.sh) * sourceH;
+    const sw = (dw / rect.sw) * imageSize.width;
+    const sh = (dh / rect.sh) * sourceH;
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";

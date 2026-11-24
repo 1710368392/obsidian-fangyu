@@ -20,11 +20,11 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 176284,
-   "tile": true,
-   "feather": 0
+   "bytes": 218664
   },
   {
    "file": "world-z5-x1-y0.webp",
@@ -45,11 +45,11 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 391936,
-   "tile": true,
-   "feather": 0
+   "bytes": 484236
   },
   {
    "file": "world-z5-x2-y0.webp",
@@ -70,11 +70,11 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 175104,
-   "tile": true,
-   "feather": 0
+   "bytes": 207026
   },
   {
    "file": "world-z5-x3-y0.webp",
@@ -95,11 +95,11 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 130104,
-   "tile": true,
-   "feather": 0
+   "bytes": 173816
   },
   {
    "file": "world-z5-x0-y1.webp",
@@ -120,11 +120,11 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 209240,
-   "tile": true,
-   "feather": 0
+   "bytes": 280726
   },
   {
    "file": "world-z5-x1-y1.webp",
@@ -145,11 +145,11 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 234856,
-   "tile": true,
-   "feather": 0
+   "bytes": 288056
   },
   {
    "file": "world-z5-x2-y1.webp",
@@ -170,11 +170,11 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 261546,
-   "tile": true,
-   "feather": 0
+   "bytes": 369726
   },
   {
    "file": "world-z5-x3-y1.webp",
@@ -195,11 +195,11 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 321052,
-   "tile": true,
-   "feather": 0
+   "bytes": 457872
   },
   {
    "file": "world-z5-x0-y2.webp",
@@ -217,14 +217,14 @@
     "south": -66.51326,
     "north": 0.0
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 9508,
-   "tile": true,
-   "feather": 0
+   "bytes": 10738
   },
   {
    "file": "world-z5-x1-y2.webp",
@@ -242,14 +242,14 @@
     "south": -66.51326,
     "north": 0.0
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 123824,
-   "tile": true,
-   "feather": 0
+   "bytes": 173224
   },
   {
    "file": "world-z5-x2-y2.webp",
@@ -267,14 +267,14 @@
     "south": -66.51326,
     "north": 0.0
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 55070,
-   "tile": true,
-   "feather": 0
+   "bytes": 90868
   },
   {
    "file": "world-z5-x3-y2.webp",
@@ -292,14 +292,14 @@
     "south": -66.51326,
     "north": 0.0
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 130418,
-   "tile": true,
-   "feather": 0
+   "bytes": 258018
   },
   {
    "file": "world-z5-x0-y3.webp",
@@ -310,21 +310,23 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2176,
    "bounds": {
     "west": -180.0,
     "east": -90.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 85258,
-   "tile": true,
-   "feather": 0
+   "bytes": 210906,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z5-x1-y3.webp",
@@ -335,21 +337,23 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2176,
    "bounds": {
     "west": -90.0,
     "east": 0.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 127354,
-   "tile": true,
-   "feather": 0
+   "bytes": 243984,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z5-x2-y3.webp",
@@ -360,21 +364,23 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2176,
    "bounds": {
     "west": 0.0,
     "east": 90.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 66312,
-   "tile": true,
-   "feather": 0
+   "bytes": 175672,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z5-x3-y3.webp",
@@ -385,21 +391,23 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2176,
    "bounds": {
     "west": 90.0,
     "east": 180.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z5",
+   "tile": true,
+   "feather": 0,
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 94044,
-   "tile": true,
-   "feather": 0
+   "bytes": 185188,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z6-x1-y0.webp",
@@ -420,10 +428,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 50658,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 57494
   },
   {
    "file": "world-z6-x2-y0.webp",
@@ -444,10 +452,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 270504,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 351084
   },
   {
    "file": "world-z6-x3-y0.webp",
@@ -468,10 +476,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 116426,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 144430
   },
   {
    "file": "world-z6-x4-y0.webp",
@@ -492,10 +500,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 50208,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 57290
   },
   {
    "file": "world-z6-x5-y0.webp",
@@ -516,10 +524,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 61452,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 66442
   },
   {
    "file": "world-z6-x6-y0.webp",
@@ -540,10 +548,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 34534,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 36360
   },
   {
    "file": "world-z6-x0-y1.webp",
@@ -564,10 +572,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 89314,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 118036
   },
   {
    "file": "world-z6-x1-y1.webp",
@@ -588,10 +596,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 259560,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 310720
   },
   {
    "file": "world-z6-x2-y1.webp",
@@ -612,10 +620,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 365656,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 442762
   },
   {
    "file": "world-z6-x3-y1.webp",
@@ -636,10 +644,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 142484,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 168668
   },
   {
    "file": "world-z6-x4-y1.webp",
@@ -660,10 +668,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 152530,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 186792
   },
   {
    "file": "world-z6-x5-y1.webp",
@@ -684,10 +692,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 133644,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 159378
   },
   {
    "file": "world-z6-x6-y1.webp",
@@ -708,10 +716,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 179956,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 262138
   },
   {
    "file": "world-z6-x7-y1.webp",
@@ -732,10 +740,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 117516,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 156746
   },
   {
    "file": "world-z6-x0-y2.webp",
@@ -756,10 +764,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 216608,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 279386
   },
   {
    "file": "world-z6-x1-y2.webp",
@@ -780,10 +788,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 247872,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 369604
   },
   {
    "file": "world-z6-x2-y2.webp",
@@ -804,10 +812,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 251184,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 313888
   },
   {
    "file": "world-z6-x3-y2.webp",
@@ -828,10 +836,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 148252,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 173636
   },
   {
    "file": "world-z6-x4-y2.webp",
@@ -852,10 +860,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 244476,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 333008
   },
   {
    "file": "world-z6-x5-y2.webp",
@@ -876,10 +884,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 77308,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 133164
   },
   {
    "file": "world-z6-x6-y2.webp",
@@ -900,10 +908,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 269340,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 442578
   },
   {
    "file": "world-z6-x7-y2.webp",
@@ -924,10 +932,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 286792,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 397104
   },
   {
    "file": "world-z6-x0-y3.webp",
@@ -948,10 +956,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 12372,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 12636
   },
   {
    "file": "world-z6-x1-y3.webp",
@@ -972,10 +980,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 116340,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 159588
   },
   {
    "file": "world-z6-x2-y3.webp",
@@ -996,10 +1004,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 139962,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 167644
   },
   {
    "file": "world-z6-x3-y3.webp",
@@ -1020,10 +1028,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 60114,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 80022
   },
   {
    "file": "world-z6-x4-y3.webp",
@@ -1044,10 +1052,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 192216,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 267818
   },
   {
    "file": "world-z6-x5-y3.webp",
@@ -1068,10 +1076,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 173788,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 252168
   },
   {
    "file": "world-z6-x6-y3.webp",
@@ -1092,10 +1100,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 333232,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 451542
   },
   {
    "file": "world-z6-x7-y3.webp",
@@ -1116,10 +1124,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 29392,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 31068
   },
   {
    "file": "world-z6-x1-y4.webp",
@@ -1140,10 +1148,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 10640,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 11172
   },
   {
    "file": "world-z6-x2-y4.webp",
@@ -1164,10 +1172,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 120844,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 172734
   },
   {
    "file": "world-z6-x3-y4.webp",
@@ -1188,10 +1196,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 40408,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 46160
   },
   {
    "file": "world-z6-x4-y4.webp",
@@ -1212,10 +1220,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 91464,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 133674
   },
   {
    "file": "world-z6-x5-y4.webp",
@@ -1236,10 +1244,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 29380,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 31798
   },
   {
    "file": "world-z6-x6-y4.webp",
@@ -1260,10 +1268,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 132330,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 155042
   },
   {
    "file": "world-z6-x7-y4.webp",
@@ -1284,10 +1292,10 @@
    "source": "AWS Terrain Tiles（公有领域高程）",
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 141046,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 170188
   },
   {
    "file": "world-z6-x2-y5.webp",
@@ -1305,13 +1313,13 @@
     "south": -66.51326,
     "north": -40.979898
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 157356,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 218162
   },
   {
    "file": "world-z6-x3-y5.webp",
@@ -1329,13 +1337,13 @@
     "south": -66.51326,
     "north": -40.979898
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 12440,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 14766
   },
   {
    "file": "world-z6-x5-y5.webp",
@@ -1353,13 +1361,13 @@
     "south": -66.51326,
     "north": -40.979898
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 16282,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 20078
   },
   {
    "file": "world-z6-x6-y5.webp",
@@ -1377,13 +1385,13 @@
     "south": -66.51326,
     "north": -40.979898
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 19060,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 22244
   },
   {
    "file": "world-z6-x7-y5.webp",
@@ -1401,13 +1409,13 @@
     "south": -66.51326,
     "north": -40.979898
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 39022,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 58398
   },
   {
    "file": "world-z6-x0-y6.webp",
@@ -1425,13 +1433,13 @@
     "south": -79.171335,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 42388,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 69134
   },
   {
    "file": "world-z6-x1-y6.webp",
@@ -1449,13 +1457,13 @@
     "south": -79.171335,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 59152,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 137426
   },
   {
    "file": "world-z6-x2-y6.webp",
@@ -1473,13 +1481,13 @@
     "south": -79.171335,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 118830,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 181872
   },
   {
    "file": "world-z6-x3-y6.webp",
@@ -1497,13 +1505,13 @@
     "south": -79.171335,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 51282,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 76950
   },
   {
    "file": "world-z6-x4-y6.webp",
@@ -1521,13 +1529,13 @@
     "south": -79.171335,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 55542,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 140814
   },
   {
    "file": "world-z6-x5-y6.webp",
@@ -1545,13 +1553,13 @@
     "south": -79.171335,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 68870,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 109666
   },
   {
    "file": "world-z6-x6-y6.webp",
@@ -1569,13 +1577,13 @@
     "south": -79.171335,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 35076,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 146380
   },
   {
    "file": "world-z6-x7-y6.webp",
@@ -1593,13 +1601,13 @@
     "south": -79.171335,
     "north": -66.51326
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 95670,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 147046
   },
   {
    "file": "world-z6-x0-y7.webp",
@@ -1610,20 +1618,22 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2304,
    "bounds": {
     "west": -180.0,
     "east": -135.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -79.171335
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 56584,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 187130,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z6-x1-y7.webp",
@@ -1634,20 +1644,22 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2304,
    "bounds": {
     "west": -135.0,
     "east": -90.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -79.171335
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 25188,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 156774,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z6-x2-y7.webp",
@@ -1658,20 +1670,22 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2304,
    "bounds": {
     "west": -90.0,
     "east": -45.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -79.171335
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 64166,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 225806,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z6-x3-y7.webp",
@@ -1682,20 +1696,22 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2304,
    "bounds": {
     "west": -45.0,
     "east": 0.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -79.171335
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 34446,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 146018,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z6-x4-y7.webp",
@@ -1706,20 +1722,22 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2304,
    "bounds": {
     "west": 0.0,
     "east": 45.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -79.171335
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 18726,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 228962,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z6-x5-y7.webp",
@@ -1730,20 +1748,22 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2304,
    "bounds": {
     "west": 45.0,
     "east": 90.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -79.171335
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 22868,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 61178,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z6-x6-y7.webp",
@@ -1754,20 +1774,22 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2304,
    "bounds": {
     "west": 90.0,
     "east": 135.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -79.171335
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 21416,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 84676,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z6-x7-y7.webp",
@@ -1778,20 +1800,22 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2304,
    "bounds": {
     "west": 135.0,
     "east": 180.0,
-    "south": -85.051129,
+    "south": -90,
     "north": -79.171335
    },
-   "source": "AWS Terrain Tiles（公有领域高程）",
-   "license": "hillshade generated for Fangyu",
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2",
    "group": "world-z6",
-   "minZoom": 3.6,
-   "bytes": 78520,
    "tile": true,
-   "feather": 0
+   "feather": 0,
+   "minZoom": 3.6,
+   "bytes": 127316,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048
   },
   {
    "file": "world-z7-x4-y0.webp",
@@ -1814,7 +1838,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 45846
+   "bytes": 55444
   },
   {
    "file": "world-z7-x5-y0.webp",
@@ -1837,7 +1861,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 24562
+   "bytes": 25688
   },
   {
    "file": "world-z7-x6-y0.webp",
@@ -1860,7 +1884,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 71724
+   "bytes": 79858
   },
   {
    "file": "world-z7-x3-y1.webp",
@@ -1883,7 +1907,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 81478
+   "bytes": 90514
   },
   {
    "file": "world-z7-x4-y1.webp",
@@ -1906,7 +1930,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 364208
+   "bytes": 454238
   },
   {
    "file": "world-z7-x5-y1.webp",
@@ -1929,7 +1953,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 124306
+   "bytes": 149982
   },
   {
    "file": "world-z7-x6-y1.webp",
@@ -1952,7 +1976,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 78852
+   "bytes": 101396
   },
   {
    "file": "world-z7-x7-y1.webp",
@@ -1975,7 +1999,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 63246
+   "bytes": 65814
   },
   {
    "file": "world-z7-x8-y1.webp",
@@ -1998,7 +2022,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 61580
+   "bytes": 65910
   },
   {
    "file": "world-z7-x9-y1.webp",
@@ -2021,7 +2045,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27392
+   "bytes": 27600
   },
   {
    "file": "world-z7-x10-y1.webp",
@@ -2044,7 +2068,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 83164
+   "bytes": 81648
   },
   {
    "file": "world-z7-x11-y1.webp",
@@ -2067,7 +2091,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11868
+   "bytes": 11854
   },
   {
    "file": "world-z7-x12-y1.webp",
@@ -2090,7 +2114,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 49394
+   "bytes": 49974
   },
   {
    "file": "world-z7-x2-y2.webp",
@@ -2113,7 +2137,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 68764
+   "bytes": 70774
   },
   {
    "file": "world-z7-x3-y2.webp",
@@ -2136,7 +2160,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 164042
+   "bytes": 169500
   },
   {
    "file": "world-z7-x4-y2.webp",
@@ -2159,7 +2183,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 246050
+   "bytes": 280778
   },
   {
    "file": "world-z7-x5-y2.webp",
@@ -2182,7 +2206,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 45606
+   "bytes": 54472
   },
   {
    "file": "world-z7-x6-y2.webp",
@@ -2205,7 +2229,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 32110
+   "bytes": 43826
   },
   {
    "file": "world-z7-x7-y2.webp",
@@ -2228,7 +2252,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 81612
+   "bytes": 80660
   },
   {
    "file": "world-z7-x8-y2.webp",
@@ -2251,7 +2275,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 90524
+   "bytes": 100074
   },
   {
    "file": "world-z7-x9-y2.webp",
@@ -2274,7 +2298,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 20240
+   "bytes": 19438
   },
   {
    "file": "world-z7-x10-y2.webp",
@@ -2297,7 +2321,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 55008
+   "bytes": 59814
   },
   {
    "file": "world-z7-x11-y2.webp",
@@ -2320,7 +2344,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 32580
+   "bytes": 30278
   },
   {
    "file": "world-z7-x12-y2.webp",
@@ -2343,7 +2367,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 120544
+   "bytes": 148490
   },
   {
    "file": "world-z7-x13-y2.webp",
@@ -2366,7 +2390,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 16672
+   "bytes": 17174
   },
   {
    "file": "world-z7-x14-y2.webp",
@@ -2389,7 +2413,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 34940
+   "bytes": 33686
   },
   {
    "file": "world-z7-x0-y3.webp",
@@ -2412,7 +2436,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 76832
+   "bytes": 90264
   },
   {
    "file": "world-z7-x1-y3.webp",
@@ -2435,7 +2459,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 121624
+   "bytes": 165438
   },
   {
    "file": "world-z7-x2-y3.webp",
@@ -2458,7 +2482,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 96326
+   "bytes": 116264
   },
   {
    "file": "world-z7-x3-y3.webp",
@@ -2481,7 +2505,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 167180
+   "bytes": 178004
   },
   {
    "file": "world-z7-x4-y3.webp",
@@ -2504,7 +2528,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 255384
+   "bytes": 293556
   },
   {
    "file": "world-z7-x5-y3.webp",
@@ -2527,7 +2551,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 162758
+   "bytes": 164924
   },
   {
    "file": "world-z7-x6-y3.webp",
@@ -2550,7 +2574,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 140732
+   "bytes": 164570
   },
   {
    "file": "world-z7-x7-y3.webp",
@@ -2573,7 +2597,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 31090
+   "bytes": 29246
   },
   {
    "file": "world-z7-x8-y3.webp",
@@ -2596,7 +2620,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 109798
+   "bytes": 123770
   },
   {
    "file": "world-z7-x9-y3.webp",
@@ -2619,7 +2643,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 92494
+   "bytes": 114388
   },
   {
    "file": "world-z7-x10-y3.webp",
@@ -2642,7 +2666,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 100620
+   "bytes": 110382
   },
   {
    "file": "world-z7-x11-y3.webp",
@@ -2665,7 +2689,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 84980
+   "bytes": 99642
   },
   {
    "file": "world-z7-x12-y3.webp",
@@ -2688,7 +2712,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 150210
+   "bytes": 233488
   },
   {
    "file": "world-z7-x13-y3.webp",
@@ -2711,7 +2735,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 137744
+   "bytes": 204220
   },
   {
    "file": "world-z7-x14-y3.webp",
@@ -2734,7 +2758,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 98210
+   "bytes": 138620
   },
   {
    "file": "world-z7-x15-y3.webp",
@@ -2757,7 +2781,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 128696
+   "bytes": 169446
   },
   {
    "file": "world-z7-x0-y4.webp",
@@ -2780,7 +2804,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 137870
+   "bytes": 162116
   },
   {
    "file": "world-z7-x1-y4.webp",
@@ -2803,7 +2827,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 316042
+   "bytes": 410002
   },
   {
    "file": "world-z7-x2-y4.webp",
@@ -2826,7 +2850,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 239078
+   "bytes": 352178
   },
   {
    "file": "world-z7-x3-y4.webp",
@@ -2849,7 +2873,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 52302
+   "bytes": 84258
   },
   {
    "file": "world-z7-x4-y4.webp",
@@ -2872,7 +2896,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 139850
+   "bytes": 146098
   },
   {
    "file": "world-z7-x5-y4.webp",
@@ -2895,7 +2919,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 189790
+   "bytes": 205528
   },
   {
    "file": "world-z7-x6-y4.webp",
@@ -2918,7 +2942,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 94832
+   "bytes": 95904
   },
   {
    "file": "world-z7-x7-y4.webp",
@@ -2941,7 +2965,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 119338
+   "bytes": 131762
   },
   {
    "file": "world-z7-x8-y4.webp",
@@ -2964,7 +2988,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 220370
+   "bytes": 264302
   },
   {
    "file": "world-z7-x9-y4.webp",
@@ -2987,7 +3011,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 63250
+   "bytes": 81796
   },
   {
    "file": "world-z7-x10-y4.webp",
@@ -3010,7 +3034,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 55156
+   "bytes": 94642
   },
   {
    "file": "world-z7-x11-y4.webp",
@@ -3033,7 +3057,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 24688
+   "bytes": 40228
   },
   {
    "file": "world-z7-x12-y4.webp",
@@ -3056,7 +3080,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 169544
+   "bytes": 272146
   },
   {
    "file": "world-z7-x13-y4.webp",
@@ -3079,7 +3103,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 203740
+   "bytes": 328226
   },
   {
    "file": "world-z7-x14-y4.webp",
@@ -3102,7 +3126,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 317046
+   "bytes": 455146
   },
   {
    "file": "world-z7-x15-y4.webp",
@@ -3125,7 +3149,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 231308
+   "bytes": 309482
   },
   {
    "file": "world-z7-x0-y5.webp",
@@ -3148,7 +3172,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 45360
+   "bytes": 45664
   },
   {
    "file": "world-z7-x2-y5.webp",
@@ -3171,7 +3195,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 288662
+   "bytes": 405940
   },
   {
    "file": "world-z7-x3-y5.webp",
@@ -3194,7 +3218,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 54934
+   "bytes": 100316
   },
   {
    "file": "world-z7-x4-y5.webp",
@@ -3217,7 +3241,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 107036
+   "bytes": 161886
   },
   {
    "file": "world-z7-x5-y5.webp",
@@ -3240,7 +3264,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 138728
+   "bytes": 164314
   },
   {
    "file": "world-z7-x7-y5.webp",
@@ -3263,7 +3287,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 102866
+   "bytes": 123220
   },
   {
    "file": "world-z7-x8-y5.webp",
@@ -3286,7 +3310,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 197714
+   "bytes": 283242
   },
   {
    "file": "world-z7-x9-y5.webp",
@@ -3309,7 +3333,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 90990
+   "bytes": 144080
   },
   {
    "file": "world-z7-x10-y5.webp",
@@ -3332,7 +3356,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 46296
+   "bytes": 79226
   },
   {
    "file": "world-z7-x11-y5.webp",
@@ -3355,7 +3379,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 120494
+   "bytes": 207880
   },
   {
    "file": "world-z7-x12-y5.webp",
@@ -3378,7 +3402,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 243674
+   "bytes": 416232
   },
   {
    "file": "world-z7-x13-y5.webp",
@@ -3401,7 +3425,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 223716
+   "bytes": 399738
   },
   {
    "file": "world-z7-x14-y5.webp",
@@ -3424,7 +3448,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 147652
+   "bytes": 188412
   },
   {
    "file": "world-z7-x15-y5.webp",
@@ -3447,7 +3471,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 36012
+   "bytes": 41008
   },
   {
    "file": "world-z7-x2-y6.webp",
@@ -3470,7 +3494,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 85132
+   "bytes": 117390
   },
   {
    "file": "world-z7-x3-y6.webp",
@@ -3493,7 +3517,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 133080
+   "bytes": 207230
   },
   {
    "file": "world-z7-x4-y6.webp",
@@ -3516,7 +3540,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 86902
+   "bytes": 101970
   },
   {
    "file": "world-z7-x7-y6.webp",
@@ -3539,7 +3563,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 74932
+   "bytes": 108968
   },
   {
    "file": "world-z7-x8-y6.webp",
@@ -3562,7 +3586,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 109672
+   "bytes": 146234
   },
   {
    "file": "world-z7-x9-y6.webp",
@@ -3585,7 +3609,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 178064
+   "bytes": 246240
   },
   {
    "file": "world-z7-x10-y6.webp",
@@ -3608,7 +3632,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 163422
+   "bytes": 241776
   },
   {
    "file": "world-z7-x11-y6.webp",
@@ -3631,7 +3655,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 165666
+   "bytes": 271012
   },
   {
    "file": "world-z7-x12-y6.webp",
@@ -3654,7 +3678,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 319368
+   "bytes": 526048
   },
   {
    "file": "world-z7-x13-y6.webp",
@@ -3677,7 +3701,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 209276
+   "bytes": 268822
   },
   {
    "file": "world-z7-x14-y6.webp",
@@ -3700,7 +3724,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 47846
+   "bytes": 56148
   },
   {
    "file": "world-z7-x1-y7.webp",
@@ -3723,7 +3747,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15942
+   "bytes": 14514
   },
   {
    "file": "world-z7-x3-y7.webp",
@@ -3746,7 +3770,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 60204
+   "bytes": 81822
   },
   {
    "file": "world-z7-x4-y7.webp",
@@ -3769,7 +3793,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 135114
+   "bytes": 166238
   },
   {
    "file": "world-z7-x5-y7.webp",
@@ -3792,7 +3816,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 76602
+   "bytes": 93836
   },
   {
    "file": "world-z7-x7-y7.webp",
@@ -3815,7 +3839,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 47914
+   "bytes": 62978
   },
   {
    "file": "world-z7-x8-y7.webp",
@@ -3838,7 +3862,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 59200
+   "bytes": 94740
   },
   {
    "file": "world-z7-x9-y7.webp",
@@ -3861,7 +3885,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 109472
+   "bytes": 175838
   },
   {
    "file": "world-z7-x10-y7.webp",
@@ -3884,7 +3908,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 40194
+   "bytes": 47570
   },
   {
    "file": "world-z7-x11-y7.webp",
@@ -3907,7 +3931,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 64166
+   "bytes": 80742
   },
   {
    "file": "world-z7-x12-y7.webp",
@@ -3930,7 +3954,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 181400
+   "bytes": 230586
   },
   {
    "file": "world-z7-x13-y7.webp",
@@ -3953,7 +3977,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 153226
+   "bytes": 162188
   },
   {
    "file": "world-z7-x3-y8.webp",
@@ -3976,7 +4000,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 12492
+   "bytes": 12368
   },
   {
    "file": "world-z7-x4-y8.webp",
@@ -3999,7 +4023,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 77688
+   "bytes": 117678
   },
   {
    "file": "world-z7-x5-y8.webp",
@@ -4022,7 +4046,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 80572
+   "bytes": 132220
   },
   {
    "file": "world-z7-x6-y8.webp",
@@ -4045,7 +4069,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 58302
+   "bytes": 83458
   },
   {
    "file": "world-z7-x8-y8.webp",
@@ -4068,7 +4092,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 49258
+   "bytes": 80498
   },
   {
    "file": "world-z7-x9-y8.webp",
@@ -4091,7 +4115,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 97984
+   "bytes": 149250
   },
   {
    "file": "world-z7-x10-y8.webp",
@@ -4114,7 +4138,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 41412
+   "bytes": 49794
   },
   {
    "file": "world-z7-x12-y8.webp",
@@ -4137,7 +4161,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 54454
+   "bytes": 58630
   },
   {
    "file": "world-z7-x13-y8.webp",
@@ -4160,7 +4184,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 173070
+   "bytes": 186180
   },
   {
    "file": "world-z7-x14-y8.webp",
@@ -4183,7 +4207,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 133758
+   "bytes": 146394
   },
   {
    "file": "world-z7-x15-y8.webp",
@@ -4206,7 +4230,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 48260
+   "bytes": 48646
   },
   {
    "file": "world-z7-x4-y9.webp",
@@ -4229,7 +4253,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 65060
+   "bytes": 92594
   },
   {
    "file": "world-z7-x5-y9.webp",
@@ -4252,7 +4276,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 69726
+   "bytes": 101226
   },
   {
    "file": "world-z7-x6-y9.webp",
@@ -4275,7 +4299,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15518
+   "bytes": 15910
   },
   {
    "file": "world-z7-x8-y9.webp",
@@ -4298,7 +4322,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 32260
+   "bytes": 45892
   },
   {
    "file": "world-z7-x9-y9.webp",
@@ -4321,7 +4345,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 52474
+   "bytes": 74954
   },
   {
    "file": "world-z7-x10-y9.webp",
@@ -4344,7 +4368,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15768
+   "bytes": 17132
   },
   {
    "file": "world-z7-x13-y9.webp",
@@ -4367,7 +4391,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 47374
+   "bytes": 58072
   },
   {
    "file": "world-z7-x14-y9.webp",
@@ -4390,7 +4414,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 87744
+   "bytes": 111948
   },
   {
    "file": "world-z7-x15-y9.webp",
@@ -4413,7 +4437,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 40116
+   "bytes": 45248
   },
   {
    "file": "world-z7-x4-y10.webp",
@@ -4436,7 +4460,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 215152
+   "bytes": 249742
   },
   {
    "file": "world-z7-x5-y10.webp",
@@ -4459,7 +4483,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 42942
+   "bytes": 41972
   },
   {
    "file": "world-z7-x6-y10.webp",
@@ -4482,7 +4506,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15470
+   "bytes": 15018
   },
   {
    "file": "world-z7-x11-y10.webp",
@@ -4505,7 +4529,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 19678
+   "bytes": 18768
   },
   {
    "file": "world-z7-x14-y10.webp",
@@ -4528,7 +4552,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27300
+   "bytes": 29296
   },
   {
    "file": "world-z7-x15-y10.webp",
@@ -4551,7 +4575,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 50542
+   "bytes": 59756
   },
   {
    "file": "world-z7-x5-y11.webp",
@@ -4574,7 +4598,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 69426
+   "bytes": 79818,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x10-y11.webp",
@@ -4597,7 +4623,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 12006
+   "bytes": 13410,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x12-y11.webp",
@@ -4620,7 +4648,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 18994
+   "bytes": 24848,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x13-y11.webp",
@@ -4643,7 +4673,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14552
+   "bytes": 19290,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x14-y11.webp",
@@ -4666,7 +4698,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11580
+   "bytes": 12094,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x2-y12.webp",
@@ -4689,7 +4723,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 18588
+   "bytes": 26454,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x3-y12.webp",
@@ -4712,7 +4748,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 34730
+   "bytes": 73208,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x4-y12.webp",
@@ -4735,7 +4773,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 70394
+   "bytes": 133230,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x5-y12.webp",
@@ -4758,7 +4798,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 78240
+   "bytes": 79534,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x7-y12.webp",
@@ -4781,7 +4823,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 41288
+   "bytes": 50528,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x8-y12.webp",
@@ -4804,7 +4848,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 43224
+   "bytes": 139752,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x9-y12.webp",
@@ -4827,7 +4873,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 43164
+   "bytes": 74796,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x10-y12.webp",
@@ -4850,7 +4898,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 59802
+   "bytes": 116092,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x11-y12.webp",
@@ -4873,7 +4923,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 52232
+   "bytes": 112060,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x12-y12.webp",
@@ -4896,7 +4948,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27568
+   "bytes": 126298,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x13-y12.webp",
@@ -4919,7 +4973,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 28648
+   "bytes": 153862,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x14-y12.webp",
@@ -4942,7 +4998,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 31342
+   "bytes": 128184,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x15-y12.webp",
@@ -4965,7 +5023,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 75786
+   "bytes": 109984,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x0-y13.webp",
@@ -4988,7 +5048,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 13214
+   "bytes": 21928,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x1-y13.webp",
@@ -5011,7 +5073,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 58974
+   "bytes": 133908,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x2-y13.webp",
@@ -5034,7 +5098,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 41968
+   "bytes": 108960,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x3-y13.webp",
@@ -5057,7 +5123,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 24624
+   "bytes": 158564,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x4-y13.webp",
@@ -5080,7 +5148,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 48304
+   "bytes": 155262,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x5-y13.webp",
@@ -5103,7 +5173,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 26224
+   "bytes": 64072,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x6-y13.webp",
@@ -5126,7 +5198,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 22436
+   "bytes": 92752,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x7-y13.webp",
@@ -5149,7 +5223,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 31806
+   "bytes": 41848,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x8-y13.webp",
@@ -5172,7 +5248,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 22130
+   "bytes": 121580,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x9-y13.webp",
@@ -5195,7 +5273,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 24400
+   "bytes": 58734,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x10-y13.webp",
@@ -5218,7 +5298,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27752
+   "bytes": 42628,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x11-y13.webp",
@@ -5241,7 +5323,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 21964
+   "bytes": 29806,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x12-y13.webp",
@@ -5264,7 +5348,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 19572
+   "bytes": 88480,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x13-y13.webp",
@@ -5287,7 +5373,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15632
+   "bytes": 59940,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x14-y13.webp",
@@ -5310,7 +5398,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17100
+   "bytes": 45984,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x15-y13.webp",
@@ -5333,7 +5423,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 76122
+   "bytes": 90434,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x0-y14.webp",
@@ -5356,7 +5448,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15682
+   "bytes": 35030,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x1-y14.webp",
@@ -5379,7 +5473,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 24094
+   "bytes": 119648,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x2-y14.webp",
@@ -5402,7 +5498,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 9402
+   "bytes": 41132,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x3-y14.webp",
@@ -5425,7 +5523,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 20318
+   "bytes": 102304,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x4-y14.webp",
@@ -5448,7 +5548,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 35594
+   "bytes": 108258,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x5-y14.webp",
@@ -5471,7 +5573,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 48210
+   "bytes": 137088,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x6-y14.webp",
@@ -5494,7 +5598,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 41984
+   "bytes": 101124,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x7-y14.webp",
@@ -5517,7 +5623,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 12452
+   "bytes": 47604,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x8-y14.webp",
@@ -5540,7 +5648,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 12296
+   "bytes": 124874,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x9-y14.webp",
@@ -5563,7 +5673,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17850
+   "bytes": 119218,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x10-y14.webp",
@@ -5586,7 +5698,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17996
+   "bytes": 55474,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x11-y14.webp",
@@ -5609,7 +5723,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 21802
+   "bytes": 39604,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x12-y14.webp",
@@ -5632,7 +5748,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 19194
+   "bytes": 62418,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x13-y14.webp",
@@ -5655,7 +5773,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15694
+   "bytes": 45116,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x14-y14.webp",
@@ -5678,7 +5798,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 25172
+   "bytes": 71110,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x15-y14.webp",
@@ -5701,7 +5823,9 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 54720
+   "bytes": 72170,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x0-y15.webp",
@@ -5712,11 +5836,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": -180.0,
     "east": -157.5,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5724,7 +5848,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 51678
+   "bytes": 147584,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x1-y15.webp",
@@ -5735,11 +5863,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": -157.5,
     "east": -135.0,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5747,7 +5875,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 12202
+   "bytes": 135624,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x2-y15.webp",
@@ -5758,11 +5890,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": -135.0,
     "east": -112.5,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5770,7 +5902,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14926
+   "bytes": 173826,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x3-y15.webp",
@@ -5781,11 +5917,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": -112.5,
     "east": -90.0,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5793,7 +5929,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 29352
+   "bytes": 102516,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x4-y15.webp",
@@ -5804,11 +5944,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": -90.0,
     "east": -67.5,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5816,7 +5956,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 16752
+   "bytes": 119100,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x5-y15.webp",
@@ -5827,11 +5971,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": -67.5,
     "east": -45.0,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5839,7 +5983,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 29102
+   "bytes": 152888,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x6-y15.webp",
@@ -5850,11 +5998,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": -45.0,
     "east": -22.5,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5862,7 +6010,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15336
+   "bytes": 114914,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x7-y15.webp",
@@ -5873,11 +6025,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": -22.5,
     "east": 0.0,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5885,7 +6037,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11714
+   "bytes": 135316,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x8-y15.webp",
@@ -5896,11 +6052,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": 0.0,
     "east": 22.5,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5908,7 +6064,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11424
+   "bytes": 280780,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x9-y15.webp",
@@ -5919,11 +6079,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": 22.5,
     "east": 45.0,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5931,7 +6091,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 16622
+   "bytes": 104652,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x10-y15.webp",
@@ -5942,11 +6106,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": 45.0,
     "east": 67.5,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5954,7 +6118,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15142
+   "bytes": 67612,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x11-y15.webp",
@@ -5965,11 +6133,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": 67.5,
     "east": 90.0,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -5977,7 +6145,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 16628
+   "bytes": 52198,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x12-y15.webp",
@@ -5988,11 +6160,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": 90.0,
     "east": 112.5,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -6000,7 +6172,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15478
+   "bytes": 67570,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x13-y15.webp",
@@ -6011,11 +6187,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": 112.5,
     "east": 135.0,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -6023,7 +6199,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 13268
+   "bytes": 78866,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x14-y15.webp",
@@ -6034,11 +6214,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": 135.0,
     "east": 157.5,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -6046,7 +6226,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 18252
+   "bytes": 108322,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "world-z7-x15-y15.webp",
@@ -6057,11 +6241,11 @@
    "tilesX": 8,
    "tilesY": 8,
    "width": 2048,
-   "height": 2048,
+   "height": 2560,
    "bounds": {
     "west": 157.5,
     "east": 180.0,
-    "south": -85.0511287798066,
+    "south": -90,
     "north": -82.67628497834903
    },
    "minZoom": 6.6,
@@ -6069,7 +6253,11 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 89370
+   "bytes": 87180,
+   "polarEdgeLat": -85.0511287798066,
+   "polarEdgeY": 2048,
+   "source": "Bedmap3 surface (500m, EPSG:3031, CC BY 4.0); hillshade generated for Fangyu",
+   "license": "CC BY 4.0; data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
   },
   {
    "file": "china-z9-x45-y20.webp",
@@ -8397,22 +8585,22 @@
  ],
  "source": "AWS Terrain Tiles（公有领域高程）",
  "license": "hillshade generated for Fangyu",
- "totalBytes": 39771452,
+ "totalBytes": 52091400,
  "counts": [
   {
    "zoom": 5,
    "tiles": 16,
-   "bytes": 2744094
+   "bytes": 3828720
   },
   {
    "zoom": 6,
    "tiles": 58,
-   "bytes": 6767686
+   "bytes": 9664758
   },
   {
    "zoom": 7,
    "tiles": 186,
-   "bytes": 14666420
+   "bytes": 22505054
   },
   {
    "zoom": 9,

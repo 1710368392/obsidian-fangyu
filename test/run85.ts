@@ -4,12 +4,14 @@ import {
   isTerrainMeta,
   isTerrainSetMeta,
   isTerrainTileSet,
+  drawTerrainLayer,
+  terrainMercHeight,
   terrainRect,
   type TerrainMeta,
   type TerrainSetMeta,
   type TerrainTileSet,
 } from "../src/map/render/terrain";
-import { latToWorldY, lngToWorldX } from "../src/geo/mercator";
+import { latToWorldY, lngToWorldX, worldYToLat } from "../src/geo/mercator";
 
 let pass = 0;
 let fail = 0;
@@ -37,6 +39,44 @@ const meta: TerrainMeta = {
   ok(!isTerrainMeta({ ...meta, version: 2 }), "拒绝不支持的版本");
   ok(!isTerrainMeta({ ...meta, width: 0 }), "拒绝零宽图像");
   ok(!isTerrainMeta(null), "拒绝空元数据");
+}
+
+{
+  const edge = -(Math.atan(Math.sinh(Math.PI)) * 180) / Math.PI;
+  const polar: TerrainMeta = {
+    ...meta,
+    zoom: 7,
+    tileX: 96,
+    tileY: 120,
+    width: 2048,
+    height: 2560,
+    bounds: { west: 90, east: 112.5, south: -90, north: -82.67 },
+    polarEdgeLat: edge,
+    polarEdgeY: 2048,
+  };
+  ok(isTerrainMeta(polar), "带极区扇区的瓦片元数据通过");
+  ok(!isTerrainMeta({ ...polar, polarEdgeY: undefined }), "拒绝只有极区纬度没有源图行号");
+  ok(!isTerrainMeta({ ...polar, polarEdgeY: 3000 }), "拒绝极区起点超出源图");
+  ok(terrainMercHeight(polar) === 2048, "平面模式只取 Mercator 源区");
+  const r = terrainRect(polar, { w: 1000, h: 700, zoom: 7, center: { lng: 100, lat: -85 } });
+  ok(!!r && r.sh === 2048, "平面矩形高度不含极区扇区", r ? String(r.sh) : "null");
+
+  let drawArgs: number[] = [];
+  const ctx = {
+    save() {},
+    restore() {},
+    drawImage(...args: unknown[]) {
+      drawArgs = args.slice(1) as number[];
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const image = { width: 1638, height: 2048 } as unknown as CanvasImageSource;
+  const view = { w: 2048, h: 2048, zoom: 7, center: { lng: 101.25, lat: worldYToLat(248, 0) } };
+  ok(drawTerrainLayer(ctx, { image, meta: polar }, view), "动态解码后的极区瓦片可平面绘制");
+  ok(
+    drawArgs.length === 8 && Math.abs(drawArgs[2] - 1638) < 1e-6 && Math.abs(drawArgs[3] - 1638.4) < 1e-6,
+    "平面源矩形按实际解码尺寸与 Mercator 比例裁剪",
+    drawArgs.join(",")
+  );
 }
 
 {
@@ -102,6 +142,13 @@ const meta: TerrainMeta = {
     ok(isTerrainTileSet(doc), "tiles.json 合法");
     ok(doc.tiles.length >= 1, `瓦片数 ${doc.tiles.length}`);
     ok(doc.tiles.every((t) => t.tile === true && t.feather === 0), "瓦片都带 tile/feather=0");
+    const polar = doc.tiles.filter((t) => t.polarEdgeY != null);
+    ok(polar.length === 28, "南极 z5/z6/z7 共 28 块并入极区扇区", String(polar.length));
+    ok(doc.tiles.filter((t) => t.source?.includes("Bedmap3")).length === 95, "南极陆区使用 Bedmap3 500m 冰面高程");
+    ok(
+      polar.every((t) => t.bounds?.south === -90 && (t.polarEdgeY ?? 0) < t.height && (t.polarEdgeLat ?? 0) < -85),
+      "极区瓦片元数据完整"
+    );
     let missing = 0;
     for (const t of doc.tiles) if (!fs.existsSync(`data/terrain/tiles/${t.file}`)) missing++;
     ok(missing === 0, "瓦片文件齐全", `缺 ${missing}`);

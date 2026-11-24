@@ -16,7 +16,7 @@ import {
   drawHistoryLegend,
   drawHistoryLinesGlobe,
 } from "../../history/render";
-import type { TerrainLayer } from "./terrain";
+import type { GlobeTerrainLayer } from "./cubeTerrain";
 import { drawWaterGlobe, type WaterData } from "./water";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
@@ -45,7 +45,7 @@ export interface GlobeRenderCtx {
   readonly levels: OutlineLevels;
   readonly focus: { country: string; admin1: string };
   /** 离线地形晕渲；null/空 = 不画 */
-  readonly terrain?: TerrainLayer[] | null;
+  readonly terrain?: GlobeTerrainLayer[] | null;
   /** 离线水系；null = 不画 */
   readonly water?: WaterData | null;
   /** 历史政区关键帧；null = 不画 */

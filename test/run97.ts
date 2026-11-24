@@ -1,10 +1,15 @@
 // 第 97 组：地形分块纯函数（清单校验 / 球面选块 / 淡入淡出 / LRU）。
 import { isTerrainTileSet, type TerrainTileMeta } from "../src/map/render/terrain";
 import {
+  TerrainTileStore,
   globeViewRadiusDeg,
   nearestTileAngle,
+  pickTerrainDensity,
   planTileEviction,
   selectTerrainTiles,
+  terrainDensity,
+  tileDecodeSide,
+  tileDecodeSize,
   tileFade,
   tileHalfDiagonal,
   type TerrainTileRef,
@@ -87,7 +92,7 @@ const meta = (west: number, east: number, south: number, north: number, extra: P
   ok(hit.every((r) => r.id !== "c"), "背面远块被剔除");
   const low = selectTerrainTiles(refs, { ...cam, zoom: 4 }, 1920, 1080);
   ok(low.length === 0, "低缩放不选 z7 瓦片", String(low.length));
-  const capped = selectTerrainTiles(
+  const many = selectTerrainTiles(
     Array.from({ length: 20 }, (_, i) => ({
       id: String(i),
       dir: "d",
@@ -96,9 +101,74 @@ const meta = (west: number, east: number, south: number, north: number, extra: P
     cam,
     1920,
     1080,
-    5
+    24.63
   );
-  ok(capped.length === 5, "候选上限生效", String(capped.length));
+  ok(many.length === 20, "当前密度层不受候选上限截断", String(many.length));
+  ok(many.every((r) => terrainDensity(r.meta) === 91), "返回的仍是绘制端要用的密度层");
+}
+
+// 绘制端与加载端共用选档
+{
+  const densities = [22.75, 45.5, 91];
+  ok(pickTerrainDensity(24.63, densities) === 45.5, "z6 需求选 z6，不选最近密度");
+  ok(pickTerrainDensity(49.25, densities) === 91, "z7 需求选 z7");
+  ok(pickTerrainDensity(1, densities) === undefined, "过采样十倍仍不画细节层");
+}
+
+// 南极：当前密度层必须覆盖完整经线圈
+{
+  const cam6 = { lng: 120, lat: -85, zoom: 6.5, w: 800, h: 600 };
+  const cam7 = { lng: 120, lat: -90, zoom: 7.5, w: 800, h: 600 };
+  const z6 = Array.from({ length: 8 }, (_, i) => ({
+    id: `z6-${i}`,
+    dir: "d",
+    meta: meta(-180 + i * 45, -135 + i * 45, -85.051129, -79.171335, {
+      file: `z6-${i}.webp`,
+      zoom: 6,
+      minZoom: 5.4,
+      maxZoom: 7.5,
+    }),
+  }));
+  const z7 = Array.from({ length: 16 }, (_, i) => ({
+    id: `z7-${i}`,
+    dir: "d",
+    meta: meta(-180 + i * 22.5, -157.5 + i * 22.5, -82.676285, -79.171335, {
+      file: `z7-${i}.webp`,
+      zoom: 7,
+      minZoom: 6.6,
+      maxZoom: 10.8,
+    }),
+  }));
+  const hit6 = selectTerrainTiles(z6, cam6, 800, 600, 24.63);
+  const hit7 = selectTerrainTiles(z7, cam7, 800, 600, 49.25);
+  ok(hit6.length === 8, "南极 z6 一圈 8 块全选", String(hit6.length));
+  ok(hit7.length === 16, "南极 z7 一圈 16 块全选", String(hit7.length));
+  ok(hit6.every((r) => terrainDensity(r.meta) === pickTerrainDensity(24.63, [45.5])), "z6 选档与绘制端一致");
+  ok(hit7.every((r) => terrainDensity(r.meta) === pickTerrainDensity(49.25, [91])), "z7 选档与绘制端一致");
+  ok(new Set(hit7.map((r) => r.meta.bounds!.west)).size === 16, "南极 z7 经度无重复缺块");
+}
+
+// 动态解码尺寸
+{
+  const z6 = meta(-180, -135, -85.051129, -79.171335, { zoom: 6, minZoom: 5.4, maxZoom: 7.5 });
+  const z7 = meta(-180, -157.5, -82.676285, -79.171335, { zoom: 7, minZoom: 6.6, maxZoom: 10.8 });
+  const cam6 = { lng: 120, lat: -85, zoom: 6.5, w: 800, h: 600 };
+  const cam7 = { lng: 120, lat: -85, zoom: 7.5, w: 800, h: 600 };
+  const side6 = tileDecodeSide(z6, cam6, 800, 600);
+  const side7 = tileDecodeSide(z7, cam7, 800, 600);
+  ok(side6 === 1024, "南极 z6 解码到 1024", String(side6));
+  ok(side7 === 1024, "南极 z7 解码到 1024", String(side7));
+  ok(tileDecodeSide(z7, { ...cam7, zoom: 7.7 }, 800, 600, side7) === side7, "跨档边界 ±15% 滞回避免尺寸抖动");
+  ok(tileDecodeSide(z7, { ...cam7, zoom: 8.5 }, 800, 600, side7) > side7, "投影变大后升级解码尺寸");
+  const extended: TerrainTileMeta = {
+    ...z7,
+    height: 2560,
+    bounds: { west: 90, east: 112.5, south: -90, north: -82.676285 },
+    polarEdgeLat: -(Math.atan(Math.sinh(Math.PI)) * 180) / Math.PI,
+    polarEdgeY: 2048,
+  };
+  const size = tileDecodeSize(extended, cam7, 800, 600);
+  ok(size.height === 2048 && size.width === 1638, "非方形极区瓦片解码保持宽高比", `${size.width}x${size.height}`);
 }
 
 // 淘汰计划
@@ -113,5 +183,105 @@ const meta = (west: number, east: number, south: number, north: number, extra: P
   ok(planTileEviction(["a", "b"], new Set(["a", "b"]), used, 2).length === 0, "不超上限不淘汰");
 }
 
-console.log(`第 97 组：地形分块纯函数（${pass} 项通过，${fail} 项失败）`);
-if (fail) process.exit(1);
+async function storeCase(): Promise<void> {
+  const tile = meta(90, 112.5, -82.676285, -79.171335, {
+    file: "z7-south.webp",
+    zoom: 7,
+    minZoom: 6.6,
+    maxZoom: 10.8,
+  });
+  const decoded: number[] = [];
+  const closed: number[] = [];
+  const evicted: string[] = [];
+  let invalidates = 0;
+  const store = new TerrainTileStore(
+    {
+      readBinary: async () => new ArrayBuffer(0),
+      invalidate: () => invalidates++,
+      onEvict: (id) => evicted.push(id),
+    },
+    async (_buf, width, height) => {
+      decoded.push(Math.max(width, height));
+      return {
+        width,
+        height,
+        close: () => closed.push(Math.max(width, height)),
+      } as unknown as ImageBitmap;
+    }
+  );
+  const cam = { lng: 120, lat: -85, zoom: 7.5, w: 800, h: 600 };
+  store.setSources([{ dir: "d", tiles: [tile] }]);
+  store.sync(cam, 800, 600, true, 49.25);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  ok(decoded[0] === 1024, "缓存按投影尺寸解码", decoded.join(","));
+  ok((store.debug() as { loaded: number }).loaded === 1, "解码完成后进入缓存");
+
+  store.sync({ ...cam, zoom: 8.5 }, 800, 600, true, 49.25);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  ok(decoded.length === 2 && decoded[1] > decoded[0], "投影变大触发重新解码", decoded.join(","));
+  ok(closed.includes(1024), "旧解码位图被关闭");
+  ok(evicted.includes("tile:builtin:z7-south.webp"), "重解码前通知渲染端释放旧 GL 纹理");
+  ok(invalidates >= 2, "新纹理提交后请求重绘", String(invalidates));
+
+  const latest = decoded[decoded.length - 1];
+  store.clear();
+  ok(closed.includes(latest), "清缓存时关闭最新位图");
+}
+
+async function staleCase(): Promise<void> {
+  const tile = meta(90, 112.5, -82.676285, -79.171335, {
+    file: "z7-south.webp",
+    zoom: 7,
+    minZoom: 6.6,
+    maxZoom: 10.8,
+  });
+  const decoded: number[] = [];
+  const closed: number[] = [];
+  let resolveFirst: ((image: ImageBitmap) => void) | undefined;
+  const fake = (side: number): ImageBitmap => ({
+    width: side,
+    height: side,
+    close: () => closed.push(side),
+  } as unknown as ImageBitmap);
+  const store = new TerrainTileStore(
+    {
+      readBinary: async () => new ArrayBuffer(0),
+      invalidate: () => {},
+      onEvict: () => {},
+    },
+    async (_buf, width, height) => {
+      const side = Math.max(width, height);
+      decoded.push(side);
+      if (decoded.length === 1) return await new Promise<ImageBitmap>((resolve) => (resolveFirst = resolve));
+      return fake(side);
+    }
+  );
+  const cam = { lng: 120, lat: -85, zoom: 7.5, w: 800, h: 600 };
+  store.setSources([{ dir: "d", tiles: [tile] }]);
+  store.sync(cam, 800, 600, true, 49.25);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  ok(decoded.length === 1 && !!resolveFirst, "第一次解码已挂起");
+
+  store.sync({ ...cam, zoom: 8.5 }, 800, 600, true, 49.25);
+  resolveFirst!(fake(1024));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  ok(closed.includes(1024), "过期的旧尺寸解码结果被关闭");
+  ok((store.debug() as { loaded: number }).loaded === 0, "旧尺寸结果没有回写缓存");
+
+  store.sync({ ...cam, zoom: 8.5 }, 800, 600, true, 49.25);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  ok(decoded.length === 2 && decoded[1] === 2048, "随后按新尺寸重新解码", decoded.join(","));
+  const debug = store.debug() as { sides: Record<string, number> };
+  ok(debug.sides["tile:builtin:z7-south.webp"] === 2048, "缓存只保留最新解码尺寸");
+  store.clear();
+}
+
+Promise.all([storeCase(), staleCase()])
+  .catch((e) => {
+    fail++;
+    console.log(`  ✗ 瓦片缓存运行期测试异常  → ${String(e)}`);
+  })
+  .finally(() => {
+    console.log(`第 97 组：地形分块纯函数（${pass} 项通过，${fail} 项失败）`);
+    if (fail) process.exit(1);
+  });

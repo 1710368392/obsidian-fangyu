@@ -10,6 +10,7 @@
  */
 import { globeRadius, type GlobeCam } from "../globe";
 import { terrainDetailAlpha } from "../lod";
+import type { GlobeTerrainLayer } from "./cubeTerrain";
 import type { TerrainLayer } from "./terrain";
 
 const D2R = Math.PI / 180;
@@ -161,6 +162,7 @@ function renderRows(
       if (r2 > 1) continue;
       const z = Math.sqrt(1 - r2);
       const lat = Math.asin(Math.max(-1, Math.min(1, sinLat0 * z + cosLat0 * dy))) * R2D;
+      if (lat < MERC_MIN || lat > MERC_MAX) continue;
       let lng = cam.lng + Math.atan2(dx, cosLat0 * z - sinLat0 * dy) * R2D;
       lng = ((lng + 540) % 360) - 180;
       sample(texG, ((lng + 180) / 360) * texG.w, latToMy(lat) * texG.h, true, gpx);
@@ -225,15 +227,16 @@ function drawBuf(
  *  正常路径优先走 globeTerrainGL，那一版逐层 composite，与平面完全一致。 */
 export function drawGlobeTerrain(
   ctx: CanvasRenderingContext2D,
-  layers: TerrainLayer[] | null | undefined,
+  layers: GlobeTerrainLayer[] | null | undefined,
   cam: GlobeCam,
   w: number,
   h: number,
   rotating: boolean,
   onRefine?: () => void
 ): boolean {
-  if (!layers?.length || w <= 0 || h <= 0) return false;
-  const global = layers.find((l) => l.meta.wrap) ?? layers[0];
+  const mercatorLayers = layers?.filter((l): l is TerrainLayer => "version" in l.meta) ?? [];
+  if (!mercatorLayers.length || w <= 0 || h <= 0) return false;
+  const global = mercatorLayers.find((l) => l.meta.wrap);
   if (!global) return false;
   const texG = textureOf(global.image, global.meta);
   const globalAlpha = global.alpha ?? 0.68;
@@ -241,7 +244,7 @@ export function drawGlobeTerrain(
   // 全球层」——画到最后统一乘 globalAlpha，这样球面与平面的观感一致。
   // 旧实现只 find 第一层，relief-cn 在球面永远不生效（G0 §5 问题 1）。
   const details: Detail[] = [];
-  for (const l of layers) {
+  for (const l of mercatorLayers) {
     if (l.meta.wrap || !l.meta.bounds) continue;
     // CPU 回退不采瓦片：逐像素多图太慢，保持现有三档即可用。
     if (l.meta.tile) continue;
@@ -259,7 +262,7 @@ export function drawGlobeTerrain(
       fade: Math.max(0, Math.min(1, rawAlpha / Math.max(0.05, globalAlpha))),
     });
   }
-  const detailKey = layers
+  const detailKey = mercatorLayers
     .filter((l) => !l.meta.wrap)
     .map((l) => `${l.meta.zoom}:${l.meta.tileX}:${l.meta.tileY}:${l.alpha ?? 0}:${l.meta.minZoom ?? 0}`)
     .join("|");

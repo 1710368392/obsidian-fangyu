@@ -151,6 +151,22 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "diag-terrain",
+      name: "诊断：导出地形层与瓦片状态",
+      callback: async () => {
+        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP);
+        const view = leaves[0]?.view as unknown as { debugTerrain?: () => unknown } | undefined;
+        if (!view?.debugTerrain) {
+          new Notice("方舆：地图视图未打开");
+          return;
+        }
+        const p = `${this.app.vault.configDir}/plugins/fangyu/terrain-diag.json`;
+        await this.app.vault.adapter.write(p, JSON.stringify(view.debugTerrain(), null, 1));
+        new Notice("方舆：地形诊断 → terrain-diag.json");
+      },
+    });
+
+    this.addCommand({
       id: "diag-dump",
       name: "诊断：导出渲染计数器",
       callback: async () => {
