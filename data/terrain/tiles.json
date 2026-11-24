@@ -22,7 +22,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 187830,
+   "bytes": 176284,
    "tile": true,
    "feather": 0
   },
@@ -47,7 +47,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 408582,
+   "bytes": 391936,
    "tile": true,
    "feather": 0
   },
@@ -72,7 +72,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 181762,
+   "bytes": 175104,
    "tile": true,
    "feather": 0
   },
@@ -97,7 +97,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 138360,
+   "bytes": 130104,
    "tile": true,
    "feather": 0
   },
@@ -122,7 +122,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 224476,
+   "bytes": 209240,
    "tile": true,
    "feather": 0
   },
@@ -147,7 +147,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 245922,
+   "bytes": 234856,
    "tile": true,
    "feather": 0
   },
@@ -172,7 +172,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 283876,
+   "bytes": 261546,
    "tile": true,
    "feather": 0
   },
@@ -197,7 +197,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 350230,
+   "bytes": 321052,
    "tile": true,
    "feather": 0
   },
@@ -222,7 +222,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 9862,
+   "bytes": 9508,
    "tile": true,
    "feather": 0
   },
@@ -247,7 +247,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 124810,
+   "bytes": 123824,
    "tile": true,
    "feather": 0
   },
@@ -272,7 +272,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 56722,
+   "bytes": 55070,
    "tile": true,
    "feather": 0
   },
@@ -297,7 +297,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 139214,
+   "bytes": 130418,
    "tile": true,
    "feather": 0
   },
@@ -322,7 +322,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 89624,
+   "bytes": 85258,
    "tile": true,
    "feather": 0
   },
@@ -347,7 +347,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 131246,
+   "bytes": 127354,
    "tile": true,
    "feather": 0
   },
@@ -372,7 +372,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 71742,
+   "bytes": 66312,
    "tile": true,
    "feather": 0
   },
@@ -397,7 +397,7 @@
    "group": "world-z5",
    "minZoom": 2.6,
    "wrap": false,
-   "bytes": 99836,
+   "bytes": 94044,
    "tile": true,
    "feather": 0
   },
@@ -421,7 +421,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 50234,
+   "bytes": 50658,
    "tile": true,
    "feather": 0
   },
@@ -445,7 +445,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 283488,
+   "bytes": 270504,
    "tile": true,
    "feather": 0
   },
@@ -469,7 +469,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 121974,
+   "bytes": 116426,
    "tile": true,
    "feather": 0
   },
@@ -493,7 +493,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 51124,
+   "bytes": 50208,
    "tile": true,
    "feather": 0
   },
@@ -517,7 +517,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 59980,
+   "bytes": 61452,
    "tile": true,
    "feather": 0
   },
@@ -541,7 +541,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 33278,
+   "bytes": 34534,
    "tile": true,
    "feather": 0
   },
@@ -565,7 +565,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 92962,
+   "bytes": 89314,
    "tile": true,
    "feather": 0
   },
@@ -589,7 +589,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 267938,
+   "bytes": 259560,
    "tile": true,
    "feather": 0
   },
@@ -613,7 +613,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 373242,
+   "bytes": 365656,
    "tile": true,
    "feather": 0
   },
@@ -637,7 +637,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 142102,
+   "bytes": 142484,
    "tile": true,
    "feather": 0
   },
@@ -661,7 +661,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 157256,
+   "bytes": 152530,
    "tile": true,
    "feather": 0
   },
@@ -685,7 +685,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 135526,
+   "bytes": 133644,
    "tile": true,
    "feather": 0
   },
@@ -709,7 +709,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 195716,
+   "bytes": 179956,
    "tile": true,
    "feather": 0
   },
@@ -733,7 +733,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 123590,
+   "bytes": 117516,
    "tile": true,
    "feather": 0
   },
@@ -757,7 +757,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 226104,
+   "bytes": 216608,
    "tile": true,
    "feather": 0
   },
@@ -781,7 +781,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 273156,
+   "bytes": 247872,
    "tile": true,
    "feather": 0
   },
@@ -805,7 +805,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 262948,
+   "bytes": 251184,
    "tile": true,
    "feather": 0
   },
@@ -829,7 +829,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 151348,
+   "bytes": 148252,
    "tile": true,
    "feather": 0
   },
@@ -853,7 +853,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 263432,
+   "bytes": 244476,
    "tile": true,
    "feather": 0
   },
@@ -877,7 +877,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 89166,
+   "bytes": 77308,
    "tile": true,
    "feather": 0
   },
@@ -901,7 +901,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 310220,
+   "bytes": 269340,
    "tile": true,
    "feather": 0
   },
@@ -925,7 +925,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 302924,
+   "bytes": 286792,
    "tile": true,
    "feather": 0
   },
@@ -949,7 +949,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 12208,
+   "bytes": 12372,
    "tile": true,
    "feather": 0
   },
@@ -973,7 +973,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 123952,
+   "bytes": 116340,
    "tile": true,
    "feather": 0
   },
@@ -997,7 +997,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 139360,
+   "bytes": 139962,
    "tile": true,
    "feather": 0
   },
@@ -1021,7 +1021,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 64360,
+   "bytes": 60114,
    "tile": true,
    "feather": 0
   },
@@ -1045,7 +1045,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 207044,
+   "bytes": 192216,
    "tile": true,
    "feather": 0
   },
@@ -1069,7 +1069,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 185238,
+   "bytes": 173788,
    "tile": true,
    "feather": 0
   },
@@ -1093,7 +1093,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 359768,
+   "bytes": 333232,
    "tile": true,
    "feather": 0
   },
@@ -1117,7 +1117,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 27778,
+   "bytes": 29392,
    "tile": true,
    "feather": 0
   },
@@ -1141,7 +1141,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 10960,
+   "bytes": 10640,
    "tile": true,
    "feather": 0
   },
@@ -1165,7 +1165,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 127504,
+   "bytes": 120844,
    "tile": true,
    "feather": 0
   },
@@ -1189,7 +1189,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 37434,
+   "bytes": 40408,
    "tile": true,
    "feather": 0
   },
@@ -1213,7 +1213,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 99854,
+   "bytes": 91464,
    "tile": true,
    "feather": 0
   },
@@ -1237,7 +1237,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 27514,
+   "bytes": 29380,
    "tile": true,
    "feather": 0
   },
@@ -1261,7 +1261,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 133514,
+   "bytes": 132330,
    "tile": true,
    "feather": 0
   },
@@ -1285,7 +1285,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 145644,
+   "bytes": 141046,
    "tile": true,
    "feather": 0
   },
@@ -1309,7 +1309,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 156334,
+   "bytes": 157356,
    "tile": true,
    "feather": 0
   },
@@ -1333,7 +1333,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 12000,
+   "bytes": 12440,
    "tile": true,
    "feather": 0
   },
@@ -1357,7 +1357,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 16156,
+   "bytes": 16282,
    "tile": true,
    "feather": 0
   },
@@ -1381,7 +1381,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 19538,
+   "bytes": 19060,
    "tile": true,
    "feather": 0
   },
@@ -1405,7 +1405,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 38638,
+   "bytes": 39022,
    "tile": true,
    "feather": 0
   },
@@ -1429,7 +1429,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 42676,
+   "bytes": 42388,
    "tile": true,
    "feather": 0
   },
@@ -1453,7 +1453,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 59582,
+   "bytes": 59152,
    "tile": true,
    "feather": 0
   },
@@ -1477,7 +1477,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 117312,
+   "bytes": 118830,
    "tile": true,
    "feather": 0
   },
@@ -1501,7 +1501,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 49330,
+   "bytes": 51282,
    "tile": true,
    "feather": 0
   },
@@ -1525,7 +1525,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 58928,
+   "bytes": 55542,
    "tile": true,
    "feather": 0
   },
@@ -1549,7 +1549,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 71388,
+   "bytes": 68870,
    "tile": true,
    "feather": 0
   },
@@ -1573,7 +1573,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 38472,
+   "bytes": 35076,
    "tile": true,
    "feather": 0
   },
@@ -1597,7 +1597,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 94206,
+   "bytes": 95670,
    "tile": true,
    "feather": 0
   },
@@ -1621,7 +1621,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 57114,
+   "bytes": 56584,
    "tile": true,
    "feather": 0
   },
@@ -1645,7 +1645,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 24942,
+   "bytes": 25188,
    "tile": true,
    "feather": 0
   },
@@ -1669,7 +1669,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 63398,
+   "bytes": 64166,
    "tile": true,
    "feather": 0
   },
@@ -1693,7 +1693,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 34728,
+   "bytes": 34446,
    "tile": true,
    "feather": 0
   },
@@ -1717,7 +1717,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 17726,
+   "bytes": 18726,
    "tile": true,
    "feather": 0
   },
@@ -1741,7 +1741,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 22842,
+   "bytes": 22868,
    "tile": true,
    "feather": 0
   },
@@ -1765,7 +1765,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 20662,
+   "bytes": 21416,
    "tile": true,
    "feather": 0
   },
@@ -1789,7 +1789,7 @@
    "license": "hillshade generated for Fangyu",
    "group": "world-z6",
    "minZoom": 3.6,
-   "bytes": 81874,
+   "bytes": 78520,
    "tile": true,
    "feather": 0
   },
@@ -1814,7 +1814,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 46206
+   "bytes": 45846
   },
   {
    "file": "world-z7-x5-y0.webp",
@@ -1837,7 +1837,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 23896
+   "bytes": 24562
   },
   {
    "file": "world-z7-x6-y0.webp",
@@ -1860,7 +1860,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 70392
+   "bytes": 71724
   },
   {
    "file": "world-z7-x3-y1.webp",
@@ -1883,7 +1883,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 77778
+   "bytes": 81478
   },
   {
    "file": "world-z7-x4-y1.webp",
@@ -1906,7 +1906,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 364910
+   "bytes": 364208
   },
   {
    "file": "world-z7-x5-y1.webp",
@@ -1929,7 +1929,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 123594
+   "bytes": 124306
   },
   {
    "file": "world-z7-x6-y1.webp",
@@ -1952,7 +1952,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 80786
+   "bytes": 78852
   },
   {
    "file": "world-z7-x7-y1.webp",
@@ -1975,7 +1975,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 59874
+   "bytes": 63246
   },
   {
    "file": "world-z7-x8-y1.webp",
@@ -1998,7 +1998,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 58690
+   "bytes": 61580
   },
   {
    "file": "world-z7-x9-y1.webp",
@@ -2021,7 +2021,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 26120
+   "bytes": 27392
   },
   {
    "file": "world-z7-x10-y1.webp",
@@ -2044,7 +2044,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 76096
+   "bytes": 83164
   },
   {
    "file": "world-z7-x11-y1.webp",
@@ -2067,7 +2067,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11792
+   "bytes": 11868
   },
   {
    "file": "world-z7-x12-y1.webp",
@@ -2090,7 +2090,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 46198
+   "bytes": 49394
   },
   {
    "file": "world-z7-x2-y2.webp",
@@ -2113,7 +2113,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 64134
+   "bytes": 68764
   },
   {
    "file": "world-z7-x3-y2.webp",
@@ -2136,7 +2136,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 150848
+   "bytes": 164042
   },
   {
    "file": "world-z7-x4-y2.webp",
@@ -2159,7 +2159,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 236200
+   "bytes": 246050
   },
   {
    "file": "world-z7-x5-y2.webp",
@@ -2182,7 +2182,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 46212
+   "bytes": 45606
   },
   {
    "file": "world-z7-x6-y2.webp",
@@ -2205,7 +2205,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 33986
+   "bytes": 32110
   },
   {
    "file": "world-z7-x7-y2.webp",
@@ -2228,7 +2228,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 74740
+   "bytes": 81612
   },
   {
    "file": "world-z7-x8-y2.webp",
@@ -2251,7 +2251,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 86114
+   "bytes": 90524
   },
   {
    "file": "world-z7-x9-y2.webp",
@@ -2274,7 +2274,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 19104
+   "bytes": 20240
   },
   {
    "file": "world-z7-x10-y2.webp",
@@ -2297,7 +2297,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 52442
+   "bytes": 55008
   },
   {
    "file": "world-z7-x11-y2.webp",
@@ -2320,7 +2320,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 29330
+   "bytes": 32580
   },
   {
    "file": "world-z7-x12-y2.webp",
@@ -2343,7 +2343,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 121980
+   "bytes": 120544
   },
   {
    "file": "world-z7-x13-y2.webp",
@@ -2366,7 +2366,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17134
+   "bytes": 16672
   },
   {
    "file": "world-z7-x14-y2.webp",
@@ -2389,7 +2389,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 32488
+   "bytes": 34940
   },
   {
    "file": "world-z7-x0-y3.webp",
@@ -2412,7 +2412,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 74496
+   "bytes": 76832
   },
   {
    "file": "world-z7-x1-y3.webp",
@@ -2435,7 +2435,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 126458
+   "bytes": 121624
   },
   {
    "file": "world-z7-x2-y3.webp",
@@ -2458,7 +2458,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 96962
+   "bytes": 96326
   },
   {
    "file": "world-z7-x3-y3.webp",
@@ -2481,7 +2481,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 158460
+   "bytes": 167180
   },
   {
    "file": "world-z7-x4-y3.webp",
@@ -2504,7 +2504,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 245830
+   "bytes": 255384
   },
   {
    "file": "world-z7-x5-y3.webp",
@@ -2527,7 +2527,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 145550
+   "bytes": 162758
   },
   {
    "file": "world-z7-x6-y3.webp",
@@ -2550,7 +2550,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 134464
+   "bytes": 140732
   },
   {
    "file": "world-z7-x7-y3.webp",
@@ -2573,7 +2573,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27800
+   "bytes": 31090
   },
   {
    "file": "world-z7-x8-y3.webp",
@@ -2596,7 +2596,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 105838
+   "bytes": 109798
   },
   {
    "file": "world-z7-x9-y3.webp",
@@ -2619,7 +2619,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 94594
+   "bytes": 92494
   },
   {
    "file": "world-z7-x10-y3.webp",
@@ -2642,7 +2642,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 95544
+   "bytes": 100620
   },
   {
    "file": "world-z7-x11-y3.webp",
@@ -2665,7 +2665,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 82906
+   "bytes": 84980
   },
   {
    "file": "world-z7-x12-y3.webp",
@@ -2688,7 +2688,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 170632
+   "bytes": 150210
   },
   {
    "file": "world-z7-x13-y3.webp",
@@ -2711,7 +2711,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 152480
+   "bytes": 137744
   },
   {
    "file": "world-z7-x14-y3.webp",
@@ -2734,7 +2734,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 104032
+   "bytes": 98210
   },
   {
    "file": "world-z7-x15-y3.webp",
@@ -2757,7 +2757,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 131682
+   "bytes": 128696
   },
   {
    "file": "world-z7-x0-y4.webp",
@@ -2780,7 +2780,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 133494
+   "bytes": 137870
   },
   {
    "file": "world-z7-x1-y4.webp",
@@ -2803,7 +2803,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 317278
+   "bytes": 316042
   },
   {
    "file": "world-z7-x2-y4.webp",
@@ -2826,7 +2826,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 254248
+   "bytes": 239078
   },
   {
    "file": "world-z7-x3-y4.webp",
@@ -2849,7 +2849,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 59262
+   "bytes": 52302
   },
   {
    "file": "world-z7-x4-y4.webp",
@@ -2872,7 +2872,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 128056
+   "bytes": 139850
   },
   {
    "file": "world-z7-x5-y4.webp",
@@ -2895,7 +2895,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 177638
+   "bytes": 189790
   },
   {
    "file": "world-z7-x6-y4.webp",
@@ -2918,7 +2918,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 87474
+   "bytes": 94832
   },
   {
    "file": "world-z7-x7-y4.webp",
@@ -2941,7 +2941,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 115294
+   "bytes": 119338
   },
   {
    "file": "world-z7-x8-y4.webp",
@@ -2964,7 +2964,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 217654
+   "bytes": 220370
   },
   {
    "file": "world-z7-x9-y4.webp",
@@ -2987,7 +2987,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 64986
+   "bytes": 63250
   },
   {
    "file": "world-z7-x10-y4.webp",
@@ -3010,7 +3010,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 65872
+   "bytes": 55156
   },
   {
    "file": "world-z7-x11-y4.webp",
@@ -3033,7 +3033,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27932
+   "bytes": 24688
   },
   {
    "file": "world-z7-x12-y4.webp",
@@ -3056,7 +3056,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 190634
+   "bytes": 169544
   },
   {
    "file": "world-z7-x13-y4.webp",
@@ -3079,7 +3079,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 221360
+   "bytes": 203740
   },
   {
    "file": "world-z7-x14-y4.webp",
@@ -3102,7 +3102,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 329780
+   "bytes": 317046
   },
   {
    "file": "world-z7-x15-y4.webp",
@@ -3125,7 +3125,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 237626
+   "bytes": 231308
   },
   {
    "file": "world-z7-x0-y5.webp",
@@ -3148,7 +3148,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 42390
+   "bytes": 45360
   },
   {
    "file": "world-z7-x2-y5.webp",
@@ -3171,7 +3171,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 299102
+   "bytes": 288662
   },
   {
    "file": "world-z7-x3-y5.webp",
@@ -3194,7 +3194,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 66188
+   "bytes": 54934
   },
   {
    "file": "world-z7-x4-y5.webp",
@@ -3217,7 +3217,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 117742
+   "bytes": 107036
   },
   {
    "file": "world-z7-x5-y5.webp",
@@ -3240,7 +3240,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 136218
+   "bytes": 138728
   },
   {
    "file": "world-z7-x7-y5.webp",
@@ -3263,7 +3263,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 101050
+   "bytes": 102866
   },
   {
    "file": "world-z7-x8-y5.webp",
@@ -3286,7 +3286,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 204420
+   "bytes": 197714
   },
   {
    "file": "world-z7-x9-y5.webp",
@@ -3309,7 +3309,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 99430
+   "bytes": 90990
   },
   {
    "file": "world-z7-x10-y5.webp",
@@ -3332,7 +3332,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 54240
+   "bytes": 46296
   },
   {
    "file": "world-z7-x11-y5.webp",
@@ -3355,7 +3355,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 135832
+   "bytes": 120494
   },
   {
    "file": "world-z7-x12-y5.webp",
@@ -3378,7 +3378,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 267172
+   "bytes": 243674
   },
   {
    "file": "world-z7-x13-y5.webp",
@@ -3401,7 +3401,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 251974
+   "bytes": 223716
   },
   {
    "file": "world-z7-x14-y5.webp",
@@ -3424,7 +3424,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 140654
+   "bytes": 147652
   },
   {
    "file": "world-z7-x15-y5.webp",
@@ -3447,7 +3447,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 34524
+   "bytes": 36012
   },
   {
    "file": "world-z7-x2-y6.webp",
@@ -3470,7 +3470,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 87724
+   "bytes": 85132
   },
   {
    "file": "world-z7-x3-y6.webp",
@@ -3493,7 +3493,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 144930
+   "bytes": 133080
   },
   {
    "file": "world-z7-x4-y6.webp",
@@ -3516,7 +3516,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 85496
+   "bytes": 86902
   },
   {
    "file": "world-z7-x7-y6.webp",
@@ -3539,7 +3539,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 81146
+   "bytes": 74932
   },
   {
    "file": "world-z7-x8-y6.webp",
@@ -3562,7 +3562,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 110674
+   "bytes": 109672
   },
   {
    "file": "world-z7-x9-y6.webp",
@@ -3585,7 +3585,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 181396
+   "bytes": 178064
   },
   {
    "file": "world-z7-x10-y6.webp",
@@ -3608,7 +3608,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 174858
+   "bytes": 163422
   },
   {
    "file": "world-z7-x11-y6.webp",
@@ -3631,7 +3631,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 186596
+   "bytes": 165666
   },
   {
    "file": "world-z7-x12-y6.webp",
@@ -3654,7 +3654,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 343748
+   "bytes": 319368
   },
   {
    "file": "world-z7-x13-y6.webp",
@@ -3677,7 +3677,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 204566
+   "bytes": 209276
   },
   {
    "file": "world-z7-x14-y6.webp",
@@ -3700,7 +3700,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 45644
+   "bytes": 47846
   },
   {
    "file": "world-z7-x1-y7.webp",
@@ -3723,7 +3723,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14154
+   "bytes": 15942
   },
   {
    "file": "world-z7-x3-y7.webp",
@@ -3746,7 +3746,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 62214
+   "bytes": 60204
   },
   {
    "file": "world-z7-x4-y7.webp",
@@ -3769,7 +3769,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 130660
+   "bytes": 135114
   },
   {
    "file": "world-z7-x5-y7.webp",
@@ -3792,7 +3792,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 75502
+   "bytes": 76602
   },
   {
    "file": "world-z7-x7-y7.webp",
@@ -3815,7 +3815,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 48886
+   "bytes": 47914
   },
   {
    "file": "world-z7-x8-y7.webp",
@@ -3838,7 +3838,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 67976
+   "bytes": 59200
   },
   {
    "file": "world-z7-x9-y7.webp",
@@ -3861,7 +3861,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 120892
+   "bytes": 109472
   },
   {
    "file": "world-z7-x10-y7.webp",
@@ -3884,7 +3884,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 37362
+   "bytes": 40194
   },
   {
    "file": "world-z7-x11-y7.webp",
@@ -3907,7 +3907,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 64360
+   "bytes": 64166
   },
   {
    "file": "world-z7-x12-y7.webp",
@@ -3930,7 +3930,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 179540
+   "bytes": 181400
   },
   {
    "file": "world-z7-x13-y7.webp",
@@ -3953,7 +3953,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 138300
+   "bytes": 153226
   },
   {
    "file": "world-z7-x3-y8.webp",
@@ -3976,7 +3976,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 12192
+   "bytes": 12492
   },
   {
    "file": "world-z7-x4-y8.webp",
@@ -3999,7 +3999,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 82638
+   "bytes": 77688
   },
   {
    "file": "world-z7-x5-y8.webp",
@@ -4022,7 +4022,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 94276
+   "bytes": 80572
   },
   {
    "file": "world-z7-x6-y8.webp",
@@ -4045,7 +4045,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 62896
+   "bytes": 58302
   },
   {
    "file": "world-z7-x8-y8.webp",
@@ -4068,7 +4068,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 56992
+   "bytes": 49258
   },
   {
    "file": "world-z7-x9-y8.webp",
@@ -4091,7 +4091,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 109268
+   "bytes": 97984
   },
   {
    "file": "world-z7-x10-y8.webp",
@@ -4114,7 +4114,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 41248
+   "bytes": 41412
   },
   {
    "file": "world-z7-x12-y8.webp",
@@ -4137,7 +4137,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 51618
+   "bytes": 54454
   },
   {
    "file": "world-z7-x13-y8.webp",
@@ -4160,7 +4160,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 161526
+   "bytes": 173070
   },
   {
    "file": "world-z7-x14-y8.webp",
@@ -4183,7 +4183,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 123224
+   "bytes": 133758
   },
   {
    "file": "world-z7-x15-y8.webp",
@@ -4206,7 +4206,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 45214
+   "bytes": 48260
   },
   {
    "file": "world-z7-x4-y9.webp",
@@ -4229,7 +4229,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 68044
+   "bytes": 65060
   },
   {
    "file": "world-z7-x5-y9.webp",
@@ -4252,7 +4252,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 75166
+   "bytes": 69726
   },
   {
    "file": "world-z7-x6-y9.webp",
@@ -4275,7 +4275,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15044
+   "bytes": 15518
   },
   {
    "file": "world-z7-x8-y9.webp",
@@ -4298,7 +4298,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 34814
+   "bytes": 32260
   },
   {
    "file": "world-z7-x9-y9.webp",
@@ -4321,7 +4321,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 55398
+   "bytes": 52474
   },
   {
    "file": "world-z7-x10-y9.webp",
@@ -4344,7 +4344,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15134
+   "bytes": 15768
   },
   {
    "file": "world-z7-x13-y9.webp",
@@ -4367,7 +4367,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 45972
+   "bytes": 47374
   },
   {
    "file": "world-z7-x14-y9.webp",
@@ -4390,7 +4390,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 88294
+   "bytes": 87744
   },
   {
    "file": "world-z7-x15-y9.webp",
@@ -4413,7 +4413,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 39542
+   "bytes": 40116
   },
   {
    "file": "world-z7-x4-y10.webp",
@@ -4436,7 +4436,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 207530
+   "bytes": 215152
   },
   {
    "file": "world-z7-x5-y10.webp",
@@ -4459,7 +4459,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 38872
+   "bytes": 42942
   },
   {
    "file": "world-z7-x6-y10.webp",
@@ -4482,7 +4482,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14434
+   "bytes": 15470
   },
   {
    "file": "world-z7-x11-y10.webp",
@@ -4505,7 +4505,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17812
+   "bytes": 19678
   },
   {
    "file": "world-z7-x14-y10.webp",
@@ -4528,7 +4528,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 25902
+   "bytes": 27300
   },
   {
    "file": "world-z7-x15-y10.webp",
@@ -4551,7 +4551,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 49788
+   "bytes": 50542
   },
   {
    "file": "world-z7-x5-y11.webp",
@@ -4574,7 +4574,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 61924
+   "bytes": 69426
   },
   {
    "file": "world-z7-x10-y11.webp",
@@ -4597,7 +4597,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11782
+   "bytes": 12006
   },
   {
    "file": "world-z7-x12-y11.webp",
@@ -4620,7 +4620,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 18454
+   "bytes": 18994
   },
   {
    "file": "world-z7-x13-y11.webp",
@@ -4643,7 +4643,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14110
+   "bytes": 14552
   },
   {
    "file": "world-z7-x14-y11.webp",
@@ -4666,7 +4666,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11130
+   "bytes": 11580
   },
   {
    "file": "world-z7-x2-y12.webp",
@@ -4689,7 +4689,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17306
+   "bytes": 18588
   },
   {
    "file": "world-z7-x3-y12.webp",
@@ -4712,7 +4712,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 31518
+   "bytes": 34730
   },
   {
    "file": "world-z7-x4-y12.webp",
@@ -4735,7 +4735,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 61890
+   "bytes": 70394
   },
   {
    "file": "world-z7-x5-y12.webp",
@@ -4758,7 +4758,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 71700
+   "bytes": 78240
   },
   {
    "file": "world-z7-x7-y12.webp",
@@ -4781,7 +4781,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 37714
+   "bytes": 41288
   },
   {
    "file": "world-z7-x8-y12.webp",
@@ -4804,7 +4804,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 43342
+   "bytes": 43224
   },
   {
    "file": "world-z7-x9-y12.webp",
@@ -4827,7 +4827,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 43678
+   "bytes": 43164
   },
   {
    "file": "world-z7-x10-y12.webp",
@@ -4850,7 +4850,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 61242
+   "bytes": 59802
   },
   {
    "file": "world-z7-x11-y12.webp",
@@ -4873,7 +4873,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 46440
+   "bytes": 52232
   },
   {
    "file": "world-z7-x12-y12.webp",
@@ -4896,7 +4896,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27420
+   "bytes": 27568
   },
   {
    "file": "world-z7-x13-y12.webp",
@@ -4919,7 +4919,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27718
+   "bytes": 28648
   },
   {
    "file": "world-z7-x14-y12.webp",
@@ -4942,7 +4942,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 30050
+   "bytes": 31342
   },
   {
    "file": "world-z7-x15-y12.webp",
@@ -4965,7 +4965,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 71274
+   "bytes": 75786
   },
   {
    "file": "world-z7-x0-y13.webp",
@@ -4988,7 +4988,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 12770
+   "bytes": 13214
   },
   {
    "file": "world-z7-x1-y13.webp",
@@ -5011,7 +5011,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 52854
+   "bytes": 58974
   },
   {
    "file": "world-z7-x2-y13.webp",
@@ -5034,7 +5034,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 40988
+   "bytes": 41968
   },
   {
    "file": "world-z7-x3-y13.webp",
@@ -5057,7 +5057,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 23686
+   "bytes": 24624
   },
   {
    "file": "world-z7-x4-y13.webp",
@@ -5080,7 +5080,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 45268
+   "bytes": 48304
   },
   {
    "file": "world-z7-x5-y13.webp",
@@ -5103,7 +5103,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 25910
+   "bytes": 26224
   },
   {
    "file": "world-z7-x6-y13.webp",
@@ -5126,7 +5126,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 21452
+   "bytes": 22436
   },
   {
    "file": "world-z7-x7-y13.webp",
@@ -5149,7 +5149,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 32442
+   "bytes": 31806
   },
   {
    "file": "world-z7-x8-y13.webp",
@@ -5172,7 +5172,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 21540
+   "bytes": 22130
   },
   {
    "file": "world-z7-x9-y13.webp",
@@ -5195,7 +5195,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 24268
+   "bytes": 24400
   },
   {
    "file": "world-z7-x10-y13.webp",
@@ -5218,7 +5218,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 27650
+   "bytes": 27752
   },
   {
    "file": "world-z7-x11-y13.webp",
@@ -5241,7 +5241,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 21894
+   "bytes": 21964
   },
   {
    "file": "world-z7-x12-y13.webp",
@@ -5264,7 +5264,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 18970
+   "bytes": 19572
   },
   {
    "file": "world-z7-x13-y13.webp",
@@ -5287,7 +5287,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 13690
+   "bytes": 15632
   },
   {
    "file": "world-z7-x14-y13.webp",
@@ -5310,7 +5310,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14902
+   "bytes": 17100
   },
   {
    "file": "world-z7-x15-y13.webp",
@@ -5333,7 +5333,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 69846
+   "bytes": 76122
   },
   {
    "file": "world-z7-x0-y14.webp",
@@ -5356,7 +5356,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15444
+   "bytes": 15682
   },
   {
    "file": "world-z7-x1-y14.webp",
@@ -5379,7 +5379,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 20704
+   "bytes": 24094
   },
   {
    "file": "world-z7-x2-y14.webp",
@@ -5402,7 +5402,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 7526
+   "bytes": 9402
   },
   {
    "file": "world-z7-x3-y14.webp",
@@ -5425,7 +5425,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 19342
+   "bytes": 20318
   },
   {
    "file": "world-z7-x4-y14.webp",
@@ -5448,7 +5448,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 32522
+   "bytes": 35594
   },
   {
    "file": "world-z7-x5-y14.webp",
@@ -5471,7 +5471,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 41998
+   "bytes": 48210
   },
   {
    "file": "world-z7-x6-y14.webp",
@@ -5494,7 +5494,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 37440
+   "bytes": 41984
   },
   {
    "file": "world-z7-x7-y14.webp",
@@ -5517,7 +5517,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11944
+   "bytes": 12452
   },
   {
    "file": "world-z7-x8-y14.webp",
@@ -5540,7 +5540,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11290
+   "bytes": 12296
   },
   {
    "file": "world-z7-x9-y14.webp",
@@ -5563,7 +5563,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17160
+   "bytes": 17850
   },
   {
    "file": "world-z7-x10-y14.webp",
@@ -5586,7 +5586,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17240
+   "bytes": 17996
   },
   {
    "file": "world-z7-x11-y14.webp",
@@ -5609,7 +5609,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 21980
+   "bytes": 21802
   },
   {
    "file": "world-z7-x12-y14.webp",
@@ -5632,7 +5632,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 18432
+   "bytes": 19194
   },
   {
    "file": "world-z7-x13-y14.webp",
@@ -5655,7 +5655,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14544
+   "bytes": 15694
   },
   {
    "file": "world-z7-x14-y14.webp",
@@ -5678,7 +5678,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 25120
+   "bytes": 25172
   },
   {
    "file": "world-z7-x15-y14.webp",
@@ -5701,7 +5701,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 50350
+   "bytes": 54720
   },
   {
    "file": "world-z7-x0-y15.webp",
@@ -5724,7 +5724,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 48360
+   "bytes": 51678
   },
   {
    "file": "world-z7-x1-y15.webp",
@@ -5747,7 +5747,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 11460
+   "bytes": 12202
   },
   {
    "file": "world-z7-x2-y15.webp",
@@ -5770,7 +5770,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 13322
+   "bytes": 14926
   },
   {
    "file": "world-z7-x3-y15.webp",
@@ -5793,7 +5793,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 28886
+   "bytes": 29352
   },
   {
    "file": "world-z7-x4-y15.webp",
@@ -5816,7 +5816,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 15544
+   "bytes": 16752
   },
   {
    "file": "world-z7-x5-y15.webp",
@@ -5839,7 +5839,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 29588
+   "bytes": 29102
   },
   {
    "file": "world-z7-x6-y15.webp",
@@ -5862,7 +5862,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14354
+   "bytes": 15336
   },
   {
    "file": "world-z7-x7-y15.webp",
@@ -5885,7 +5885,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 10476
+   "bytes": 11714
   },
   {
    "file": "world-z7-x8-y15.webp",
@@ -5908,7 +5908,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 9944
+   "bytes": 11424
   },
   {
    "file": "world-z7-x9-y15.webp",
@@ -5931,7 +5931,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 16054
+   "bytes": 16622
   },
   {
    "file": "world-z7-x10-y15.webp",
@@ -5954,7 +5954,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14066
+   "bytes": 15142
   },
   {
    "file": "world-z7-x11-y15.webp",
@@ -5977,7 +5977,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 16250
+   "bytes": 16628
   },
   {
    "file": "world-z7-x12-y15.webp",
@@ -6000,7 +6000,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 14636
+   "bytes": 15478
   },
   {
    "file": "world-z7-x13-y15.webp",
@@ -6023,7 +6023,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 12088
+   "bytes": 13268
   },
   {
    "file": "world-z7-x14-y15.webp",
@@ -6046,7 +6046,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 17592
+   "bytes": 18252
   },
   {
    "file": "world-z7-x15-y15.webp",
@@ -6069,7 +6069,7 @@
    "tile": true,
    "feather": 0,
    "group": "world-z7",
-   "bytes": 96184
+   "bytes": 89370
   },
   {
    "file": "china-z9-x45-y20.webp",
@@ -8397,7 +8397,7 @@
  ],
  "source": "AWS Terrain Tiles（公有领域高程）",
  "license": "hillshade generated for Fangyu",
- "totalBytes": 40271068,
+ "totalBytes": 39771452,
  "counts": [
   {
    "zoom": 5,
