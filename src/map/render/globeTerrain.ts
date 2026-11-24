@@ -9,11 +9,11 @@
  *  只在相机/尺寸变化时重算；相机静止时直接复用缓存。
  */
 import { globeRadius, type GlobeCam } from "../globe";
+import { basisFromQuaternion, cameraVectorFromScreen, orientationFromGeo } from "../globeOrientation";
 import { terrainDetailAlpha } from "../lod";
 import type { GlobeTerrainLayer } from "./cubeTerrain";
 import type { TerrainLayer } from "./terrain";
 
-const D2R = Math.PI / 180;
 const R2D = 180 / Math.PI;
 const MERC_MIN = -85.05112878;
 const MERC_MAX = 85.05112878;
@@ -144,9 +144,8 @@ function renderRows(
   h: number
 ): void {
   const R = globeRadius(cam.zoom);
-  const lat0 = cam.lat * D2R;
-  const sinLat0 = Math.sin(lat0);
-  const cosLat0 = Math.cos(lat0);
+  const basis = basisFromQuaternion(cam.orientation ?? orientationFromGeo(cam.lng, cam.lat));
+  const perspective = cam.perspective ?? 0;
   const gpx = [0, 0, 0, 0];
   const dpx = [0, 0, 0, 0];
   const data = buf.data.data;
@@ -160,10 +159,16 @@ function renderRows(
       const dx = (sx - w / 2) / R;
       const r2 = dx * dx + dy * dy;
       if (r2 > 1) continue;
-      const z = Math.sqrt(1 - r2);
-      const lat = Math.asin(Math.max(-1, Math.min(1, sinLat0 * z + cosLat0 * dy))) * R2D;
+      const camera = cameraVectorFromScreen(dx, dy, r2, perspective);
+      const cx = camera.x;
+      const cy = camera.y;
+      const z = camera.z;
+      const wx = basis.right.x * cx + basis.up.x * cy + basis.forward.x * z;
+      const wy = basis.right.y * cx + basis.up.y * cy + basis.forward.y * z;
+      const wz = basis.right.z * cx + basis.up.z * cy + basis.forward.z * z;
+      const lat = Math.asin(Math.max(-1, Math.min(1, wy))) * R2D;
       if (lat < MERC_MIN || lat > MERC_MAX) continue;
-      let lng = cam.lng + Math.atan2(dx, cosLat0 * z - sinLat0 * dy) * R2D;
+      let lng = Math.atan2(wx, wz) * R2D;
       lng = ((lng + 540) % 360) - 180;
       sample(texG, ((lng + 180) / 360) * texG.w, latToMy(lat) * texG.h, true, gpx);
       if (gpx[3] <= 0) continue;
@@ -276,7 +281,9 @@ export function drawGlobeTerrain(
     cacheDetail = detailKey;
   }
 
-  const scene = `${cam.zoom.toFixed(3)}|${cam.lng.toFixed(3)}|${cam.lat.toFixed(3)}|${details
+  const q = cam.orientation;
+  const orientationKey = q ? `${q.x.toFixed(4)},${q.y.toFixed(4)},${q.z.toFixed(4)},${q.w.toFixed(4)}` : `${cam.lng},${cam.lat}`;
+  const scene = `${cam.zoom.toFixed(3)}|${orientationKey}|${(cam.perspective ?? 0).toFixed(3)}|${details
     .map((d) => d.fade.toFixed(2))
     .join(",")}`;
   const alpha = globalAlpha;

@@ -91,10 +91,20 @@ import {
   globeProject,
   globeRadius,
   globeUnproject,
-  rotateCamera,
   shouldUseGlobe,
   traceGlobeRing,
 } from "./globe";
+import {
+  GLOBE_CAMERA_DISTANCE,
+  anchorOrientation,
+  basisFromQuaternion,
+  orientationFromGeo,
+  qNormalize,
+  qSlerp,
+  trackballRotate,
+  vectorGeo,
+  type GlobeQuaternion,
+} from "./globeOrientation";
 import { trace } from "../util/diagTrace";
 import { customIconList, iconDef, iconLabel, iconNamesAll, setCustomIcons } from "./icons";
 import { renderGlobe } from "./render/globeRender";
@@ -343,6 +353,7 @@ export class FangyuMapView extends ItemView {
   private tiles!: TileLayer;
 
   private center = { lng: 105, lat: 35 };
+  private orientation: GlobeQuaternion = orientationFromGeo(105, 35);
   private zoom = 4.4;
   private readonly minZoom = 2;
   private readonly maxZoom = 17;
@@ -710,7 +721,7 @@ export class FangyuMapView extends ItemView {
       this.invalidate()
     );
 
-    this.center = { ...this.plugin.settings.center };
+    this.setCenter({ ...this.plugin.settings.center });
     this.zoom = this.plugin.settings.zoom;
 
     this.bindEvents();
@@ -1630,7 +1641,7 @@ export class FangyuMapView extends ItemView {
     const b = (this.plugin.settings.viewBookmarks ?? []).find((x) => x.id === id);
     if (!b) { new Notice("书签已不存在"); return; }
     const s = this.plugin.settings;
-    this.center = { lng: Number(b.center.lng), lat: Number(b.center.lat) };
+    this.setCenter({ lng: Number(b.center.lng), lat: Number(b.center.lat) });
     this.zoom = Number(b.zoom);
     s.focus = { country: b.focus?.country ?? "", admin1: b.focus?.admin1 ?? "" };
     const hidden = new Set(b.hiddenLayers ?? []);
@@ -3521,7 +3532,7 @@ export class FangyuMapView extends ItemView {
    */
   /** 路线渲染上下文：状态留在视图，几何与画笔在 render/routes.ts。 */
   private routeGeometry(r: FangyuRoute, anchors: RoutesScreenPoint[]) {
-    const cam = `${this.center.lng}|${this.center.lat}|${this.zoom}|${this.w}|${this.h}|${this.globeActive ? 1 : 0}`;
+    const cam = `${this.orientationKey()}|${this.zoom}|${this.w}|${this.h}|${this.globeActive ? 1 : 0}`;
     const hit = this.routeGeomCache.get(r.path);
     if (hit && hit.r === r && hit.cam === cam && hit.n === anchors.length) return hit;
     const geom = buildRouteGeometry(r.stops, r.curve, anchors, (pt) => this.project(pt));
@@ -3711,7 +3722,9 @@ export class FangyuMapView extends ItemView {
       minZoom: v.minZoom,
       maxZoom: v.maxZoom,
       get center() { return v.center; },
-      set center(x: { lng: number; lat: number }) { v.center = x; },
+      set center(x: { lng: number; lat: number }) { v.setCenter(x); },
+      rotateGlobe: (dx, dy) => v.rotateGlobe(dx, dy),
+      anchorGlobe: (before, after) => v.anchorGlobe(before, after),
       get year() { return v.year; },
       get currentWorld() { return v.currentWorld; },
       get globeActive() { return v.globeActive; },
@@ -3816,7 +3829,7 @@ export class FangyuMapView extends ItemView {
       minZoom: v.minZoom,
       maxZoom: v.maxZoom,
       get center() { return v.center; },
-      set center(x: { lng: number; lat: number }) { v.center = x; },
+      set center(x: { lng: number; lat: number }) { v.setCenter(x); },
       get zoom() { return v.zoom; },
       set zoom(x: number) { v.zoom = x; },
       get timeRange() { return v.timeRange ?? null; },
@@ -3869,7 +3882,10 @@ export class FangyuMapView extends ItemView {
       get dpr() { return v.dpr; },
       set dpr(x: number) { v.dpr = x; },
       get center() { return v.center; },
-      set center(x: { lng: number; lat: number }) { v.center = x; },
+      set center(x: { lng: number; lat: number }) { v.setCenter(x); },
+      getGlobeOrientation: () => v.getGlobeOrientation(),
+      setGlobeOrientation: (q) => v.setGlobeOrientation(q),
+      setGlobeCenter: (center) => v.setGlobeCenter(center),
       get zoom() { return v.zoom; },
       set zoom(x: number) { v.zoom = x; },
       get year() { return v.year; },
@@ -5028,9 +5044,54 @@ export class FangyuMapView extends ItemView {
     });
   }
 
-  /** 球模式的相机：center/zoom 与平面同语义（R = 256·2^z/2π，中心地面尺度连续） */
+  private syncCenterFromOrientation(): void {
+    this.center = vectorGeo(basisFromQuaternion(this.orientation).forward);
+  }
+
+  private setCenter(center: { lng: number; lat: number }): void {
+    this.orientation = orientationFromGeo(wrapLng(center.lng), Math.max(-90, Math.min(90, center.lat)));
+    this.syncCenterFromOrientation();
+  }
+
+  rotateGlobe(dx: number, dy: number): void {
+    this.orientation = trackballRotate(this.orientation, dx, dy, globeRadius(this.zoom));
+    this.syncCenterFromOrientation();
+  }
+
+  anchorGlobe(before: { lng: number; lat: number }, after: { lng: number; lat: number }): void {
+    this.orientation = anchorOrientation(this.orientation, before, after);
+    this.syncCenterFromOrientation();
+  }
+
+  getGlobeOrientation(): GlobeQuaternion {
+    return { ...this.orientation };
+  }
+
+  setGlobeOrientation(orientation: GlobeQuaternion): void {
+    this.orientation = qNormalize(orientation);
+    this.syncCenterFromOrientation();
+  }
+
+  setGlobeCenter(center: { lng: number; lat: number }): void {
+    this.setCenter(center);
+  }
+
+  private orientationKey(): string {
+    const q = this.orientation;
+    return `${q.x.toFixed(5)},${q.y.toFixed(5)},${q.z.toFixed(5)},${q.w.toFixed(5)}`;
+  }
+
+  /** 球模式的相机：orientation 是唯一朝向真源，center 仅供 UI/存档派生。 */
   private globeCam(): GlobeCam {
-    return { lng: this.center.lng, lat: this.center.lat, zoom: this.zoom, w: this.w, h: this.h };
+    return {
+      lng: this.center.lng,
+      lat: this.center.lat,
+      zoom: this.zoom,
+      w: this.w,
+      h: this.h,
+      orientation: this.orientation,
+      perspective: GLOBE_CAMERA_DISTANCE,
+    };
   }
 
   private unproject(sx: number, sy: number): { lng: number; lat: number } | null {
@@ -5063,15 +5124,15 @@ export class FangyuMapView extends ItemView {
     if (!this.isViewActive() || ms <= 0) {
       if (this.anim) cancelAnimationFrame(this.anim);
       this.anim = 0;
-      this.center = { lng: wrapLng(center.lng), lat: center.lat };
+      this.setCenter(center);
       this.zoom = zoom;
       this.invalidate();
       this.draw();
       return;
     }
     const from = { ...this.center, zoom: this.zoom };
-    // 经度按最短方向插值：从 179 飞到 -179 应该向东跨日界线，而不是向西绕一整圈
-    const dLng = deltaLng(from.lng, center.lng);
+    const fromQ = this.orientation;
+    const toQ = orientationFromGeo(wrapLng(center.lng), Math.max(-90, Math.min(90, center.lat)));
     const to = { lng: center.lng, lat: center.lat, zoom };
     const t0 = performance.now();
     if (this.anim) cancelAnimationFrame(this.anim);
@@ -5081,7 +5142,8 @@ export class FangyuMapView extends ItemView {
       if (!this.anim) return;
       cancelAnimationFrame(this.anim);
       this.anim = 0;
-      this.center = { lng: wrapLng(to.lng), lat: to.lat };
+      this.orientation = toQ;
+      this.syncCenterFromOrientation();
       this.zoom = to.zoom;
       if (this.animGuard) {
         window.clearTimeout(this.animGuard);
@@ -5102,10 +5164,8 @@ export class FangyuMapView extends ItemView {
       }
       const t = clamp((performance.now() - t0) / ms, 0, 1);
       const e = easeInOut(t);
-      this.center = {
-        lng: wrapLng(from.lng + dLng * e),
-        lat: from.lat + (to.lat - from.lat) * e,
-      };
+      this.orientation = qSlerp(fromQ, toQ, e);
+      this.syncCenterFromOrientation();
       this.zoom = from.zoom + (to.zoom - from.zoom) * e;
       this.invalidate();
       if (t < 1) {
@@ -5221,7 +5281,7 @@ export class FangyuMapView extends ItemView {
 
     if (animate) this.animateTo(center, z, 420);
     else {
-      this.center = { lng: wrapLng(center.lng), lat: center.lat };
+      this.setCenter(center);
       this.zoom = z;
       this.invalidate();
     }
@@ -6864,7 +6924,7 @@ private gridBreath(): number {
     const hasCam =
       !!target.center || (typeof target.zoom === "number" && Number.isFinite(target.zoom));
     if (target.center) {
-      this.center = { lng: target.center.lng, lat: target.center.lat };
+      this.setCenter({ lng: target.center.lng, lat: target.center.lat });
       this.didFit = true;
     }
     if (typeof target.zoom === "number" && Number.isFinite(target.zoom)) {
@@ -8214,7 +8274,7 @@ private gridBreath(): number {
 
   /** 调试：直接跳到指定经纬/缩放（截图定位用，命令里触发）。 */
   debugJump(lng: number, lat: number, zoom: number): void {
-    this.center = { lng: wrapLng(lng), lat: Math.max(-85, Math.min(85, lat)) };
+    this.setCenter({ lng, lat });
     this.zoom = Math.max(1, Math.min(14, zoom));
     this.invalidate();
   }
@@ -8468,7 +8528,7 @@ private gridBreath(): number {
       const c = this.globeCam();
       return `g:${c.lng.toFixed(3)}:${c.lat.toFixed(3)}:${c.zoom.toFixed(3)}:${this.w}x${this.h}`;
     }
-    return `f:${this.center.lng.toFixed(3)}:${this.center.lat.toFixed(3)}:${this.zoom.toFixed(3)}:${this.w}x${this.h}`;
+    return `f:${this.orientationKey()}:${this.zoom.toFixed(3)}:${this.w}x${this.h}`;
   }
 
   /** 切帧时取旧帧的消失/变形要素，短暂画成朱砂虚线。 */

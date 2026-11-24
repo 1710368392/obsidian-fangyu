@@ -7,7 +7,6 @@ import { clamp, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from 
 import { deltaLng, wrapLng } from "../geo/wrap";
 import { angleLabel, constrainToRay, AXIS_DEADZONE, type RayAngle } from "../geo/axis";
 import { gcj02ToWgs84 } from "../geo/gcj02";
-import { globeRadius, rotateCamera } from "./globe";
 import { formatSpan } from "../core/geo/year";
 import type { SketchStop } from "../ui/newRouteModal";
 import type { LayerPanel } from "../ui/layerPanel";
@@ -115,6 +114,8 @@ export interface InteractionHost {
   invalidate(): void;
   updateStatus(force?: boolean): void;
   animateTo(center: { lng: number; lat: number }, zoom: number, ms: number): void;
+  rotateGlobe(dx: number, dy: number): void;
+  anchorGlobe(before: { lng: number; lat: number }, after: { lng: number; lat: number }): void;
   fitToPlaces(places: Place[], animate?: boolean): void;
   commitPlaceCoord(p: Place, lat: number, lng: number): Promise<void>;
   openNewPlaceModal(lat: number, lng: number): void;
@@ -326,10 +327,9 @@ export class Interaction {
       }
 
       if (this.host.globeActive) {
-        // 球模式拖拽 = 旋转相机（内容跟手，和平面拖拽同一手感）
-        const rc = rotateCamera(this.host.center, dx, dy, globeRadius(this.host.zoom));
-        this.host.center = { lng: rc.lng, lat: rc.lat };
-        this.host.rotating = true; // R5.2：拖拽降级，松手补全量
+        // 球模式拖拽 = 空间轨迹球；orientation 是唯一朝向真源，可自然越极。
+        this.host.rotateGlobe(dx, dy);
+        this.host.rotating = true;
         this.host.invalidate();
         return;
       }
@@ -559,10 +559,13 @@ export class Interaction {
         // 光标下的地理点不动：经度偏移走最短差值，跨日界线缩放不会跳一圈
         // （球模式光标在球面外时 before/after 为 null，跳过校正只缩放）
         if (before && after) {
-          this.host.center = {
-            lng: wrapLng(this.host.center.lng + deltaLng(after.lng, before.lng)),
-            lat: this.host.center.lat + (before.lat - after.lat),
-          };
+          if (this.host.globeActive) this.host.anchorGlobe(before, after);
+          else {
+            this.host.center = {
+              lng: wrapLng(this.host.center.lng + deltaLng(after.lng, before.lng)),
+              lat: this.host.center.lat + (before.lat - after.lat),
+            };
+          }
         }
         this.host.invalidate();
       },

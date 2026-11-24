@@ -13,6 +13,7 @@ import { clamp } from "../geo/mercator";
 import { applyPaletteTheme } from "../map/palette";
 import { effectiveRangeAt } from "../show/effectiveRange";
 import { globeRadius } from "../map/globe";
+import type { GlobeQuaternion } from "../map/globeOrientation";
 import { formatSpan } from "../core/geo/year";
 import { countryZh } from "../map/countryNames";
 import { canvasPngBytes, dataUrlPngBytes } from "./png";
@@ -82,6 +83,9 @@ export interface ExportHost {
   dpr: number;
   center: { lng: number; lat: number };
   zoom: number;
+  getGlobeOrientation(): GlobeQuaternion;
+  setGlobeOrientation(orientation: GlobeQuaternion): void;
+  setGlobeCenter(center: { lng: number; lat: number }): void;
   year: number | null;
   selected: Place | null;
   cameraFollow: boolean;
@@ -279,8 +283,8 @@ export class Exporters {
     const saveH = this.host.h;
     const saveDpr = this.host.dpr;
     const saveYear = this.host.year;
-    const saveCenter = { ...this.host.center };
     const saveZoom = this.host.zoom;
+    const saveOrientation = this.host.getGlobeOrientation();
 
     // 图面配色（2026-10-26）：蓝图模式下海/陆/界线/注记全换成一个蓝的深浅，
     // 图层色也换成八档蓝阶 —— 依赖图面主题的还有 layerColors 缓存，必须重算
@@ -303,7 +307,7 @@ export class Exporters {
 
     try {
       if (opts.cam) {
-        this.host.center = { ...opts.cam.center };
+        this.host.setGlobeCenter(opts.cam.center);
         this.host.zoom = opts.cam.zoom;
       } else if (opts.fit === "focus") {
         // 数据就绪再取景：fitToFocus 数据没到位会静默 return，取景就留在原处
@@ -360,7 +364,7 @@ export class Exporters {
       this.host.year = saveYear;
       // 相机也一并还原：不还原的话，下一帧会用「格子的 zoom + 屏幕的尺寸」重绘，
       // 中间被 clamp 一次，拼版第 2 格起就换了尺度（踩过）
-      this.host.center = saveCenter;
+      this.host.setGlobeOrientation(saveOrientation);
       this.host.zoom = saveZoom;
       applyPaletteTheme(this.screenPalette());
       this.host.refreshLayerColors();
@@ -381,7 +385,7 @@ export class Exporters {
       this.host.h = saveH;
       this.host.dpr = saveDpr;
       this.host.year = saveYear;
-      this.host.center = saveCenter;
+      this.host.setGlobeOrientation(saveOrientation);
       this.host.zoom = saveZoom;
       applyPaletteTheme(this.screenPalette());
       this.host.refreshLayerColors();

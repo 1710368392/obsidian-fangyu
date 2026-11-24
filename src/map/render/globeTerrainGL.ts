@@ -6,6 +6,7 @@
  *  （globeTerrain.ts），功能不受影响。
  */
 import { globeRadius, type GlobeCam } from "../globe";
+import { basisFromQuaternion, orientationFromGeo } from "../globeOrientation";
 import { terrainDetailAlpha } from "../lod";
 import { cubeFaceIndex, type CubeLayer, type GlobeTerrainLayer } from "./cubeTerrain";
 import type { TerrainLayer } from "./terrain";
@@ -32,9 +33,10 @@ precision highp float;
 uniform sampler2D u_tex;
 uniform vec2 u_res;
 uniform float u_R;
-uniform float u_camLng;
-uniform float u_sinLat0;
-uniform float u_cosLat0;
+uniform vec3 u_right;
+uniform vec3 u_up;
+uniform vec3 u_forward;
+uniform float u_perspective;
 /** 0 = 全球 wrap 层；1 = 矩形细节层；2 = 带极区扇区的南极瓦片；3 = Cube 面 */
 uniform float u_mode;
 uniform float u_cubeFace;
@@ -73,9 +75,19 @@ void main() {
   vec2 p = (gl_FragCoord.xy - u_res * 0.5) / u_R;
   float r2 = dot(p, p);
   if (r2 > 1.0) discard;
-  float z = sqrt(1.0 - r2);
-  float lat = degrees(asin(clamp(u_sinLat0 * z + u_cosLat0 * p.y, -1.0, 1.0)));
-  float lng = u_camLng + degrees(atan(p.x, u_cosLat0 * z - u_sinLat0 * p.y));
+  vec3 camera;
+  if (u_perspective > 0.1) {
+    float d = clamp(u_perspective, 1.2, 6.0);
+    float q = sqrt(d * d - 1.0);
+    float a = r2 + q * q;
+    float t = q * (d - sqrt(max(0.0, d * d - a))) / a;
+    camera = vec3(p * t, d - q * t);
+  } else {
+    camera = vec3(p, sqrt(1.0 - r2));
+  }
+  vec3 world = normalize(u_right * camera.x + u_up * camera.y + u_forward * camera.z);
+  float lat = degrees(asin(clamp(world.y, -1.0, 1.0)));
+  float lng = degrees(atan(world.x, world.z));
   lng = mod(lng + 180.0, 360.0) - 180.0;
   float my = mercY(lat);
   vec4 c;
@@ -105,8 +117,7 @@ void main() {
     float t = u_feather > 0.0001 ? clamp(edge / u_feather, 0.0, 1.0) : 1.0;
     c.a *= u_fade * t * t * (3.0 - 2.0 * t);
   } else {
-    float lr = radians(lat), lo = radians(lng);
-    vec3 d = vec3(cos(lr) * cos(lo), sin(lr), cos(lr) * sin(lo));
+    vec3 d = vec3(world.z, world.y, world.x);
     vec2 uv = cubeUV(u_cubeFace, d);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
     c = texture2D(u_tex, uv);
@@ -132,9 +143,10 @@ let loc: {
   tex: WebGLUniformLocation | null;
   res: WebGLUniformLocation | null;
   R: WebGLUniformLocation | null;
-  camLng: WebGLUniformLocation | null;
-  sinLat0: WebGLUniformLocation | null;
-  cosLat0: WebGLUniformLocation | null;
+  right: WebGLUniformLocation | null;
+  up: WebGLUniformLocation | null;
+  forward: WebGLUniformLocation | null;
+  perspective: WebGLUniformLocation | null;
   mode: WebGLUniformLocation | null;
   cubeFace: WebGLUniformLocation | null;
   bounds: WebGLUniformLocation | null;
@@ -228,9 +240,10 @@ function init(): boolean {
       tex: g.getUniformLocation(p, "u_tex"),
       res: g.getUniformLocation(p, "u_res"),
       R: g.getUniformLocation(p, "u_R"),
-      camLng: g.getUniformLocation(p, "u_camLng"),
-      sinLat0: g.getUniformLocation(p, "u_sinLat0"),
-      cosLat0: g.getUniformLocation(p, "u_cosLat0"),
+      right: g.getUniformLocation(p, "u_right"),
+      up: g.getUniformLocation(p, "u_up"),
+      forward: g.getUniformLocation(p, "u_forward"),
+      perspective: g.getUniformLocation(p, "u_perspective"),
       mode: g.getUniformLocation(p, "u_mode"),
       cubeFace: g.getUniformLocation(p, "u_cubeFace"),
       bounds: g.getUniformLocation(p, "u_bounds"),
@@ -419,7 +432,9 @@ export function drawGlobeTerrainGL(
 
   // 合成缓存：相机与图层都没变时，多遍结果直接复用。拖拽时每帧仍会走
   // 全部 pass（约 5ms），静止/悬停重绘只付一次 drawImage。
-  const key = `${W}x${H}|${cam.zoom.toFixed(4)}|${cam.lng.toFixed(4)}|${cam.lat.toFixed(4)}|${passes
+  const q = cam.orientation;
+  const orientationKey = q ? `${q.x.toFixed(5)},${q.y.toFixed(5)},${q.z.toFixed(5)},${q.w.toFixed(5)}` : `${cam.lng},${cam.lat}`;
+  const key = `${W}x${H}|${cam.zoom.toFixed(4)}|${orientationKey}|${(cam.perspective ?? 0).toFixed(3)}|${passes
     .map((p) => `${p.mode}:${p.layer.id ?? ""}:${(p.layer.alpha ?? 0).toFixed(3)}:${p.layer.composite ?? ""}`)
     .join("|")}`;
   const sameImages =
@@ -446,7 +461,7 @@ export function drawGlobeTerrainGL(
     gl.disable(gl.DEPTH_TEST);
     gl.useProgram(prog);
     gl.bindVertexArray(vao);
-    const lat0 = (cam.lat * Math.PI) / 180;
+    const basis = basisFromQuaternion(cam.orientation ?? orientationFromGeo(cam.lng, cam.lat));
     for (const pass of passes) {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -455,9 +470,10 @@ export function drawGlobeTerrainGL(
       gl.uniform1i(loc.tex, 0);
       gl.uniform2f(loc.res, W, H);
       gl.uniform1f(loc.R, globeRadius(cam.zoom) * scale);
-      gl.uniform1f(loc.camLng, cam.lng);
-      gl.uniform1f(loc.sinLat0, Math.sin(lat0));
-      gl.uniform1f(loc.cosLat0, Math.cos(lat0));
+      gl.uniform3f(loc.right, basis.right.x, basis.right.y, basis.right.z);
+      gl.uniform3f(loc.up, basis.up.x, basis.up.y, basis.up.z);
+      gl.uniform3f(loc.forward, basis.forward.x, basis.forward.y, basis.forward.z);
+      gl.uniform1f(loc.perspective, cam.perspective ?? 0);
       gl.uniform1f(loc.mode, pass.mode);
       gl.uniform1f(loc.cubeFace, pass.mode === 3 ? cubeFaceIndex((pass.layer as CubeLayer).meta.face) : 0);
       if (pass.mode === 1) {
