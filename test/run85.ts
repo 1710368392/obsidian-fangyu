@@ -74,11 +74,13 @@ const meta: TerrainMeta = {
   const raw = fs.readFileSync("data/terrain/layers.json", "utf8");
   const set = JSON.parse(raw) as TerrainSetMeta;
   ok(isTerrainSetMeta(set), "随仓库分发的 layers.json 合法");
-  ok(set.layers.length >= 2, "至少包含全球层与亚洲细节层", String(set.layers.length));
+  ok(set.layers.length >= 1, "至少包含全球层", String(set.layers.length));
   const world = set.layers.find((l) => l.wrap === true);
   const detail = set.layers.find((l) => !l.wrap);
   ok(!!world, "有横向无缝的全球层");
-  ok(!!detail, "有区域细节层");
+  // 亚洲细节层（relief）与 z7 补丁（relief-cn）已下线：细节改由 z5/z6/z7 瓦片承担，
+  // layers.json 里允许只剩全球层。残留的非 wrap 层仍要能通过尺寸校验。
+  if (detail) ok(detail.width > 0, "残留细节层尺寸合法");
   if (world) {
     ok(world.zoom === 4 && world.width === 4096 && world.height === 4096, "全球层为 z4 4096×4096", `${world.zoom}/${world.width}x${world.height}`);
     ok(world.tileX === 0 && world.tileY === 0 && world.tilesX === 16 && world.tilesY === 16, "全球层覆盖整张世界图");
