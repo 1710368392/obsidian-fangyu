@@ -1329,14 +1329,14 @@ body.theme-dark .fy-chip-tint {
 }
 
 .fy-globe-roll-body {
-  fill: color-mix(in srgb, var(--fy-accent) 6%, transparent);
+  fill: transparent;
   stroke: color-mix(in srgb, var(--fy-accent) 46%, transparent);
   stroke-width: 2.2;
   stroke-linejoin: round;
 }
 
 body.theme-dark .fy-globe-roll-body {
-  fill: color-mix(in srgb, var(--fy-accent) 6%, transparent);
+  fill: transparent;
   stroke: color-mix(in srgb, var(--fy-accent) 52%, transparent);
 }
 
@@ -1354,8 +1354,8 @@ body.theme-dark .fy-globe-roll-body {
   gap: 1px;
   border: 1px solid color-mix(in srgb, var(--fy-accent) 24%, transparent);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--fy-accent) 8%, transparent);
-  backdrop-filter: blur(6px);
+  background: transparent;
+  backdrop-filter: none;
 }
 
 .fy-globe-roll-hub svg {

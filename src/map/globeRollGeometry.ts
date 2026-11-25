@@ -53,7 +53,7 @@ export function gearPath(): string {
 }
 
 export function edgeGearMetrics(radius: number, scale: number): EdgeGearMetrics {
-  const gearSize = 84 * scale;
+  const gearSize = 42 * scale;
   const edgeSize = radius * (1000 / EDGE_ARC_RADIUS);
   const edgePitchRadius = (EDGE_PITCH_RADIUS / 1000) * edgeSize;
   const gearPitch = (Math.PI * 2 * GLOBE_ROLL_GEAR_OUTER) / GLOBE_ROLL_GEAR_TEETH;
@@ -81,7 +81,7 @@ export function globeRollLayout(state: GlobeRollState): GlobeRollLayout {
   const radius = globeRadius(state.zoom);
   const scale = Math.max(0.72, Math.min(1.35, radius / 480));
   const metrics = edgeGearMetrics(radius, scale);
-  const gearSize = 84 * scale;
+  const gearSize = 42 * scale;
   const gap = 10 * scale;
   const width = gearSize;
   const height = gearSize * 2 + gap;

@@ -24,6 +24,7 @@ const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
 
 const low = globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 3.3 });
 ok(low.visible, "低缩放球侧按钮可见");
+ok(near(low.gearSize, 42 * low.scale), "小齿轮视觉尺寸为原尺寸的 50%");
 ok(low.left + low.gearSize * 0.15 > 1828 / 2 + globeRadius(3.3), "小齿轮齿根位于球缘外侧并与齿弧啮合");
 ok(low.left + low.width <= 1828 - 8 && low.top >= 8, "低缩放按钮完整落在画布内");
 const smaller = globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 2.8 });
