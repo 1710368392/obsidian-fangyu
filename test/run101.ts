@@ -38,6 +38,7 @@ ok(!globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 3.3, exporting: 
 const radius = globeRadius(3.3);
 const metrics = edgeGearMetrics(radius, low.scale);
 ok(GLOBE_ROLL_ARC_SPAN === 90, "齿弧固定为半球一半的 90°");
+ok(near(metrics.edgeSize * 0.482, radius), "齿弧中心线与球体边缘重合");
 ok(metrics.count * metrics.pitchDegrees <= GLOBE_ROLL_ARC_SPAN, "齿弧齿距不超出固定弧");
 ok(metrics.count * metrics.pitchDegrees > GLOBE_ROLL_ARC_SPAN - metrics.pitchDegrees, "齿弧尽量填满且保持整齿节距");
 ok(metrics.toothPath.includes("Q"), "齿根带弧形坡面");

@@ -54,7 +54,7 @@ export function gearPath(): string {
 
 export function edgeGearMetrics(radius: number, scale: number): EdgeGearMetrics {
   const gearSize = 84 * scale;
-  const edgeSize = 2 * (radius + 14 * scale);
+  const edgeSize = radius * (1000 / EDGE_ARC_RADIUS);
   const edgePitchRadius = (EDGE_PITCH_RADIUS / 1000) * edgeSize;
   const gearPitch = (Math.PI * 2 * GLOBE_ROLL_GEAR_OUTER) / GLOBE_ROLL_GEAR_TEETH;
   const physicalPitch = (gearPitch / 100) * gearSize;
