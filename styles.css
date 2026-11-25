@@ -1291,7 +1291,8 @@ body.theme-dark .fy-chip-tint {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: transparent;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--fy-accent);
   cursor: pointer;
   pointer-events: auto;
@@ -1329,14 +1330,14 @@ body.theme-dark .fy-chip-tint {
 }
 
 .fy-globe-roll-body {
-  fill: transparent;
+  fill: none;
   stroke: color-mix(in srgb, var(--fy-accent) 46%, transparent);
   stroke-width: 2.2;
   stroke-linejoin: round;
 }
 
 body.theme-dark .fy-globe-roll-body {
-  fill: transparent;
+  fill: none;
   stroke: color-mix(in srgb, var(--fy-accent) 52%, transparent);
 }
 
@@ -1354,8 +1355,8 @@ body.theme-dark .fy-globe-roll-body {
   gap: 1px;
   border: 1px solid color-mix(in srgb, var(--fy-accent) 24%, transparent);
   border-radius: 50%;
-  background: transparent;
-  backdrop-filter: none;
+  background: transparent !important;
+  backdrop-filter: none !important;
 }
 
 .fy-globe-roll-hub svg {
