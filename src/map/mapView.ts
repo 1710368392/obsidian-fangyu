@@ -134,6 +134,7 @@ import {
 import { MarkerFeedback } from "./feedback";
 import { MARKER, SPIDER, markerRadius, type FeedbackLevel } from "./markerSpec";
 import { StatusBar, StatusBarModel } from "../ui/statusBar";
+import { GlobeRollControls } from "./globeRollControls";
 import { FocusModal } from "../ui/focusModal";
 import { ToolDock } from "../ui/toolDock";
 import { LoadingScreen, takeLoadMode } from "../ui/loadingScreen";
@@ -315,6 +316,7 @@ export class FangyuMapView extends ItemView {
   private hudScaleEl!: HTMLElement;
   private hudScaleTrack!: HTMLElement;
   private hudScaleLabel!: HTMLElement;
+  private globeRollControls?: GlobeRollControls;
   private hudZoomEl!: HTMLElement;
   private hudMsgEl!: HTMLElement;
   /** 全库/空图志的起步卡：只在真的没有任何地点时出现 */
@@ -683,6 +685,16 @@ export class FangyuMapView extends ItemView {
     this.hudScaleLabel = this.hudScaleEl.createSpan({ cls: "fy-scale-label" });
     // 拖动坐标 / 导出进度沿用旧 HUD 的位置，显示时把比例尺那块让出来
     this.hudMsgEl = this.mapWrap.createDiv({ cls: "fy-hud fy-hud-msg" });
+    this.globeRollControls = new GlobeRollControls(this.mapWrap, {
+      state: () => ({
+        globeActive: this.globeActive,
+        w: this.w,
+        h: this.h,
+        zoom: this.zoom,
+        exporting: this.stillExport,
+      }),
+      roll: (direction, degrees) => this.rollGlobe(direction, degrees),
+    });
     this.buildEmptyCta();
 
     this.buildTimeBar();
@@ -1049,8 +1061,6 @@ export class FangyuMapView extends ItemView {
       } else if (!mod && !ev.altKey && key === " ") {
         // 播放头：空格播放/暂停
         this.togglePlay();
-      } else if (!mod && !ev.altKey && this.globeActive && (key === "[" || key === "]")) {
-        this.rollGlobe(key === "[" ? 1 : -1);
       } else if (!mod && key === "ArrowLeft") {
         this.stepYear(ev.shiftKey ? -1 : -0.1); // Shift = 整年，否则 0.1 年（细到月）
       } else if (!mod && key === "ArrowRight") {
@@ -3089,6 +3099,8 @@ export class FangyuMapView extends ItemView {
   }
 
   async onClose() {
+    this.globeRollControls?.dispose();
+    this.globeRollControls = undefined;
     this.loadScreen?.dispose();
     this.loadScreen = undefined;
     this.hudEl?.removeClass("is-load-hidden");
@@ -3160,7 +3172,6 @@ export class FangyuMapView extends ItemView {
       cycleHistoryScope: () => this.cycleHistoryScope(),
       openHistoryEvents: () => this.openHistoryEvents(),
       toggleGraticule: () => this.toggleGraticule(),
-      rollGlobe: (direction) => this.rollGlobe(direction),
       toggleProvinceTiers: () => this.toggleProvinceTiers(),
       togglePlaceLabels: () => this.togglePlaceLabels(),
       toggleSound: () => this.toggleSound(),
@@ -3728,6 +3739,7 @@ export class FangyuMapView extends ItemView {
       get center() { return v.center; },
       set center(x: { lng: number; lat: number }) { v.setCenter(x); },
       rotateGlobe: (dx, dy) => v.rotateGlobe(dx, dy),
+      rollGlobe: (direction, degrees) => v.rollGlobe(direction, degrees),
       anchorGlobe: (before, after) => v.anchorGlobe(before, after),
       get year() { return v.year; },
       get currentWorld() { return v.currentWorld; },
@@ -5062,9 +5074,9 @@ export class FangyuMapView extends ItemView {
     this.syncCenterFromOrientation();
   }
 
-  rollGlobe(direction: -1 | 1): void {
+  rollGlobe(direction: -1 | 1, degrees = 5): void {
     if (!this.globeActive) return;
-    this.orientation = rollOrientation(this.orientation, direction);
+    this.orientation = rollOrientation(this.orientation, direction, (degrees * Math.PI) / 180);
     this.syncCenterFromOrientation();
     this.invalidate();
   }
@@ -5716,6 +5728,7 @@ private gridBreath(): number {
 
   invalidate() {
     this.textOverlay?.sync();   // 地图动了，画布上的编辑框也得跟着动
+    this.globeRollControls?.sync();
     this.updateStatus();
     this.needsDraw = true;
     if (!this.isViewActive()) {

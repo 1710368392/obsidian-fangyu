@@ -76,8 +76,6 @@ export interface StatusBarHost {
   openHistoryEvents(): void;
   /** 球面经纬网开关（球体模式） */
   toggleGraticule(): void;
-  /** 绕视线轴旋转球体：1 逆时针，-1 顺时针 */
-  rollGlobe(direction: -1 | 1): void;
   /** 省名分层显示开关 */
   toggleProvinceTiers(): void;
   /** 标点名字上图开关 */
@@ -402,19 +400,6 @@ export class StatusBar {
       "点一下开关球面经纬网（赤道 / 本初子午线 / 南北极）",
       () => this.host.toggleGraticule()
     );
-    if (m.globe === "球体") {
-      const rollButton = (text: string, direction: -1 | 1, title: string) => {
-        const button = chips.createEl("button", { cls: "fy-chip fy-sb-toggle", text });
-        button.title = title;
-        button.onclick = (ev) => {
-          ev.stopPropagation();
-          button.blur();
-          this.host.rollGlobe(direction);
-        };
-      };
-      rollButton("↺ 逆时针", 1, "绕视线轴逆时针旋转 5°（快捷键 [）；不改变地图中心");
-      rollButton("↻ 顺时针", -1, "绕视线轴顺时针旋转 5°（快捷键 ])；不改变地图中心");
-    }
     toggleChip(
       `省名 ${m.provinceTiers ? "开" : "关"}`,
       m.provinceTiers,

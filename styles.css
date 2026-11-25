@@ -1252,6 +1252,76 @@ body.theme-dark .fy-chip-tint {
   background: transparent;
 }
 
+.fy-globe-roll {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fy-roll-gap, 10px);
+  pointer-events: none;
+}
+
+.fy-globe-roll[hidden] {
+  display: none;
+}
+
+.fy-globe-roll-button {
+  appearance: none;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--fy-line-strong);
+  border-radius: 50% 16% 16% 50%;
+  background: color-mix(in srgb, var(--fy-paper) 66%, transparent);
+  color: var(--fy-accent);
+  font: inherit;
+  font-size: var(--fy-roll-font, 26px);
+  line-height: 1;
+  opacity: 0.72;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(30, 26, 18, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  transition: opacity 120ms ease, background 120ms ease, transform 120ms ease;
+}
+
+.fy-globe-roll-button:hover {
+  opacity: 0.95;
+  background: color-mix(in srgb, var(--fy-paper) 82%, transparent);
+}
+
+.fy-globe-roll-button:active {
+  opacity: 1;
+  transform: scale(0.97);
+}
+
+.fy-globe-roll-button:focus-visible {
+  outline: 2px solid var(--fy-accent);
+  outline-offset: 3px;
+}
+
+.fy-globe-roll-button svg {
+  width: 42%;
+  height: 42%;
+  stroke-width: 1.5;
+}
+
+.fy-globe-roll-label {
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  opacity: 0.82;
+}
+
 .fy-hud {
   position: absolute;
   left: 10px;

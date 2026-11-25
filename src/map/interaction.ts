@@ -115,6 +115,7 @@ export interface InteractionHost {
   updateStatus(force?: boolean): void;
   animateTo(center: { lng: number; lat: number }, zoom: number, ms: number): void;
   rotateGlobe(dx: number, dy: number): void;
+  rollGlobe(direction: -1 | 1, degrees?: number): void;
   anchorGlobe(before: { lng: number; lat: number }, after: { lng: number; lat: number }): void;
   fitToPlaces(places: Place[], animate?: boolean): void;
   commitPlaceCoord(p: Place, lat: number, lng: number): Promise<void>;
@@ -151,6 +152,8 @@ export class Interaction {
   private rightPan: { moved: boolean } | null = null;
   /** 一次右键拖动结束后紧随其后的那次 contextmenu 要吞掉 */
   private suppressContext = false;
+  private rollWheelRemainder = 0;
+  private rollWheelReset = 0;
 
   constructor(private host: InteractionHost) {}
 
@@ -548,6 +551,22 @@ export class Interaction {
       "wheel",
       (ev: WheelEvent) => {
         ev.preventDefault();
+        if (ev.ctrlKey && this.host.globeActive) {
+          const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? Math.max(100, this.host.w / 8) : 1;
+          this.rollWheelRemainder += ev.deltaY * unit;
+          const steps = Math.trunc(this.rollWheelRemainder / 100);
+          if (steps !== 0) {
+            this.rollWheelRemainder -= steps * 100;
+            this.host.interactions++;
+            this.host.rollGlobe(steps < 0 ? 1 : -1, Math.abs(steps) * 10);
+          }
+          if (this.rollWheelReset) window.clearTimeout(this.rollWheelReset);
+          this.rollWheelReset = window.setTimeout(() => {
+            this.rollWheelRemainder = 0;
+            this.rollWheelReset = 0;
+          }, 140);
+          return;
+        }
         const rect = c.getBoundingClientRect();
         const mx = ev.clientX - rect.left;
         const my = ev.clientY - rect.top;
