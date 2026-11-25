@@ -6,6 +6,9 @@ import {
   gearPath,
   globeRollLayout,
   GLOBE_ROLL_ARC_SPAN,
+  GLOBE_ROLL_GEAR_PITCH,
+  GLOBE_ROLL_MESH_PITCHES,
+  rackPhaseForGearRotation,
 } from "../src/map/globeRollGeometry";
 import { globeRadius } from "../src/map/globe";
 import { basisFromQuaternion, orientationFromGeo, rollOrientation } from "../src/map/globeOrientation";
@@ -37,23 +40,70 @@ ok(!globeRollLayout({ globeActive: false, w: 1828, h: 972, zoom: 3.3 }).visible,
 ok(!globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 3.3, exporting: true }).visible, "导出期间隐藏");
 
 const radius = globeRadius(3.3);
-const metrics = edgeGearMetrics(radius, low.scale);
-ok(near(low.left, 1828 / 2 + metrics.edgePitchRadius - low.gearSize * 0.105 - 4 * low.scale), "小齿轮整体向左移动 4px");
+const metrics = edgeGearMetrics(radius);
+const pitchDistance = metrics.edgePitchRadius + metrics.gearPitchRadius;
+const upperAngle = (low.gearMeshAngles[0] * Math.PI) / 180;
+const lowerAngle = (low.gearMeshAngles[1] * Math.PI) / 180;
+const upperCenter = {
+  x: low.left + low.gearSize / 2,
+  y: low.top + low.gearSize / 2,
+};
+const lowerCenter = {
+  x: low.left + low.gearSize / 2,
+  y: low.top + low.gearSize * 1.5 + low.gap,
+};
+const rackCenter = { x: 1828 / 2 + 1, y: 972 / 2 };
+ok(near(low.scale, radius / 480), "控件与地球使用同一连续比例因子");
+ok(near(Math.hypot(upperCenter.x - rackCenter.x, upperCenter.y - rackCenter.y), pitchDistance), "上齿轮中心按节圆外切定位");
+ok(near(Math.hypot(lowerCenter.x - rackCenter.x, lowerCenter.y - rackCenter.y), pitchDistance), "下齿轮中心按节圆外切定位");
+ok(near(lowerAngle - upperAngle, (GLOBE_ROLL_MESH_PITCHES * metrics.pitchDegrees * Math.PI) / 180), "双齿轮接触点相隔整数齿距");
+ok(low.gap > 0, "双齿轮保持正向间隙");
+ok(near(metrics.gearPitchRadius, low.gearSize * (GLOBE_ROLL_GEAR_PITCH / 100)), "齿顶与齿根之间定义节圆");
 ok(GLOBE_ROLL_ARC_SPAN === 90, "齿弧固定为半球一半的 90°");
 ok(near(metrics.edgeSize * 0.482, radius), "齿弧中心线与球体边缘重合");
 ok(near(low.edgeLeft, 1828 / 2 - low.edgeSize / 2 + 1), "齿弧整体向右移动 1px");
-const arcTip = 1828 / 2 + 1 + ((492 + metrics.toothHeight / 2 - 1.5) / 1000) * metrics.edgeSize;
-const gearRootNear = low.left + low.gearSize * 0.15;
-const gearCenter = low.left + low.gearSize / 2;
-ok(arcTip > gearRootNear && arcTip < gearCenter, "弧齿齿尖进入小齿轮齿槽而不是停在表面");
+const toothHalfHeight = (metrics.toothHeight / 2000) * metrics.edgeSize;
+const rackTipRadius = metrics.edgePitchRadius + toothHalfHeight;
+const gearRootRadius = low.gearSize * 0.35;
+ok(near(rackTipRadius + gearRootRadius, pitchDistance), "弧齿齿尖恰好到达小齿轮齿根");
 ok(metrics.count * metrics.pitchDegrees <= GLOBE_ROLL_ARC_SPAN, "齿弧齿距不超出固定弧");
 ok(metrics.count * metrics.pitchDegrees > GLOBE_ROLL_ARC_SPAN - metrics.pitchDegrees, "齿弧尽量填满且保持整齿节距");
 ok(metrics.toothPath.includes("Q"), "齿根带弧形坡面");
+ok(metrics.toothPath.startsWith("M") && metrics.toothPath.endsWith("Z"), "弧齿路径闭合");
 ok(gearPath().startsWith("M") && gearPath().endsWith("Z"), "小齿轮路径闭合");
+const contactAngles = Array.from({ length: metrics.count }, (_, i) => edgeToothAngle(i, metrics, 0));
+ok(contactAngles.some((angle) => near(angle, low.gearMeshAngles[0])), "上接触点初始相位让弧齿正对小齿轮齿槽");
+ok(contactAngles.some((angle) => near(angle, low.gearMeshAngles[1])), "下接触点初始相位让弧齿正对小齿轮齿槽");
 const middleAngle = edgeToothAngle(Math.floor(metrics.count / 2), metrics, 0);
 const endAngle = edgeToothAngle(0, metrics, 0);
 ok(edgeToothOpacity(middleAngle) > edgeToothOpacity(endAngle), "齿弧中间实、两端渐隐");
-ok(low.left + low.gearSize * 0.15 > 1828 / 2 + radius && low.left + low.gearSize * 0.15 < 1828 / 2 + radius + 20 * low.scale, "小齿轮齿根靠近齿弧啮合而不是远离球缘");
+
+const referencePitch = metrics.pitchDegrees;
+const referenceCount = metrics.count;
+const referenceRatio = metrics.gearPitchRadius / metrics.edgePitchRadius;
+for (let zoom = 2.4; zoom <= 4.4; zoom += 0.1) {
+  const layout = globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom });
+  const scaled = edgeGearMetrics(globeRadius(zoom));
+  const upperCenter = {
+    x: layout.left + layout.gearSize / 2,
+    y: layout.top + layout.gearSize / 2,
+  };
+  const lowerCenter = {
+    x: layout.left + layout.gearSize / 2,
+    y: layout.top + layout.gearSize * 1.5 + layout.gap,
+  };
+  const rackCenter = { x: 1828 / 2 + 1, y: 972 / 2 };
+  const pitchDistance = scaled.edgePitchRadius + scaled.gearPitchRadius;
+  ok(near(Math.hypot(upperCenter.x - rackCenter.x, upperCenter.y - rackCenter.y), pitchDistance), `${zoom.toFixed(1)} 缩放保持上齿轮节圆相切`);
+  ok(near(Math.hypot(lowerCenter.x - rackCenter.x, lowerCenter.y - rackCenter.y), pitchDistance), `${zoom.toFixed(1)} 缩放保持下齿轮节圆相切`);
+  ok(near(layout.gearMeshAngles[1] - layout.gearMeshAngles[0], GLOBE_ROLL_MESH_PITCHES * scaled.pitchDegrees), `${zoom.toFixed(1)} 缩放保持双齿轮整数齿距`);
+  ok(near(scaled.pitchDegrees, referencePitch), `${zoom.toFixed(1)} 缩放保持弧齿角距`);
+  ok(scaled.count === referenceCount, `${zoom.toFixed(1)} 缩放保持齿数`);
+  ok(near(scaled.gearPitchRadius / scaled.edgePitchRadius, referenceRatio), `${zoom.toFixed(1)} 缩放保持传动比`);
+  ok(near(scaled.toothWidth, metrics.toothWidth) && near(scaled.toothHeight, metrics.toothHeight), `${zoom.toFixed(1)} 缩放保持齿形比例`);
+}
+const phase30 = rackPhaseForGearRotation(metrics, 30);
+ok(near(phase30, -metrics.pitchDegrees), "小齿轮转过一齿带动齿弧滚动一齿");
 
 const q = orientationFromGeo(105, 35);
 const rolled = rollOrientation(q, 1, (10 * Math.PI) / 180);

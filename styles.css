@@ -1221,6 +1221,17 @@ body.theme-dark .fy-chip-tint {
   min-width: 0;
   overflow: hidden;
   background: #eeece7;
+  --fy-roll-line: hsl(183 17% 39%);
+  --fy-roll-line-strong: hsl(184 24% 28%);
+  --fy-roll-mark: hsl(36 33% 42%);
+  --fy-roll-halo: hsl(45 33% 95% / 0.72);
+}
+
+body.theme-dark .fy-map-wrap {
+  --fy-roll-line: hsl(183 20% 66%);
+  --fy-roll-line-strong: hsl(183 24% 78%);
+  --fy-roll-mark: hsl(36 38% 65%);
+  --fy-roll-halo: hsl(210 15% 12% / 0.72);
 }
 
 .fy-canvas {
@@ -1261,12 +1272,16 @@ body.theme-dark .fy-chip-tint {
 
 .fy-globe-roll-arc {
   fill: none;
-  stroke: color-mix(in srgb, var(--fy-accent) 20%, transparent);
+  stroke: color-mix(in srgb, var(--fy-roll-line) 26%, transparent);
   stroke-width: 2;
+  stroke-linecap: round;
 }
 
 .fy-globe-roll-tooth {
-  fill: color-mix(in srgb, var(--fy-accent) 72%, transparent);
+  fill: color-mix(in srgb, var(--fy-roll-line) 86%, transparent);
+  stroke: var(--fy-roll-halo);
+  stroke-width: 0.7;
+  paint-order: stroke fill;
 }
 
 .fy-globe-roll {
@@ -1293,27 +1308,27 @@ body.theme-dark .fy-chip-tint {
   border-radius: 50%;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--fy-accent);
+  color: var(--fy-roll-line-strong);
   cursor: pointer;
   pointer-events: auto;
   touch-action: none;
   user-select: none;
-  transition: filter 140ms ease, transform 140ms ease, opacity 140ms ease;
+  transition: filter 140ms ease, opacity 140ms ease;
 }
 
 .fy-globe-roll-button:hover {
-  filter: drop-shadow(0 8px 14px color-mix(in srgb, var(--fy-accent) 18%, transparent));
-  transform: translateX(2px);
+  filter: drop-shadow(0 4px 8px color-mix(in srgb, var(--fy-roll-line) 20%, transparent));
+  opacity: 0.9;
 }
 
 .fy-globe-roll-button.is-driving,
 .fy-globe-roll-button:active {
-  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--fy-accent) 28%, transparent));
-  transform: scale(0.97);
+  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--fy-roll-line) 26%, transparent));
+  opacity: 0.76;
 }
 
 .fy-globe-roll-button:focus-visible {
-  outline: 2px solid var(--fy-accent);
+  outline: 2px solid var(--fy-roll-mark);
   outline-offset: 4px;
 }
 
@@ -1331,14 +1346,14 @@ body.theme-dark .fy-chip-tint {
 
 .fy-globe-roll-body {
   fill: none;
-  stroke: color-mix(in srgb, var(--fy-accent) 46%, transparent);
+  stroke: color-mix(in srgb, var(--fy-roll-line-strong) 74%, transparent);
   stroke-width: 2.2;
   stroke-linejoin: round;
 }
 
 body.theme-dark .fy-globe-roll-body {
   fill: none;
-  stroke: color-mix(in srgb, var(--fy-accent) 52%, transparent);
+  stroke: color-mix(in srgb, var(--fy-roll-line-strong) 82%, transparent);
 }
 
 .fy-globe-roll-hub {
@@ -1353,10 +1368,11 @@ body.theme-dark .fy-globe-roll-body {
   align-items: center;
   justify-content: center;
   gap: 1px;
-  border: 1px solid color-mix(in srgb, var(--fy-accent) 24%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fy-roll-mark) 52%, transparent);
   border-radius: 50%;
   background: transparent !important;
   backdrop-filter: none !important;
+  color: var(--fy-roll-mark);
 }
 
 .fy-globe-roll-hub svg {

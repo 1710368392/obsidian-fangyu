@@ -1,12 +1,13 @@
 import { setIcon } from "obsidian";
+import { globeRadius } from "./globe";
 import {
   edgeGearMetrics,
   edgeToothAngle,
   edgeToothOpacity,
   gearPath,
   globeRollLayout,
+  rackPhaseForGearRotation,
   GLOBE_ROLL_ARC_SPAN,
-  GLOBE_ROLL_GEAR_OUTER,
   type EdgeGearMetrics,
   type GlobeRollState,
 } from "./globeRollGeometry";
@@ -42,7 +43,6 @@ export class GlobeRollControls {
   private toothElements: SVGPathElement[] = [];
   private buttons: HTMLButtonElement[] = [];
   private metrics: EdgeGearMetrics | null = null;
-  private gearSize = 84;
   private press: PressState | null = null;
   private key = "";
   private abort = new AbortController();
@@ -51,6 +51,7 @@ export class GlobeRollControls {
   private edgePhase = 0;
   private targetEdgePhase = 0;
   private gearAngles = [0, 0];
+  private gearMeshAngles: [number, number] = [0, 0];
   private targetGearAngles = [0, 0];
   private raf = 0;
 
@@ -109,10 +110,7 @@ export class GlobeRollControls {
     this.targetGlobeAngle += direction * degrees;
     this.targetGearAngles[0] += direction * degrees;
     this.targetGearAngles[1] += direction * degrees;
-    const pitchRatio = this.metrics
-      ? ((GLOBE_ROLL_GEAR_OUTER / 100) * this.gearSize) / this.metrics.edgePitchRadius
-      : GLOBE_ROLL_GEAR_OUTER / 492;
-    this.targetEdgePhase += -direction * degrees * pitchRatio;
+    if (this.metrics) this.targetEdgePhase += rackPhaseForGearRotation(this.metrics, direction * degrees);
     if (!this.raf) this.raf = requestAnimationFrame(() => this.tick());
   }
 
@@ -122,7 +120,7 @@ export class GlobeRollControls {
     const key = `${state.globeActive ? 1 : 0}|${state.exporting ? 1 : 0}|${state.w}|${state.h}|${state.zoom.toFixed(3)}`;
     if (key === this.key) return;
     this.key = key;
-    this.gearSize = layout.gearSize;
+    this.gearMeshAngles = layout.gearMeshAngles;
     if (!layout.visible) this.stop();
     this.element.hidden = !layout.visible;
     this.edgeSvg.style.display = layout.visible ? "" : "none";
@@ -136,13 +134,13 @@ export class GlobeRollControls {
     this.edgeSvg.style.top = `${layout.edgeTop}px`;
     this.edgeSvg.style.width = `${layout.edgeSize}px`;
     this.edgeSvg.style.height = `${layout.edgeSize}px`;
-    this.rebuildEdgeGear(layout.scale);
+    this.rebuildEdgeGear();
   }
 
-  private rebuildEdgeGear(scale: number): void {
+  private rebuildEdgeGear(): void {
     const state = this.host.state();
-    const radius = (256 * 2 ** state.zoom) / (2 * Math.PI);
-    const metrics = edgeGearMetrics(radius, scale);
+    const radius = globeRadius(state.zoom);
+    const metrics = edgeGearMetrics(radius);
     this.metrics = metrics;
     this.edgeTeeth.replaceChildren();
     this.toothElements = [];
@@ -170,7 +168,7 @@ export class GlobeRollControls {
       for (let i = 0; i < this.toothElements.length; i++) {
         const angle = edgeToothAngle(i, metrics, this.edgePhase);
         const rad = (angle * Math.PI) / 180;
-        const radius = EDGE_ARC_RADIUS + metrics.toothHeight / 2 - 1.5;
+        const radius = metrics.toothRadius;
         const x = 500 + Math.cos(rad) * radius;
         const y = 500 + Math.sin(rad) * radius;
         const tooth = this.toothElements[i];
@@ -180,7 +178,7 @@ export class GlobeRollControls {
     }
     this.buttons.forEach((button, index) => {
       const rotor = button.querySelector(".fy-globe-roll-rotor");
-      if (rotor) (rotor as SVGGElement).style.transform = `rotate(${this.gearAngles[index]}deg)`;
+      if (rotor) (rotor as SVGGElement).style.transform = `rotate(${this.gearAngles[index] + this.gearMeshAngles[index]}deg)`;
     });
   }
 

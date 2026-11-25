@@ -17,75 +17,108 @@ export interface GlobeRollLayout {
   scale: number;
   gap: number;
   gearSize: number;
+  gearMeshAngles: [number, number];
   edgeSize: number;
   edgeLeft: number;
   edgeTop: number;
 }
 
 export interface EdgeGearMetrics {
+  scale: number;
+  gearSize: number;
   edgeSize: number;
   edgePitchRadius: number;
   pitchDegrees: number;
   count: number;
   toothWidth: number;
   toothHeight: number;
+  toothRadius: number;
   toothPath: string;
+  gearPitchRadius: number;
+  physicalPitch: number;
 }
 
 export const GLOBE_ROLL_ARC_SPAN = 90;
 export const GLOBE_ROLL_GEAR_TEETH = 12;
 export const GLOBE_ROLL_GEAR_OUTER = 44;
 export const GLOBE_ROLL_GEAR_ROOT = 35;
-const EDGE_PITCH_RADIUS = 492;
+export const GLOBE_ROLL_GEAR_PITCH = (GLOBE_ROLL_GEAR_ROOT + GLOBE_ROLL_GEAR_OUTER) / 2;
+export const GLOBE_ROLL_MESH_PITCHES = 5;
+const EDGE_PITCH_RADIUS = 487;
 const EDGE_ARC_RADIUS = 482;
+const GLOBE_ROLL_BASE_RADIUS = 480;
 
 export function gearPath(): string {
   const points: string[] = [];
   const step = (Math.PI * 2) / GLOBE_ROLL_GEAR_TEETH;
   for (let i = 0; i < GLOBE_ROLL_GEAR_TEETH; i++) {
-    const base = i * step;
-    for (const [offset, radius] of [[0, GLOBE_ROLL_GEAR_ROOT], [0.18, GLOBE_ROLL_GEAR_OUTER], [0.62, GLOBE_ROLL_GEAR_OUTER], [0.82, GLOBE_ROLL_GEAR_ROOT]]) {
-      const angle = base + offset * step;
+    const center = (i + 0.5) * step;
+    for (const [offset, radius] of [[-0.36, GLOBE_ROLL_GEAR_ROOT], [-0.14, GLOBE_ROLL_GEAR_OUTER], [0.14, GLOBE_ROLL_GEAR_OUTER], [0.36, GLOBE_ROLL_GEAR_ROOT]]) {
+      const angle = center + offset * step;
       points.push(`${50 + Math.cos(angle) * radius},${50 + Math.sin(angle) * radius}`);
     }
   }
   return `M${points.join("L")}Z`;
 }
 
-export function edgeGearMetrics(radius: number, scale: number): EdgeGearMetrics {
+export function edgeGearMetrics(radius: number): EdgeGearMetrics {
+  const scale = radius / GLOBE_ROLL_BASE_RADIUS;
   const gearSize = 84 * scale;
   const edgeSize = radius * (1000 / EDGE_ARC_RADIUS);
   const edgePitchRadius = (EDGE_PITCH_RADIUS / 1000) * edgeSize;
-  const gearPitch = (Math.PI * 2 * GLOBE_ROLL_GEAR_OUTER) / GLOBE_ROLL_GEAR_TEETH;
-  const physicalPitch = (gearPitch / 100) * gearSize;
+  const gearPitchRadius = (GLOBE_ROLL_GEAR_PITCH / 100) * gearSize;
+  const physicalPitch = (Math.PI * 2 * gearPitchRadius) / GLOBE_ROLL_GEAR_TEETH;
   const pitchRadians = physicalPitch / edgePitchRadius;
   const pitchDegrees = (pitchRadians * 180) / Math.PI;
   const count = Math.max(8, Math.floor(GLOBE_ROLL_ARC_SPAN / pitchDegrees));
-  const toothHeight = ((gearSize * 0.13) / edgeSize) * 1000;
+  const toothHeight = ((gearSize * 0.09) / edgeSize) * 1000;
   const toothWidth = ((physicalPitch * 0.48) / edgeSize) * 1000;
-  const rootWidth = toothWidth * 1.35;
-  const bevel = toothHeight * 0.28;
+  const tipWidth = ((physicalPitch * 0.24) / edgeSize) * 1000;
+  const rootWidth = toothWidth * 1.42;
   const halfHeight = toothHeight / 2;
+  const rootReach = EDGE_PITCH_RADIUS - EDGE_ARC_RADIUS + 0.5;
   const toothPath = [
-    `M${-halfHeight},${-rootWidth / 2}`,
-    `Q${-halfHeight + bevel},${-toothWidth / 2} ${halfHeight},${-toothWidth / 2}`,
-    `L${halfHeight},${toothWidth / 2}`,
-    `Q${-halfHeight + bevel},${toothWidth / 2} ${-halfHeight},${rootWidth / 2}`,
-    `Q${-halfHeight - 2},0 ${-halfHeight},${-rootWidth / 2}`,
+    `M${-rootReach},${-rootWidth * 0.32}`,
+    `L${-halfHeight},${-rootWidth / 2}`,
+    `Q${-halfHeight * 0.35},${-toothWidth / 2} 0,${-toothWidth / 2}`,
+    `L${halfHeight},${-tipWidth / 2}`,
+    `Q${halfHeight + 1},0 ${halfHeight},${tipWidth / 2}`,
+    `L0,${toothWidth / 2}`,
+    `Q${-halfHeight * 0.35},${toothWidth / 2} ${-halfHeight},${rootWidth / 2}`,
+    `L${-rootReach},${rootWidth * 0.32}`,
+    `Q${-rootReach - 0.5},0 ${-rootReach},${-rootWidth * 0.32}`,
     "Z",
   ].join(" ");
-  return { edgeSize, edgePitchRadius, pitchDegrees, count, toothWidth, toothHeight, toothPath };
+  return {
+    scale,
+    gearSize,
+    edgeSize,
+    edgePitchRadius,
+    pitchDegrees,
+    count,
+    toothWidth,
+    toothHeight,
+    toothRadius: EDGE_PITCH_RADIUS,
+    toothPath,
+    gearPitchRadius,
+    physicalPitch,
+  };
 }
 
 export function globeRollLayout(state: GlobeRollState): GlobeRollLayout {
   const radius = globeRadius(state.zoom);
-  const scale = Math.max(0.72, Math.min(1.35, radius / 480));
-  const metrics = edgeGearMetrics(radius, scale);
-  const gearSize = 84 * scale;
-  const gap = 10 * scale;
+  const metrics = edgeGearMetrics(radius);
+  const { scale, gearSize } = metrics;
+  const pitchDistance = metrics.edgePitchRadius + metrics.gearPitchRadius;
+  const halfMeshAngle = (GLOBE_ROLL_MESH_PITCHES * metrics.pitchDegrees * Math.PI) / 360;
+  const upperAngle = -halfMeshAngle;
+  const lowerAngle = halfMeshAngle;
+  const centerY = pitchDistance * Math.sin(halfMeshAngle);
+  const centerX = pitchDistance * Math.cos(halfMeshAngle);
+  const gap = centerY * 2 - gearSize;
   const width = gearSize;
   const height = gearSize * 2 + gap;
-  const left = state.w / 2 + metrics.edgePitchRadius - gearSize * 0.105 - 4 * scale;
+  const left = state.w / 2 + 1 + centerX - gearSize / 2;
   const top = state.h / 2 - height / 2;
   const edgeSize = metrics.edgeSize;
   const edgeLeft = state.w / 2 - edgeSize / 2 + 1;
@@ -97,11 +130,29 @@ export function globeRollLayout(state: GlobeRollState): GlobeRollLayout {
     left + width <= state.w - 8 &&
     top >= 8 &&
     top + height <= state.h - 8;
-  return { visible, left, top, width, height, scale, gap, gearSize, edgeSize, edgeLeft, edgeTop };
+  return {
+    visible,
+    left,
+    top,
+    width,
+    height,
+    scale,
+    gap,
+    gearSize,
+    gearMeshAngles: [(upperAngle * 180) / Math.PI, (lowerAngle * 180) / Math.PI],
+    edgeSize,
+    edgeLeft,
+    edgeTop,
+  };
+}
+
+export function rackPhaseForGearRotation(metrics: EdgeGearMetrics, degrees: number): number {
+  return -degrees * (metrics.gearPitchRadius / metrics.edgePitchRadius);
 }
 
 export function edgeToothAngle(index: number, metrics: EdgeGearMetrics, phase: number): number {
-  const base = (index - (metrics.count - 1) / 2) * metrics.pitchDegrees;
+  const centered = (index - (metrics.count - 1) / 2) * metrics.pitchDegrees;
+  const base = centered + metrics.pitchDegrees / 2;
   const half = GLOBE_ROLL_ARC_SPAN / 2;
   return (((base + phase + half) % GLOBE_ROLL_ARC_SPAN) + GLOBE_ROLL_ARC_SPAN) % GLOBE_ROLL_ARC_SPAN - half;
 }
