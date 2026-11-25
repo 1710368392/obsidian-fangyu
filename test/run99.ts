@@ -1,4 +1,5 @@
 // 第 99 组：Cube 地形（六面坐标 / 可见面 / LOD / 加载缓存）。
+import { readFileSync } from "node:fs";
 import {
   CUBE_FACE_ORDER,
   cubeDirection,
@@ -144,6 +145,10 @@ storeCase()
     console.log(`  ✗ Cube store 运行期测试异常  → ${String(e)}`);
   })
   .finally(() => {
-    console.log(`第 99 组：Cube 地形（${pass} 项通过，${fail} 项失败）`);
+    const shader = readFileSync("src/map/render/globeTerrainGL.ts", "utf8");
+ok(shader.includes("float cubeOwner(vec3 d)"), "Cube shader 有明确面归属函数");
+ok(shader.includes("abs(cubeOwner(d) - u_cubeFace) > 0.1"), "Cube shader 拒绝非所属面，防止多面叠印");
+
+console.log(`第 99 组：Cube 地形（${pass} 项通过，${fail} 项失败）`);
     if (fail) process.exit(1);
   });

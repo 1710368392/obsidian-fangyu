@@ -71,6 +71,13 @@ vec2 cubeUV(float face, vec3 d) {
   return vec2((s / m + 1.0) * 0.5, (t / m + 1.0) * 0.5);
 }
 
+float cubeOwner(vec3 d) {
+  float ax = abs(d.x), ay = abs(d.y), az = abs(d.z);
+  if (ax >= ay && ax >= az) return d.x >= 0.0 ? 0.0 : 1.0;
+  if (ay >= az) return d.y >= 0.0 ? 2.0 : 3.0;
+  return d.z >= 0.0 ? 4.0 : 5.0;
+}
+
 void main() {
   vec2 p = (gl_FragCoord.xy - u_res * 0.5) / u_R;
   float r2 = dot(p, p);
@@ -118,6 +125,7 @@ void main() {
     c.a *= u_fade * t * t * (3.0 - 2.0 * t);
   } else {
     vec3 d = vec3(world.z, world.y, world.x);
+    if (abs(cubeOwner(d) - u_cubeFace) > 0.1) discard;
     vec2 uv = cubeUV(u_cubeFace, d);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
     c = texture2D(u_tex, uv);
