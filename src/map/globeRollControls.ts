@@ -1,4 +1,3 @@
-import { setIcon } from "obsidian";
 import { globeRadius } from "./globe";
 import {
   edgeGearMetrics,
@@ -33,6 +32,46 @@ const EDGE_ARC_RADIUS = 482;
 
 function svgElement<T extends keyof SVGElementTagNameMap>(tag: T): SVGElementTagNameMap[T] {
   return document.createElementNS(SVG_NS, tag);
+}
+
+function createRollShortcutIcon(): SVGSVGElement {
+  const icon = svgElement("svg");
+  icon.addClass("fy-globe-roll-shortcut");
+  icon.setAttribute("viewBox", "0 0 36 22");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-width", "1.4");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("aria-hidden", "true");
+
+  const key = svgElement("rect");
+  key.setAttribute("x", "1");
+  key.setAttribute("y", "6");
+  key.setAttribute("width", "18");
+  key.setAttribute("height", "10");
+  key.setAttribute("rx", "2");
+  const keyLabel = svgElement("text");
+  keyLabel.setAttribute("x", "10");
+  keyLabel.setAttribute("y", "12.8");
+  keyLabel.setAttribute("text-anchor", "middle");
+  keyLabel.setAttribute("fill", "currentColor");
+  keyLabel.setAttribute("stroke", "none");
+  keyLabel.textContent = "Ctrl";
+
+  const plus = svgElement("path");
+  plus.setAttribute("d", "M22 11h3 M23.5 9.5v3");
+  const mouse = svgElement("rect");
+  mouse.setAttribute("x", "28");
+  mouse.setAttribute("y", "2");
+  mouse.setAttribute("width", "7");
+  mouse.setAttribute("height", "18");
+  mouse.setAttribute("rx", "3.5");
+  const wheel = svgElement("path");
+  wheel.setAttribute("d", "M31.5 5v4");
+
+  icon.append(key, keyLabel, plus, mouse, wheel);
+  return icon;
 }
 
 export class GlobeRollControls {
@@ -84,10 +123,9 @@ export class GlobeRollControls {
       gear.appendChild(rotor);
       button.appendChild(gear);
       const hub = button.createSpan({ cls: "fy-globe-roll-hub" });
-      setIcon(hub, direction === 1 ? "rotate-ccw" : "rotate-cw");
-      hub.createSpan({ cls: "fy-globe-roll-label", text: direction === 1 ? "逆" : "顺" });
-      button.setAttribute("aria-label", label);
-      button.title = `${label}；单击 15°，长按连续旋转`;
+      hub.appendChild(createRollShortcutIcon());
+      button.setAttribute("aria-label", `${label}；Ctrl+滚轮每格 10°`);
+      button.title = `${label}；Ctrl+滚轮每格 10°，单击 15°，长按连续旋转`;
       button.addEventListener("pointerdown", (event) => this.onDown(event, direction), { signal: this.abort.signal });
       button.addEventListener("pointermove", (event) => this.onMove(event), { signal: this.abort.signal });
       button.addEventListener("pointerup", (event) => this.onUp(event), { signal: this.abort.signal });
