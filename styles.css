@@ -1252,6 +1252,23 @@ body.theme-dark .fy-chip-tint {
   background: transparent;
 }
 
+.fy-globe-roll-edge {
+  position: absolute;
+  z-index: 7;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.fy-globe-roll-arc {
+  fill: none;
+  stroke: color-mix(in srgb, var(--fy-accent) 20%, transparent);
+  stroke-width: 2;
+}
+
+.fy-globe-roll-tooth {
+  fill: color-mix(in srgb, var(--fy-accent) 72%, transparent);
+}
+
 .fy-globe-roll {
   position: absolute;
   z-index: 8;
@@ -1267,51 +1284,84 @@ body.theme-dark .fy-chip-tint {
 
 .fy-globe-roll-button {
   appearance: none;
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
   padding: 0;
-  border: 1px solid var(--fy-line-strong);
-  border-radius: 50% 16% 16% 50%;
-  background: color-mix(in srgb, var(--fy-paper) 66%, transparent);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   color: var(--fy-accent);
-  font: inherit;
-  font-size: var(--fy-roll-font, 26px);
-  line-height: 1;
-  opacity: 0.72;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 6px 18px rgba(30, 26, 18, 0.08);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
   cursor: pointer;
   pointer-events: auto;
   touch-action: none;
   user-select: none;
-  transition: opacity 120ms ease, background 120ms ease, transform 120ms ease;
+  transition: filter 140ms ease, transform 140ms ease, opacity 140ms ease;
 }
 
 .fy-globe-roll-button:hover {
-  opacity: 0.95;
-  background: color-mix(in srgb, var(--fy-paper) 82%, transparent);
+  filter: drop-shadow(0 8px 14px color-mix(in srgb, var(--fy-accent) 18%, transparent));
+  transform: translateX(2px);
 }
 
+.fy-globe-roll-button.is-driving,
 .fy-globe-roll-button:active {
-  opacity: 1;
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--fy-accent) 28%, transparent));
   transform: scale(0.97);
 }
 
 .fy-globe-roll-button:focus-visible {
   outline: 2px solid var(--fy-accent);
-  outline-offset: 3px;
+  outline-offset: 4px;
 }
 
-.fy-globe-roll-button svg {
+.fy-globe-roll-gear {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.fy-globe-roll-rotor {
+  transform-origin: 50% 50%;
+}
+
+.fy-globe-roll-body {
+  fill: color-mix(in srgb, var(--fy-paper) 76%, transparent);
+  stroke: color-mix(in srgb, var(--fy-accent) 46%, transparent);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+
+body.theme-dark .fy-globe-roll-body {
+  fill: color-mix(in srgb, var(--fy-accent) 14%, transparent);
+  stroke: color-mix(in srgb, var(--fy-accent) 52%, transparent);
+}
+
+.fy-globe-roll-hub {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46%;
+  height: 46%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border: 1px solid color-mix(in srgb, var(--fy-accent) 24%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--fy-paper) 82%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+.fy-globe-roll-hub svg {
   width: 42%;
   height: 42%;
-  stroke-width: 1.5;
+  stroke-width: 1.8;
 }
 
 .fy-globe-roll-label {

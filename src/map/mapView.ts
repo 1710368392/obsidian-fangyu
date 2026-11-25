@@ -693,7 +693,7 @@ export class FangyuMapView extends ItemView {
         zoom: this.zoom,
         exporting: this.stillExport,
       }),
-      roll: (direction, degrees) => this.rollGlobe(direction, degrees),
+      rollFrame: (deltaDegrees) => this.applyGlobeRollFrame(deltaDegrees),
     });
     this.buildEmptyCta();
 
@@ -5076,7 +5076,14 @@ export class FangyuMapView extends ItemView {
 
   rollGlobe(direction: -1 | 1, degrees = 5): void {
     if (!this.globeActive) return;
-    this.orientation = rollOrientation(this.orientation, direction, (degrees * Math.PI) / 180);
+    if (this.globeRollControls) this.globeRollControls.rotate(direction, degrees, direction === 1 ? 0 : 1);
+    else this.applyGlobeRollFrame(direction * degrees);
+  }
+
+  applyGlobeRollFrame(deltaDegrees: number): void {
+    if (!this.globeActive || Math.abs(deltaDegrees) < 0.0001) return;
+    const direction: -1 | 1 = deltaDegrees >= 0 ? 1 : -1;
+    this.orientation = rollOrientation(this.orientation, direction, (Math.abs(deltaDegrees) * Math.PI) / 180);
     this.syncCenterFromOrientation();
     this.invalidate();
   }

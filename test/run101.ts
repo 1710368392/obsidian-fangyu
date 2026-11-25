@@ -1,5 +1,12 @@
 // 第 101 组：球侧回正按钮几何与 10° 滚轮步进。
-import { globeRollLayout } from "../src/map/globeRollControls";
+import {
+  edgeGearMetrics,
+  edgeToothAngle,
+  edgeToothOpacity,
+  gearPath,
+  globeRollLayout,
+  GLOBE_ROLL_ARC_SPAN,
+} from "../src/map/globeRollGeometry";
 import { globeRadius } from "../src/map/globe";
 import { basisFromQuaternion, orientationFromGeo, rollOrientation } from "../src/map/globeOrientation";
 import { globeProject } from "../src/map/globe";
@@ -17,7 +24,7 @@ const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
 
 const low = globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 3.3 });
 ok(low.visible, "低缩放球侧按钮可见");
-ok(low.left > 1828 / 2 + globeRadius(3.3), "按钮整体位于球体右缘外侧");
+ok(low.left + low.gearSize * 0.15 > 1828 / 2 + globeRadius(3.3), "小齿轮齿根位于球缘外侧并与齿弧啮合");
 ok(low.left + low.width <= 1828 - 8 && low.top >= 8, "低缩放按钮完整落在画布内");
 const smaller = globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 2.8 });
 ok(smaller.scale < low.scale, "地球缩小时按钮随之缩小");
@@ -27,6 +34,18 @@ ok(!globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 7 }).visible, "�
 ok(!globeRollLayout({ globeActive: true, w: 700, h: 972, zoom: 3.3 }).visible, "窄窗放不下时按钮隐藏");
 ok(!globeRollLayout({ globeActive: false, w: 1828, h: 972, zoom: 3.3 }).visible, "非球体模式隐藏");
 ok(!globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 3.3, exporting: true }).visible, "导出期间隐藏");
+
+const radius = globeRadius(3.3);
+const metrics = edgeGearMetrics(radius, low.scale);
+ok(GLOBE_ROLL_ARC_SPAN === 90, "齿弧固定为半球一半的 90°");
+ok(metrics.count * metrics.pitchDegrees <= GLOBE_ROLL_ARC_SPAN, "齿弧齿距不超出固定弧");
+ok(metrics.count * metrics.pitchDegrees > GLOBE_ROLL_ARC_SPAN - metrics.pitchDegrees, "齿弧尽量填满且保持整齿节距");
+ok(metrics.toothPath.includes("Q"), "齿根带弧形坡面");
+ok(gearPath().startsWith("M") && gearPath().endsWith("Z"), "小齿轮路径闭合");
+const middleAngle = edgeToothAngle(Math.floor(metrics.count / 2), metrics, 0);
+const endAngle = edgeToothAngle(0, metrics, 0);
+ok(edgeToothOpacity(middleAngle) > edgeToothOpacity(endAngle), "齿弧中间实、两端渐隐");
+ok(low.left + low.gearSize * 0.15 > 1828 / 2 + radius && low.left + low.gearSize * 0.15 < 1828 / 2 + radius + 20 * low.scale, "小齿轮齿根靠近齿弧啮合而不是远离球缘");
 
 const q = orientationFromGeo(105, 35);
 const rolled = rollOrientation(q, 1, (10 * Math.PI) / 180);
