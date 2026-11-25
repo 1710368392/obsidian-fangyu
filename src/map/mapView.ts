@@ -5076,7 +5076,7 @@ export class FangyuMapView extends ItemView {
 
   rollGlobe(direction: -1 | 1, degrees = 5): void {
     if (!this.globeActive) return;
-    if (this.globeRollControls) this.globeRollControls.rotate(direction, degrees, direction === 1 ? 0 : 1);
+    if (this.globeRollControls) this.globeRollControls.rotate(direction, degrees);
     else this.applyGlobeRollFrame(direction * degrees);
   }
 

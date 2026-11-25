@@ -19,7 +19,6 @@ interface GlobeRollHost {
 interface PressState {
   pointerId: number;
   direction: -1 | 1;
-  gearIndex: number;
   startX: number;
   startY: number;
   cancelled: boolean;
@@ -69,7 +68,7 @@ export class GlobeRollControls {
 
     this.element = parent.createDiv({ cls: "fy-globe-roll" });
     this.element.setAttribute("aria-hidden", "true");
-    for (const [gearIndex, direction, label] of [[0, 1, "球体逆时针回正"], [1, -1, "球体顺时针回正"]] as const) {
+    for (const [direction, label] of [[1, "球体逆时针回正"], [-1, "球体顺时针回正"]] as const) {
       const button = this.element.createEl("button", { cls: "fy-globe-roll-button", type: "button" });
       const gear = svgElement("svg");
       gear.addClass("fy-globe-roll-gear");
@@ -88,13 +87,13 @@ export class GlobeRollControls {
       hub.createSpan({ cls: "fy-globe-roll-label", text: direction === 1 ? "逆" : "顺" });
       button.setAttribute("aria-label", label);
       button.title = `${label}；单击 15°，长按连续旋转`;
-      button.addEventListener("pointerdown", (event) => this.onDown(event, direction, gearIndex), { signal: this.abort.signal });
+      button.addEventListener("pointerdown", (event) => this.onDown(event, direction), { signal: this.abort.signal });
       button.addEventListener("pointermove", (event) => this.onMove(event), { signal: this.abort.signal });
       button.addEventListener("pointerup", (event) => this.onUp(event), { signal: this.abort.signal });
       button.addEventListener("pointercancel", () => this.stop(), { signal: this.abort.signal });
       button.addEventListener("lostpointercapture", () => this.stop(), { signal: this.abort.signal });
       button.addEventListener("click", (event) => {
-        if (event.detail === 0) this.rotate(direction, 15, gearIndex);
+        if (event.detail === 0) this.rotate(direction, 15);
       }, { signal: this.abort.signal });
       this.buttons.push(button);
     }
@@ -105,10 +104,11 @@ export class GlobeRollControls {
     this.sync();
   }
 
-  rotate(direction: -1 | 1, degrees: number, gearIndex = direction === 1 ? 0 : 1): void {
+  rotate(direction: -1 | 1, degrees: number): void {
     if (!this.host.state().globeActive) return;
     this.targetGlobeAngle += direction * degrees;
-    this.targetGearAngles[gearIndex] += direction * degrees;
+    this.targetGearAngles[0] += direction * degrees;
+    this.targetGearAngles[1] += direction * degrees;
     const pitchRatio = this.metrics
       ? ((GLOBE_ROLL_GEAR_OUTER / 100) * this.gearSize) / this.metrics.edgePitchRadius
       : GLOBE_ROLL_GEAR_OUTER / 492;
@@ -202,7 +202,7 @@ export class GlobeRollControls {
     }
   }
 
-  private onDown(event: PointerEvent, direction: -1 | 1, gearIndex: number): void {
+  private onDown(event: PointerEvent, direction: -1 | 1): void {
     if (event.button !== 0 || this.press) return;
     event.preventDefault();
     event.stopPropagation();
@@ -211,7 +211,6 @@ export class GlobeRollControls {
     const press: PressState = {
       pointerId: event.pointerId,
       direction,
-      gearIndex,
       startX: event.clientX,
       startY: event.clientY,
       cancelled: false,
@@ -224,9 +223,9 @@ export class GlobeRollControls {
     press.delay = window.setTimeout(() => {
       if (this.press !== press || press.cancelled) return;
       press.holding = true;
-      this.rotate(press.direction, 3.6, press.gearIndex);
+      this.rotate(press.direction, 3.6);
       press.repeat = window.setInterval(() => {
-        if (this.press === press && !press.cancelled) this.rotate(press.direction, 3.6, press.gearIndex);
+        if (this.press === press && !press.cancelled) this.rotate(press.direction, 3.6);
       }, 100);
     }, 180);
   }
@@ -247,7 +246,7 @@ export class GlobeRollControls {
     event.stopPropagation();
     const click = !press.holding && !press.cancelled;
     this.stop();
-    if (click) this.rotate(press.direction, 15, press.gearIndex);
+    if (click) this.rotate(press.direction, 15);
   }
 
   private stop(): void {

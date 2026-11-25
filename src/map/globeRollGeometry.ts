@@ -85,7 +85,7 @@ export function globeRollLayout(state: GlobeRollState): GlobeRollLayout {
   const gap = 10 * scale;
   const width = gearSize;
   const height = gearSize * 2 + gap;
-  const left = state.w / 2 + metrics.edgePitchRadius - gearSize * 0.105;
+  const left = state.w / 2 + metrics.edgePitchRadius - gearSize * 0.105 - 4 * scale;
   const top = state.h / 2 - height / 2;
   const edgeSize = metrics.edgeSize;
   const edgeLeft = state.w / 2 - edgeSize / 2 + 1;

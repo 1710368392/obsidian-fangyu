@@ -38,6 +38,7 @@ ok(!globeRollLayout({ globeActive: true, w: 1828, h: 972, zoom: 3.3, exporting: 
 
 const radius = globeRadius(3.3);
 const metrics = edgeGearMetrics(radius, low.scale);
+ok(near(low.left, 1828 / 2 + metrics.edgePitchRadius - low.gearSize * 0.105 - 4 * low.scale), "小齿轮整体向左移动 4px");
 ok(GLOBE_ROLL_ARC_SPAN === 90, "齿弧固定为半球一半的 90°");
 ok(near(metrics.edgeSize * 0.482, radius), "齿弧中心线与球体边缘重合");
 ok(near(low.edgeLeft, 1828 / 2 - low.edgeSize / 2 + 1), "齿弧整体向右移动 1px");
