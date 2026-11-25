@@ -1,6 +1,6 @@
-/** 球面地形的 GPU 版：一次全屏三角形，片元里做正交反投影，直接采样
- *  全球/亚洲两张晕渲纹理（带 mipmap 与各向异性），输出预乘 alpha 的 RGBA，
- *  再乘到 Canvas 2D 画布上。拖拽时也是全分辨率，不再降档。
+/** 球面地形的 GPU 版：一次全屏三角形，片元里做透视反投影并采样离线晕渲。
+ *  在现有真实地形颜色上叠加屏幕空间相机光，让山脊明暗随观察方向变化；
+ *  不新增高程／法线资产，CPU 回退仍使用原彩色晕渲。
  *
  *  WebGL2 不可用、着色器失败或纹理超限时返回 false，调用方退回 CPU 版
  *  （globeTerrain.ts），功能不受影响。
@@ -39,6 +39,7 @@ uniform vec3 u_forward;
 uniform float u_perspective;
 /** 0 = 全球 wrap 层；1 = 矩形细节层；2 = 带极区扇区的南极瓦片；3 = Cube 面 */
 uniform float u_mode;
+uniform vec2 u_texelSize;
 uniform float u_cubeFace;
 uniform vec4 u_bounds;
 uniform vec2 u_detailY;
@@ -78,6 +79,21 @@ float cubeOwner(vec3 d) {
   return d.z >= 0.0 ? 4.0 : 5.0;
 }
 
+vec4 cameraRelief(vec4 c, vec2 uv) {
+  if (c.a < 0.01) return c;
+  vec4 cx = texture2D(u_tex, uv + vec2(u_texelSize.x, 0.0));
+  vec4 cy = texture2D(u_tex, uv + vec2(0.0, u_texelSize.y));
+  float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float gx = dot(cx.rgb - c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float gy = dot(cy.rgb - c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  vec3 normal = normalize(vec3(-gx * 7.0, -gy * 7.0, 1.0));
+  vec3 lightCamera = normalize(vec3(-0.42, 0.52, 0.74));
+  float hs = max(0.0, dot(normal, lightCamera));
+  float shade = 0.78 + 0.22 * smoothstep(0.05, 0.95, hs);
+  c.rgb = mix(c.rgb, vec3(luma), 0.06) * shade;
+  return c;
+}
+
 void main() {
   vec2 p = (gl_FragCoord.xy - u_res * 0.5) / u_R;
   float r2 = dot(p, p);
@@ -100,7 +116,8 @@ void main() {
   vec4 c;
   if (u_mode < 0.5) {
     if (lat < -85.05112878 || lat > 85.05112878) discard;
-    c = texture2D(u_tex, vec2((lng + 180.0) / 360.0, my));
+    vec2 uv = vec2((lng + 180.0) / 360.0, my);
+    c = cameraRelief(texture2D(u_tex, uv), uv);
   } else if (u_mode < 2.5) {
     if (lng < u_bounds.x || lng > u_bounds.y || lat < u_bounds.z || lat > u_bounds.w) discard;
     vec2 uv;
@@ -119,7 +136,7 @@ void main() {
         (my - u_detailY.x) / (u_detailY.y - u_detailY.x)
       );
     }
-    c = texture2D(u_tex, uv);
+    c = cameraRelief(texture2D(u_tex, uv), uv);
     float edge = min(min(lng - u_bounds.x, u_bounds.y - lng), min(lat - u_bounds.z, u_bounds.w - lat));
     float t = u_feather > 0.0001 ? clamp(edge / u_feather, 0.0, 1.0) : 1.0;
     c.a *= u_fade * t * t * (3.0 - 2.0 * t);
@@ -128,7 +145,7 @@ void main() {
     if (abs(cubeOwner(d) - u_cubeFace) > 0.1) discard;
     vec2 uv = cubeUV(u_cubeFace, d);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
-    c = texture2D(u_tex, uv);
+    c = cameraRelief(texture2D(u_tex, uv), uv);
     c.a *= u_fade;
   }
   if (c.a <= 0.0) discard;
@@ -156,6 +173,7 @@ let loc: {
   forward: WebGLUniformLocation | null;
   perspective: WebGLUniformLocation | null;
   mode: WebGLUniformLocation | null;
+  texelSize: WebGLUniformLocation | null;
   cubeFace: WebGLUniformLocation | null;
   bounds: WebGLUniformLocation | null;
   detailY: WebGLUniformLocation | null;
@@ -253,6 +271,7 @@ function init(): boolean {
       forward: g.getUniformLocation(p, "u_forward"),
       perspective: g.getUniformLocation(p, "u_perspective"),
       mode: g.getUniformLocation(p, "u_mode"),
+      texelSize: g.getUniformLocation(p, "u_texelSize"),
       cubeFace: g.getUniformLocation(p, "u_cubeFace"),
       bounds: g.getUniformLocation(p, "u_bounds"),
       detailY: g.getUniformLocation(p, "u_detailY"),
@@ -399,7 +418,16 @@ export function drawGlobeTerrainGL(
     if (!gTex) return fail("texture");
     passes.push({ layer: global, tex: gTex, mode: 0 });
   }
-  // 先收集细节层，再决定哪些真的需要画
+  // Cube 是完整球面打底，必须先于中国 z9 / 用户大洲包；否则不透明 Cube
+  // 会把已经画好的区域细节整层盖住。
+  for (const l of layers) {
+    if (!("face" in l.meta)) continue;
+    const a = l.alpha ?? 0.92;
+    if (a <= 0.004) continue;
+    const tex = upload(l.image, { width: l.meta.size, height: l.meta.size }, 4096, false, (l as CubeLayer).id);
+    if (tex) passes.push({ layer: l, tex, mode: 3 });
+  }
+  // 区域细节叠在 Cube 之上；旧 Mercator 回退仍保持全球层在前的顺序。
   const details: TerrainLayer[] = [];
   for (const l of layers) {
     if (!isTerrainLayer(l)) continue;
@@ -427,13 +455,6 @@ export function drawGlobeTerrainGL(
     const tex = upload(l.image, l.meta, 3072, false, l.id ?? `detail:${i}`);
     const mode = l.meta.polarEdgeLat != null && l.meta.polarEdgeY != null ? 2 : 1;
     if (tex) passes.push({ layer: l, tex, mode });
-  }
-  for (const l of layers) {
-    if (!("face" in l.meta)) continue;
-    const a = l.alpha ?? 0.92;
-    if (a <= 0.004) continue;
-    const tex = upload(l.image, { width: l.meta.size, height: l.meta.size }, 4096, false, (l as CubeLayer).id);
-    if (tex) passes.push({ layer: l, tex, mode: 3 });
   }
   // 一层都没绑上（只有纯海块 / 纹理超限）：这一帧不画地形，交给下一帧
   if (!passes.length) return false;
@@ -483,7 +504,12 @@ export function drawGlobeTerrainGL(
       gl.uniform3f(loc.forward, basis.forward.x, basis.forward.y, basis.forward.z);
       gl.uniform1f(loc.perspective, cam.perspective ?? 0);
       gl.uniform1f(loc.mode, pass.mode);
-      gl.uniform1f(loc.cubeFace, pass.mode === 3 ? cubeFaceIndex((pass.layer as CubeLayer).meta.face) : 0);
+      const terrainMeta = pass.mode === 3
+        ? { width: (pass.layer as CubeLayer).meta.size, height: (pass.layer as CubeLayer).meta.size }
+        : (pass.layer as TerrainLayer).meta;
+      gl.uniform2f(loc.texelSize, 1 / terrainMeta.width, 1 / terrainMeta.height);
+      const cubeFace = pass.mode === 3 ? (pass.layer as CubeLayer).meta.face : null;
+      gl.uniform1f(loc.cubeFace, pass.mode === 3 ? cubeFaceIndex(cubeFace!) : 0);
       if (pass.mode === 1) {
         const meta = (pass.layer as TerrainLayer).meta;
         const b = meta.bounds!;

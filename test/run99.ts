@@ -146,8 +146,16 @@ storeCase()
   })
   .finally(() => {
     const shader = readFileSync("src/map/render/globeTerrainGL.ts", "utf8");
+    const actualCube = JSON.parse(readFileSync("data/terrain/cube.json", "utf8"));
+    ok(isCubeManifest(actualCube), "生产 Cube 清单通过严格校验");
 ok(shader.includes("float cubeOwner(vec3 d)"), "Cube shader 有明确面归属函数");
 ok(shader.includes("abs(cubeOwner(d) - u_cubeFace) > 0.1"), "Cube shader 拒绝非所属面，防止多面叠印");
+const cubePassAt = shader.indexOf('if (!("face" in l.meta)) continue;');
+const detailPassAt = shader.indexOf("const details: TerrainLayer[] = [];");
+ok(cubePassAt >= 0 && detailPassAt > cubePassAt, "Cube 打底先于区域地形，避免 z9 被不透明 Cube 覆盖");
+ok(shader.includes("vec4 cameraRelief(vec4 c, vec2 uv)"), "地形 shader 使用屏幕空间梯度做相机跟随补光");
+ok(shader.includes("uniform vec2 u_texelSize;"), "补光 shader 知道当前纹理像素尺寸");
+ok(shader.includes("vec3(-0.42, 0.52, 0.74)"), "相机跟随光方向与纸本样张一致");
 
 console.log(`第 99 组：Cube 地形（${pass} 项通过，${fail} 项失败）`);
     if (fail) process.exit(1);
