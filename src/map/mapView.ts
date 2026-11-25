@@ -101,6 +101,7 @@ import {
   orientationFromGeo,
   qNormalize,
   qSlerp,
+  rollOrientation,
   trackballRotate,
   vectorGeo,
   type GlobeQuaternion,
@@ -1048,6 +1049,8 @@ export class FangyuMapView extends ItemView {
       } else if (!mod && !ev.altKey && key === " ") {
         // 播放头：空格播放/暂停
         this.togglePlay();
+      } else if (!mod && !ev.altKey && this.globeActive && (key === "[" || key === "]")) {
+        this.rollGlobe(key === "[" ? 1 : -1);
       } else if (!mod && key === "ArrowLeft") {
         this.stepYear(ev.shiftKey ? -1 : -0.1); // Shift = 整年，否则 0.1 年（细到月）
       } else if (!mod && key === "ArrowRight") {
@@ -3157,6 +3160,7 @@ export class FangyuMapView extends ItemView {
       cycleHistoryScope: () => this.cycleHistoryScope(),
       openHistoryEvents: () => this.openHistoryEvents(),
       toggleGraticule: () => this.toggleGraticule(),
+      rollGlobe: (direction) => this.rollGlobe(direction),
       toggleProvinceTiers: () => this.toggleProvinceTiers(),
       togglePlaceLabels: () => this.togglePlaceLabels(),
       toggleSound: () => this.toggleSound(),
@@ -5056,6 +5060,13 @@ export class FangyuMapView extends ItemView {
   rotateGlobe(dx: number, dy: number): void {
     this.orientation = trackballRotate(this.orientation, dx, dy, globeRadius(this.zoom));
     this.syncCenterFromOrientation();
+  }
+
+  rollGlobe(direction: -1 | 1): void {
+    if (!this.globeActive) return;
+    this.orientation = rollOrientation(this.orientation, direction);
+    this.syncCenterFromOrientation();
+    this.invalidate();
   }
 
   anchorGlobe(before: { lng: number; lat: number }, after: { lng: number; lat: number }): void {
@@ -8172,7 +8183,10 @@ private gridBreath(): number {
         const doc: unknown = JSON.parse(raw);
         if (!isTerrainTileSet(doc)) throw new Error("tiles.json 结构不对");
         const tiles = this.terrainCubeActive
-          ? doc.tiles.filter((t) => !String((t as typeof t & { group?: string }).group || "").startsWith("world-z"))
+          ? doc.tiles.filter((t) => {
+              const group = String((t as typeof t & { group?: string }).group || "");
+              return !group.startsWith("world-z") || group === "world-z7";
+            })
           : doc.tiles;
         sources.push({ dir, tiles });
       } catch (e) {
@@ -8222,7 +8236,14 @@ private gridBreath(): number {
     }
     // preferPxPerDeg 必须和 terrainSet() 的 pick 同源：队列里先加载的那层，
     // 就是这一帧真正要画的那层，否则拖动时它永远慢半拍。
-    this.terrainTiles.sync(this.globeCam(), this.w, this.h, !this.rotating, this.screenPxPerDeg() * 0.85);
+    this.terrainTiles.sync(
+      this.globeCam(),
+      this.w,
+      this.h,
+      !this.rotating,
+      this.screenPxPerDeg() * 0.85,
+      cubeActive ? new Set(["world-z7", "china-z9"]) : undefined
+    );
   }
 
   /** 安装/卸载地形包后：丢掉全部瓦片与 GL 纹理，下一帧按新清单重读。 */
@@ -8330,8 +8351,8 @@ private gridBreath(): number {
     if (this.globeActive && this.terrainCube?.hasBaseCoverage()) {
       const cube = this.terrainCube.loadedLayers(this.globeCam());
       const regional = legacyTiles.filter((l) => {
-        const meta = l.meta as unknown as { group?: string; pack?: string };
-        return String(meta.group || "").startsWith("china-z") || !!meta.pack;
+        const group = String(l.meta.group ?? "");
+        return group === "world-z7" || group.startsWith("china-z") || !!l.meta.pack;
       });
       return [...cube, ...regional].map((l) => ({
         ...l,

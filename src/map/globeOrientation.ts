@@ -162,6 +162,12 @@ export function trackballRotate(q: GlobeQuaternion, dx: number, dy: number, radi
   return qNormalize(qMultiply(q, delta));
 }
 
+export const GLOBE_ROLL_STEP = Math.PI / 36;
+
+export function rollOrientation(q: GlobeQuaternion, direction: -1 | 1, step = GLOBE_ROLL_STEP): GlobeQuaternion {
+  return qNormalize(qMultiply(q, qAxis(0, 0, 1, -direction * step)));
+}
+
 export function rotationBetween(from: GlobeVec3, to: GlobeVec3): GlobeQuaternion {
   const a = normalize(from);
   const b = normalize(to);

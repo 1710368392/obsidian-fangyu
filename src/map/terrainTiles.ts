@@ -174,7 +174,8 @@ export function selectTerrainTiles(
   cam: GlobeCam,
   w: number,
   h: number,
-  preferPxPerDeg = 0
+  preferPxPerDeg = 0,
+  requiredGroups: ReadonlySet<string> = new Set()
 ): TerrainTileRef[] {
   const viewDeg = globeViewRadiusDeg(cam, w, h);
   const view = viewDeg + Math.max(2, viewDeg * 0.15);
@@ -194,19 +195,25 @@ export function selectTerrainTiles(
     else groups.set(density, [hit]);
   }
   const densities = [...groups.keys()];
-  const active = preferPxPerDeg > 0 ? pickTerrainDensity(preferPxPerDeg, densities) : densities.at(-1);
-  if (active == null || !groups.has(active)) return [];
+  const active = new Set<number>();
+  const preferred = preferPxPerDeg > 0 ? pickTerrainDensity(preferPxPerDeg, densities) : densities.at(-1);
+  if (preferred != null) active.add(preferred);
+  for (const [density, hits] of groups) {
+    if (hits.some((hit) => requiredGroups.has(hit.ref.meta.group ?? ""))) active.add(density);
+  }
+  if (!active.size && densities.length) active.add(densities[densities.length - 1]);
 
   const out: TerrainTileRef[] = [];
   const seen = new Set<string>();
-  const activeHits = groups.get(active)!.sort((a, b) => a.d - b.d);
-  for (const hit of activeHits) {
-    if (seen.has(hit.ref.id)) continue;
-    seen.add(hit.ref.id);
-    out.push(hit.ref);
+  for (const density of [...active].sort((a, b) => a - b)) {
+    for (const hit of groups.get(density)!.sort((a, b) => a.d - b.d)) {
+      if (seen.has(hit.ref.id)) continue;
+      seen.add(hit.ref.id);
+      out.push(hit.ref);
+    }
   }
   for (const density of densities.sort((a, b) => b - a)) {
-    if (density === active) continue;
+    if (active.has(density)) continue;
     const prefetch = groups.get(density)!.sort((a, b) => a.d - b.d).slice(0, 2);
     for (const hit of prefetch) {
       if (seen.has(hit.ref.id)) continue;
@@ -297,9 +304,9 @@ export class TerrainTileStore {
     return out;
   }
 
-  sync(cam: GlobeCam, w: number, h: number, allowEvict = true, preferPxPerDeg = 0): void {
+  sync(cam: GlobeCam, w: number, h: number, allowEvict = true, preferPxPerDeg = 0, requiredGroups: ReadonlySet<string> = new Set()): void {
     if (!this.refs.length) return;
-    const visible = selectTerrainTiles(this.refs, cam, w, h, preferPxPerDeg);
+    const visible = selectTerrainTiles(this.refs, cam, w, h, preferPxPerDeg, requiredGroups);
     const visibleIds = new Set(visible.map((r) => r.id));
     const retained = allowEvict
       ? visibleIds

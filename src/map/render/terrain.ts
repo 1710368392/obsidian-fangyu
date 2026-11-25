@@ -35,6 +35,8 @@ export interface TerrainMeta {
   tile?: boolean;
   /** 所属数据包（内置留空） */
   pack?: string;
+  /** 构建分组，例如 world-z7 / china-z9。 */
+  group?: string;
 }
 
 export interface TerrainLayer {

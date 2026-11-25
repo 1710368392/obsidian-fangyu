@@ -107,6 +107,32 @@ const meta = (west: number, east: number, south: number, north: number, extra: P
   ok(many.every((r) => terrainDensity(r.meta) === 91), "返回的仍是绘制端要用的密度层");
 }
 
+// Cube 模式：世界 z7 与中国 z9 可按区域同时加载
+{
+  const refs: TerrainTileRef[] = [
+    {
+      id: "world",
+      dir: "d",
+      meta: meta(90, 112.5, 22.5, 33.7, { file: "world-z7.webp", zoom: 7, group: "world-z7" }),
+    },
+    {
+      id: "worldHome",
+      dir: "d",
+      meta: meta(-22.5, 0, 7.5, 18.7, { file: "world-z7-home.webp", zoom: 7, group: "world-z7" }),
+    },
+    {
+      id: "china",
+      dir: "d",
+      meta: meta(101.25, 106.875, 27.059, 31.952, { file: "china-z9.webp", zoom: 9, minZoom: 8.2, maxZoom: 12, group: "china-z9" }),
+    },
+  ];
+  const cam = { lng: 105, lat: 30, zoom: 9.5, w: 1920, h: 1080 };
+  const hit = selectTerrainTiles(refs, cam, 1920, 1080, 327.8, new Set(["world-z7", "china-z9"]));
+  ok(hit.some((ref) => ref.id === "world") && hit.some((ref) => ref.id === "china"), "高缩放同时加载世界 z7 与中国 z9", hit.map((ref) => ref.id).join(","));
+  const abroad = selectTerrainTiles(refs, { lng: 0, lat: 20, zoom: 9.5, w: 1920, h: 1080 }, 1920, 1080, 327.8, new Set(["world-z7", "china-z9"]));
+  ok(abroad.some((ref) => ref.id === "worldHome") && !abroad.some((ref) => ref.id === "china"), "国外只加载可见世界 z7，不强行加载中国 z9", abroad.map((ref) => ref.id).join(","));
+}
+
 // 绘制端与加载端共用选档
 {
   const densities = [22.75, 45.5, 91];

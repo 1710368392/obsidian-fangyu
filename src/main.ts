@@ -794,6 +794,18 @@ export default class FangyuPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "roll-globe-ccw",
+      name: "球体逆时针旋转 5°",
+      callback: () => void this.mapView().then((v) => v?.rollGlobe(1)),
+    });
+
+    this.addCommand({
+      id: "roll-globe-cw",
+      name: "球体顺时针旋转 5°",
+      callback: () => void this.mapView().then((v) => v?.rollGlobe(-1)),
+    });
+
+    this.addCommand({
       id: "toggle-province-labels",
       name: "切换省名分层显示（大盘省常显 / 小盘省随缩放淡入）",
       callback: async () => {

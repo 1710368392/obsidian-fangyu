@@ -4,12 +4,14 @@ import {
   basisFromQuaternion,
   dot,
   geoVector,
+  GLOBE_ROLL_STEP,
   orientationFromGeo,
   qAxis,
   qIdentity,
   qMultiply,
   qNormalize,
   qSlerp,
+  rollOrientation,
   rotateVector,
   trackballRotate,
   vectorGeo,
@@ -64,6 +66,23 @@ const rolled = qMultiply(qAxis(0, 0, 1, 0.7), eq);
 const rolledCenter = vectorGeo(basisFromQuaternion(rolled).forward);
 ok(near(rolledCenter.lng, 0, 1e-6) && near(rolledCenter.lat, 0, 1e-6), "纯 roll 不改变相机中心");
 ok(!nearVec(basisFromQuaternion(rolled).right, basisFromQuaternion(eq).right), "roll 改变相机 right/up 基");
+
+for (const [lng, lat] of [[105, 35], [0, 90], [0, -90]] as Array<[number, number]>) {
+  const q = orientationFromGeo(lng, lat);
+  const ccw = rollOrientation(q, 1);
+  const restored = rollOrientation(ccw, -1);
+  ok(near(Math.hypot(ccw.x, ccw.y, ccw.z, ccw.w), 1, 1e-9), `roll 结果归一化 ${lng},${lat}`);
+  ok(nearVec(basisFromQuaternion(ccw).forward, basisFromQuaternion(q).forward, 1e-6), `roll 不改变中心 ${lng},${lat}`);
+  ok(nearVec(restored, q, 1e-6), `顺逆 roll 互为逆操作 ${lng},${lat}`);
+}
+const rollCam = { lng: 0, lat: 0, zoom: 4.4, w: 1200, h: 800, orientation: eq, perspective: 3 };
+const rollPoint = globeProject(10, 0, rollCam);
+const ccwPoint = globeProject(10, 0, { ...rollCam, orientation: rollOrientation(eq, 1) });
+const cwPoint = globeProject(10, 0, { ...rollCam, orientation: rollOrientation(eq, -1) });
+const screenAngle = (point: { x: number; y: number }) => Math.atan2(-(point.y - rollCam.h / 2), point.x - rollCam.w / 2);
+ok(screenAngle(ccwPoint) > screenAngle(rollPoint), "逆时针 roll 使图案在屏幕逆时针转动");
+ok(screenAngle(cwPoint) < screenAngle(rollPoint), "顺时针 roll 使图案在屏幕顺时针转动");
+ok(near(GLOBE_ROLL_STEP, Math.PI / 36), "每次 roll 固定为 5°");
 
 const before = { lng: 20, lat: 10 };
 const after = { lng: 24, lat: 13 };
