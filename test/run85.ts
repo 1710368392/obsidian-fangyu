@@ -161,6 +161,8 @@ const meta: TerrainMeta = {
   const flatRender = fs.readFileSync("src/map/render/flatRender.ts", "utf8");
   ok(flatRender.includes('ctx.clip(land, "evenodd")'), "平面地形裁到矢量陆地，避免羽化 alpha 在海上形成灰边");
   ok(flatRender.includes("const land = frameLand ?? o.all"), "世界轮廓未就绪时地形仍裁到中国陆地");
+  ok(!flatRender.includes("HALO_SOLID"), "平面中国海岸不再叠加白衬底，避免厚灰边");
+  ok(flatRender.includes("ctx.lineWidth = 0.85 * p.unit / scale"), "中国海岸保持低对比单层细线");
 }
 
 console.log(`\n地形晕渲：${pass} 项通过，${fail} 项失败`);

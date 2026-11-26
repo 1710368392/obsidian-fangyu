@@ -4,7 +4,7 @@ import { OutlineLevels } from "../../settings";
 import { Outline } from "../outline";
 import { Admin2Data, Admin3Block } from "../remoteOutline";
 import { MIN_PROVINCE_PX, MODERN_YEAR } from "../lod";
-import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, HALO_SOLID, LAND, SEA, admin1Border } from "../palette";
+import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, LAND, SEA, admin1Border } from "../palette";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
@@ -146,7 +146,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.fillStyle = LAND;
         ctx.fill(path, "evenodd");
         ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 1.6 * p.unit / scale;
+        ctx.lineWidth = 0.9 * p.unit / scale;
         ctx.stroke(path);
         // 省内还想看市/县界：裁剪在省的范围里，省外的不会漏出来
         if (lv.admin3 && p.admin3) {
@@ -199,7 +199,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.fill(shell, "evenodd");
         if (lv.country) {
           ctx.strokeStyle = COAST_CN;
-          ctx.lineWidth = 1.6 * p.unit / scale;
+          ctx.lineWidth = 0.9 * p.unit / scale;
           ctx.stroke(shell);
         }
         if (fc1 && lv.admin1) {
@@ -348,13 +348,12 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.fill(frameLand, "evenodd");
 
         if (lv0.continent) {
-          // 世界海岸白衬底 + 加粗（同球面）
-          ctx.strokeStyle = HALO;
-          ctx.lineWidth = 2.1 * p.unit / scale;
-          ctx.stroke(frameLand);
+          ctx.save();
+          ctx.globalAlpha = 0.65;
           ctx.strokeStyle = COAST_WORLD;
-          ctx.lineWidth = 1.2 * p.unit / scale;
+          ctx.lineWidth = 0.75 * p.unit / scale;
           ctx.stroke(frameLand);
+          ctx.restore();
         }
         if (lv0.country) {
           ctx.strokeStyle = admin1Border(0.7);
@@ -556,21 +555,19 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
       }
     }
 
-    // 海岸线：开「国」时加粗；只开「省」时细描（否则陆地悬空）；全关不画
+    // 海岸线：只保留一层低对比细线，白衬底会在海面形成锯齿灰边。
+    ctx.save();
+    ctx.globalAlpha = 0.75;
     if (lv.country) {
-      // 中国海岸：白衬底 3.4→2.6、线 1.7→1.5（R4.2 收敛）——
-      // 强调靠颜色深浅，不靠粗细硬压；与外国海岸 1.0 在 1.0–1.5 汇合
-      ctx.strokeStyle = HALO_SOLID;
-      ctx.lineWidth = 2.6 * p.unit / scale;
-      ctx.stroke(o.country);
       ctx.strokeStyle = COAST_CN;
-      ctx.lineWidth = 1.5 * p.unit / scale;
+      ctx.lineWidth = 0.85 * p.unit / scale;
       ctx.stroke(o.country);
     } else if (lv.admin1) {
-      ctx.strokeStyle = "#a49b8b";
-      ctx.lineWidth = 1.1 * p.unit / scale;
+      ctx.strokeStyle = COAST_CN;
+      ctx.lineWidth = 0.8 * p.unit / scale;
       ctx.stroke(o.country);
     }
+    ctx.restore();
     ctx.restore();
   }
 
