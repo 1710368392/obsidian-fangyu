@@ -54,6 +54,8 @@ def _session():
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH, lighting_metadata
+
 ROOT = Path(__file__).resolve().parent.parent
 TILE = 256
 EARTH_M = 40075016.686
@@ -156,8 +158,8 @@ def hillshade(
 ):
     """按 Web Mercator 像素空间计算山体阴影，返回 RGB。
 
-    画风（样张 D）：高程分层设色打底，四方向光柔和叠加，再压陡坡与低地。
-    分层设色让高原/山地一眼可读，多方向光保证坡向都不断黑，低地回到纸色。
+    画风（样张 D）：高程分层设色打底，单一西北固定光（315°/45°）烘焙，再压陡坡与低地。
+    分层设色让高原/山地一眼可读，固定光保留稳定坡向，低地回到纸色。
 
     norm：跨块统一的分位区间；瓦片模式必须先算全局 2/98，避免拼块明暗不一。
     stats=True 时只返回陆地 hs 抽样值，供第一遍统计使用。
@@ -197,13 +199,8 @@ def hillshade(
     e = np.clip(land, 0, 5000)
     rgb = np.stack([np.interp(e, stops_e, stops_c[:, i]) for i in range(3)], axis=-1)
 
-    # 四方向光：单方向会有一半山坡死黑，四盏叠起来山形完整
-    hs = (
-        0.34 * shade(315, 45)
-        + 0.22 * shade(45, 40)
-        + 0.22 * shade(135, 35)
-        + 0.22 * shade(225, 40)
-    )
+    # 单一固定方向光：运行时不再叠加相机自由光，坡向只由 DEM 与烘焙光决定。
+    hs = shade(FIXED_LIGHT_AZIMUTH, FIXED_LIGHT_ALTITUDE)
     landm = land > 0
     if stats:
         vals = hs[landm]
@@ -485,7 +482,13 @@ def run_tiles(args) -> None:
             print(f"  块 {i}/{len(blocks)}，已写 {len(entries)}（跳过纯海 {skipped}）")
 
     manifest = out_dir / "tiles.json"
-    doc = {"version": 1, "tiles": [], "source": "AWS Terrain Tiles（公有领域高程）", "license": "hillshade generated for Fangyu"}
+    doc = {
+        "version": 1,
+        "tiles": [],
+        "source": "AWS Terrain Tiles（公有领域高程）",
+        "license": "hillshade generated for Fangyu",
+        "lighting": lighting_metadata(),
+    }
     if manifest.exists():
         try:
             old = json.loads(manifest.read_text(encoding="utf-8"))
@@ -535,6 +538,7 @@ def write_pack(out_dir: Path, args, entries: list[dict]) -> None:
         "name": args.pack_name or args.tag,
         "zoom": args.zoom,
         "bytes": offset,
+        "lighting": lighting_metadata(),
         "tiles": header_tiles,
     }
     h = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -614,6 +618,7 @@ def main() -> None:
         "bounds": bounds,
         "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
         "license": "public domain elevation; rendered hillshade generated for Fangyu",
+        "lighting": lighting_metadata(),
     }
     if args.wrap:
         meta["wrap"] = True

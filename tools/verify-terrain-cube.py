@@ -127,6 +127,11 @@ def verify_manifest(doc: dict, manifest_path: Path, size: int | None) -> tuple[i
     require(isinstance(norm, list) and len(norm) == 2, "norm must be [lo,hi]")
     require(all(isinstance(v, (int, float)) and math.isfinite(v) for v in norm), "norm must be finite")
     require(float(norm[0]) < float(norm[1]), "norm lo must be below hi")
+    lighting = doc.get("lighting")
+    require(isinstance(lighting, dict), "missing fixed-light metadata")
+    require(lighting.get("type") == "fixed", "terrain lighting must be fixed")
+    close(float(lighting.get("azimuth", math.nan)), CUBE.FIXED_LIGHT_AZIMUTH, 1e-12, "fixed-light azimuth")
+    close(float(lighting.get("altitude", math.nan)), CUBE.FIXED_LIGHT_ALTITUDE, 1e-12, "fixed-light altitude")
     text = json.dumps(doc, ensure_ascii=False)
     for token in (
         "Pritchard et al.",

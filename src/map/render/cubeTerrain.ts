@@ -1,5 +1,5 @@
 import type { GlobeCam } from "../globe";
-import type { TerrainLayer } from "./terrain";
+import type { TerrainLayer, TerrainLighting } from "./terrain";
 
 export type GlobeTerrainLayer = TerrainLayer | CubeLayer;
 
@@ -23,6 +23,7 @@ export interface CubeManifest {
   license: string;
   attribution: string;
   norm?: [number, number];
+  lighting?: TerrainLighting;
   generatedAt?: string;
   sourceSha256?: string;
   faceOrder?: CubeFace[];

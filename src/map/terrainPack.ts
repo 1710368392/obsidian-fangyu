@@ -11,7 +11,7 @@
  *  不碰用户笔记；卸载只删这个目录。
  */
 import type { App } from "obsidian";
-import { isTerrainMeta, type TerrainTileMeta } from "./render/terrain";
+import { isTerrainMeta, type TerrainLighting, type TerrainTileMeta } from "./render/terrain";
 
 export const PACK_FORMAT = "fangyu-terrain-pack/1";
 export const REGIONS_FORMAT = "fangyu-terrain-regions/1";
@@ -32,6 +32,7 @@ export interface TerrainPackDoc {
   name: string;
   zoom: number;
   bytes: number;
+  lighting?: TerrainLighting;
   tiles: TerrainPackTile[];
 }
 

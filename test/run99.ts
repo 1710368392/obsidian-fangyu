@@ -147,23 +147,26 @@ storeCase()
   .finally(() => {
     const shader = readFileSync("src/map/render/globeTerrainGL.ts", "utf8");
     const actualCube = JSON.parse(readFileSync("data/terrain/cube.json", "utf8"));
+    const actualTiles = JSON.parse(readFileSync("data/terrain/tiles.json", "utf8"));
+    const actualWorld = JSON.parse(readFileSync("data/terrain/world.json", "utf8"));
     ok(isCubeManifest(actualCube), "生产 Cube 清单通过严格校验");
+    ok(actualCube.lighting?.type === "fixed" && actualCube.lighting?.azimuth === 315 && actualCube.lighting?.altitude === 45, "生产 Cube 资产记录固定 315°/45° 光源");
+    ok(actualTiles.lighting?.type === "fixed" && actualTiles.lighting?.azimuth === 315 && actualTiles.lighting?.altitude === 45, "生产瓦片清单记录固定 315°/45° 光源");
+    ok(actualWorld.lighting?.type === "fixed" && actualWorld.lighting?.azimuth === 315 && actualWorld.lighting?.altitude === 45, "全球回退资产记录固定 315°/45° 光源");
 ok(shader.includes("float cubeOwner(vec3 d)"), "Cube shader 有明确面归属函数");
 ok(shader.includes("abs(cubeOwner(d) - u_cubeFace) > 0.1"), "Cube shader 拒绝非所属面，防止多面叠印");
 const cubePassAt = shader.indexOf('if (!("face" in l.meta)) continue;');
 const detailPassAt = shader.indexOf("const details: TerrainLayer[] = [];");
 ok(cubePassAt >= 0 && detailPassAt > cubePassAt, "Cube 打底先于区域地形，避免 z9 被不透明 Cube 覆盖");
-ok(shader.includes("const RELIEF_FRAG"), "地形补光使用独立后处理 shader");
-const terrainFrag = shader.slice(shader.indexOf("const FRAG"), shader.indexOf("const RELIEF_FRAG"));
-ok(!terrainFrag.includes("cameraRelief"), "颜色 pass 不重复补光");
-ok(shader.includes("float alphaWeight(vec4 c)"), "补光邻域按透明度加权，忽略隐藏 RGB");
-ok(shader.includes("float supportX = min(") && shader.includes("float supportY = min("), "海岸两侧缺少支撑时抑制梯度");
-ok(shader.includes("-gx * 3.5, -gy * 3.5"), "补光增益从 7.0 降到 3.5");
-ok(shader.includes("0.84 + 0.16 * smoothstep"), "补光对比度收敛到 16%");
-ok(!shader.includes("u_texelSize"), "后处理使用最终屏幕像素尺寸，不再依赖源纹理 metadata");
-ok(shader.includes("if (!applyRelief(out))"), "所有地形层合成后只应用一次补光");
-ok(shader.includes('outCtx.globalCompositeOperation = "copy"'), "补光结果替换原始合成缓存，静止帧不重复计算");
-ok(shader.includes("vec3(-0.42, 0.52, 0.74)"), "相机跟随光方向与纸本样张一致");
+ok(!shader.includes("cameraRelief"), "运行时不再叠加自由光，阴影只来自固定方向烘焙");
+ok(!shader.includes("u_texelSize"), "颜色采样不依赖源纹理梯度尺寸");
+const terrainBuilder = readFileSync("tools/build-terrain.py", "utf8");
+const cubeBuilder = readFileSync("tools/build-terrain-cube.py", "utf8");
+const lighting = readFileSync("tools/terrain_lighting.py", "utf8");
+ok(lighting.includes("FIXED_LIGHT_AZIMUTH = 315.0") && lighting.includes("FIXED_LIGHT_ALTITUDE = 45.0"), "固定光源参数只有一个真源");
+ok(terrainBuilder.includes("from terrain_lighting import") && cubeBuilder.includes("from terrain_lighting import"), "世界与南极构建脚本共享光源参数");
+ok(terrainBuilder.includes("hs = shade(FIXED_LIGHT_AZIMUTH, FIXED_LIGHT_ALTITUDE)"), "世界地形只烘焙单一方向光");
+ok(cubeBuilder.includes("hs = light(FIXED_LIGHT_AZIMUTH, FIXED_LIGHT_ALTITUDE)"), "南极地形只烘焙单一方向光");
 
 console.log(`第 99 组：Cube 地形（${pass} 项通过，${fail} 项失败）`);
     if (fail) process.exit(1);

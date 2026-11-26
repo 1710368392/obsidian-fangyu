@@ -19,6 +19,11 @@
       },
       "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
       "license": "public domain elevation; rendered hillshade generated for Fangyu",
+      "lighting": {
+        "type": "fixed",
+        "azimuth": 315.0,
+        "altitude": 45.0
+      },
       "wrap": true
     }
   ],

@@ -21,6 +21,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
+from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH, lighting_metadata
+
 ROOT = Path(__file__).resolve().parent.parent
 TERRAIN_DIR = ROOT / "data" / "terrain"
 TILES_MANIFEST = TERRAIN_DIR / "tiles.json"
@@ -329,7 +331,7 @@ def antarctic_shade(
     norm: tuple[float, float] | None,
     stats: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Bedmap3 hillshade in cube-pixel neighborhoods, measured in EPSG:3031 metres."""
+    """Bedmap3 fixed-light hillshade in cube-pixel neighborhoods, measured in EPSG:3031 metres."""
     x = np.zeros_like(elev, dtype=np.float32)
     y = np.zeros_like(elev, dtype=np.float32)
     px, py = project(lat[valid], lng[valid])
@@ -352,7 +354,7 @@ def antarctic_shade(
         az, alt = math.radians(az_deg), math.radians(alt_deg)
         return math.sin(alt) * np.cos(slope) + math.cos(alt) * np.sin(slope) * np.cos(az - aspect)
 
-    hs = 0.34 * light(315, 45) + 0.22 * light(45, 40) + 0.22 * light(135, 35) + 0.22 * light(225, 40)
+    hs = light(FIXED_LIGHT_AZIMUTH, FIXED_LIGHT_ALTITUDE)
     land = np.where(valid, np.maximum(elev, 0), 0)
     if stats:
         # The complete high-resolution ny face contains every Antarctic direction.
@@ -494,7 +496,7 @@ def source_metadata(dem_path: Path, legacy_hash: str, legacy_count: int) -> dict
             "licenseUrl": LICENSE_URL,
             "modifications": (
                 "Correct EPSG:3031 +Y projection; bilinear resampling to cube directions; "
-                "DEM-validity alpha; four-light hillshade with one Antarctic 2/98 normalization; "
+                "DEM-validity alpha; fixed 315/45-degree hillshade with one Antarctic 2/98 normalization; "
                 "-62 to -58 degree legacy blend; WebP encoding"
             ),
         },
@@ -591,6 +593,7 @@ def build(args: argparse.Namespace) -> Path:
         "attribution": attribution,
         "sourceDetails": source_metadata(dem_path, legacy_hash, len(legacy.blocks)),
         "norm": [round(norm[0], 8), round(norm[1], 8)],
+        "lighting": lighting_metadata(),
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "sourceSha256": dem_hash,
         "sourceSha256Algorithm": "SHA-256 of the Bedmap3 bm3_surface.tif bytes",

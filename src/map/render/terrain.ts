@@ -6,6 +6,12 @@
 
 import { latToWorldY, lngToWorldX, TILE } from "../../geo/mercator";
 
+export interface TerrainLighting {
+  type: "fixed";
+  azimuth: number;
+  altitude: number;
+}
+
 export interface TerrainMeta {
   version: 1;
   /** 烘焙时的 Web Mercator 级别 */
@@ -37,6 +43,8 @@ export interface TerrainMeta {
   pack?: string;
   /** 构建分组，例如 world-z7 / china-z9。 */
   group?: string;
+  /** 资产烘焙光源；固定光资产为 315°/45°。 */
+  lighting?: TerrainLighting;
 }
 
 export interface TerrainLayer {
@@ -59,6 +67,7 @@ export interface TerrainSetMeta {
   layers: TerrainSetLayerMeta[];
   source?: string;
   license?: string;
+  lighting?: TerrainLighting;
 }
 
 /** 分块地形清单：每块是一张 WebP，带自己的 zoom/bounds。 */
@@ -74,6 +83,7 @@ export interface TerrainTileSet {
   counts?: { zoom: number; tiles: number; bytes: number }[];
   source?: string;
   license?: string;
+  lighting?: TerrainLighting;
 }
 
 export interface TerrainView {
