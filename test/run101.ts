@@ -6,7 +6,12 @@ import {
   gearPath,
   globeRollLayout,
   GLOBE_ROLL_ARC_SPAN,
+  GLOBE_ROLL_GEAR_OUTER,
   GLOBE_ROLL_GEAR_PITCH,
+  GLOBE_ROLL_GEAR_ROOT,
+  GLOBE_ROLL_GEAR_ROOT_HALF,
+  GLOBE_ROLL_GEAR_TIP_HALF,
+  GLOBE_ROLL_MESH_BACKLASH,
   GLOBE_ROLL_MESH_PITCHES,
   rackPhaseForGearRotation,
 } from "../src/map/globeRollGeometry";
@@ -68,8 +73,19 @@ const gearRootRadius = low.gearSize * 0.35;
 ok(near(rackTipRadius + gearRootRadius, pitchDistance), "弧齿齿尖恰好到达小齿轮齿根");
 ok(metrics.count * metrics.pitchDegrees <= GLOBE_ROLL_ARC_SPAN, "齿弧齿距不超出固定弧");
 ok(metrics.count * metrics.pitchDegrees > GLOBE_ROLL_ARC_SPAN - metrics.pitchDegrees, "齿弧尽量填满且保持整齿节距");
-ok(metrics.toothPath.includes("Q"), "齿根带弧形坡面");
+ok(metrics.toothPath.includes("Q"), "齿根连接处保留弧形过渡");
 ok(metrics.toothPath.startsWith("M") && metrics.toothPath.endsWith("Z"), "弧齿路径闭合");
+const physicalRootWidth = metrics.physicalPitch * GLOBE_ROLL_GEAR_ROOT_HALF * 2 * (GLOBE_ROLL_GEAR_ROOT / GLOBE_ROLL_GEAR_PITCH);
+const physicalPitchWidth = metrics.physicalPitch * (GLOBE_ROLL_GEAR_ROOT_HALF + GLOBE_ROLL_GEAR_TIP_HALF);
+const physicalTipWidth = metrics.physicalPitch * GLOBE_ROLL_GEAR_TIP_HALF * 2 * (GLOBE_ROLL_GEAR_OUTER / GLOBE_ROLL_GEAR_PITCH);
+const backlash = metrics.physicalPitch * GLOBE_ROLL_MESH_BACKLASH;
+const rackRootWidth = (metrics.toothRootWidth / 1000) * metrics.edgeSize;
+const rackPitchWidth = (metrics.toothWidth / 1000) * metrics.edgeSize;
+const rackTipWidth = (metrics.toothTipWidth / 1000) * metrics.edgeSize;
+ok(near(rackRootWidth + physicalTipWidth + backlash, metrics.physicalPitch * (GLOBE_ROLL_GEAR_OUTER / GLOBE_ROLL_GEAR_PITCH)), "弧齿齿根与小齿轮齿顶齿槽保持背隙");
+ok(near(rackPitchWidth + physicalPitchWidth + backlash, metrics.physicalPitch), "弧齿节圆与小齿轮节圆齿槽保持背隙");
+ok(near(rackTipWidth + physicalRootWidth + backlash, metrics.physicalPitch * (GLOBE_ROLL_GEAR_ROOT / GLOBE_ROLL_GEAR_PITCH)), "弧齿齿顶与小齿轮齿根齿槽保持背隙");
+ok(near((metrics.toothHeight / 1000) * metrics.edgeSize, low.gearSize * ((GLOBE_ROLL_GEAR_OUTER - GLOBE_ROLL_GEAR_ROOT) / 100)), "弧齿径向高度与小齿轮齿顶齿根距一致");
 ok(gearPath().startsWith("M") && gearPath().endsWith("Z"), "小齿轮路径闭合");
 const contactAngles = Array.from({ length: metrics.count }, (_, i) => edgeToothAngle(i, metrics, 0));
 ok(contactAngles.some((angle) => near(angle, low.gearMeshAngles[0])), "上接触点初始相位让弧齿正对小齿轮齿槽");

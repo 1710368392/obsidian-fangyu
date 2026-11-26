@@ -1225,7 +1225,6 @@ body.theme-dark .fy-chip-tint {
   --fy-roll-line-strong: hsl(184 24% 28%);
   --fy-roll-mark: hsl(36 33% 42%);
   --fy-roll-halo: hsl(45 33% 95% / 0.72);
-  --fy-roll-rack-fill: #002fa7;
 }
 
 body.theme-dark .fy-map-wrap {
@@ -1279,7 +1278,7 @@ body.theme-dark .fy-map-wrap {
 }
 
 .fy-globe-roll-tooth {
-  fill: var(--fy-roll-rack-fill);
+  fill: none;
   stroke: color-mix(in srgb, var(--fy-roll-line-strong) 74%, transparent);
   stroke-width: 1.85;
   stroke-linecap: round;

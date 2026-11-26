@@ -31,6 +31,8 @@ export interface EdgeGearMetrics {
   pitchDegrees: number;
   count: number;
   toothWidth: number;
+  toothRootWidth: number;
+  toothTipWidth: number;
   toothHeight: number;
   toothRadius: number;
   toothPath: string;
@@ -43,7 +45,10 @@ export const GLOBE_ROLL_GEAR_TEETH = 12;
 export const GLOBE_ROLL_GEAR_OUTER = 44;
 export const GLOBE_ROLL_GEAR_ROOT = 35;
 export const GLOBE_ROLL_GEAR_PITCH = (GLOBE_ROLL_GEAR_ROOT + GLOBE_ROLL_GEAR_OUTER) / 2;
+export const GLOBE_ROLL_GEAR_ROOT_HALF = 0.36;
+export const GLOBE_ROLL_GEAR_TIP_HALF = 0.14;
 export const GLOBE_ROLL_MESH_PITCHES = 5;
+export const GLOBE_ROLL_MESH_BACKLASH = 0.02;
 const EDGE_PITCH_RADIUS = 487;
 const EDGE_ARC_RADIUS = 482;
 const GLOBE_ROLL_BASE_RADIUS = 480;
@@ -53,7 +58,7 @@ export function gearPath(): string {
   const step = (Math.PI * 2) / GLOBE_ROLL_GEAR_TEETH;
   for (let i = 0; i < GLOBE_ROLL_GEAR_TEETH; i++) {
     const center = (i + 0.5) * step;
-    for (const [offset, radius] of [[-0.36, GLOBE_ROLL_GEAR_ROOT], [-0.14, GLOBE_ROLL_GEAR_OUTER], [0.14, GLOBE_ROLL_GEAR_OUTER], [0.36, GLOBE_ROLL_GEAR_ROOT]]) {
+    for (const [offset, radius] of [[-GLOBE_ROLL_GEAR_ROOT_HALF, GLOBE_ROLL_GEAR_ROOT], [-GLOBE_ROLL_GEAR_TIP_HALF, GLOBE_ROLL_GEAR_OUTER], [GLOBE_ROLL_GEAR_TIP_HALF, GLOBE_ROLL_GEAR_OUTER], [GLOBE_ROLL_GEAR_ROOT_HALF, GLOBE_ROLL_GEAR_ROOT]]) {
       const angle = center + offset * step;
       points.push(`${50 + Math.cos(angle) * radius},${50 + Math.sin(angle) * radius}`);
     }
@@ -72,19 +77,23 @@ export function edgeGearMetrics(radius: number): EdgeGearMetrics {
   const pitchDegrees = (pitchRadians * 180) / Math.PI;
   const count = Math.max(8, Math.floor(GLOBE_ROLL_ARC_SPAN / pitchDegrees));
   const toothHeight = ((gearSize * 0.09) / edgeSize) * 1000;
-  const toothWidth = ((physicalPitch * 0.48) / edgeSize) * 1000;
-  const tipWidth = ((physicalPitch * 0.24) / edgeSize) * 1000;
-  const rootWidth = toothWidth * 1.42;
+  const gearRootWidth = physicalPitch * GLOBE_ROLL_GEAR_ROOT_HALF * 2 * (GLOBE_ROLL_GEAR_ROOT / GLOBE_ROLL_GEAR_PITCH);
+  const gearTipWidth = physicalPitch * GLOBE_ROLL_GEAR_TIP_HALF * 2 * (GLOBE_ROLL_GEAR_OUTER / GLOBE_ROLL_GEAR_PITCH);
+  const gearPitchWidth = physicalPitch * (GLOBE_ROLL_GEAR_ROOT_HALF + GLOBE_ROLL_GEAR_TIP_HALF);
+  const backlash = physicalPitch * GLOBE_ROLL_MESH_BACKLASH;
+  const rootWidth = ((physicalPitch * (GLOBE_ROLL_GEAR_OUTER / GLOBE_ROLL_GEAR_PITCH) * (1 - GLOBE_ROLL_GEAR_TIP_HALF * 2) - backlash) / edgeSize) * 1000;
+  const toothWidth = ((physicalPitch - gearPitchWidth - backlash) / edgeSize) * 1000;
+  const tipWidth = (((1 - GLOBE_ROLL_GEAR_ROOT_HALF * 2) * physicalPitch * (GLOBE_ROLL_GEAR_ROOT / GLOBE_ROLL_GEAR_PITCH) - backlash) / edgeSize) * 1000;
   const halfHeight = toothHeight / 2;
   const rootReach = EDGE_PITCH_RADIUS - EDGE_ARC_RADIUS + 0.5;
   const toothPath = [
     `M${-rootReach},${-rootWidth * 0.32}`,
     `L${-halfHeight},${-rootWidth / 2}`,
-    `Q${-halfHeight * 0.35},${-toothWidth / 2} 0,${-toothWidth / 2}`,
+    `L0,${-toothWidth / 2}`,
     `L${halfHeight},${-tipWidth / 2}`,
-    `Q${halfHeight + 1},0 ${halfHeight},${tipWidth / 2}`,
+    `L${halfHeight},${tipWidth / 2}`,
     `L0,${toothWidth / 2}`,
-    `Q${-halfHeight * 0.35},${toothWidth / 2} ${-halfHeight},${rootWidth / 2}`,
+    `L${-halfHeight},${rootWidth / 2}`,
     `L${-rootReach},${rootWidth * 0.32}`,
     `Q${-rootReach - 0.5},0 ${-rootReach},${-rootWidth * 0.32}`,
     "Z",
@@ -97,6 +106,8 @@ export function edgeGearMetrics(radius: number): EdgeGearMetrics {
     pitchDegrees,
     count,
     toothWidth,
+    toothRootWidth: rootWidth,
+    toothTipWidth: tipWidth,
     toothHeight,
     toothRadius: EDGE_PITCH_RADIUS,
     toothPath,
