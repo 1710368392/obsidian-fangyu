@@ -157,5 +157,11 @@ const meta: TerrainMeta = {
   }
 }
 
+{
+  const flatRender = fs.readFileSync("src/map/render/flatRender.ts", "utf8");
+  ok(flatRender.includes('ctx.clip(land, "evenodd")'), "平面地形裁到矢量陆地，避免羽化 alpha 在海上形成灰边");
+  ok(flatRender.includes("const land = frameLand ?? o.all"), "世界轮廓未就绪时地形仍裁到中国陆地");
+}
+
 console.log(`\n地形晕渲：${pass} 项通过，${fail} 项失败`);
 if (fail) process.exit(1);

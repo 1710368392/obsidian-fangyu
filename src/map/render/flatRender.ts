@@ -295,6 +295,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
   // 不设 zoom 上限：z>7 原来整层关掉（默认放大只看中国，外国交给空白），
   // 2026-10-24 用户反馈外国深层缩放「渲染失效」——视口逐环裁剪让深层缩放
   // 只 trace 画得见的几环，10m 底图全程跟着画
+  let frameLand: Path2D | null = null;
   if (!p.currentWorld && !fc) {
     if (!p.world && !p.worldLoading) p.ensureWorld();
     const wd = p.world;
@@ -309,7 +310,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
       // 用档位环按视口现场拼一条（可见环只有几千点），所有拷贝共用同一条
       // path——拷贝差异只是 ctx 平移，几何是同一份世界坐标
       const { rings: landRings, boxes: landBoxes } = p.landTier(wd);
-      const frameLand = new Path2D();
+      frameLand = new Path2D();
       if (landBoxes.length === landRings.length) {
         const pxPerDegEq = (256 * Math.pow(2, p.zoom)) / 360;
         for (let i = 0; i < landRings.length; i++) {
@@ -411,8 +412,32 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     }
   }
 
-  // 地形晕渲压在陆地填充之上、经纬网/边界/注记之下；图自带陆地遮罩，海里透明。
-  if (p.terrain) drawTerrainLayers(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
+  // 地形位图自己有羽化 alpha；平面模式再用矢量陆地裁一次，避免羽化铺到海上形成灰边。
+  if (p.terrain) {
+    const land = frameLand ?? o.all;
+    if (copies.length === 1) {
+      const base = ctx.getTransform();
+      ctx.save();
+      ctx.translate(ox + copies[0] * TILE * scale, oy);
+      ctx.scale(scale, scale);
+      ctx.clip(land, "evenodd");
+      ctx.setTransform(base);
+      drawTerrainLayers(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
+      ctx.restore();
+    } else {
+      const landClip = new Path2D();
+      for (const k of copies) {
+        const matrix = new DOMMatrix();
+        matrix.translateSelf(ox + k * TILE * scale, oy);
+        matrix.scaleSelf(scale);
+        landClip.addPath(land, matrix);
+      }
+      ctx.save();
+      ctx.clip(landClip, "evenodd");
+      drawTerrainLayers(ctx, p.terrain, { w: p.w, h: p.h, zoom: p.zoom, center: p.center });
+      ctx.restore();
+    }
+  }
 
   // 历史政区：地形之上、经纬网与界线之下；裁在陆地里。
   // 填色与界线拆两遍，水系插在中间。
