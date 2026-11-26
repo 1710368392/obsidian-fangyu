@@ -34,6 +34,45 @@ function svgElement<T extends keyof SVGElementTagNameMap>(tag: T): SVGElementTag
   return document.createElementNS(SVG_NS, tag);
 }
 
+function createRollDirectionRing(direction: -1 | 1): SVGSVGElement {
+  const icon = svgElement("svg");
+  icon.addClass("fy-globe-roll-direction");
+  icon.setAttribute("viewBox", "0 0 100 100");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-width", "5.5");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("data-direction", direction === 1 ? "ccw" : "cw");
+
+  const startAngle = ((direction === 1 ? 240 : 300) * Math.PI) / 180;
+  const endAngle = ((direction === 1 ? 300 : 240) * Math.PI) / 180;
+  const radius = 38;
+  const point = (angle: number) => ({ x: 50 + Math.cos(angle) * radius, y: 50 + Math.sin(angle) * radius });
+  const start = point(startAngle);
+  const end = point(endAngle);
+  const sweep = direction === 1 ? 0 : 1;
+  const arc = svgElement("path");
+  arc.addClass("fy-globe-roll-direction-arc");
+  arc.setAttribute("d", `M${start.x},${start.y} A${radius},${radius} 0 1 ${sweep} ${end.x},${end.y}`);
+
+  const tangent = {
+    x: direction === 1 ? Math.sin(endAngle) : -Math.sin(endAngle),
+    y: direction === 1 ? -Math.cos(endAngle) : Math.cos(endAngle),
+  };
+  const back = { x: end.x - tangent.x * 11, y: end.y - tangent.y * 11 };
+  const normal = { x: -tangent.y, y: tangent.x };
+  const wingA = { x: back.x + normal.x * 4.5, y: back.y + normal.y * 4.5 };
+  const wingB = { x: back.x - normal.x * 4.5, y: back.y - normal.y * 4.5 };
+  const arrow = svgElement("path");
+  arrow.addClass("fy-globe-roll-direction-arrow");
+  arrow.setAttribute("d", `M${wingA.x},${wingA.y} L${end.x},${end.y} L${wingB.x},${wingB.y}`);
+
+  icon.append(arc, arrow);
+  return icon;
+}
+
 function createRollShortcutIcon(): SVGSVGElement {
   const icon = svgElement("svg");
   icon.addClass("fy-globe-roll-shortcut");
@@ -123,6 +162,7 @@ export class GlobeRollControls {
       gear.appendChild(rotor);
       button.appendChild(gear);
       const hub = button.createSpan({ cls: "fy-globe-roll-hub" });
+      hub.appendChild(createRollDirectionRing(direction));
       hub.appendChild(createRollShortcutIcon());
       button.setAttribute("aria-label", `${label}；Ctrl+滚轮每格 10°`);
       button.title = `${label}；Ctrl+滚轮每格 10°，单击 15°，长按连续旋转`;

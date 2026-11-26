@@ -1367,17 +1367,29 @@ body.theme-dark .fy-globe-roll-body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
-  border: 1px solid color-mix(in srgb, var(--fy-roll-mark) 52%, transparent);
-  border-radius: 50%;
   background: transparent !important;
   backdrop-filter: none !important;
   color: var(--fy-roll-mark);
 }
 
-.fy-globe-roll-hub svg {
-  width: 82%;
-  height: 82%;
+.fy-globe-roll-direction {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  opacity: 0.86;
+}
+
+.fy-globe-roll-direction-arc,
+.fy-globe-roll-direction-arrow {
+  fill: none;
+}
+
+.fy-globe-roll-shortcut {
+  position: relative;
+  width: 66%;
+  height: 66%;
   overflow: visible;
 }
 
