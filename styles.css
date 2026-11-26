@@ -1225,6 +1225,7 @@ body.theme-dark .fy-chip-tint {
   --fy-roll-line-strong: hsl(184 24% 28%);
   --fy-roll-mark: hsl(36 33% 42%);
   --fy-roll-halo: hsl(45 33% 95% / 0.72);
+  --fy-roll-rack-fill: #002fa7;
 }
 
 body.theme-dark .fy-map-wrap {
@@ -1278,10 +1279,11 @@ body.theme-dark .fy-map-wrap {
 }
 
 .fy-globe-roll-tooth {
-  fill: color-mix(in srgb, var(--fy-roll-line) 86%, transparent);
-  stroke: var(--fy-roll-halo);
-  stroke-width: 0.7;
-  paint-order: stroke fill;
+  fill: var(--fy-roll-rack-fill);
+  stroke: color-mix(in srgb, var(--fy-roll-line-strong) 74%, transparent);
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .fy-globe-roll {
@@ -1351,8 +1353,8 @@ body.theme-dark .fy-map-wrap {
   stroke-linejoin: round;
 }
 
-body.theme-dark .fy-globe-roll-body {
-  fill: none;
+body.theme-dark .fy-globe-roll-body,
+body.theme-dark .fy-globe-roll-tooth {
   stroke: color-mix(in srgb, var(--fy-roll-line-strong) 82%, transparent);
 }
 
