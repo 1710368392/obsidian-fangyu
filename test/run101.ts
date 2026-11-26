@@ -14,6 +14,7 @@ import {
   GLOBE_ROLL_MESH_BACKLASH,
   GLOBE_ROLL_MESH_PITCHES,
   rackPhaseForGearRotation,
+  rollDirectionGuidePath,
 } from "../src/map/globeRollGeometry";
 import { globeRadius } from "../src/map/globe";
 import { basisFromQuaternion, orientationFromGeo, rollOrientation } from "../src/map/globeOrientation";
@@ -120,6 +121,19 @@ for (let zoom = 2.4; zoom <= 4.4; zoom += 0.1) {
 }
 const phase30 = rackPhaseForGearRotation(metrics, 30);
 ok(near(phase30, -metrics.pitchDegrees), "小齿轮转过一齿带动齿弧滚动一齿");
+const ccwGuide = rollDirectionGuidePath(1);
+const cwGuide = rollDirectionGuidePath(-1);
+ok(ccwGuide.startsWith("M") && ccwGuide.endsWith("Z"), "逆时针引导线为单条闭合路径");
+ok(cwGuide.startsWith("M") && cwGuide.endsWith("Z"), "顺时针引导线为单条闭合路径");
+ok((ccwGuide.match(/M/g) || []).length === 1 && (cwGuide.match(/M/g) || []).length === 1, "引导线箭头与弧线首尾相衔且无断裂");
+ok(ccwGuide !== cwGuide, "两个齿轮使用各自方向的引导线");
+const guidePoint = (path: string, index: number) => {
+  const values = path.match(/-?\d+(?:\.\d+)?/g)?.map(Number) || [];
+  return { x: values[index * 2], y: values[index * 2 + 1] };
+};
+const tailOuter = guidePoint(ccwGuide, 0);
+const headOuter = guidePoint(ccwGuide, 36);
+ok(Math.hypot(headOuter.x - 50, headOuter.y - 50) > Math.hypot(tailOuter.x - 50, tailOuter.y - 50), "引导线从尾部到头部逐渐增加线宽");
 
 const q = orientationFromGeo(105, 35);
 const rolled = rollOrientation(q, 1, (10 * Math.PI) / 180);

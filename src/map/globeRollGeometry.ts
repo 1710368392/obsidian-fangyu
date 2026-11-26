@@ -161,6 +161,51 @@ export function rackPhaseForGearRotation(metrics: EdgeGearMetrics, degrees: numb
   return -degrees * (metrics.gearPitchRadius / metrics.edgePitchRadius);
 }
 
+export function rollDirectionGuidePath(direction: -1 | 1): string {
+  const startAngle = ((direction === 1 ? 240 : 300) * Math.PI) / 180;
+  const sweep = (direction === 1 ? -1 : 1) * Math.PI * (5 / 3);
+  const endAngle = startAngle + sweep;
+  const radius = 38;
+  const tailHalfWidth = 1.1;
+  const headHalfWidth = 3.6;
+  const steps = 36;
+  const point = (angle: number, distance: number) => ({
+    x: 50 + Math.cos(angle) * distance,
+    y: 50 + Math.sin(angle) * distance,
+  });
+  const outer: Array<{ x: number; y: number }> = [];
+  const inner: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const angle = startAngle + sweep * t;
+    const halfWidth = tailHalfWidth + (headHalfWidth - tailHalfWidth) * t;
+    outer.push(point(angle, radius + halfWidth));
+    inner.push(point(angle, radius - halfWidth));
+  }
+  const end = point(endAngle, radius);
+  const radial = { x: Math.cos(endAngle), y: Math.sin(endAngle) };
+  const tangent = {
+    x: direction === 1 ? Math.sin(endAngle) : -Math.sin(endAngle),
+    y: direction === 1 ? -Math.cos(endAngle) : Math.cos(endAngle),
+  };
+  const tip = { x: end.x + tangent.x * 12, y: end.y + tangent.y * 12 };
+  const wingBase = { x: end.x - tangent.x * 6, y: end.y - tangent.y * 6 };
+  const wingOuter = { x: wingBase.x + radial.x * 6.5, y: wingBase.y + radial.y * 6.5 };
+  const wingInner = { x: wingBase.x - radial.x * 6.5, y: wingBase.y - radial.y * 6.5 };
+  const coord = (value: number) => value.toFixed(3);
+  const line = (value: { x: number; y: number }) => `L${coord(value.x)},${coord(value.y)}`;
+  return [
+    `M${coord(outer[0].x)},${coord(outer[0].y)}`,
+    ...outer.slice(1).map(line),
+    line(wingOuter),
+    line(tip),
+    line(wingInner),
+    line(inner[steps]),
+    ...inner.slice(0, steps).reverse().map(line),
+    "Z",
+  ].join(" ");
+}
+
 export function edgeToothAngle(index: number, metrics: EdgeGearMetrics, phase: number): number {
   const centered = (index - (metrics.count - 1) / 2) * metrics.pitchDegrees;
   const base = centered + metrics.pitchDegrees / 2;

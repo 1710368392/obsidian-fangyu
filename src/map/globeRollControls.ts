@@ -6,6 +6,7 @@ import {
   gearPath,
   globeRollLayout,
   rackPhaseForGearRotation,
+  rollDirectionGuidePath,
   GLOBE_ROLL_ARC_SPAN,
   type EdgeGearMetrics,
   type GlobeRollState,
@@ -38,38 +39,14 @@ function createRollDirectionRing(direction: -1 | 1): SVGSVGElement {
   const icon = svgElement("svg");
   icon.addClass("fy-globe-roll-direction");
   icon.setAttribute("viewBox", "0 0 100 100");
-  icon.setAttribute("fill", "none");
-  icon.setAttribute("stroke", "currentColor");
-  icon.setAttribute("stroke-width", "5.5");
-  icon.setAttribute("stroke-linecap", "round");
-  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("fill", "currentColor");
+  icon.setAttribute("stroke", "none");
   icon.setAttribute("aria-hidden", "true");
   icon.setAttribute("data-direction", direction === 1 ? "ccw" : "cw");
-
-  const startAngle = ((direction === 1 ? 240 : 300) * Math.PI) / 180;
-  const endAngle = ((direction === 1 ? 300 : 240) * Math.PI) / 180;
-  const radius = 38;
-  const point = (angle: number) => ({ x: 50 + Math.cos(angle) * radius, y: 50 + Math.sin(angle) * radius });
-  const start = point(startAngle);
-  const end = point(endAngle);
-  const sweep = direction === 1 ? 0 : 1;
-  const arc = svgElement("path");
-  arc.addClass("fy-globe-roll-direction-arc");
-  arc.setAttribute("d", `M${start.x},${start.y} A${radius},${radius} 0 1 ${sweep} ${end.x},${end.y}`);
-
-  const tangent = {
-    x: direction === 1 ? Math.sin(endAngle) : -Math.sin(endAngle),
-    y: direction === 1 ? -Math.cos(endAngle) : Math.cos(endAngle),
-  };
-  const back = { x: end.x - tangent.x * 11, y: end.y - tangent.y * 11 };
-  const normal = { x: -tangent.y, y: tangent.x };
-  const wingA = { x: back.x + normal.x * 4.5, y: back.y + normal.y * 4.5 };
-  const wingB = { x: back.x - normal.x * 4.5, y: back.y - normal.y * 4.5 };
-  const arrow = svgElement("path");
-  arrow.addClass("fy-globe-roll-direction-arrow");
-  arrow.setAttribute("d", `M${wingA.x},${wingA.y} L${end.x},${end.y} L${wingB.x},${wingB.y}`);
-
-  icon.append(arc, arrow);
+  const guide = svgElement("path");
+  guide.addClass("fy-globe-roll-direction-guide");
+  guide.setAttribute("d", rollDirectionGuidePath(direction));
+  icon.appendChild(guide);
   return icon;
 }
 
