@@ -153,8 +153,16 @@ ok(shader.includes("abs(cubeOwner(d) - u_cubeFace) > 0.1"), "Cube shader 拒绝�
 const cubePassAt = shader.indexOf('if (!("face" in l.meta)) continue;');
 const detailPassAt = shader.indexOf("const details: TerrainLayer[] = [];");
 ok(cubePassAt >= 0 && detailPassAt > cubePassAt, "Cube 打底先于区域地形，避免 z9 被不透明 Cube 覆盖");
-ok(shader.includes("vec4 cameraRelief(vec4 c, vec2 uv)"), "地形 shader 使用屏幕空间梯度做相机跟随补光");
-ok(shader.includes("uniform vec2 u_texelSize;"), "补光 shader 知道当前纹理像素尺寸");
+ok(shader.includes("const RELIEF_FRAG"), "地形补光使用独立后处理 shader");
+const terrainFrag = shader.slice(shader.indexOf("const FRAG"), shader.indexOf("const RELIEF_FRAG"));
+ok(!terrainFrag.includes("cameraRelief"), "颜色 pass 不重复补光");
+ok(shader.includes("float alphaWeight(vec4 c)"), "补光邻域按透明度加权，忽略隐藏 RGB");
+ok(shader.includes("float supportX = min(") && shader.includes("float supportY = min("), "海岸两侧缺少支撑时抑制梯度");
+ok(shader.includes("-gx * 3.5, -gy * 3.5"), "补光增益从 7.0 降到 3.5");
+ok(shader.includes("0.84 + 0.16 * smoothstep"), "补光对比度收敛到 16%");
+ok(!shader.includes("u_texelSize"), "后处理使用最终屏幕像素尺寸，不再依赖源纹理 metadata");
+ok(shader.includes("if (!applyRelief(out))"), "所有地形层合成后只应用一次补光");
+ok(shader.includes('outCtx.globalCompositeOperation = "copy"'), "补光结果替换原始合成缓存，静止帧不重复计算");
 ok(shader.includes("vec3(-0.42, 0.52, 0.74)"), "相机跟随光方向与纸本样张一致");
 
 console.log(`第 99 组：Cube 地形（${pass} 项通过，${fail} 项失败）`);

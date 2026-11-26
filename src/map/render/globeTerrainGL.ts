@@ -1,6 +1,6 @@
 /** 球面地形的 GPU 版：一次全屏三角形，片元里做透视反投影并采样离线晕渲。
- *  在现有真实地形颜色上叠加屏幕空间相机光，让山脊明暗随观察方向变化；
- *  不新增高程／法线资产，CPU 回退仍使用原彩色晕渲。
+ *  所有地形颜色层先合成，再做一次透明度感知的屏幕空间补光；不新增高程／法线资产，
+ *  CPU 回退仍使用原彩色晕渲。
  *
  *  WebGL2 不可用、着色器失败或纹理超限时返回 false，调用方退回 CPU 版
  *  （globeTerrain.ts），功能不受影响。
@@ -39,7 +39,6 @@ uniform vec3 u_forward;
 uniform float u_perspective;
 /** 0 = 全球 wrap 层；1 = 矩形细节层；2 = 带极区扇区的南极瓦片；3 = Cube 面 */
 uniform float u_mode;
-uniform vec2 u_texelSize;
 uniform float u_cubeFace;
 uniform vec4 u_bounds;
 uniform vec2 u_detailY;
@@ -79,21 +78,6 @@ float cubeOwner(vec3 d) {
   return d.z >= 0.0 ? 4.0 : 5.0;
 }
 
-vec4 cameraRelief(vec4 c, vec2 uv) {
-  if (c.a < 0.01) return c;
-  vec4 cx = texture2D(u_tex, uv + vec2(u_texelSize.x, 0.0));
-  vec4 cy = texture2D(u_tex, uv + vec2(0.0, u_texelSize.y));
-  float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-  float gx = dot(cx.rgb - c.rgb, vec3(0.2126, 0.7152, 0.0722));
-  float gy = dot(cy.rgb - c.rgb, vec3(0.2126, 0.7152, 0.0722));
-  vec3 normal = normalize(vec3(-gx * 7.0, -gy * 7.0, 1.0));
-  vec3 lightCamera = normalize(vec3(-0.42, 0.52, 0.74));
-  float hs = max(0.0, dot(normal, lightCamera));
-  float shade = 0.78 + 0.22 * smoothstep(0.05, 0.95, hs);
-  c.rgb = mix(c.rgb, vec3(luma), 0.06) * shade;
-  return c;
-}
-
 void main() {
   vec2 p = (gl_FragCoord.xy - u_res * 0.5) / u_R;
   float r2 = dot(p, p);
@@ -117,7 +101,7 @@ void main() {
   if (u_mode < 0.5) {
     if (lat < -85.05112878 || lat > 85.05112878) discard;
     vec2 uv = vec2((lng + 180.0) / 360.0, my);
-    c = cameraRelief(texture2D(u_tex, uv), uv);
+    c = texture2D(u_tex, uv);
   } else if (u_mode < 2.5) {
     if (lng < u_bounds.x || lng > u_bounds.y || lat < u_bounds.z || lat > u_bounds.w) discard;
     vec2 uv;
@@ -136,7 +120,7 @@ void main() {
         (my - u_detailY.x) / (u_detailY.y - u_detailY.x)
       );
     }
-    c = cameraRelief(texture2D(u_tex, uv), uv);
+    c = texture2D(u_tex, uv);
     float edge = min(min(lng - u_bounds.x, u_bounds.y - lng), min(lat - u_bounds.z, u_bounds.w - lat));
     float t = u_feather > 0.0001 ? clamp(edge / u_feather, 0.0, 1.0) : 1.0;
     c.a *= u_fade * t * t * (3.0 - 2.0 * t);
@@ -145,7 +129,7 @@ void main() {
     if (abs(cubeOwner(d) - u_cubeFace) > 0.1) discard;
     vec2 uv = cubeUV(u_cubeFace, d);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
-    c = cameraRelief(texture2D(u_tex, uv), uv);
+    c = texture2D(u_tex, uv);
     c.a *= u_fade;
   }
   if (c.a <= 0.0) discard;
@@ -153,15 +137,76 @@ void main() {
 }
 `;
 
+const RELIEF_FRAG = `
+precision highp float;
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+
+float alphaWeight(vec4 c) {
+  return smoothstep(0.02, 0.25, c.a);
+}
+
+float luma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec4 cameraRelief(vec4 c, vec2 uv) {
+  if (c.a < 0.01) return c;
+  vec2 px = 1.0 / u_res;
+  vec4 tl = texture2D(u_tex, uv + vec2(-px.x, px.y));
+  vec4 tc = texture2D(u_tex, uv + vec2(0.0, px.y));
+  vec4 tr = texture2D(u_tex, uv + vec2(px.x, px.y));
+  vec4 ml = texture2D(u_tex, uv + vec2(-px.x, 0.0));
+  vec4 mr = texture2D(u_tex, uv + vec2(px.x, 0.0));
+  vec4 bl = texture2D(u_tex, uv + vec2(-px.x, -px.y));
+  vec4 bc = texture2D(u_tex, uv + vec2(0.0, -px.y));
+  vec4 br = texture2D(u_tex, uv + vec2(px.x, -px.y));
+
+  float wtl = alphaWeight(tl), wtc = alphaWeight(tc), wtr = alphaWeight(tr);
+  float wml = alphaWeight(ml), wc = alphaWeight(c), wmr = alphaWeight(mr);
+  float wbl = alphaWeight(bl), wbc = alphaWeight(bc), wbr = alphaWeight(br);
+  float ltl = luma(tl.rgb) * wtl, ltc = luma(tc.rgb) * wtc, ltr = luma(tr.rgb) * wtr;
+  float lml = luma(ml.rgb) * wml, lc = luma(c.rgb) * wc, lmr = luma(mr.rgb) * wmr;
+  float lbl = luma(bl.rgb) * wbl, lbc = luma(bc.rgb) * wbc, lbr = luma(br.rgb) * wbr;
+
+  float supportX = min(wml + 0.5 * (wtl + wbl), wmr + 0.5 * (wtr + wbr));
+  float supportY = min(wtc + 0.5 * (wtl + wtr), wbc + 0.5 * (wbl + wbr));
+  float gx = (-ltl + ltr - 2.0 * lml + 2.0 * lmr - lbl + lbr) / max(supportX * 4.0, 0.001);
+  float gy = (ltl + 2.0 * ltc + ltr - lbl - 2.0 * lbc - lbr) / max(supportY * 4.0, 0.001);
+  gx *= smoothstep(0.05, 0.5, supportX);
+  gy *= smoothstep(0.05, 0.5, supportY);
+
+  float weightSum = 4.0 * wc + 2.0 * (wml + wmr + wtc + wbc) + wtl + wtr + wbl + wbr;
+  float filteredLuma = (4.0 * lc + 2.0 * (lml + lmr + ltc + lbc) + ltl + ltr + lbl + lbr) / max(weightSum, 0.001);
+  vec3 normal = normalize(vec3(-gx * 3.5, -gy * 3.5, 1.0));
+  vec3 lightCamera = normalize(vec3(-0.42, 0.52, 0.74));
+  float hs = max(0.0, dot(normal, lightCamera));
+  float shade = 0.84 + 0.16 * smoothstep(0.08, 0.92, hs);
+  c.rgb = mix(c.rgb, vec3(filteredLuma), 0.03) * shade;
+  return c;
+}
+
+void main() {
+  vec2 uv = vec2(gl_FragCoord.x / u_res.x, 1.0 - gl_FragCoord.y / u_res.y);
+  vec4 c = texture2D(u_tex, uv);
+  if (c.a <= 0.0) discard;
+  c = cameraRelief(c, uv);
+  gl_FragColor = vec4(c.rgb * c.a, c.a);
+}
+`;
+
 let glCanvas: HTMLCanvasElement | null = null;
 let gl: GL | null = null;
 let prog: WebGLProgram | null = null;
+let reliefProg: WebGLProgram | null = null;
 let vao: WebGLVertexArrayObject | null = null;
+let reliefVao: WebGLVertexArrayObject | null = null;
 let failed = false;
-/** 多遍合成的缓存：相机/图层不变时直接复用，静止帧只付一次 drawImage。
+/** 地形合成与补光缓存：相机/图层不变时直接复用最终结果，静止帧只付一次 drawImage。
  *  按 2 倍屏封顶（纹理本身也到不了 3 倍屏的细节），控制离屏内存。 */
 let out: HTMLCanvasElement | null = null;
 let outCtx: CanvasRenderingContext2D | null = null;
+let reliefTex: WebGLTexture | null = null;
 let outKey = "";
 let outImages: CanvasImageSource[] = [];
 let loc: {
@@ -173,7 +218,6 @@ let loc: {
   forward: WebGLUniformLocation | null;
   perspective: WebGLUniformLocation | null;
   mode: WebGLUniformLocation | null;
-  texelSize: WebGLUniformLocation | null;
   cubeFace: WebGLUniformLocation | null;
   bounds: WebGLUniformLocation | null;
   detailY: WebGLUniformLocation | null;
@@ -183,17 +227,23 @@ let loc: {
   feather: WebGLUniformLocation | null;
 } | null = null;
 
+let reliefLoc: {
+  tex: WebGLUniformLocation | null;
+  res: WebGLUniformLocation | null;
+} | null = null;
+
 /** 纹理按稳定 layer id 缓存；瓦片淘汰时显式释放。 */
 const texCache = new Map<string, GLTex>();
 
 /** 运行状态（window.__fyTerrainGL 可读）：排查 GPU 是否真的接管 */
-const diag = { state: "idle" as "idle" | "ok" | "fail", reason: "", passes: 0, cache: false };
+const diag = { state: "idle" as "idle" | "ok" | "fail", reason: "", passes: 0, cache: false, relief: false };
 if (typeof window !== "undefined") (window as any).__fyTerrainGL = diag;
 
 function fail(reason: string): false {
   if (diag.reason !== reason) console.warn(`[fangyu] 地形 GPU 不可用（${reason}），回退 CPU`);
   diag.state = "fail";
   diag.reason = reason;
+  diag.relief = false;
   return false;
 }
 
@@ -229,7 +279,11 @@ function init(): boolean {
     }
     const vs = compile(g, g.VERTEX_SHADER, VERT);
     const fs = compile(g, g.FRAGMENT_SHADER, FRAG);
-    if (!vs || !fs) {
+    const reliefFs = compile(g, g.FRAGMENT_SHADER, RELIEF_FRAG);
+    if (!vs || !fs || !reliefFs) {
+      g.deleteShader(vs);
+      g.deleteShader(fs);
+      g.deleteShader(reliefFs);
       failed = true;
       return fail("shader");
     }
@@ -248,9 +302,26 @@ function init(): boolean {
       failed = true;
       return fail("link");
     }
+    const rp = g.createProgram();
+    const reliefVs = compile(g, g.VERTEX_SHADER, VERT);
+    if (!rp || !reliefVs) {
+      failed = true;
+      return fail("relief-program");
+    }
+    g.attachShader(rp, reliefVs);
+    g.attachShader(rp, reliefFs);
+    g.linkProgram(rp);
+    g.deleteShader(reliefVs);
+    g.deleteShader(reliefFs);
+    if (!g.getProgramParameter(rp, g.LINK_STATUS)) {
+      console.warn("[fangyu] 地形补光着色器链接失败", g.getShaderInfoLog(rp));
+      failed = true;
+      return fail("relief-link");
+    }
     const buf = g.createBuffer();
     const v = g.createVertexArray();
-    if (!buf || !v) {
+    const rv = g.createVertexArray();
+    if (!buf || !v || !rv) {
       failed = true;
       return fail("buffer");
     }
@@ -260,6 +331,10 @@ function init(): boolean {
     const aPos = g.getAttribLocation(p, "a_pos");
     g.enableVertexAttribArray(aPos);
     g.vertexAttribPointer(aPos, 2, g.FLOAT, false, 0, 0);
+    g.bindVertexArray(rv);
+    const reliefPos = g.getAttribLocation(rp, "a_pos");
+    g.enableVertexAttribArray(reliefPos);
+    g.vertexAttribPointer(reliefPos, 2, g.FLOAT, false, 0, 0);
     g.bindVertexArray(null);
 
     loc = {
@@ -271,7 +346,6 @@ function init(): boolean {
       forward: g.getUniformLocation(p, "u_forward"),
       perspective: g.getUniformLocation(p, "u_perspective"),
       mode: g.getUniformLocation(p, "u_mode"),
-      texelSize: g.getUniformLocation(p, "u_texelSize"),
       cubeFace: g.getUniformLocation(p, "u_cubeFace"),
       bounds: g.getUniformLocation(p, "u_bounds"),
       detailY: g.getUniformLocation(p, "u_detailY"),
@@ -280,6 +354,10 @@ function init(): boolean {
       fade: g.getUniformLocation(p, "u_fade"),
       feather: g.getUniformLocation(p, "u_feather"),
     };
+    reliefLoc = {
+      tex: g.getUniformLocation(rp, "u_tex"),
+      res: g.getUniformLocation(rp, "u_res"),
+    };
     c.addEventListener(
       "webglcontextlost",
       (e) => {
@@ -287,8 +365,12 @@ function init(): boolean {
         failed = true;
         gl = null;
         prog = null;
+        reliefProg = null;
         vao = null;
+        reliefVao = null;
         loc = null;
+        reliefLoc = null;
+        reliefTex = null;
         texCache.clear();
         out = null;
         outCtx = null;
@@ -300,7 +382,9 @@ function init(): boolean {
     glCanvas = c;
     gl = g;
     prog = p;
+    reliefProg = rp;
     vao = v;
+    reliefVao = rv;
     return true;
   } catch (e) {
     console.warn("[fangyu] WebGL 地形初始化失败", e);
@@ -370,6 +454,41 @@ export function releaseTerrainGLTile(id: string): void {
   } catch {
     /* 上下文已丢失 */
   }
+}
+
+function uploadRelief(image: HTMLCanvasElement): WebGLTexture | null {
+  if (!gl) return null;
+  if (!reliefTex) reliefTex = gl.createTexture();
+  if (!reliefTex) return null;
+  gl.bindTexture(gl.TEXTURE_2D, reliefTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return reliefTex;
+}
+
+function applyRelief(image: HTMLCanvasElement): boolean {
+  if (!gl || !reliefProg || !reliefVao || !reliefLoc) return false;
+  const tex = uploadRelief(image);
+  if (!tex) return false;
+  gl.viewport(0, 0, image.width, image.height);
+  gl.disable(gl.BLEND);
+  gl.disable(gl.DEPTH_TEST);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(reliefProg);
+  gl.bindVertexArray(reliefVao);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.uniform1i(reliefLoc.tex, 0);
+  gl.uniform2f(reliefLoc.res, image.width, image.height);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindVertexArray(null);
+  return true;
 }
 
 const MERC_MIN = -85.05112878;
@@ -504,10 +623,6 @@ export function drawGlobeTerrainGL(
       gl.uniform3f(loc.forward, basis.forward.x, basis.forward.y, basis.forward.z);
       gl.uniform1f(loc.perspective, cam.perspective ?? 0);
       gl.uniform1f(loc.mode, pass.mode);
-      const terrainMeta = pass.mode === 3
-        ? { width: (pass.layer as CubeLayer).meta.size, height: (pass.layer as CubeLayer).meta.size }
-        : (pass.layer as TerrainLayer).meta;
-      gl.uniform2f(loc.texelSize, 1 / terrainMeta.width, 1 / terrainMeta.height);
       const cubeFace = pass.mode === 3 ? (pass.layer as CubeLayer).meta.face : null;
       gl.uniform1f(loc.cubeFace, pass.mode === 3 ? cubeFaceIndex(cubeFace!) : 0);
       if (pass.mode === 1) {
@@ -538,6 +653,12 @@ export function drawGlobeTerrainGL(
       outCtx.drawImage(glCanvas, 0, 0);
       outCtx.restore();
     }
+    if (!applyRelief(out)) return fail("relief");
+    diag.relief = true;
+    outCtx.save();
+    outCtx.globalCompositeOperation = "copy";
+    outCtx.drawImage(glCanvas, 0, 0);
+    outCtx.restore();
     gl.bindVertexArray(null);
     outKey = key;
     outImages = passes.map((p) => p.layer.image);
