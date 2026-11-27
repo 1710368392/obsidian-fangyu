@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -54,6 +55,7 @@ def _session():
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from terrain_alpha import clean_rgba
 from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH, lighting_metadata
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,6 +65,57 @@ EARTH_M = 40075016.686
 # 纸色：低地接近 LAND，陡坡用暖褐压一档。色值由方舆自己的纸面调色板决定。
 LAND_RGB = np.array([250, 250, 243], dtype=np.float32)
 ACCENT = np.array([132, 110, 82], dtype=np.float32)
+TERRAIN_SOURCE = "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)"
+TERRAIN_LICENSE = "public domain elevation; rendered hillshade generated for Fangyu"
+TILE_SOURCE = "AWS Terrain Tiles（公有领域高程）"
+TILE_LICENSE = "hillshade generated for Fangyu"
+
+
+def file_sha256(path: Path) -> str:
+    """文件内容指纹；文件不存在时与空文件明确区分。"""
+    h = hashlib.sha256()
+    try:
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+    except FileNotFoundError:
+        return "missing"
+    return h.hexdigest()
+
+
+def terrain_build_key(
+    z: int,
+    bounds: dict[str, float],
+    lighting: dict[str, float | str],
+    norm: tuple[float, float],
+    quality: int,
+    halo: int,
+    world_sha256: str,
+    china_sha256: str,
+) -> str:
+    """覆盖会影响块像素的构建输入，供 --resume 判断能否复用。"""
+    payload = {
+        "z": z,
+        "bounds": bounds,
+        "lighting": lighting,
+        "norm": norm,
+        "quality": quality,
+        "halo": halo,
+        "worldSha256": world_sha256,
+        "chinaSha256": china_sha256,
+        "alphaClean": 1,
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def can_resume(entry: dict, old: dict | None, path: Path) -> bool:
+    return (
+        old is not None
+        and old.get("buildKey") == entry.get("buildKey")
+        and path.is_file()
+        and path.stat().st_size > 0
+    )
 
 
 def merc_y(lat: float) -> float:
@@ -435,6 +488,24 @@ def run_tiles(args) -> None:
     if not (args.west <= -179 and args.east >= 179 and args.south <= -84 and args.north >= 84):
         fade_bounds = bounds
 
+    manifest = out_dir / "tiles.json"
+    old_doc = None
+    if manifest.exists():
+        try:
+            old_doc = json.loads(manifest.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            old_doc = None
+    old_tiles = (
+        [t for t in (old_doc or {}).get("tiles") or [] if isinstance(t, dict)]
+        if isinstance(old_doc, dict)
+        else []
+    )
+    old_by_file = {t.get("file"): t for t in old_tiles if t.get("group") == args.tag}
+    world_sha256 = file_sha256(world_path)
+    china_sha256 = file_sha256(china_path)
+    light = lighting_metadata()
+    norm_value = [round(norm[0], 4), round(norm[1], 4)]
+
     def entry_for(bb: dict[str, float], name: str) -> dict:
         return {
             "file": name,
@@ -452,13 +523,21 @@ def run_tiles(args) -> None:
             "tile": True,
             "feather": 0,
             "group": args.tag,
+            "lighting": light,
+            "source": TILE_SOURCE,
+            "license": TILE_LICENSE,
+            "norm": norm_value,
+            "buildKey": terrain_build_key(
+                z, bb, light, norm, args.quality, args.halo, world_sha256, china_sha256
+            ),
         }
 
     for i, (bx, by, b) in enumerate(blocks, 1):
         name = f"{args.tag}-x{bx}-y{by}.webp"
         out = tile_dir / name
-        if args.resume and out.exists() and out.stat().st_size > 0:
-            entries.append(entry_for(b, name))
+        entry = entry_for(b, name)
+        if args.resume and can_resume(entry, old_by_file.get(name), out):
+            entries.append(entry)
             continue
         rgba, bb = build_block(
             z,
@@ -476,25 +555,24 @@ def run_tiles(args) -> None:
         if int(np.asarray(rgba)[..., 3].max()) == 0:
             skipped += 1
             continue
-        Image.fromarray(rgba, "RGBA").save(out, "WEBP", quality=args.quality, method=6)
+        Image.fromarray(clean_rgba(rgba), "RGBA").save(out, "WEBP", quality=args.quality, method=6, exact=True)
         entries.append(entry_for(bb, name))
         if i % 10 == 0 or i == len(blocks):
             print(f"  块 {i}/{len(blocks)}，已写 {len(entries)}（跳过纯海 {skipped}）")
 
-    manifest = out_dir / "tiles.json"
     doc = {
         "version": 1,
         "tiles": [],
-        "source": "AWS Terrain Tiles（公有领域高程）",
-        "license": "hillshade generated for Fangyu",
-        "lighting": lighting_metadata(),
+        "source": TILE_SOURCE,
+        "license": TILE_LICENSE,
+        "lighting": light,
     }
-    if manifest.exists():
-        try:
-            old = json.loads(manifest.read_text(encoding="utf-8"))
-            doc["tiles"] = [t for t in old.get("tiles") or [] if t.get("group") != args.tag]
-        except Exception:  # noqa: BLE001
-            doc["tiles"] = []
+    if isinstance(old_doc, dict):
+        doc["tiles"] = [t for t in old_tiles if t.get("group") != args.tag]
+        old_norms = old_doc.get("normByGroup")
+        if isinstance(old_norms, dict):
+            doc["normByGroup"] = dict(old_norms)
+    doc.setdefault("normByGroup", {})[args.tag] = norm_value
     doc["tiles"].extend(entries)
     doc["tiles"].sort(key=lambda t: (t.get("zoom", 0), t.get("tileY", 0), t.get("tileX", 0)))
     total = 0
@@ -511,7 +589,7 @@ def run_tiles(args) -> None:
         c["bytes"] += b
     doc["totalBytes"] = total
     doc["counts"] = [counts[k] for k in sorted(counts)]
-    doc["norm"] = [round(norm[0], 4), round(norm[1], 4)]
+    doc["norm"] = norm_value
     manifest.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     write_pack(out_dir, args, entries)
     print(f"已写 {len(entries)} 块，跳过纯海 {skipped}；清单 {manifest}（{total / 1024 / 1024:.2f}MB）")
@@ -539,6 +617,8 @@ def write_pack(out_dir: Path, args, entries: list[dict]) -> None:
         "zoom": args.zoom,
         "bytes": offset,
         "lighting": lighting_metadata(),
+        "source": TILE_SOURCE,
+        "license": TILE_LICENSE,
         "tiles": header_tiles,
     }
     h = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -579,7 +659,7 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=10, help="下载并发（AWS 太高会 SSL EOF）")
     ap.add_argument("--norm-lo", type=float, default=None)
     ap.add_argument("--norm-hi", type=float, default=None)
-    ap.add_argument("--resume", action="store_true", help="已有同名瓦片就跳过，补漏后续跑")
+    ap.add_argument("--resume", action="store_true", help="仅复用 buildKey 相同且非空的已有瓦片，补漏后续跑")
     args = ap.parse_args()
 
     if args.tiles:
@@ -605,7 +685,7 @@ def main() -> None:
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(rgba, "RGBA").save(out, "WEBP", quality=args.quality, method=6)
+    Image.fromarray(clean_rgba(rgba), "RGBA").save(out, "WEBP", quality=args.quality, method=6, exact=True)
     meta = {
         "version": 1,
         "zoom": z,
@@ -616,8 +696,8 @@ def main() -> None:
         "width": tx * TILE,
         "height": ty * TILE,
         "bounds": bounds,
-        "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
-        "license": "public domain elevation; rendered hillshade generated for Fangyu",
+        "source": TERRAIN_SOURCE,
+        "license": TERRAIN_LICENSE,
         "lighting": lighting_metadata(),
     }
     if args.wrap:

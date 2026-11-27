@@ -76,10 +76,18 @@ ok(visibleCubeFaces(cam(180, 0)).join(",") === "nx", "背向 +X 时加载 -X");
 ok(visibleCubeFaces(cam(0, -80)).length > 1, "接近极区但非正极点时保留球缘相邻面");
 ok(visibleCubeFaces(cam(0, 0)).length >= 1 && visibleCubeFaces(cam(0, 0)).length <= 3, "普通视角最多三面");
 
-const faces: CubeFaceMeta[] = CUBE_FACE_ORDER.flatMap((face) => [
-  { face, file: `cube-${face}-1024.webp`, size: 1024, minZoom: 0, maxZoom: 5.6, bytes: 100 },
-  { face, file: `cube-${face}-${face === "ny" ? 4096 : 2048}.webp`, size: face === "ny" ? 4096 : 2048, minZoom: 5.4, maxZoom: 14, bytes: 200 },
-]);
+const faces: CubeFaceMeta[] = CUBE_FACE_ORDER.flatMap<CubeFaceMeta>((face) =>
+  face === "ny"
+    ? [
+        { face, file: `cube-${face}-2048.webp`, size: 2048, minZoom: 0, maxZoom: 5.6, bytes: 100 },
+        { face, file: `cube-${face}-4096.webp`, size: 4096, minZoom: 5.4, maxZoom: 14, bytes: 200 },
+      ]
+    : [
+        { face, file: `cube-${face}-1024.webp`, size: 1024, minZoom: 0, maxZoom: 5.6, bytes: 100 },
+        { face, file: `cube-${face}-2048.webp`, size: 2048, minZoom: 5.4, maxZoom: 6.6, bytes: 200 },
+        { face, file: `cube-${face}-4096.webp`, size: 4096, minZoom: 6.4, maxZoom: 14, bytes: 300 },
+      ]
+);
 const manifest: CubeManifest = {
   format: "fangyu-terrain-cube/1",
   version: 1,
@@ -96,13 +104,30 @@ ok(!isCubeManifest({ ...manifest, faces: [] }), "拒绝空清单");
 ok(!isCubeManifest({ ...manifest, faces: [...faces, faces[0]] }), "拒绝重复面级别");
 ok(!isCubeManifest({ ...manifest, faces: [{ ...faces[0], file: "../x.webp" }, ...faces.slice(1)] }), "拒绝路径穿越");
 ok(!isCubeManifest({ ...manifest, faces: [{ ...faces[0], size: 1000 }, ...faces.slice(1)] }), "拒绝非二次幂尺寸");
+ok(!isCubeManifest({ ...manifest, faces: [{ ...faces[0], size: 8192 }, ...faces.slice(1)] }), "拒绝超过 4096 的 Cube 纹理");
 ok(!isCubeManifest({ ...manifest, attribution: "" }), "拒绝缺署名");
 
-ok(pickCubeFaceMeta(faces, "ny", 4)?.size === 1024, "低缩放选低层");
+ok(pickCubeFaceMeta(faces, "ny", 4)?.size === 2048, "南极低缩放选 2048 低层");
 ok(pickCubeFaceMeta(faces, "ny", 7.5)?.size === 4096, "南极高层为 4096");
-ok(pickCubeFaceMeta(faces, "px", 7.5)?.size === 2048, "其他面高层为 2048");
-ok(pickCubeFaceMeta(faces, "px", 5.7, 1024)?.size === 1024, "LOD 滞回避免抖动");
+ok(pickCubeFaceMeta(faces, "px", 4)?.size === 1024, "普通面低缩放选 1024");
+ok(pickCubeFaceMeta(faces, "px", 5.7)?.size === 2048, "普通面中缩放选 2048 中间层");
+ok(pickCubeFaceMeta(faces, "px", 7.5)?.size === 4096, "普通面高缩放选 4096 高层");
+ok(pickCubeFaceMeta(faces, "px", 6.7, 2048)?.size === 2048, "中间层滞回避免抖动");
 ok(selectCubeFaces(manifest, cam(0, -90, 7.5)).length === 1, "南极选块只有一面");
+
+{
+  let reads = 0;
+  const pending = new Promise<ArrayBuffer>(() => {});
+  const store = new CubeTerrainStore("d", {
+    readBinary: () => { reads++; return pending; },
+    invalidate: () => {},
+  });
+  store.setManifest(manifest);
+  store.sync(cam(0, -90, 7.5));
+  store.sync(cam(0, -90, 7.5));
+  ok(reads === 3, "Cube 连续同步仍遵守 3 个解码并发上限", String(reads));
+  store.clear();
+}
 
 async function storeCase(): Promise<void> {
   const reads: string[] = [];
@@ -150,6 +175,7 @@ storeCase()
     const actualTiles = JSON.parse(readFileSync("data/terrain/tiles.json", "utf8"));
     const actualWorld = JSON.parse(readFileSync("data/terrain/world.json", "utf8"));
     ok(isCubeManifest(actualCube), "生产 Cube 清单通过严格校验");
+    ok(actualCube.faces.length === 17, "生产 Cube 为普通面三层、南极两层");
     ok(actualCube.lighting?.type === "fixed" && actualCube.lighting?.azimuth === 315 && actualCube.lighting?.altitude === 45, "生产 Cube 资产记录固定 315°/45° 光源");
     ok(actualTiles.lighting?.type === "fixed" && actualTiles.lighting?.azimuth === 315 && actualTiles.lighting?.altitude === 45, "生产瓦片清单记录固定 315°/45° 光源");
     ok(actualWorld.lighting?.type === "fixed" && actualWorld.lighting?.azimuth === 315 && actualWorld.lighting?.altitude === 45, "全球回退资产记录固定 315°/45° 光源");
@@ -160,6 +186,9 @@ const detailPassAt = shader.indexOf("const details: TerrainLayer[] = [];");
 ok(cubePassAt >= 0 && detailPassAt > cubePassAt, "Cube 打底先于区域地形，避免 z9 被不透明 Cube 覆盖");
 ok(!shader.includes("cameraRelief"), "运行时不再叠加自由光，阴影只来自固定方向烘焙");
 ok(!shader.includes("u_texelSize"), "颜色采样不依赖源纹理梯度尺寸");
+ok(shader.includes("UNPACK_PREMULTIPLY_ALPHA_WEBGL, true"), "地形纹理按预乘 alpha 上传，过滤时保留海岸颜色");
+ok(shader.includes("gl_FragColor = vec4(c.rgb, c.a)"), "shader 直接输出预乘结果，不在海岸二次乘 alpha");
+ok(!shader.includes("c.rgb * c.a"), "避免直通纹理过滤后再预乘形成黑边");
 const terrainBuilder = readFileSync("tools/build-terrain.py", "utf8");
 const cubeBuilder = readFileSync("tools/build-terrain-cube.py", "utf8");
 const lighting = readFileSync("tools/terrain_lighting.py", "utf8");

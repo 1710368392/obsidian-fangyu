@@ -123,6 +123,7 @@ export interface ExportHost {
   panel: LayerPanel;
   resize(): void;
   draw(): void;
+  awaitTerrainReady(timeoutMs?: number): Promise<boolean>;
   invalidate(): void;
   syncTimeBar(): void;
   ensureOutline(): Promise<void>;
@@ -344,6 +345,7 @@ export class Exporters {
       const savedHistoryYears = opts.year !== undefined ? this.host.historyYearsSnapshot() : null;
       if (opts.year !== undefined) this.host.syncHistoryToYear(opts.year);
       try {
+        if (!await this.host.awaitTerrainReady()) throw new Error("地形加载超时，已取消图版导出");
         this.host.draw();
       } finally {
         if (savedHistoryYears) this.host.restoreHistoryYears(savedHistoryYears);
@@ -876,6 +878,7 @@ export class Exporters {
     }
     // 简图模式：等轮廓数据就绪，否则会导出"加载中"那一帧
     await this.awaitBasemap();
+    if (!await this.host.awaitTerrainReady()) throw new Error("地形加载超时，已取消截图导出");
 
     // 停止动画（动画期间不加载瓦片），先画一帧再等缺块补齐
     if (this.host.anim) {

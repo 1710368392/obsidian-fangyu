@@ -19,7 +19,10 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
+
+from terrain_alpha import clean_rgba
 
 TILE = 256
 ROOT = Path(__file__).resolve().parent.parent
@@ -104,7 +107,7 @@ def main() -> None:
             skipped += 1
             continue
 
-        small.save(path, "WEBP", quality=args.quality, method=6)
+        Image.fromarray(clean_rgba(np.asarray(small)), "RGBA").save(path, "WEBP", quality=args.quality, method=6, exact=True)
 
         tiles_x = 8
         tiles_y = 8

@@ -302,7 +302,26 @@ async function staleCase(): Promise<void> {
   store.clear();
 }
 
-Promise.all([storeCase(), staleCase()])
+async function concurrencyCase(): Promise<void> {
+  let reads = 0;
+  const pending = new Promise<ArrayBuffer>(() => {});
+  const store = new TerrainTileStore({
+    readBinary: () => { reads++; return pending; },
+    invalidate: () => {},
+  });
+  store.setSources([{
+    dir: "d",
+    tiles: Array.from({ length: 12 }, (_, i) => meta(90, 112.5, 22.5, 33.7, { file: `pending-${i}.webp` })),
+  }]);
+  const cam = { lng: 100, lat: 28, zoom: 7, w: 1920, h: 1080 };
+  store.sync(cam, 1920, 1080, true, 24.63);
+  store.sync(cam, 1920, 1080, true, 24.63);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  ok(reads === 3, "连续同步仍遵守 3 个解码并发上限", String(reads));
+  store.clear();
+}
+
+Promise.all([storeCase(), staleCase(), concurrencyCase()])
   .catch((e) => {
     fail++;
     console.log(`  ✗ 瓦片缓存运行期测试异常  → ${String(e)}`);

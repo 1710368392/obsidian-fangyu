@@ -150,15 +150,27 @@ def verify_manifest(doc: dict, manifest_path: Path, size: int | None) -> tuple[i
     require("public domain" not in str(doc.get("license", "")).lower(), "mixed AWS/Joerd data must not be labeled public domain")
 
     faces = doc.get("faces")
-    require(isinstance(faces, list) and len(faces) == 12, "manifest must contain exactly 12 faces")
+    require(isinstance(faces, list) and len(faces) == 17, "manifest must contain exactly 17 faces")
     if size is None:
-        low_sizes = {int(face["size"]) for face in faces if float(face["maxZoom"]) == 5.6}
-        require(len(low_sizes) == 1, "cannot infer one low-resolution size")
+        low_sizes = {
+            int(face["size"])
+            for face in faces
+            if face.get("face") != "ny" and float(face.get("minZoom", math.nan)) == 0.0
+        }
+        require(len(low_sizes) == 1, "cannot infer one ordinary low-resolution size")
         size = low_sizes.pop()
     require(size >= 8 and not (size & (size - 1)), "verification size must be a power of two >= 8")
     if size >= 256:
         require(size == 1024, "production low face size must be 1024")
-    expected_sizes = {face: ((2 * size, 4 * size) if face == "ny" else (size, 2 * size)) for face in CUBE.FACE_ORDER}
+    expected_zooms: dict[tuple[str, int], tuple[float, float]] = {}
+    for face in CUBE.FACE_ORDER:
+        specs = (
+            [(2 * size, 0.0, 5.6), (4 * size, 5.4, 14.0)]
+            if face == "ny"
+            else [(size, 0.0, 5.6), (2 * size, 5.4, 6.6), (4 * size, 6.4, 14.0)]
+        )
+        for n, min_zoom, max_zoom in specs:
+            expected_zooms[(face, n)] = (min_zoom, max_zoom)
     seen: set[tuple[str, int]] = set()
     grouped: dict[str, list[dict]] = {face: [] for face in CUBE.FACE_ORDER}
     for face in faces:
@@ -168,12 +180,12 @@ def verify_manifest(doc: dict, manifest_path: Path, size: int | None) -> tuple[i
         require(isinstance(n, int) and not isinstance(n, bool), f"{code} size must be an integer")
         require((code, n) not in seen, f"duplicate face {code}:{n}")
         seen.add((code, n))
-        require(n in expected_sizes[code], f"unexpected {code} size {n}; expected {expected_sizes[code]}")
+        require((code, n) in expected_zooms, f"unexpected {code} size {n}")
+        min_zoom, max_zoom = expected_zooms[(code, n)]
+        close(float(face["minZoom"]), min_zoom, 1e-12, f"{code}:{n} minZoom")
+        close(float(face["maxZoom"]), max_zoom, 1e-12, f"{code}:{n} maxZoom")
         require(face.get("file") == f"cube-{code}-{n}.webp", f"wrong filename for {code}:{n}")
         require("/" not in face["file"] and "\\" not in face["file"], "face file must be a basename")
-        low = n == (2 * size if code == "ny" else size)
-        close(float(face["minZoom"]), 0.0 if low else 5.4, 1e-12, f"{code}:{n} minZoom")
-        close(float(face["maxZoom"]), 5.6 if low else 14.0, 1e-12, f"{code}:{n} maxZoom")
         path = manifest_path.parent / "cube" / face["file"]
         require(path.is_file(), f"missing WebP: {path}")
         actual_bytes = path.stat().st_size
@@ -184,8 +196,8 @@ def verify_manifest(doc: dict, manifest_path: Path, size: int | None) -> tuple[i
             require(im.size == (n, n), f"dimension mismatch for {path}: {im.size}")
             im.load()
         grouped[code].append(face)
-    require(seen == {(face, n) for face, sizes in expected_sizes.items() for n in sizes}, "face/size coverage is incomplete")
-    print(f"manifest: 12 WebPs match dimensions, byte counts, names and zoom ranges (low size {size})")
+    require(seen == set(expected_zooms), "face/size coverage is incomplete")
+    print(f"manifest: 17 WebPs match dimensions, byte counts, names and zoom ranges (low size {size})")
     return size, grouped
 
 

@@ -33,7 +33,11 @@ export interface TerrainPackDoc {
   zoom: number;
   bytes: number;
   lighting?: TerrainLighting;
+  source?: string;
+  license?: string;
   tiles: TerrainPackTile[];
+  /** 扩展包头元数据原样保留，不在安装时丢弃。 */
+  [key: string]: unknown;
 }
 
 export interface InstalledTerrainPack {
@@ -112,6 +116,7 @@ export function parseTerrainPack(buffer: ArrayBuffer): TerrainPackDoc {
     seen.add(t.file);
   }
   return {
+    ...d,
     format: PACK_FORMAT,
     id: d.id,
     name: d.name,
@@ -180,10 +185,11 @@ export async function installTerrainPack(app: App, buffer: ArrayBuffer, fileName
     if (!b) fail(`缺少瓦片数据：${t.file}`);
     await app.vault.adapter.writeBinary(`${tdir}/${t.file}`, b);
   }
-  const tiles = doc.tiles.map(({ offset: _o, length: _l, ...t }) => t);
+  const { tiles: packTiles, ...meta } = doc;
+  const tiles = packTiles.map(({ offset: _o, length: _l, ...t }) => t);
   await app.vault.adapter.write(
     `${dir}/tiles.json`,
-    JSON.stringify({ version: 1, tiles, totalBytes: doc.bytes, pack: doc.id }, null, 1) + "\n"
+    JSON.stringify({ ...meta, version: 1, tiles, totalBytes: doc.bytes, pack: doc.id }, null, 1) + "\n"
   );
   const rec: InstalledTerrainPack = {
     id: doc.id,

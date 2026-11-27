@@ -44,6 +44,7 @@ export interface GlobeRenderCtx {
   readonly admin3Loading: boolean;
   readonly levels: OutlineLevels;
   readonly focus: { country: string; admin1: string };
+  readonly landOn: boolean;
   /** 离线地形晕渲；null/空 = 不画 */
   readonly terrain?: GlobeTerrainLayer[] | null;
   /** 离线水系；null = 不画 */
@@ -180,7 +181,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
       ctx.lineJoin = "round";
       ctx.beginPath();
       for (const ring of rings) traceGlobeRing(ctx, ring, cam);
-      ctx.fill("evenodd");
+      if (p.landOn) ctx.fill("evenodd");
       ctx.stroke();
       ctx.restore();
     }
@@ -203,7 +204,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
       ctx.fillStyle = LAND;
       ctx.beginPath();
       for (const ring of shell) traceGlobeRing(ctx, ring, cam);
-      ctx.fill("evenodd");
+      if (p.landOn) ctx.fill("evenodd");
       if (lv.country) {
         ctx.strokeStyle = COAST_CN;
         ctx.lineWidth = 1.6 * p.unit;
@@ -301,7 +302,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
         }
       }
       landClipRings = drawn;
-      ctx.fill("evenodd");
+      if (p.landOn) ctx.fill("evenodd");
       if (lv.continent) {
         // 世界海岸：和中国同一套「贴纸」待遇，细一档（R4.3 + 2026-10-24 加粗）
         ctx.strokeStyle = HALO;
@@ -353,7 +354,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
             ctx.fillStyle = LAND;
             ctx.beginPath();
             for (const ring of c.midRings) traceGlobeRing(ctx, ring, cam);
-            ctx.fill("evenodd");
+            if (p.landOn) ctx.fill("evenodd");
             // 轮廓：在同一条 path 上描（不重复 trace）。这里是 110m 那遍跳过 LOD 国家
             // 之后的替代品——不加这段，LOD 国家的国界就只剩省层那条细线，「全覆盖」断档
             if (lv.country) {
@@ -377,7 +378,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, p: GlobeRenderCtx): v
     ctx.fillStyle = LAND;
     ctx.beginPath();
     for (const ring of o.countryRings) traceGlobeRing(ctx, ring, cam);
-    ctx.fill("evenodd");
+    if (p.landOn) ctx.fill("evenodd");
     ctx.restore();
   }
 

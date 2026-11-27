@@ -73,7 +73,7 @@ export function isCubeManifest(value: unknown): value is CubeManifest {
     const face = raw as Partial<CubeFaceMeta>;
     if (!isCubeFace(face.face)) return false;
     if (typeof face.file !== "string" || !face.file || /[\\/]/.test(face.file) || !/\.webp$/i.test(face.file)) return false;
-    if (!Number.isInteger(face.size) || (face.size ?? 0) < 256 || (face.size ?? 0) > 8192) return false;
+    if (!Number.isInteger(face.size) || (face.size ?? 0) < 256 || (face.size ?? 0) > 4096) return false;
     if ((face.size ?? 0) & ((face.size ?? 0) - 1)) return false;
     if (!Number.isFinite(face.minZoom) || !Number.isFinite(face.maxZoom) || (face.minZoom ?? 0) >= (face.maxZoom ?? 0)) return false;
     if (face.bytes != null && (!Number.isInteger(face.bytes) || face.bytes <= 0)) return false;

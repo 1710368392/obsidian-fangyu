@@ -43,6 +43,8 @@ export interface FlatRenderCtx {
   readonly admin3Loading: boolean;
   readonly levels: OutlineLevels;
   readonly focus: { country: string; admin1: string };
+  readonly landOn: boolean;
+  readonly seaOn: boolean;
   readonly rotating: boolean;
   readonly graticuleOn: boolean;
   readonly scaleBarOn: boolean;
@@ -100,8 +102,10 @@ const mergedProvincePaths = new WeakMap<Outline, Path2D>();
 
 /** 简图：陆地、省界、国界、省名、经纬网、比例尺。无道路无注记，不联网 */
 export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): void {
-  ctx.fillStyle = SEA;
-  ctx.fillRect(0, 0, p.w, p.h);
+  if (p.seaOn) {
+    ctx.fillStyle = SEA;
+    ctx.fillRect(0, 0, p.w, p.h);
+  }
 
   const o = p.outline;
   if (!o) {
@@ -144,7 +148,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.scale(scale, scale);
         ctx.lineJoin = "round";
         ctx.fillStyle = LAND;
-        ctx.fill(path, "evenodd");
+        if (p.landOn) ctx.fill(path, "evenodd");
         ctx.strokeStyle = COAST_CN;
         ctx.lineWidth = 0.9 * p.unit / scale;
         ctx.stroke(path);
@@ -196,7 +200,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.lineJoin = "round";
         // 国土填充常驻（关档只关界线）；最外那圈国界只受「国」管
         ctx.fillStyle = LAND;
-        ctx.fill(shell, "evenodd");
+        if (p.landOn) ctx.fill(shell, "evenodd");
         if (lv.country) {
           ctx.strokeStyle = COAST_CN;
           ctx.lineWidth = 0.9 * p.unit / scale;
@@ -345,7 +349,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.scale(scale, scale);
         ctx.lineJoin = "round";
         ctx.fillStyle = LAND;
-        ctx.fill(frameLand, "evenodd");
+        if (p.landOn) ctx.fill(frameLand, "evenodd");
 
         if (lv0.continent) {
           ctx.save();
@@ -382,7 +386,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
           }
           for (const c of lodList) {
             ctx.fillStyle = LAND;
-            ctx.fill(c.midPath, "evenodd");
+            if (p.landOn) ctx.fill(c.midPath, "evenodd");
             if (lv0.country) {
               ctx.strokeStyle = HALO;
               ctx.lineWidth = 1.9 * p.unit / scale;
@@ -406,7 +410,7 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
       ctx.scale(scale, scale);
       ctx.lineJoin = "round";
       ctx.fillStyle = LAND;
-      ctx.fill(o.all, "evenodd");
+      if (p.landOn) ctx.fill(o.all, "evenodd");
       ctx.restore();
     }
   }

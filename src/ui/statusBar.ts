@@ -4,6 +4,7 @@ import { bindTermHints, decorateTerm } from "./termHint";
 
 export interface StatusBarModel {
   basemapMode: "outline" | "online";
+  debugBaseLayers: { paper: boolean; sea: boolean; land: boolean; terrain: boolean };
   /** 简图地形晕渲开关（只在地形模式/简图下有效） */
   terrainRelief: boolean;
   /** 离线河流 / 湖泊开关 */
@@ -64,6 +65,8 @@ export interface StatusBarHost {
   renderStyles(): void;
   /** 底图切换：简图（离线轮廓）/ 在线（高德瓦片） */
   setBasemap(mode: "outline" | "online"): void;
+  /** 临时底图四层开关，不写设置 */
+  toggleDebugBaseLayer(layer: "paper" | "sea" | "land" | "terrain"): void;
   /** 简图地形晕渲开关 */
   toggleTerrainRelief(): void;
   /** 离线河流 / 湖泊开关 */
@@ -340,6 +343,26 @@ export class StatusBar {
       ev.stopPropagation();
       viewBtn.blur();
       this.host.setBasemap(m.basemapMode === "outline" ? "online" : "outline");
+    };
+    const layersBtn = chips.createEl("button", { cls: "fy-chip fy-sb-toggle", text: "分层" });
+    layersBtn.title = "临时底图四层开关（不写设置）";
+    layersBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      layersBtn.blur();
+      const menu = new Menu();
+      const items: Array<["paper" | "sea" | "land" | "terrain", string]> = [
+        ["paper", "1 纸底＋网格"],
+        ["sea", "2 海面"],
+        ["land", "3 陆地"],
+        ["terrain", "4 地形"],
+      ];
+      for (const [key, label] of items) {
+        menu.addItem((item) => item
+          .setTitle(label)
+          .setChecked(m.debugBaseLayers[key])
+          .onClick(() => this.host.toggleDebugBaseLayer(key)));
+      }
+      menu.showAtMouseEvent(ev);
     };
     // 年份与地点数在地图左下角标（fy-hud）里有，也不再占章。
     if (m.activeActName) chip(`文字：${m.activeActName}`, "fy-chip-act");

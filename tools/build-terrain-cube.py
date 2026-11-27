@@ -516,10 +516,19 @@ def build(args: argparse.Namespace) -> Path:
     dem_path = Path(args.dem).resolve()
     tiles_path = Path(args.tiles_manifest).resolve()
     low = args.size
+    level_specs: dict[tuple[str, int], tuple[str, float, float]] = {}
+    for face in FACE_ORDER:
+        specs = (
+            [(2 * low, "low", 0.0, 5.6), (4 * low, "high", 5.4, 14.0)]
+            if face == "ny"
+            else [(low, "low", 0.0, 5.6), (2 * low, "mid", 5.4, 6.6), (4 * low, "high", 6.4, 14.0)]
+        )
+        for size, level, min_zoom, max_zoom in specs:
+            level_specs[(face, size)] = (level, min_zoom, max_zoom)
     jobs = [("ny", 4 * low)] + [
         (face, size)
         for face in FACE_ORDER
-        for size in ((2 * low,) if face == "ny" else (low, 2 * low))
+        for size in ((2 * low,) if face == "ny" else (low, 2 * low, 4 * low))
     ]
     paths = {(face, size): out_dir / f"cube-{face}-{size}.webp" for face, size in jobs}
     for path in [*paths.values(), manifest_path]:
@@ -542,7 +551,7 @@ def build(args: argparse.Namespace) -> Path:
     entries: dict[tuple[str, int], dict] = {}
     norm: tuple[float, float] | None = None
     for face, size in jobs:
-        level = "low" if size == (2 * low if face == "ny" else low) else "high"
+        level, min_zoom, max_zoom = level_specs[(face, size)]
         print(f"Rendering {FACE_NAMES[face]} {size}x{size} ({level})")
         image, stats = render_face(
             face,
@@ -567,8 +576,8 @@ def build(args: argparse.Namespace) -> Path:
             "face": face,
             "file": path.name,
             "size": size,
-            "minZoom": 0.0 if level == "low" else 5.4,
-            "maxZoom": 5.6 if level == "low" else 14.0,
+            "minZoom": min_zoom,
+            "maxZoom": max_zoom,
             "bytes": path.stat().st_size,
         }
         print(f"  {path.name}: {path.stat().st_size} bytes")
@@ -576,7 +585,7 @@ def build(args: argparse.Namespace) -> Path:
     ordered = [
         entries[(face, size)]
         for face in FACE_ORDER
-        for size in ((2 * low, 4 * low) if face == "ny" else (low, 2 * low))
+        for size in ((2 * low, 4 * low) if face == "ny" else (low, 2 * low, 4 * low))
     ]
     attribution = (
         "Bedmap3: Pritchard et al. (2025), NERC Environmental Data Service, UK Polar Data Centre, "
@@ -610,7 +619,7 @@ def build(args: argparse.Namespace) -> Path:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--size", type=int, default=1024, help="general low size; general high is 2x, ny levels are 2x/4x (default: 1024)")
+    ap.add_argument("--size", type=int, default=1024, help="general low size; ordinary faces use low/2x/4x, ny uses 2x/4x (default: 1024)")
     ap.add_argument("--smoke", action="store_true", help="write a complete small build to a new system temporary directory")
     ap.add_argument("--out", help="cube WebP directory (default: data/terrain/cube, or temp with --smoke)")
     ap.add_argument("--manifest", help="manifest path (default: data/terrain/cube.json, or temp with --smoke)")

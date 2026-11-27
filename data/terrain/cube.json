@@ -8,15 +8,23 @@
       "size": 1024,
       "minZoom": 0.0,
       "maxZoom": 5.6,
-      "bytes": 429218
+      "bytes": 426276
     },
     {
       "face": "px",
       "file": "cube-px-2048.webp",
       "size": 2048,
       "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 1386362
+    },
+    {
+      "face": "px",
+      "file": "cube-px-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
       "maxZoom": 14.0,
-      "bytes": 1414172
+      "bytes": 3990794
     },
     {
       "face": "nx",
@@ -24,15 +32,23 @@
       "size": 1024,
       "minZoom": 0.0,
       "maxZoom": 5.6,
-      "bytes": 99298
+      "bytes": 99240
     },
     {
       "face": "nx",
       "file": "cube-nx-2048.webp",
       "size": 2048,
       "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 313536
+    },
+    {
+      "face": "nx",
+      "file": "cube-nx-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
       "maxZoom": 14.0,
-      "bytes": 316612
+      "bytes": 922374
     },
     {
       "face": "py",
@@ -40,15 +56,23 @@
       "size": 1024,
       "minZoom": 0.0,
       "maxZoom": 5.6,
-      "bytes": 695666
+      "bytes": 698760
     },
     {
       "face": "py",
       "file": "cube-py-2048.webp",
       "size": 2048,
       "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 2490136
+    },
+    {
+      "face": "py",
+      "file": "cube-py-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
       "maxZoom": 14.0,
-      "bytes": 2484550
+      "bytes": 8333020
     },
     {
       "face": "ny",
@@ -56,7 +80,7 @@
       "size": 2048,
       "minZoom": 0.0,
       "maxZoom": 5.6,
-      "bytes": 369460
+      "bytes": 368716
     },
     {
       "face": "ny",
@@ -64,7 +88,7 @@
       "size": 4096,
       "minZoom": 5.4,
       "maxZoom": 14.0,
-      "bytes": 905864
+      "bytes": 902674
     },
     {
       "face": "pz",
@@ -72,15 +96,23 @@
       "size": 1024,
       "minZoom": 0.0,
       "maxZoom": 5.6,
-      "bytes": 459408
+      "bytes": 461148
     },
     {
       "face": "pz",
       "file": "cube-pz-2048.webp",
       "size": 2048,
       "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 1524870
+    },
+    {
+      "face": "pz",
+      "file": "cube-pz-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
       "maxZoom": 14.0,
-      "bytes": 1538148
+      "bytes": 4603210
     },
     {
       "face": "nz",
@@ -88,15 +120,23 @@
       "size": 1024,
       "minZoom": 0.0,
       "maxZoom": 5.6,
-      "bytes": 330654
+      "bytes": 328084
     },
     {
       "face": "nz",
       "file": "cube-nz-2048.webp",
       "size": 2048,
       "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 1071630
+    },
+    {
+      "face": "nz",
+      "file": "cube-nz-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
       "maxZoom": 14.0,
-      "bytes": 1090270
+      "bytes": 3126850
     }
   ],
   "source": "AWS Terrain Tiles / Joerd legacy z7 + Bedmap3 surface 500 m (Antarctica, EPSG:3031)",
@@ -107,7 +147,7 @@
       "name": "AWS Terrain Tiles / Joerd",
       "input": "data/terrain/tiles.json (world-z7 WebPs)",
       "usage": "RGB and alpha north of -58 degrees plus the -62..-58 blend; no Antarctic polar sector is sampled",
-      "sha256": "0f08a1cd04d7b21a7283584ac002f326188e55e747563b50a73d035c08cf36b5",
+      "sha256": "4c0ae503904a01d7d746480a3192d86ad1a4ae773c8e29ddc67a168724739c13",
       "tileCount": 125,
       "urls": [
         "https://registry.opendata.aws/terrain-tiles/",
@@ -138,10 +178,10 @@
     "azimuth": 315.0,
     "altitude": 45.0
   },
-  "generatedAt": "2026-11-26T17:18:30Z",
+  "generatedAt": "2026-11-26T23:56:31Z",
   "sourceSha256": "9f729c341708c1ad9af53ccc57738f63798202191711d26c7d2cb02eee49cc8a",
   "sourceSha256Algorithm": "SHA-256 of the Bedmap3 bm3_surface.tif bytes",
-  "legacySourceSha256": "0f08a1cd04d7b21a7283584ac002f326188e55e747563b50a73d035c08cf36b5",
+  "legacySourceSha256": "4c0ae503904a01d7d746480a3192d86ad1a4ae773c8e29ddc67a168724739c13",
   "legacySourceSha256Algorithm": "SHA-256 of tiles.json plus every selected world-z7 WebP SHA-256",
   "faceOrder": [
     "px",

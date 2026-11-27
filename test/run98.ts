@@ -22,6 +22,16 @@ function ok(cond: boolean, msg: string, detail?: string) {
 
 const enc = new TextEncoder();
 const WEBP = new Uint8Array([82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80]); // RIFF....WEBP
+const LIGHTING = { type: "fixed", azimuth: 315, altitude: 45 };
+const SOURCE = "AWS Terrain Tiles (public domain)";
+const LICENSE = "public domain elevation; rendered hillshade generated for Fangyu";
+const PACK_META = {
+  lighting: LIGHTING,
+  source: SOURCE,
+  license: LICENSE,
+  normByGroup: { "europe-z9": [0.12, 0.88] },
+  description: "欧洲离线地形",
+};
 
 function makePack(over: Record<string, unknown> = {}, webp: Uint8Array = WEBP): ArrayBuffer {
   const tile = {
@@ -47,6 +57,7 @@ function makePack(over: Record<string, unknown> = {}, webp: Uint8Array = WEBP): 
     zoom: 9,
     bytes: webp.byteLength,
     tiles: [{ ...tile, offset: 0, length: webp.byteLength }],
+    ...PACK_META,
     ...over,
   };
   const h = enc.encode(JSON.stringify(header));
@@ -65,6 +76,9 @@ function makePack(over: Record<string, unknown> = {}, webp: Uint8Array = WEBP): 
   const doc = parseTerrainPack(makePack());
   ok(doc.id === "europe" && doc.tiles.length === 1, "合法包可解析");
   ok(doc.tiles[0].bounds?.west === 0, "瓦片 bounds 保留");
+  ok(JSON.stringify(doc.lighting) === JSON.stringify(LIGHTING), "包头 lighting 保留");
+  ok(doc.source === SOURCE && doc.license === LICENSE, "包头 source/license 保留");
+  ok(JSON.stringify(doc.normByGroup) === JSON.stringify(PACK_META.normByGroup), "包头扩展元数据保留");
 }
 {
   const bad = (buf: ArrayBuffer, re: RegExp, msg: string) => {
@@ -177,6 +191,15 @@ const builtin = ".obsidian/plugins/fangyu/data/terrain";
   ok(rec.id === "europe" && rec.tiles === 1, "安装返回包信息", JSON.stringify(rec));
   ok(adapter.files.has(`${root}/europe/tiles/z9-europe-x1-y2.webp`), "瓦片写入 user-terrain");
   ok(adapter.files.has(`${root}/europe/tiles.json`), "包内清单写入");
+  const installed = JSON.parse(adapter.files.get(`${root}/europe/tiles.json`) as string);
+  ok(JSON.stringify(installed.lighting) === JSON.stringify(LIGHTING), "安装清单写出 lighting");
+  ok(installed.source === SOURCE && installed.license === LICENSE, "安装清单写出 source/license");
+  ok(
+    JSON.stringify(installed.normByGroup) === JSON.stringify(PACK_META.normByGroup) &&
+      installed.description === PACK_META.description,
+    "安装清单不丢包头扩展元数据"
+  );
+  ok(installed.tiles[0].offset === undefined && installed.tiles[0].length === undefined, "安装瓦片不写 blob 偏移");
   const idx = JSON.parse(adapter.files.get(`${root}/installed.json`) as string);
   ok(idx.packs?.[0]?.id === "europe", "installed.json 更新");
   const list = await listInstalledTerrainPacks(app);

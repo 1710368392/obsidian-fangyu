@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from terrain_alpha import clean_rgba
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "terrain"
 MANIFEST = OUT / "tiles.json"
@@ -97,7 +99,7 @@ def main() -> None:
         alpha = bottom[..., 3] * (1 - blend) + 255 * blend
         polar = np.dstack([np.clip(cap, 0, 255), np.clip(alpha, 0, 255)]).astype(np.uint8)
         out = Image.fromarray(np.vstack([np.asarray(im), polar]), "RGBA")
-        out.save(path, "WEBP", quality=args.quality, method=6)
+        Image.fromarray(clean_rgba(np.asarray(out)), "RGBA").save(path, "WEBP", quality=args.quality, method=6, exact=True)
 
         t["width"] = w
         t["height"] = out.height

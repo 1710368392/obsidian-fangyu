@@ -1,5 +1,6 @@
 /** 球面地形的 GPU 版：一次全屏三角形，片元里做透视反投影并采样离线晕渲。
  *  山体明暗完全来自 DEM 固定方向烘焙，运行时不再叠加自由光；CPU 回退使用同一颜色纹理。
+ *  纹理按预乘 alpha 上传和过滤，避免海岸透明黑像素在线性采样/mipmap 中形成暗边。
  *
  *  WebGL2 不可用、着色器失败或纹理超限时返回 false，调用方退回 CPU 版
  *  （globeTerrain.ts），功能不受影响。
@@ -132,7 +133,7 @@ void main() {
     c.a *= u_fade;
   }
   if (c.a <= 0.0) discard;
-  gl_FragColor = vec4(c.rgb * c.a, c.a);
+  gl_FragColor = vec4(c.rgb, c.a);
 }
 `;
 
@@ -324,7 +325,7 @@ function upload(
   if (!tex) return null;
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -341,7 +342,7 @@ function upload(
   return out;
 }
 
-/** 瓦片淘汰时释放对应 GL 纹理（基础层不要调）。 */
+/** 瓦片淘汰时释放对应 GL 纹理。 */
 export function releaseTerrainGLTile(id: string): void {
   const hit = texCache.get(id);
   if (!hit) return;
@@ -351,6 +352,13 @@ export function releaseTerrainGLTile(id: string): void {
   } catch {
     /* 上下文已丢失 */
   }
+}
+
+/** 基础层关闭/视图销毁时释放，并让合成缓存失效。 */
+export function releaseTerrainGLBase(id: string): void {
+  releaseTerrainGLTile(id);
+  outKey = "";
+  outImages = [];
 }
 
 const MERC_MIN = -85.05112878;

@@ -1,5 +1,6 @@
 // 第 85 组：离线地形晕渲的元数据与屏幕定位。
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import {
   isTerrainMeta,
   isTerrainSetMeta,
@@ -163,6 +164,96 @@ const meta: TerrainMeta = {
   ok(flatRender.includes("const land = frameLand ?? o.all"), "世界轮廓未就绪时地形仍裁到中国陆地");
   ok(!flatRender.includes("HALO_SOLID"), "平面中国海岸不再叠加白衬底，避免厚灰边");
   ok(flatRender.includes("ctx.lineWidth = 0.85 * p.unit / scale"), "中国海岸保持低对比单层细线");
+}
+
+{
+  const mapView = fs.readFileSync("src/map/mapView.ts", "utf8");
+  const exporters = fs.readFileSync("src/export/exporters.ts", "utf8");
+  ok(mapView.includes("async awaitTerrainReady("), "视图提供地形就绪等待，导出不再拍空层");
+  ok(exporters.includes("await this.host.awaitTerrainReady()"), "图版与截图都等待地形");
+  ok(mapView.includes("projectionScale(1, cam.perspective ?? 0)"), "球面选档计入透视中心密度");
+  ok(mapView.includes("tileFade(this.zoom, l.meta)"), "地形瓦片启用 min/maxZoom 淡入淡出");
+  ok(mapView.includes("releaseTerrainGLBase(layer.id)"), "关闭地形时释放基础 GL 纹理");
+}
+
+// build-terrain.py 纯函数：构建指纹与 resume 闸门（不下载、不写地形资产）。
+{
+  const dir = fs.mkdtempSync(`${process.env.TEMP ?? "/tmp"}/fangyu-build-key-`);
+  try {
+    const script = `
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+build_path = Path("tools/build-terrain.py").resolve()
+sys.path.insert(0, str(build_path.parent))
+spec = importlib.util.spec_from_file_location("build_terrain", build_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root = Path(sys.argv[1])
+world = root / "world.json"
+china = root / "china.json"
+world.write_bytes(b"world-v1")
+china.write_bytes(b"china-v1")
+base = dict(
+    z=9,
+    bounds={"west": 0.0, "east": 1.0, "south": 40.0, "north": 41.0},
+    lighting={"type": "fixed", "azimuth": 315.0, "altitude": 45.0},
+    norm=(0.1, 0.9),
+    quality=82,
+    halo=1,
+    world_sha256=mod.file_sha256(world),
+    china_sha256=mod.file_sha256(china),
+)
+key = mod.terrain_build_key(**base)
+variants = []
+for field, value in (
+    ("z", 10),
+    ("bounds", {**base["bounds"], "east": 2.0}),
+    ("lighting", {**base["lighting"], "altitude": 40.0}),
+    ("norm", (0.2, 0.9)),
+    ("quality", 80),
+    ("halo", 2),
+):
+    variants.append(mod.terrain_build_key(**{**base, field: value}) != key)
+world.write_bytes(b"world-v2")
+variants.append(mod.terrain_build_key(**{**base, "world_sha256": mod.file_sha256(world)}) != key)
+china.write_bytes(b"china-v2")
+variants.append(mod.terrain_build_key(**{**base, "china_sha256": mod.file_sha256(china)}) != key)
+missing = root / "missing.json"
+missing_hash = mod.file_sha256(missing)
+empty = root / "empty.json"
+empty.write_bytes(b"")
+entry = {"buildKey": key}
+tile = root / "tile.webp"
+tile.write_bytes(b"webp")
+resume = [
+    mod.can_resume(entry, entry, tile),
+    not mod.can_resume(entry, None, tile),
+    not mod.can_resume(entry, {"buildKey": "old"}, tile),
+    not mod.can_resume(entry, entry, root / "absent.webp"),
+]
+tile.write_bytes(b"")
+resume.append(not mod.can_resume(entry, entry, tile))
+print(json.dumps({
+    "stable": key == mod.terrain_build_key(**base) and len(key) == 64,
+    "variants": variants,
+    "missingDistinct": missing_hash == "missing" and missing_hash != mod.file_sha256(empty),
+    "resume": resume,
+}))
+`;
+    const result = JSON.parse(execFileSync("python", ["-c", script, dir], { encoding: "utf8" }));
+    ok(result.stable, "buildKey 稳定且为 SHA-256");
+    ok(result.variants.length === 8 && result.variants.every(Boolean), "buildKey 覆盖全部指定构建输入");
+    ok(result.missingDistinct, "轮廓缺失与空文件指纹不同");
+    ok(
+      result.resume.length === 5 && result.resume.every(Boolean),
+      "resume 仅复用同 buildKey 的非空文件"
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log(`\n地形晕渲：${pass} 项通过，${fail} 项失败`);

@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
+from terrain_alpha import clean_rgba
 from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -245,7 +246,7 @@ def main() -> None:
             t["height"] = out.height
         else:
             out = base
-        out.save(path, "WEBP", quality=args.quality, method=6)
+        Image.fromarray(clean_rgba(np.asarray(out)), "RGBA").save(path, "WEBP", quality=args.quality, method=6, exact=True)
         t["source"] = "NOAA ETOPO1 Ice Surface; hillshade generated for Fangyu"
         print(t["file"])
 

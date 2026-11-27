@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from terrain_alpha import clean_rgba
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "terrain"
 MANIFEST = OUT / "tiles.json"
@@ -87,13 +89,43 @@ def sample_dem(dem: np.ndarray, lat: np.ndarray, lng: np.ndarray) -> np.ndarray:
     return np.where(valid & good, out, 0)
 
 
-def merc_elev(dem: np.ndarray, bounds: dict, size: int) -> tuple[np.ndarray, np.ndarray]:
-    rows = (np.arange(size, dtype=np.float64) + 0.5) * (2048 / size)
+def merc_elev(
+    dem: np.ndarray,
+    bounds: dict,
+    width: int,
+    height: int,
+    source_width: int = 2048,
+    source_height: int = 2048,
+) -> tuple[np.ndarray, np.ndarray]:
+    rows = (np.arange(height, dtype=np.float64) + 0.5) * (source_height / height)
     n = 256 * (2 ** int(bounds["zoom"]))
     world_rows = rows + int(bounds["tileY"]) * 256
     lat = np.degrees(np.arctan(np.sinh(math.pi - 2 * math.pi * world_rows / n)))
-    lng = bounds["west"] + (np.arange(size, dtype=np.float64) + 0.5) / size * (bounds["east"] - bounds["west"])
+    lng = bounds["west"] + (np.arange(width, dtype=np.float64) + 0.5) / width * (bounds["east"] - bounds["west"])
     return sample_dem(dem, lat[:, None], lng[None, :]), lat
+
+
+def merc_block(dem: np.ndarray, tile: dict, work_size: int, halo: int) -> tuple[np.ndarray, np.ndarray, tuple[int, int]]:
+    z = int(tile["zoom"])
+    n = 2 ** z
+    x0 = int(tile["tileX"])
+    y0 = int(tile["tileY"])
+    size = int(tile["tilesX"])
+    px0 = max(0, x0 - halo)
+    py0 = max(0, y0 - halo)
+    px1 = min(n, x0 + size + halo)
+    py1 = min(n, y0 + size + halo)
+    bounds = TERRAIN["tile_bounds"](z, px0, py0, px1 - px0, py1 - py0)
+    bounds["zoom"] = z
+    bounds["tileY"] = py0
+    expanded_w = max(work_size, round(work_size * (px1 - px0) / size))
+    expanded_h = max(work_size, round(work_size * (py1 - py0) / size))
+    grid, lat = merc_elev(
+        dem, bounds, expanded_w, expanded_h, (px1 - px0) * 256, (py1 - py0) * 256
+    )
+    left = round(work_size * (x0 - px0) / size)
+    top = round(work_size * (y0 - py0) / size)
+    return grid, lat, (left, top)
 
 
 def polar_grid(dem: np.ndarray, size: int) -> np.ndarray:
@@ -110,7 +142,8 @@ def polar_grid(dem: np.ndarray, size: int) -> np.ndarray:
 def save_webp_atomic(image: Image.Image, path: Path, quality: int) -> None:
     tmp = path.with_name(f".{path.stem}-{os.getpid()}.tmp")
     try:
-        image.save(tmp, "WEBP", quality=quality, method=6)
+        image = Image.fromarray(clean_rgba(np.asarray(image.convert("RGBA"))), "RGBA")
+        image.save(tmp, "WEBP", quality=quality, method=6, exact=True)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -123,6 +156,7 @@ def touches_polar_edge(tile: dict) -> bool:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--work-size", type=int, default=1024)
+    ap.add_argument("--halo", type=int, default=2)
     ap.add_argument("--polar-size", type=int, default=2048)
     ap.add_argument("--polar-px-m", type=float, default=650.0)
     ap.add_argument("--quality", type=int, default=92)
@@ -153,13 +187,9 @@ def main() -> None:
     print(f"DEM {dem.shape[1]}x{dem.shape[0]}，南极点 {dem[6667, 6667]:.0f}m")
     stats: list[np.ndarray] = []
     for t in candidates:
-        b = dict(t["bounds"])
-        if touches_polar_edge(t):
-            b["south"] = EDGE
-        b["zoom"] = int(t["zoom"])
-        b["tileY"] = int(t["tileY"])
-        grid, _ = merc_elev(dem, b, args.work_size)
-        vals = COMMON["antarctic_shade"](grid, int(t["zoom"]), int(t["tileY"]), stats=True)
+        grid, _, _ = merc_block(dem, t, args.work_size, args.halo)
+        py0 = max(0, int(t["tileY"]) - args.halo)
+        vals = COMMON["antarctic_shade"](grid, int(t["zoom"]), py0, stats=True)
         if vals.size:
             stats.append(vals[:: max(1, vals.size // 40_000)])
     allv = np.concatenate(stats) if stats else np.array([0.0, 1.0])
@@ -182,10 +212,11 @@ def main() -> None:
         b = dict(t["bounds"])
         if touches_polar_edge(t):
             b["south"] = EDGE
-        b["zoom"] = int(t["zoom"])
-        b["tileY"] = int(t["tileY"])
-        grid, lat = merc_elev(dem, b, args.work_size)
-        rgb = COMMON["antarctic_shade"](grid, int(t["zoom"]), int(t["tileY"]), norm).astype(np.float32)
+        grid, lat_full, (left, top) = merc_block(dem, t, args.work_size, args.halo)
+        py0 = max(0, int(t["tileY"]) - args.halo)
+        rgb = COMMON["antarctic_shade"](grid, int(t["zoom"]), py0, norm)
+        rgb = rgb[top:top + args.work_size, left:left + args.work_size]
+        lat = lat_full[top:top + args.work_size]
         mask = np.asarray(
             TERRAIN["land_mask"](
                 args.work_size,

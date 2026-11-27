@@ -18,7 +18,7 @@ export interface CubeTerrainHost {
   onEvict?: (id: string) => void;
 }
 
-const MAX_CACHED_FACES = 8;
+const MAX_CACHED_FACES = 9;
 const CONCURRENT = 3;
 
 export class CubeTerrainStore {
@@ -113,13 +113,11 @@ export class CubeTerrainStore {
     }
 
     const queue = [...wanted.values()].sort((a, b) => a.size - b.size || a.face.localeCompare(b.face));
-    let started = 0;
     for (const meta of queue) {
-      if (started >= CONCURRENT) break;
+      if (this.loading.size >= CONCURRENT) break;
       const id = this.id(meta);
       if (this.images.has(id) || this.loading.has(id) || this.failed.has(id)) continue;
       this.loading.add(id);
-      started++;
       const gen = this.gen;
       void this.host
         .readBinary(`${this.dir}/cube/${meta.file}`)
@@ -151,9 +149,10 @@ export class CubeTerrainStore {
     const out: CubeLayer[] = [];
     for (const face of visibleCubeFaces(cam)) {
       const selected = pickCubeFaceMeta(this.manifest.faces, face, cam.zoom, this.currentSizes.get(face) ?? 0);
-      const low = this.lowest(face);
-      if (!selected && !low) continue;
-      const meta = selected && this.images.has(this.id(selected)) ? selected : low;
+      const loaded = this.manifest.faces
+        .filter((candidate) => candidate.face === face && this.images.has(this.id(candidate)))
+        .sort((a, b) => b.size - a.size);
+      const meta = selected && this.images.has(this.id(selected)) ? selected : loaded[0] ?? this.lowest(face);
       if (!meta) continue;
       const image = this.images.get(this.id(meta));
       if (!image) continue;

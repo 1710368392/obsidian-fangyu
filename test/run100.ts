@@ -6,6 +6,7 @@ import {
   geoVector,
   GLOBE_ROLL_STEP,
   orientationFromGeo,
+  projectionScale,
   qAxis,
   qIdentity,
   qMultiply,
@@ -114,6 +115,8 @@ const ortho = globeProject(10, 0, { lng: 0, lat: 0, zoom: 3, w: 1000, h: 800 });
 const persp = globeProject(10, 0, { lng: 0, lat: 0, zoom: 3, w: 1000, h: 800, perspective: 3 });
 ok(persp.x > ortho.x, "透视让近侧同纬度点更大");
 ok(near(persp.z, ortho.z), "透视不改变相机系深度");
+ok(near(projectionScale(1, 0), 1), "正交投影中心密度倍率为 1");
+ok(near(projectionScale(1, 3), Math.SQRT2), "距离 3 的透视中心密度倍率为 √2");
 
 const q = qNormalize({ x: 0.1, y: -0.2, z: 0.3, w: 0.9 });
 ok(nearVec(rotateVector(qMultiply(qIdentity(), q), { x: 1, y: 2, z: 3 }), rotateVector(q, { x: 1, y: 2, z: 3 })), "单位四元数不改变向量");

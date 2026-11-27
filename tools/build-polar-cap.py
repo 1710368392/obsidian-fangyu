@@ -32,6 +32,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
+from terrain_alpha import clean_rgba
 from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -184,7 +185,7 @@ def main() -> None:
     a = np.clip((1.0 - r) / feather, 0, 1)
     a = a * a * (3 - 2 * a)
     rgba = np.dstack([rgb, a * 255]).astype(np.uint8)
-    Image.fromarray(rgba, "RGBA").save(args.out, "WEBP", quality=args.quality, method=6)
+    Image.fromarray(clean_rgba(rgba), "RGBA").save(args.out, "WEBP", quality=args.quality, method=6, exact=True)
     print(f"已写 {args.out}（{Path(args.out).stat().st_size / 1024:.0f}KB）")
 
 

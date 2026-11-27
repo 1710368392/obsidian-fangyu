@@ -175,7 +175,8 @@ export function selectTerrainTiles(
   w: number,
   h: number,
   preferPxPerDeg = 0,
-  requiredGroups: ReadonlySet<string> = new Set()
+  requiredGroups: ReadonlySet<string> = new Set(),
+  activeOut?: Set<string>
 ): TerrainTileRef[] {
   const viewDeg = globeViewRadiusDeg(cam, w, h);
   const view = viewDeg + Math.max(2, viewDeg * 0.15);
@@ -202,6 +203,10 @@ export function selectTerrainTiles(
     if (hits.some((hit) => requiredGroups.has(hit.ref.meta.group ?? ""))) active.add(density);
   }
   if (!active.size && densities.length) active.add(densities[densities.length - 1]);
+  activeOut?.clear();
+  for (const density of active) {
+    for (const hit of groups.get(density)!) activeOut?.add(hit.ref.id);
+  }
 
   const out: TerrainTileRef[] = [];
   const seen = new Set<string>();
@@ -253,6 +258,7 @@ export class TerrainTileStore {
   private loading = new Set<string>();
   private failed = new Set<string>();
   private used = new Map<string, number>();
+  private activeIds = new Set<string>();
   private lastVisible = new Set<string>();
   private clock = 0;
   private gen = 0;
@@ -288,6 +294,7 @@ export class TerrainTileStore {
     this.loading.clear();
     this.failed.clear();
     this.used.clear();
+    this.activeIds.clear();
     this.lastVisible.clear();
     this.refs = [];
     this.clock = 0;
@@ -296,6 +303,7 @@ export class TerrainTileStore {
   loadedLayers(): TerrainLayer[] {
     const out: TerrainLayer[] = [];
     for (const ref of this.refs) {
+      if (!this.activeIds.has(ref.id)) continue;
       const image = this.images.get(ref.id);
       if (!image) continue;
       out.push({ id: ref.id, image, meta: ref.meta, alpha: 0.92, composite: "source-over" });
@@ -306,7 +314,7 @@ export class TerrainTileStore {
 
   sync(cam: GlobeCam, w: number, h: number, allowEvict = true, preferPxPerDeg = 0, requiredGroups: ReadonlySet<string> = new Set()): void {
     if (!this.refs.length) return;
-    const visible = selectTerrainTiles(this.refs, cam, w, h, preferPxPerDeg, requiredGroups);
+    const visible = selectTerrainTiles(this.refs, cam, w, h, preferPxPerDeg, requiredGroups, this.activeIds);
     const visibleIds = new Set(visible.map((r) => r.id));
     const retained = allowEvict
       ? visibleIds
@@ -334,16 +342,14 @@ export class TerrainTileStore {
       }
     }
 
-    let started = 0;
     for (const ref of visible) {
-      if (started >= CONCURRENT) break;
+      if (this.loading.size >= CONCURRENT) break;
       const currentSide = this.sides.get(ref.id) ?? 0;
       const side = this.desiredSides.get(ref.id) ?? tileDecodeSide(ref.meta, cam, w, h, currentSide);
       const size = tileDecodeSize(ref.meta, cam, w, h, currentSide);
       if (this.images.has(ref.id) && currentSide === side) continue;
       if (this.loading.has(ref.id) || this.failed.has(ref.id)) continue;
       this.loading.add(ref.id);
-      started++;
       const gen = this.gen;
       void this.host
         .readBinary(`${ref.dir}/tiles/${ref.meta.file}`)
