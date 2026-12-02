@@ -2229,6 +2229,7 @@ export class FangyuMapView extends ItemView {
       lockedKeys,
       clipHidden: active ? this.plugin.showClipHiddenOf(active) : {},
       texts: meta?.texts ?? [],
+      sounds: active ? this.plugin.showSoundsOf(active) : [],
       schedule: meta?.schedule ?? null,
       timebase: meta?.timebase ?? null,
       look: idx.storyLook,

@@ -10993,3 +10993,14 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 
 /* 谱面条区间文字开关（会话内） */
 .fy-show.hide-span-labels .fy-show-score .bar .lb { display: none; }
+
+/* 谱面类型聚焦与音效条 */
+.fy-show-editleft .eb-kind {
+  height: 20px;
+  font-size: 9px;
+  padding: 0 2px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+.fy-show-score .bar.is-off { opacity: .14; filter: grayscale(1); pointer-events: none; }

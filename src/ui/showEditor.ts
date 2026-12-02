@@ -19,6 +19,7 @@ import { keyframeBlockLines, KEYFRAME_KEYS, clearPropKeys, extractPropKeys, merg
 import { routeStudioOf, type RouteSkeleton } from "../show/routeStudioModel";
 import { skeletonKey, skeletonRowInfo, skinKey, animKey } from "../show/routeMaterials";
 import { materialYearWindow, parseRouteMaterialKey } from "../show/routeMaterials";
+import { appendKeysToLanes } from "../show/routeMaterials";
 import { SoundPickerModal } from "./soundPickerModal";
 import { TextPromptModal } from "./textPromptModal";
 import { ConfirmModal } from "./confirmModal";
@@ -102,6 +103,8 @@ export interface ShowData {
   schedule: StorySchedule | null;
   /** 固定时基：1 秒 = N 年；这是唯一的播放时间映射 */
   timebase: number | null;
+  /** 本场音效（extensions.sounds）：谱面上每条音效一根条 */
+  sounds?: ShowSoundV1[];
   /** 故事级画面风格覆盖；null/auto = 全局设置或自动推断 */
   look: StoryLook | null;
   /** 故事级声场覆盖；null/auto = 按演出名自动推断 */
@@ -233,16 +236,19 @@ type ShowSel =
   | { kind: "schedule" }
   | { kind: "camera"; id: string }
   | { kind: "skeleton"; id: string; key: string }
+  | { kind: "sound"; id: string }
   | null;
 
 interface TrackRow {
   key: string;
-  kind: "place" | "route" | "text" | "camera" | "skeleton";
+  kind: "place" | "route" | "text" | "camera" | "skeleton" | "sound";
   place?: Place;
   route?: FangyuRoute;
   text?: TextMaterial;
   cam?: CameraClip;
   skeleton?: RouteSkeleton;
+  /** 音效条：对应演出文件 extensions.sounds 里的一条 */
+  soundCue?: ShowSoundV1;
   /** 骨架类素材的细分标签：皮肤 / 动画（谱面类型名用） */
   materialKindName?: string;
   name: string;
@@ -411,6 +417,8 @@ export class ShowEditor {
   private hideSpanLabels = false;
   /** 吸附分类（剪映式开关）：播放头 / 素材端点 / 刻度 */
   private snapOn = { playhead: true, edges: true, grid: true };
+  /** 谱面类型聚焦：all = 不过滤 */
+  private kindFilter: "all" | "place" | "route" | "text" | "camera" | "skeleton" | "sound" = "all";
   /** 谱面多选的条 key（Shift 点选 / 框选）。sel 仍指向主项，检视器只显示主项。 */
   private multiKeys: string[] = [];
   /** 检视器现在住在工具坞「属性」面板里的那块容器（null = 没挂上） */
@@ -967,6 +975,24 @@ export class ShowEditor {
           order: 0,
         });
       }
+    }
+    // 音效：每条 cue 一根条（key = snd:<id>），跟普通素材一起排轨
+    for (const c of d.sounds ?? []) {
+      const key = `snd:${c.id}`;
+      const entry = soundEntryOf(c.soundId);
+      pool.set(key, {
+        key,
+        kind: "sound",
+        soundCue: c,
+        name: entry?.name ?? c.soundId,
+        layerName: "音效",
+        color: "#7a5ea8",
+        hidden: false,
+        start: c.at,
+        end: c.at + 0.5,
+        keys: [],
+        order: 0,
+      });
     }
     // 片段显式覆盖：谱面条目、属性面板都按「有效区间」显示（与播放/导出同口径）
     for (const row of pool.values()) {
@@ -1674,7 +1700,7 @@ export class ShowEditor {
     const lanes = this.laneRows();
     const y = this.host.getYear();
     const clipHTML = (r: TrackRow): string => {
-      const sel = this.sel && ((this.sel.kind === "place" && r.place?.id === (this.sel as any).id) || (this.sel.kind === "route" && r.route?.path === (this.sel as any).path) || (this.sel.kind === "text" && r.text?.id === (this.sel as any).id) || (this.sel.kind === "camera" && r.cam?.id === (this.sel as any).id) || (this.sel.kind === "skeleton" && r.key === skeletonKey((this.sel as any).id)));
+      const sel = this.sel && ((this.sel.kind === "place" && r.place?.id === (this.sel as any).id) || (this.sel.kind === "route" && r.route?.path === (this.sel as any).path) || (this.sel.kind === "text" && r.text?.id === (this.sel as any).id) || (this.sel.kind === "camera" && r.cam?.id === (this.sel as any).id) || (this.sel.kind === "skeleton" && r.key === skeletonKey((this.sel as any).id)) || (this.sel.kind === "sound" && r.key === `snd:${(this.sel as any).id}`));
       const live = y != null && (r.spans?.length
         ? inSpans(r.spans, y)
         : r.start != null && y >= r.start && (r.end == null || y <= r.end));
@@ -1694,14 +1720,15 @@ export class ShowEditor {
       const spanTxt = r.spans && r.spans.length > 1 ? formatSpansDisplay(r.spans) : fmtRange(r.start, r.end, r.fuzzyS, r.fuzzyE);
       const mask = this.spanMaskStyle(r, w, span, l, widthPct);
       const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${spanTxt}</em>` : "";
-      const kindCls = r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
-      const icon = r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
-      const kindName = r.materialKindName ?? (r.kind === "route" ? "路线" : r.kind === "skeleton" ? "骨架" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点");
+      const kindCls = r.kind === "sound" ? "sound" : r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
+      const off = this.kindFilter !== "all" && r.kind !== this.kindFilter ? " is-off" : "";
+      const icon = r.kind === "sound" ? "volume-2" : r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
+      const kindName = r.materialKindName ?? (r.kind === "sound" ? "音效" : r.kind === "route" ? "路线" : r.kind === "skeleton" ? "骨架" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点");
       const fzCls = (r.fuzzyS ? " fz-s" : "") + (r.fuzzyE ? " fz-e" : "");
       const cov = r.overridden
         ? `<span class="cov" title="${r.clipEmpty ? "本场片段整段落在空档期，这个点不会出现（打包不折算）" : "本场片段区间覆盖素材笔记（右键可恢复跟随）"}">${r.clipEmpty ? "空" : "覆"}</span>`
         : "";
-      return `<div class="bar ${kindCls}${fzCls} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}${mask}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.overridden ? "（片段覆盖）" : ""}${r.spans && r.spans.length > 1 ? "（多段生命）" : ""}${r.clipEmpty ? "（片段落在空档）" : ""}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
+      return `<div class="bar ${kindCls}${fzCls}${off} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}${mask}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.overridden ? "（片段覆盖）" : ""}${r.spans && r.spans.length > 1 ? "（多段生命）" : ""}${r.clipEmpty ? "（片段落在空档）" : ""}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
         <button class="clip-eye" data-eye="${esc(r.key)}" data-ico="${r.hidden ? "eye-off" : "eye"}" title="${r.hidden ? "显示这条素材" : "隐藏这条素材"}"></button>
         <span class="clip-thumb" data-ico="${icon}"></span>${cov}<span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
       </div>${kfHTML}`;
@@ -1799,6 +1826,11 @@ export class ShowEditor {
       <button class="eb-ico ${this.snapOn.edges ? "on" : ""}" data-snap="edges" data-ico="magnet" title="吸附素材端点"></button>
       <button class="eb-ico ${this.snapOn.grid ? "on" : ""}" data-snap="grid" data-ico="hash" title="吸附刻度（整月）"></button>
       <button class="eb-ico ${this.hideSpanLabels ? "on" : ""}" data-toggle-labels data-ico="tags" title="显示/隐藏素材条上的区间文字"></button>
+      <select class="eb-kind" data-kind-filter title="只看某一类素材（其他类型淡出且不可点）">
+        ${([["all", "全部"], ["place", "标点"], ["route", "路线"], ["text", "文字"], ["camera", "镜头"], ["skeleton", "骨架"], ["sound", "音效"]] as const)
+          .map(([v, label]) => `<option value="${v}"${this.kindFilter === v ? " selected" : ""}>${label}</option>`)
+          .join("")}
+      </select>
     </div>`;
   }
 
@@ -1937,6 +1969,7 @@ export class ShowEditor {
     }
     if (this.sel?.kind === "schedule") return this.scheduleInspector(d);
     if (this.sel?.kind === "skeleton") return this.lineInspector(d);
+    if (this.sel?.kind === "sound") return this.soundInspector(d);
     if (this.sel?.kind === "camera") {
       const c = this.selectedCamera();
       if (c) return this.cameraInspector(d, c);
@@ -2018,20 +2051,53 @@ export class ShowEditor {
     if (!path) return;
     const before = this.host.plugin.showSoundsOf(path);
     const after = mutate(before.map((c) => ({ ...c })));
+    const lanesBefore = this.host.plugin.showLanesOf(path) ?? [];
+    const beforeIds = new Set(before.map((c) => c.id));
+    const afterIds = new Set(after.map((c) => c.id));
+    const added = after.filter((c) => !beforeIds.has(c.id)).map((c) => `snd:${c.id}`);
+    const removed = new Set(before.filter((c) => !afterIds.has(c.id)).map((c) => `snd:${c.id}`));
+    let lanesAfter = lanesBefore.map((l) => [...l]);
+    if (added.length) lanesAfter = appendKeysToLanes(lanesAfter, added);
+    if (removed.size) lanesAfter = lanesAfter.map((l) => l.filter((k) => !removed.has(k)));
+    const lanesChanged = JSON.stringify(lanesAfter) !== JSON.stringify(lanesBefore);
     const ok = await this.host.plugin.writeStorySounds(path, after);
     if (!ok) {
       new Notice("音效写入失败（演出文件可能不可写）");
       return;
     }
+    if (lanesChanged) await this.host.plugin.writeStoryLanes(path, lanesAfter);
     this.host.plugin.history.pushGeneric({
       kind: "generic",
       label: "改本场音效",
       at: Date.now(),
-      undo: async () => { await this.host.plugin.writeStorySounds(path, before); },
-      redo: async () => { await this.host.plugin.writeStorySounds(path, after); },
+      undo: async () => {
+        await this.host.plugin.writeStorySounds(path, before);
+        if (lanesChanged) await this.host.plugin.writeStoryLanes(path, lanesBefore);
+      },
+      redo: async () => {
+        await this.host.plugin.writeStorySounds(path, after);
+        if (lanesChanged) await this.host.plugin.writeStoryLanes(path, lanesAfter);
+      },
     });
     this.repaintProps();
     this.host.refresh();
+  }
+
+  /** 音效条检视：名称 / 年份 / 试听 / 删除。 */
+  private soundInspector(d: ShowData): string {
+    const id = (this.sel as { kind: "sound"; id: string }).id;
+    const cue = (d.sounds ?? []).find((c) => c.id === id);
+    if (!cue) return this.sceneInspector(d);
+    const e = soundEntryOf(cue.soundId);
+    return `<div class="insp">
+      <div class="ins-head"><span class="code">SND</span><div class="title"><div class="nm">${esc(e?.name || cue.soundId)}</div><div class="kind">音效 · ${fmtYear(cue.at)}</div></div></div>
+      <div class="ins-sec"><div class="k">本场音效</div>
+        <div class="kv"><span>年份</span><b><input class="fin" data-sound-at="${esc(cue.id)}" type="text" value="${esc(fmtYear(cue.at))}" style="width:70px" /></b></div>
+        <div class="kv"><span>音量</span><b><input class="fin" data-sound-gain="${esc(cue.id)}" type="range" min="0" max="2" step="0.05" value="${cue.gain ?? 1}" style="width:90px" /> ${Math.round((cue.gain ?? 1) * 100)}%</b></div>
+        <div class="btns"><button class="b" data-sound-preview="${esc(cue.soundId)}">试听</button><button class="b" data-sound-del="${esc(cue.id)}">删除</button></div>
+        <div class="tiny">音效是独立素材条，不占用文字/镜头轨。</div>
+      </div>
+    </div>`;
   }
 
   private sceneInspector(d: ShowData): string {    const w = this.sceneWin();
@@ -2959,8 +3025,8 @@ export class ShowEditor {
     } else if (row.route) {
       this.pickRoute(row.route);
       if (row.route.start != null && this.host.getYear() == null) this.host.setYear(row.route.start);
-    } else if (row.kind === "skeleton" && row.skeleton) {
-      this.sel = { kind: "skeleton", id: row.skeleton.id, key: row.key };
+    } else if (row.kind === "sound" && row.soundCue) {
+      this.sel = { kind: "sound", id: row.soundCue.id };
     }
     this.sync();
     this.host.syncStatus();
@@ -4541,11 +4607,20 @@ export class ShowEditor {
     const hd = t.closest("[data-hd]") as HTMLElement | null;
     if (hd) {
       const bar = hd.closest("[data-bar]") as HTMLElement | null;
-      if (bar) this.startBarDrag(ev, bar, hd.dataset.hd === "l" ? "start" : "end");
+      if (bar) {
+        const row = this.rowOf(bar.dataset.bar || "");
+        if (row?.kind === "sound") { this.selectTrack(row.key); return; }
+        this.startBarDrag(ev, bar, hd.dataset.hd === "l" ? "start" : "end");
+      }
       return;
     }
     const bar = t.closest("[data-bar]") as HTMLElement | null;
-    if (bar) { this.startBarDrag(ev, bar, "move"); return; }
+    if (bar) {
+      const row = this.rowOf(bar.dataset.bar || "");
+      if (row?.kind === "sound") { this.selectTrack(row.key); return; }
+      this.startBarDrag(ev, bar, "move");
+      return;
+    }
   }
 
   /** Shift + 谱面空白处拖拽：框选条（中心落在框内即选中）。 */
@@ -5407,6 +5482,24 @@ export class ShowEditor {
 
   private onChange(ev: Event) {
     const t = ev.target as HTMLInputElement;
+    if (t instanceof HTMLSelectElement && t.dataset.kindFilter !== undefined) {
+      this.kindFilter = t.value as typeof this.kindFilter;
+      this.rerenderScore();
+      return;
+    }
+    if (t.dataset.soundAt) {
+      const v = parseYearText(t.value);
+      if (v == null || v === undefined) { this.repaintProps(); return; }
+      const id = t.dataset.soundAt;
+      void this.commitSounds((list) => list.map((c) => c.id === id ? { ...c, at: v } : c).sort((a, b) => a.at - b.at));
+      return;
+    }
+    if (t.dataset.soundGain) {
+      const id = t.dataset.soundGain;
+      const g = Number(t.value);
+      void this.commitSounds((list) => list.map((c) => c.id === id ? { ...c, gain: g } : c));
+      return;
+    }
     const d = this.data;
     if (t.matches("[data-clip-slider]")) {
       const k = this.clipKfTarget();
