@@ -1,4 +1,4 @@
-import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+﻿import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { listEarthBackups, restoreEarthBackup } from "./store/earthWriter";
 import { listNoteBackups } from "./store/noteBackup";
 import { buildLookPreset, applyLookPreset, readLookPreset, writeLookPreset } from "./store/lookPreset";
@@ -395,7 +395,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   termHintSeen: false,
   viewBookmarks: [],
   soundEnabled: true,
-  soundVolume: 0.55,
+  soundVolume: 0.45,
   fxEnabled: true,
   fxIntensity: 1,
   fxStyle: "auto",
@@ -955,7 +955,7 @@ export class FangyuSettingTab extends PluginSettingTab {
       .addSlider((sl) =>
         sl
           .setLimits(0, 100, 1)
-          .setValue(Math.round((this.plugin.settings.soundVolume ?? 0.55) * 100))
+          .setValue(Math.round((this.plugin.settings.soundVolume ?? 0.45) * 100))
           .setDynamicTooltip()
           .onChange(async (v) => {
             this.plugin.settings.soundVolume = v / 100;

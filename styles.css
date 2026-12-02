@@ -10813,3 +10813,22 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   border-left: 3px solid var(--accent);
 }
 .fy-show-score .bar.sel { outline: 1.5px solid var(--accent); }
+
+/* ── 路线画笔预设编辑 / 通用确认弹窗（2026-12-02） ─────────────────
+   弹窗挂在 body 下，必须用 .fangyu-modal 作用域才拿得到 --fy-* 令牌。 */
+.fangyu-modal .fy-rs-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 16px;
+}
+.fangyu-modal .fy-rs-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fangyu-modal .fy-rs-preset-row input[type="text"] { flex: 1 1 150px; min-width: 96px; }
+.fangyu-modal .fy-rs-preset-row input[type="number"] { width: 66px; }
+.fangyu-modal .fy-rs-preset-row select { width: 76px; }
+.fangyu-modal .fy-rs-grow { flex: 1; }
+.fangyu-modal .fy-confirm-modal p { margin: 6px 0 16px; line-height: 1.6; }

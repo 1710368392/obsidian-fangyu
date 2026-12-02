@@ -198,6 +198,15 @@ export function routeStudioOf(settings: {
   return migrated;
 }
 
+/** 指定图志的工作台数据（导入/恢复用；不会迁移旧字段）。 */
+export function studioForAtlas(settings: {
+  routeStudios?: RouteStudioMap;
+}, atlasId: string): RouteStudioData {
+  const map = settings.routeStudios ?? (settings.routeStudios = {});
+  const id = atlasId || DEFAULT_ATLAS_ID;
+  return map[id] ?? (map[id] = emptyRouteStudio());
+}
+
 /** 插件启动时把已落盘的所有图志数据过一遍消毒器（幂等；没变化就不写盘）。 */
 export function normalizeRouteStudios(settings: {
   routeStudio?: RouteStudioData;

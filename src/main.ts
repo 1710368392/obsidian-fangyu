@@ -1,4 +1,4 @@
-import { initDiagTrace, diagFile } from "./util/diagTrace";
+﻿import { initDiagTrace, diagFile } from "./util/diagTrace";
 import { App, Modal, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuMapView, VIEW_TYPE_FANGYU_MAP } from "./map/mapView";
 import { rewriteCoord } from "./index/coordWrite";
@@ -94,7 +94,11 @@ import {
 } from "./settings";
 import { pruneRecentRecords, touchRecentRecord } from "./ui/sourceTree";
 import { normalizeRouteStudios } from "./show/routeStudioModel";
-import { routeStudioOf } from "./show/routeStudioModel";
+import { routeStudioOf, studioForAtlas, replaceStudio, studioForSave } from "./show/routeStudioModel";
+import {
+  SKELETON_NOTE_DIR, mergeSkeletonNote, parseSkeletonNote, skeletonNotePath, skeletonNoteText,
+} from "./show/routeSkeletonNote";
+import { mergePackedStudio } from "./show/routeStudioTransfer";
 import { ensureNewPlaceIcon } from "./ui/newPlaceIcon";
 
 export default class FangyuPlugin extends Plugin {
@@ -1064,6 +1068,24 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "route-skeleton-export",
+      name: "路线：导出骨架到笔记",
+      callback: () => void this.exportRouteSkeletonsToNote(),
+    });
+
+    this.addCommand({
+      id: "route-skeleton-import",
+      name: "路线：从笔记恢复骨架",
+      callback: () => void this.importRouteSkeletonsFromNotes(),
+    });
+
+    this.addCommand({
+      id: "route-studio-import-pack",
+      name: "路线：从地图包导入骨架",
+      callback: () => void this.importPackedRouteStudio(),
+    });
+
     // 聚焦的重置入口：聚焦状态存在设置里，用命令可以一键回全世界
     this.addCommand({
       id: "focus-reset",
@@ -1301,6 +1323,110 @@ export default class FangyuPlugin extends Plugin {
     const id = index.storyMap?.[normalizeStoryPath(notePath)];
     if (!id) return;
     await dropShow(this.app, index, id);
+  }
+
+  /** 骨架导出到笔记层（`方舆/骨架/<图志>.md`）：换库/只用笔记备份时不丢。 */
+  async exportRouteSkeletonsToNote(): Promise<void> {
+    const atlasId = this.settings.activeAtlasId || SYSTEM_ATLAS_ID;
+    const studio = routeStudioOf(this.settings);
+    const dir = SKELETON_NOTE_DIR;
+    const path = skeletonNotePath(atlasId);
+    try {
+      if (!(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
+      await this.app.vault.adapter.write(path, skeletonNoteText(atlasId, studio));
+      new Notice(`方舆：已导出 ${studio.skeletons.length} 条骨架 → ${path}`);
+    } catch (e) {
+      new Notice(`方舆：导出骨架失败\n${e instanceof Error ? e.message : String(e)}`, 8000);
+    }
+  }
+
+  /** 从骨架笔记读回：同 id 覆盖、缺失补入；笔记里没有的保留不动。 */
+  async importRouteSkeletonsFromNotes(): Promise<void> {
+    const dir = SKELETON_NOTE_DIR;
+    try {
+      if (!(await this.app.vault.adapter.exists(dir))) {
+        new Notice("方舆：还没有骨架笔记（先用「导出骨架到笔记」）");
+        return;
+      }
+      const listing = await this.app.vault.adapter.list(dir);
+      const files = listing.files.filter((p) => p.toLowerCase().endsWith(".md"));
+      if (!files.length) {
+        new Notice("方舆：骨架目录里没有 .md 文件");
+        return;
+      }
+      let added = 0;
+      let updated = 0;
+      let touched = 0;
+      for (const file of files) {
+        const parsed = parseSkeletonNote(await this.app.vault.adapter.read(file));
+        if (!parsed) continue;
+        const target = studioForAtlas(this.settings, parsed.atlasId);
+        const merged = mergeSkeletonNote(target, parsed.studio);
+        replaceStudio(target, merged.studio);
+        added += merged.added;
+        updated += merged.updated;
+        if (merged.added || merged.updated) touched++;
+      }
+      if (!touched) {
+        new Notice("方舆：骨架笔记读回来了，但没有新内容");
+        return;
+      }
+      await this.saveData(studioForSave(this.settings));
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+        const v = leaf.view;
+        if (v instanceof FangyuMapView) {
+          v.refreshRoutePanels();
+        }
+      }
+      new Notice(`方舆：骨架已恢复 · 新增 ${added} / 更新 ${updated}`);
+    } catch (e) {
+      new Notice(`方舆：恢复骨架失败\n${e instanceof Error ? e.message : String(e)}`, 8000);
+    }
+  }
+
+  /** 从地图包（`.fangyu/manifest.json`）取最新一份的 routeStudio，合并进当前图志。
+   *  只增不覆盖：id 冲突就换新 id，皮肤与动画跟着搬。 */
+  async importPackedRouteStudio(): Promise<void> {
+    const candidates = this.app.vault.getFiles().filter(
+      (f) => f.path.includes(".fangyu/") && f.name === "manifest.json"
+    );
+    if (!candidates.length) {
+      new Notice("方舆：库里没有找到 .fangyu 地图包");
+      return;
+    }
+    candidates.sort((a, b) => (b.stat?.mtime ?? 0) - (a.stat?.mtime ?? 0));
+    let packed: unknown = null;
+    let picked = candidates[0];
+    for (const f of candidates) {
+      try {
+        const mf = JSON.parse(await this.app.vault.adapter.read(f.path));
+        if (mf?.routeStudio) {
+          packed = mf.routeStudio;
+          picked = f;
+          break;
+        }
+      } catch {
+        /* 坏包跳过 */
+      }
+    }
+    if (!packed) {
+      new Notice("方舆：找到地图包，但里面没有骨架数据");
+      return;
+    }
+    const studio = routeStudioOf(this.settings);
+    const merged = mergePackedStudio(studio, packed);
+    replaceStudio(studio, merged.studio);
+    await this.saveData(studioForSave(this.settings));
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+      const v = leaf.view;
+      if (v instanceof FangyuMapView) {
+        v.refreshRoutePanels();
+      }
+    }
+    new Notice(
+      `方舆：从「${picked.path.split("/").slice(-2, -1)[0] ?? "包"}」导入 ${merged.added} 条骨架` +
+        `${merged.renamed ? `（${merged.renamed} 条因 id 冲突已重命名）` : ""}`
+    );
   }
 
   /** 旧目录 scope 的懒迁移：首次可见集就是默认成员；系统地球壹号始终存在。 */
@@ -2943,6 +3069,11 @@ export default class FangyuPlugin extends Plugin {
     delete mergedLegacy.outlineLevels;
     delete mergedLegacy.provinceLabelTiers;
     if (hadLegacyBoundary) await this.saveData(this.settings);
+    // 旧默认音量 0.55 调低到 0.45（2026-12-02 用户拍板）；显式改过其他值的保留。
+    if (this.settings.soundVolume === 0.55) {
+      this.settings.soundVolume = 0.45;
+      await this.saveData(this.settings);
+    }
     // 路线工作台：每个图志一份骨架/皮肤/动画。旧档只有全局 routeStudio，
     // 这里只做消毒；迁移在第一次按图志取用时发生（routeStudioOf）。
     if (normalizeRouteStudios(this.settings)) await this.saveData(this.settings);

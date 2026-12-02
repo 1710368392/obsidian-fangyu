@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 演出音效：跟世界年播放头走的事件音 + 环境床。
  *
  * 不依赖外部音频文件：第一版全部用 Tone.js 程序化合成，离线、无版权负担。
@@ -42,7 +42,7 @@ export class ShowAudio {
   private ready = false;
   private unlocking: Promise<void> | null = null;
   private enabled = true;
-  private volume = .55;
+  private volume = .45;
   private playing = false;
   private lastYear: number | null = null;
   private cues: SoundCue[] = [];

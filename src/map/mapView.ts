@@ -785,7 +785,7 @@ export class FangyuMapView extends ItemView {
     this.sceneRuntime = new SceneRuntime(this.sceneRuntimeHost());
     this.exporters = new Exporters(this.exportHost());
     this.audio = new ShowAudio();
-    this.audio.setVolume(this.plugin.settings.soundVolume ?? 0.55);
+    this.audio.setVolume(this.plugin.settings.soundVolume ?? 0.45);
     if (this.plugin.settings.soundEnabled === false) this.audio.setEnabled(false);
     // 隐藏本叶子的 view-header（返回/前进 + 笔记标题 + 更多选项 那行）
     // —— 状态栏与 ⋯ 菜单已接管其职责；切到别的页签不受影响
@@ -2031,7 +2031,7 @@ export class FangyuMapView extends ItemView {
     vol.min = "0";
     vol.max = "1";
     vol.step = "0.01";
-    vol.value = String(this.plugin.settings.soundVolume ?? 0.55);
+    vol.value = String(this.plugin.settings.soundVolume ?? 0.45);
     vol.setAttribute("aria-label", "演示音量");
     vol.dataset.fyHint = "演示音量";
     vol.addEventListener("input", () => {
@@ -3041,7 +3041,7 @@ export class FangyuMapView extends ItemView {
     if (!this.audio) return;
     const on = this.plugin.settings.soundEnabled !== false;
     this.audio.setEnabled(on);
-    this.audio.setVolume(this.plugin.settings.soundVolume ?? 0.55);
+    this.audio.setVolume(this.plugin.settings.soundVolume ?? 0.45);
     this.audio.configure(this.buildSoundCues(), this.soundAmbience(), this.activeShowName());
   }
 
@@ -6310,6 +6310,13 @@ private gridBreath(): number {
   }
 
   // ---------- 渲染 ----------
+
+  /** 外部（命令 / 包导入 / 笔记恢复）改完骨架后，刷新路线与属性面板并重画一帧。 */
+  refreshRoutePanels() {
+    this.dock?.refreshToolBody("routes");
+    this.dock?.refreshToolBody("props");
+    this.invalidate();
+  }
 
   invalidate() {
     this.textOverlay?.sync();   // 地图动了，画布上的编辑框也得跟着动
