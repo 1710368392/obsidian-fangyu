@@ -10980,3 +10980,6 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 /* 类型书脊：有字才显出底纹，避免空行多一条灰柱 */
 .fy-show-pl .row .row-type { color: var(--muted); font-size: 9.5px; }
 .fy-show-pl .row .row-type:empty { background: transparent; border-right-color: transparent; }
+
+/* 未设类型：默认显示「演出」，书脊淡一档 */
+.fy-show-pl .row .row-type.is-default { color: var(--faint); opacity: .75; background: transparent; }

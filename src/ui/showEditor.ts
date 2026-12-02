@@ -1427,7 +1427,7 @@ export class ShowEditor {
     return `<header class="fy-show-head">
       <div class="fy-show-id">
         <div class="kicker">FY · 演出台 <em>第 ${pad(idx + 1)} 场 / 共 ${pad(Math.max(n, 1))} 场</em></div>
-        <div class="title-row"><h2>${esc(d.activeName || "未选演出")}</h2><button class="tag" data-open-scene ${d.activePath ? "" : "disabled"} title="${d.activePath ? "打开演出笔记（文字 / 时基 / 调度 / 镜头在 frontmatter）" : ""}">${d.activePath ? esc(d.scenes.find((s) => s.path === d.activePath)?.type || "笔记") : "未选"}</button></div>
+        <div class="title-row"><h2>${esc(d.activeName || "未选演出")}</h2><button class="tag" data-open-scene ${d.activePath ? "" : "disabled"} title="${d.activePath ? "打开演出笔记（文字 / 时基 / 调度 / 镜头在 frontmatter）" : ""}">${d.activePath ? esc(d.scenes.find((s) => s.path === d.activePath)?.type || "演出") : "未选"}</button></div>
         <div class="note">${note}</div>
       </div>
       ${this.editLeftHTML(d)}
@@ -1539,7 +1539,7 @@ export class ShowEditor {
         ? storyTexts.map((t) => `<i style="flex:${Math.max(0.2, t.to - t.from)} 1 0;background:${safeColor(t.tone, "#b08442")}"></i>`).join("")
         : `<i style="flex:1 1 0;background:var(--fy-show-line)"></i>`;
       return `<div class="row ${active ? "is-on" : ""}" data-show="${esc(s.path)}" data-show-name="${esc(s.name)}" title="${esc(s.name)} · ${esc(s.folder)} · 长按拖动排序" tabindex="0" role="button" aria-label="${esc(s.name)} · ${esc(s.folder)}">
-        <span class="row-type" title="${s.type ? `类型：${esc(s.type)}` : "未设类型"}">${(s.type ?? "").trim().slice(0, 2).split("").map((c) => `<i>${esc(c)}</i>`).join("")}</span>
+        <span class="row-type${s.type ? "" : " is-default"}" title="${s.type ? `类型：${esc(s.type)}` : "未设类型（默认显示演出，右键可改）"}">${(s.type || "演出").trim().slice(0, 2).split("").map((c) => `<i>${esc(c)}</i>`).join("")}</span>
         <span class="no">${pad(i + 1)}</span>
         <span class="pl-grip" aria-hidden="true">⠿</span>
         <span class="main">
