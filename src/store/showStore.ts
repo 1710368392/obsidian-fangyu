@@ -559,6 +559,38 @@ export async function writeShowSounds(
   }
 }
 
+/** 写演出类型（`extensions.type`）；空串就清掉。 */
+export async function writeShowType(
+  app: App,
+  index: ShowIndexV1,
+  storyPath: string,
+  type: string
+): Promise<{ ok: boolean; show?: ShowV1; issue?: IndexIssue }> {
+  const from = normalizeStoryPath(storyPath);
+  const id = (index.storyMap ?? {})[from];
+  if (!id) {
+    return { ok: false, issue: { code: "mapping-missing", severity: "warning", message: `${from} 没有演出 id 映射，类型没有写入`, storyPath: from } };
+  }
+  const path = showFileRelPath(id);
+  if (!(app.vault.getAbstractFileByPath(path) instanceof TFile)) {
+    return { ok: false, issue: { code: "orphan-story-map", severity: "warning", message: `演出 ${id} 的单场文件不存在，类型没有写入`, showId: id, storyPath: from } };
+  }
+  try {
+    const show = parseShowV1(await readJson(app, path));
+    const extensions = { ...(show.extensions ?? {}) } as Record<string, unknown>;
+    const clean = type.trim();
+    if (clean) extensions.type = clean;
+    else delete extensions.type;
+    const next: ShowV1 = { ...show };
+    if (Object.keys(extensions).length) next.extensions = extensions;
+    else delete next.extensions;
+    await writeJson(app, path, next);
+    return { ok: true, show: next };
+  } catch (e) {
+    return { ok: false, issue: { code: "invalid-show", severity: "error", message: `${path} 写入失败：${e instanceof Error ? e.message : String(e)}` } };
+  }
+}
+
 /** 只改片段区间，不动轨序。`patch[key] = null` = 恢复跟随素材笔记。 */
 export async function writeShowClipRanges(
   app: App,

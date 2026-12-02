@@ -68,6 +68,7 @@ import {
   showClipRanges,
   showSoundsOf as showSoundsOfStore,
   writeShowSounds,
+  writeShowType,
   showClipGhosts,
   showClipHidden,
   showClipKeyframes,
@@ -1978,11 +1979,39 @@ export default class FangyuPlugin extends Plugin {
     return base ? `${base}/${dir}`.replace(/\\/g, "/") : dir;
   }
 
+  /** 写演出类型（`extensions.type`）；右键菜单改类型走这里。 */
+  async writeStoryType(storyPath: string, type: string): Promise<boolean> {
+    const from = normalizeStoryPath(storyPath);
+    const r = await this.enqueueShowTask(async () => {
+      const index = this.showRuntime.index ?? this.showIndex;
+      if (!index) return { ok: false, issue: undefined as IndexIssue | undefined };
+      const res = await writeShowType(this.app, index, from, type);
+      if (res.show) this.showRuntime.byPath.set(from, res.show);
+      return res;
+    });
+    if (!r.ok) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return false;
+    }
+    this.refreshViews();
+    return true;
+  }
+
   /** 本场音效（`extensions.sounds`）；没演出或没写就是空表。 */
   showSoundsOf(storyPath: string): ShowSoundV1[] {
     if (!storyPath) return [];
     const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
     return showSoundsOfStore(show);
+  }
+
+  /** 演出类型（`extensions.type`）。 */
+  showTypeOf(storyPath: string): string {
+    const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
+    const t = show?.extensions?.type;
+    return typeof t === "string" ? t : "";
   }
 
   /** 写本场音效；成功后就地更新运行时缓存。 */

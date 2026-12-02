@@ -3206,6 +3206,7 @@ export class ShowEditor {
       const menu = new Menu();
       menu.addItem((i) => i.setTitle("打开演出笔记").setIcon("file-text").onClick(() => this.host.openNote(path)));
       menu.addItem((i) => i.setTitle("复制一场演出").setIcon("copy").onClick(() => void this.duplicateScene(path)));
+      menu.addItem((i) => i.setTitle("类型…").setIcon("tag").onClick(() => void this.editShowType(path)));
       menu.addItem((i) => i.setTitle("重命名演出").setIcon("pencil").onClick(() => void this.renameShow(path)));
       menu.addItem((i) => i.setTitle("删除演出（移入回收站）").setIcon("trash-2").onClick(() => void this.deleteShow(path)));
       menu.showAtMouseEvent(ev);
@@ -3506,12 +3507,30 @@ export class ShowEditor {
     this.host.refresh();
   }
 
+  private async editShowType(path: string): Promise<void> {
+    const cur = this.host.plugin.showTypeOf(path);
+    const v = window.prompt("演出类型（如：战役 / 事件 / 水战 / 都邑）", cur || "");
+    if (v == null) return;
+    const ok = await this.host.plugin.writeStoryType(path, v.trim());
+    if (ok) {
+      new Notice(v.trim() ? `类型改为「${v.trim()}」` : "已清空类型");
+      this.host.refresh();
+    } else {
+      new Notice("类型写入失败（演出文件可能不可写）");
+    }
+  }
+
   private openNewScene() {
     const w = this.sceneWin();
     const n = (this.data?.scenes.length ?? 0) + 1;
     const CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
     const defaultName = `演出${CN[n - 1] ?? n}`;
     const idx = this.host.plugin.index;
+    const scenes = this.data?.scenes ?? [];
+    const folders = [...new Set([
+      ...idx.places.map((p) => p.path.split("/").slice(0, -1).join("/")),
+      ...idx.routes.map((r) => r.path.split("/").slice(0, -1).join("/")),
+    ].filter(Boolean))].sort();
     const modal = new NewShowWizard(this.host.app, {
       defaultName,
       defaultFolder: this.data?.activeFolder || "",
@@ -3519,10 +3538,16 @@ export class ShowEditor {
       defaultEnd: w.end,
       places: idx.places,
       routes: idx.routes,
+      folders,
+      existingNames: scenes.map((s) => s.name),
+      shows: scenes.map((s) => ({ path: s.path, name: s.name })),
       onSubmit: async (v) => {
         const res = await this.host.createShow({ name: v.name, folder: v.folder, start: v.start, end: v.end });
         if (!res) return false;
-        if (v.template !== "blank") {
+        if (v.copyFrom) {
+          // 复制现有演出：轨道 / 区间 / 关键帧一并搬过来，不动源演出
+          await this.host.plugin.duplicateShowData(v.copyFrom, res.path, v.name);
+        } else if (v.template !== "blank") {
           const tpl = buildShowTemplate({
             id: v.template,
             start: v.start,
@@ -3532,6 +3557,7 @@ export class ShowEditor {
           });
           await this.applyTemplate(res.path, tpl);
         }
+        if (v.type) await this.host.plugin.writeStoryType(res.path, v.type);
         await this.switchTo(res.path, res.name);
         // 新建链路上索引/时间域还在重建；切场等待可能先于时间域完成。
         // 明确把播放头放到故事起点，别让新故事停在「全部年代」。
