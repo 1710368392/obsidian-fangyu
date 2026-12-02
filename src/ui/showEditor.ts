@@ -20,6 +20,8 @@ import { routeStudioOf, type RouteSkeleton } from "../show/routeStudioModel";
 import { skeletonKey, skeletonRowInfo, skinKey, animKey } from "../show/routeMaterials";
 import { materialYearWindow, parseRouteMaterialKey } from "../show/routeMaterials";
 import { SoundPickerModal } from "./soundPickerModal";
+import { TextPromptModal } from "./textPromptModal";
+import { ConfirmModal } from "./confirmModal";
 import { soundEntryOf } from "../audio/soundLibrary";
 import type { ShowSoundV1 } from "../store/showStore";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
@@ -529,6 +531,17 @@ export class ShowEditor {
         ev.stopPropagation();
         void this.deleteSelected();
         return;
+      }
+      if (!typing && ev.altKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+        const row = this.selRow();
+        if (row && row.start != null) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const step = ev.shiftKey ? 0.25 : 1;
+          const d = ev.key === "ArrowLeft" ? -step : step;
+          void this.commitInterval(row, row.start + d, (row.end ?? row.start + 0.5) + d);
+          return;
+        }
       }
       if (ev.key !== "Enter" && ev.key !== " ") return;
       const t = ev.target as HTMLElement;
@@ -1426,14 +1439,12 @@ export class ShowEditor {
       : "未选演出 · 从左边演出册选一场";
     return `<header class="fy-show-head">
       <div class="fy-show-id">
-        <div class="kicker">FY · 演出台 <em>第 ${pad(idx + 1)} 场 / 共 ${pad(Math.max(n, 1))} 场</em></div>
-        <div class="title-row"><h2>${esc(d.activeName || "未选演出")}</h2><button class="tag" data-open-scene ${d.activePath ? "" : "disabled"} title="${d.activePath ? "打开演出笔记（文字 / 时基 / 调度 / 镜头在 frontmatter）" : ""}">${d.activePath ? esc(d.scenes.find((s) => s.path === d.activePath)?.type || "演出") : "未选"}</button></div>
+        <div class="title-row"><h2>${esc(d.activeName || "未选演出")}</h2><button class="tag" data-open-scene ${d.activePath ? "" : "disabled"} title="${d.activePath ? "打开演出笔记（文字 / 时基 / 调度 / 镜头在 frontmatter）" : ""}">${d.activePath ? esc(d.scenes.find((s) => s.path === d.activePath)?.type || "演出") : "未选"}</button><span class="fy-clock" data-clock title="当前时间 / 本场总时长"></span></div>
         <div class="note">${note}</div>
       </div>
       ${this.editLeftHTML(d)}
       ${this.editRightHTML(d)}
       ${this.transportHTML(d)}
-      ${this.filterHTML()}
       <div class="fy-show-actions">
         <button class="abtn" data-present title="演示模式：藏起工具坞 / 状态栏 / 演出台，只留字幕和播放条">演示</button>
         <button class="abtn" data-undo ${canU ? "" : "disabled"} title="撤销（Ctrl+Z）">↶</button>
@@ -1461,8 +1472,8 @@ export class ShowEditor {
     if (!rows.length) return;
     let shown = 0;
     for (const row of rows) {
-      // 只按演出名匹配：路径里都带「地图场景/三国」，连路径一起搜等于整册全中
-      const hay = (row.dataset.showName ?? "").toLowerCase();
+      // 名称 + 类型都可搜；路径不参与（都带「地图场景/三国」，会把整册搜成命中）
+      const hay = `${row.dataset.showName ?? ""} ${row.dataset.showType ?? ""}`.toLowerCase();
       const hit = !q || hay.includes(q);
       row.toggleClass("is-filtered", !hit);
       if (hit) shown++;
@@ -1538,7 +1549,7 @@ export class ShowEditor {
       const bands = storyTexts.length
         ? storyTexts.map((t) => `<i style="flex:${Math.max(0.2, t.to - t.from)} 1 0;background:${safeColor(t.tone, "#b08442")}"></i>`).join("")
         : `<i style="flex:1 1 0;background:var(--fy-show-line)"></i>`;
-      return `<div class="row ${active ? "is-on" : ""}" data-show="${esc(s.path)}" data-show-name="${esc(s.name)}" title="${esc(s.name)} · ${esc(s.folder)} · 长按拖动排序" tabindex="0" role="button" aria-label="${esc(s.name)} · ${esc(s.folder)}">
+      return `<div class="row ${active ? "is-on" : ""}" data-show="${esc(s.path)}" data-show-name="${esc(s.name)}" data-show-type="${esc(s.type || "")}" title="${esc(s.name)} · ${esc(s.folder)} · 长按拖动排序" tabindex="0" role="button" aria-label="${esc(s.name)} · ${esc(s.folder)}">
         <span class="row-type${s.type ? "" : " is-default"}" title="${s.type ? `类型：${esc(s.type)}` : "未设类型（默认显示演出，右键可改）"}">${(s.type || "演出").trim().slice(0, 2).split("").map((c) => `<i>${esc(c)}</i>`).join("")}</span>
         <span class="no">${pad(i + 1)}</span>
         <span class="pl-grip" aria-hidden="true">⠿</span>
@@ -1558,7 +1569,7 @@ export class ShowEditor {
     })();
     const mini = this.plWidth <= PL_MINI_W + 6;
     return `<aside class="fy-show-pl${mini ? " is-mini" : ""}" style="flex:0 0 ${this.plWidth}px">
-      <div class="head"><b>演出册</b><span>PLAYBILL</span><span class="n">${n} 场演出</span></div>
+      <div class="head"><b>演出册</b><span>PLAYBILL</span><span class="n">${n} 场演出</span>${this.filterHTML()}</div>
       <div class="list" title="长按任一行拖动排序">
         ${rows}
         <div class="colophon"><span>本册 ${n} 场演出 · 合计 ${fmtSecs(total)}</span></div>
@@ -1588,7 +1599,7 @@ export class ShowEditor {
     const zoomPct = this.zoomPct(this.viewSpan);
     return `<main class="fy-show-score">
       <div class="ruler"><div class="rl" data-ruler>${cell}<span class="chip" data-chip style="left:${pct}%">${by == null ? "—" : fmtYear(by)}</span></div></div>
-      <div class="rows" data-rows><div class="inner">${rows}${d.activePath ? `<div class="drop-hint">把素材拖到谱面 · 落点即入点</div>` : ""}</div></div>
+      <div class="rows" data-rows><div class="inner">${rows}${d.activePath && !this.rows().length ? `<div class="drop-hint">把素材拖到谱面 · 落点即入点</div>` : ""}</div></div>
       <div class="panbar">
         <div class="pan-track" data-panbar title="拖动 / 点击横向浏览时间轴 · Shift+滚轮平移"><div class="pan-thumb" data-panthumb style="left:${panLeft}%;width:${panWidth}%"></div></div>
       </div>
@@ -1667,7 +1678,7 @@ export class ShowEditor {
       const kfs = r.place ? keysFor(r.keys, primary).filter((k) => k.t >= w.start - 1e-6 && k.t <= w.end + 1e-6) : [];
       const kfHTML = kfs.map((k) => {
         const on = sel && this.sel?.kind === "place" && (this.sel as any).keyT != null && Math.abs((this.sel as any).keyT - k.t) < 1e-6;
-        return `<button class="kf ${on ? "on" : ""}" data-kf-year="${k.t}" data-kf-row="${esc(r.key)}" data-kf-prop="${primary}" style="left:${((k.t - w.start) / span) * 100}%" title="${fmtYear(k.t)} · ${propDef(primary as any)[1]} ${Number((k.props as any)[primary] ?? 0).toFixed(2)}"></button>`;
+        return `<button class="kf ${on ? "on" : ""} ${sel ? "is-sel" : ""}" data-kf-year="${k.t}" data-kf-row="${esc(r.key)}" data-kf-prop="${primary}" style="left:${((k.t - w.start) / span) * 100}%" title="${fmtYear(k.t)} · ${propDef(primary as any)[1]} ${Number((k.props as any)[primary] ?? 0).toFixed(2)}"></button>`;
       }).join("");
       if (r.start == null) {
         return `<button class="undated ${sel ? "on" : ""}" data-row="${esc(r.key)}">＋ 年代</button>`;
@@ -3030,26 +3041,96 @@ export class ShowEditor {
   /** 演出册右键菜单。行尾的 ⋯ 默认 opacity:0，只在悬停时出现，很容易被当成没有删除功能；
    *  右键整行给同一组动作，且这里直接提供「试演」与「删除」。 */
   private onContextMenu(ev: MouseEvent) {
-    const row = (ev.target as HTMLElement).closest(".fy-show-pl .list .row[data-show]") as HTMLElement | null;
+    const target = ev.target as HTMLElement;
+    // 谱面：素材条 / 轨道空白处
+    const inScore = target.closest(".fy-show-score") as HTMLElement | null;
+    if (inScore) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const bar = target.closest(".bar[data-bar]") as HTMLElement | null;
+      const lane = target.closest(".lane[data-lane]") as HTMLElement | null;
+      const barKey = bar?.dataset.bar ?? "";
+      if (barKey && !this.multiKeys.includes(barKey)) this.selectKeysForBatch([barKey]);
+      const keys = barKey ? this.multiKeys.slice() : [];
+      const menu = new Menu();
+      if (lane) {
+        menu.addItem((i) => i.setTitle("全选本轨").setIcon("list").onClick(() => {
+          const ks = Array.from(lane.querySelectorAll<HTMLElement>("[data-bar]")).map((el) => el.dataset.bar!).filter(Boolean);
+          this.selectKeysForBatch(ks);
+        }));
+      }
+      if (keys.length) {
+        menu.addItem((i) => i.setTitle(`锁定所选（${keys.length}）`).setIcon("lock").onClick(() => {
+          for (const k of keys) if (!this.isLocked(k)) this.toggleLock(k);
+        }));
+        menu.addItem((i) => i.setTitle(`解锁所选（${keys.length}）`).setIcon("unlock").onClick(() => {
+          for (const k of keys) if (this.isLocked(k)) this.toggleLock(k);
+        }));
+        menu.addItem((i) => i.setTitle(`从谱面移除所选（${keys.length}）`).setIcon("trash-2").onClick(() => void this.removeTracks(keys)));
+      }
+      menu.addItem((i) => i.setTitle("清空选择").setIcon("x").onClick(() => {
+        this.multiKeys = [];
+        this.sel = null;
+        this.paintMulti();
+        this.render();
+      }));
+      menu.showAtMouseEvent(ev);
+      return;
+    }
+    // 演出册：行右键
+    const row = target.closest(".fy-show-pl .list .row[data-show]") as HTMLElement | null;
     if (!row) return;
     ev.preventDefault();
     ev.stopPropagation();
     const path = row.dataset.show ?? "";
-    const name = row.dataset.showName || "";
     if (!path) return;
+    this.showSceneMenu(path, row.dataset.showName || "", ev);
+  }
+
+  /** 演出册统一菜单：⋯ 按钮与右键共用，避免两处内容不一致。 */
+  private showSceneMenu(path: string, name: string, ev: MouseEvent) {
     const menu = new Menu();
     menu.addItem((i) => i.setTitle("打开演出笔记").setIcon("file-text").onClick(() => this.host.openNote(path)));
     menu.addItem((i) => i.setTitle("试演这一场").setIcon("play").onClick(() => void this.playScene(path, name)));
+    menu.addItem((i) => i.setTitle("复制一场演出").setIcon("copy").onClick(() => void this.duplicateScene(path)));
+    menu.addItem((i) => i.setTitle("类型…").setIcon("tag").onClick(() => void this.editShowType(path)));
     menu.addSeparator();
     menu.addItem((i) => i.setTitle("重命名演出").setIcon("pencil").onClick(() => void this.renameShow(path)));
     menu.addItem((i) => i.setTitle("删除演出（移入回收站）").setIcon("trash-2").onClick(() => void this.deleteShow(path)));
     menu.showAtMouseEvent(ev);
   }
 
+  /** 批量选择：把谱面上的若干条设为多选，主项取第一条。 */
+  private selectKeysForBatch(keys: string[]): void {
+    const uniq = [...new Set(keys.filter(Boolean))];
+    this.multiKeys = uniq;
+    const row = uniq.length ? this.rowOf(uniq[0]) : null;
+    if (row?.place) this.sel = { kind: "place", id: row.place.id, prop: "opacity" };
+    else if (row?.route) this.sel = { kind: "route", path: row.route.path };
+    else if (row?.text) this.sel = { kind: "text", id: row.text.id };
+    else if (row?.cam) this.sel = { kind: "camera", id: row.cam.id };
+    else if (row?.skeleton) this.sel = { kind: "skeleton", id: row.skeleton.id, key: row.key };
+    else this.sel = null;
+    this.paintMulti();
+    this.render();
+    this.host.syncStatus();
+  }
+
+  private async removeTracks(keys: string[]): Promise<void> {
+    for (const k of keys) await this.removeTrack(k);
+  }
+
   private onClick(ev: MouseEvent) {
     const t = ev.target as HTMLElement;
     if (t.closest("input,textarea,select")) return;
     if (this.clickGuard.consume(ev)) return;
+    const laneEl = t.closest(".fy-show-score .lane[data-lane]") as HTMLElement | null;
+    if (laneEl && !t.closest("[data-bar]") && (ev.shiftKey || ev.detail >= 2)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.selectKeysForBatch(Array.from(laneEl.querySelectorAll<HTMLElement>("[data-bar]")).map((el) => el.dataset.bar!).filter(Boolean));
+      return;
+    }
     const lineShow = t.closest("[data-line-show]") as HTMLElement | null;
     if (lineShow) {
       const on = lineShow.dataset.on === "true";
@@ -3205,14 +3286,7 @@ export class ShowEditor {
     const more = t.closest("[data-show-menu]") as HTMLElement | null;
     if (more) {
       ev.stopPropagation();
-      const path = more.dataset.showMenu!;
-      const menu = new Menu();
-      menu.addItem((i) => i.setTitle("打开演出笔记").setIcon("file-text").onClick(() => this.host.openNote(path)));
-      menu.addItem((i) => i.setTitle("复制一场演出").setIcon("copy").onClick(() => void this.duplicateScene(path)));
-      menu.addItem((i) => i.setTitle("类型…").setIcon("tag").onClick(() => void this.editShowType(path)));
-      menu.addItem((i) => i.setTitle("重命名演出").setIcon("pencil").onClick(() => void this.renameShow(path)));
-      menu.addItem((i) => i.setTitle("删除演出（移入回收站）").setIcon("trash-2").onClick(() => void this.deleteShow(path)));
-      menu.showAtMouseEvent(ev);
+      this.showSceneMenu(more.dataset.showMenu!, more.dataset.showName || "", ev);
       return;
     }
     const rowPlay = t.closest("[data-show-play]") as HTMLElement | null;
@@ -3443,14 +3517,24 @@ export class ShowEditor {
   }
 
   /** 故事改名：只改演出笔记的 `名称:`，路径不动。 */
-  private async renameShow(path: string) {
+  private renameShow(path: string): void {
     const f = this.host.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
     const current = this.data?.scenes.find((s) => s.path === path)?.name || f.basename;
-    const raw = window.prompt("演出名称", current);
-    if (raw == null) return;
-    const name = raw.trim();
-    if (!name || name === current) return;
+    new TextPromptModal(this.host.app, {
+      title: "重命名演出",
+      label: "名称",
+      value: current,
+      onSubmit: (name) => {
+        if (!name || name === current) return;
+        void this.applyShowRename(path, name);
+      },
+    }).open();
+  }
+
+  private async applyShowRename(path: string, name: string) {
+    const f = this.host.app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof TFile)) return;
     const before = await this.readStoryRaw(path);
     try {
       await this.host.app.fileManager.processFrontMatter(f, (data) => { data["名称"] = name; });
@@ -3467,11 +3551,22 @@ export class ShowEditor {
 
   /** 删除故事：移入系统回收站；删的是演出笔记本身，不是素材。
    *  入撤销栈：撤销 = 用原文重建笔记，重做 = 再删一次。 */
-  private async deleteShow(path: string) {
+  private deleteShow(path: string): void {
     const f = this.host.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
     const name = this.data?.scenes.find((s) => s.path === path)?.name || f.basename;
-    if (!window.confirm(`删除演出「${name}」？会移入系统回收站。`)) return;
+    new ConfirmModal(this.host.app, {
+      title: "删除演出",
+      body: `删除演出「${name}」？会移入系统回收站，可用 Ctrl+Z 撤销。`,
+      confirmText: "删除",
+      danger: true,
+      onConfirm: () => void this.doDeleteShow(path, name),
+    }).open();
+  }
+
+  private async doDeleteShow(path: string, name: string) {
+    const f = this.host.app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof TFile)) return;
     const raw = await this.host.app.vault.read(f);
     const wasActive = this.data?.activePath === path;
     await this.trashShowFile(path);
@@ -3510,13 +3605,21 @@ export class ShowEditor {
     this.host.refresh();
   }
 
-  private async editShowType(path: string): Promise<void> {
+  private editShowType(path: string): void {
     const cur = this.host.plugin.showTypeOf(path);
-    const v = window.prompt("演出类型（如：战役 / 事件 / 水战 / 都邑）", cur || "");
-    if (v == null) return;
-    const ok = await this.host.plugin.writeStoryType(path, v.trim());
+    new TextPromptModal(this.host.app, {
+      title: "演出类型",
+      label: "类型",
+      value: cur,
+      placeholder: "战役 / 事件 / 水战 / 都邑…",
+      onSubmit: (v) => void this.applyShowType(path, v),
+    }).open();
+  }
+
+  private async applyShowType(path: string, type: string): Promise<void> {
+    const ok = await this.host.plugin.writeStoryType(path, type.trim());
     if (ok) {
-      new Notice(v.trim() ? `类型改为「${v.trim()}」` : "已清空类型");
+      new Notice(type.trim() ? `类型改为「${type.trim()}」` : "已清空类型");
       this.host.refresh();
     } else {
       new Notice("类型写入失败（演出文件可能不可写）");
@@ -5667,6 +5770,14 @@ export class ShowEditor {
       line.style.left = `${pct}%`;
     }
     const chip = this.root.querySelector("[data-chip]") as HTMLElement | null;
+    const clock = this.root.querySelector("[data-clock]") as HTMLElement | null;
+    if (clock) {
+      const tm = sceneTMOf(d);
+      const dur = tm.duration;
+      const rate = dur > 0 ? (sw.end - sw.start) / dur : 0;
+      const elapsed = y == null || rate <= 0 ? 0 : clamp((y - sw.start) / rate, 0, dur);
+      clock.setText(`${fmtSecs(elapsed)} / ${fmtSecs(dur)}`);
+    }
     if (chip) {
       chip.style.display = inView ? "" : "none";
       chip.textContent = y == null ? "—" : fmtYear(y);
