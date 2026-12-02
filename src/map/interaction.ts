@@ -8,11 +8,16 @@ import { deltaLng, wrapLng } from "../geo/wrap";
 import { angleLabel, constrainToRay, AXIS_DEADZONE, type RayAngle } from "../geo/axis";
 import { gcj02ToWgs84 } from "../geo/gcj02";
 import { formatSpan } from "../core/geo/year";
+import { textAtYear } from "../index/datedText";
 import type { SketchStop } from "../ui/newRouteModal";
+import {
+  activeDrawPreset, canCommitSketch, presetOf, stripStaleDrawPreset,
+} from "../show/routeStudioModel";
 import type { LayerPanel } from "../ui/layerPanel";
 import type { PropsPanel } from "../ui/propsPanel";
 import type { ToolDock } from "../ui/toolDock";
 import type FangyuPlugin from "../main";
+import { NEW_PLACE_ICON } from "../ui/newPlaceIcon";
 
 export interface ScreenPoint {
   x: number;
@@ -55,6 +60,8 @@ export interface InteractionHost {
   propsPanel: PropsPanel;
   dock: ToolDock;
   w: number;
+  /** 画布 CSS 高度：卡片四向避让要判断下方/侧边还剩多少空间 */
+  h: number;
   zoom: number;
   minZoom: number;
   maxZoom: number;
@@ -78,7 +85,18 @@ export interface InteractionHost {
   rotating: boolean;
   interactions: number;
   connectMode: boolean;
-  routeSketch: { from: Place; mouse: { x: number; y: number } | null } | null;
+  routeSketch: {
+    from: Place;
+    mouse: { x: number; y: number } | null;
+    /** 工作台绘制模式：记录自由轨迹（屏幕坐标）与所用预设 */
+    points?: { x: number; y: number }[];
+    presetId?: string;
+    drawMode?: boolean;
+  } | null;
+  /** 工作台绘制完成：保存骨架，返回 true 表示已接管，不再打开新建路线弹窗 */
+  commitRouteSketch?: (from: Place, to: Place, points: { x: number; y: number }[], presetId: string) => boolean;
+  /** 按预设 snapPx 在松手处吸附终点（只服务绘制态；普通 Alt 仍走 hitTest） */
+  snapRouteTargetAt(mx: number, my: number, radius: number): Place | null;
   stopsPick: boolean;
   sketchStops: SketchStop[] | null;
   mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null;
@@ -110,6 +128,8 @@ export interface InteractionHost {
   project(pt: { gLng: number; gLat: number }): ScreenPoint;
   visiblePlaces(): Place[];
   effectiveTier(places: Place[]): number;
+  markerHitRadius(p: Place): number;
+  markerInteractive(p: Place): boolean;
   layerOf(p: Place): DockLayer | null;
   invalidate(): void;
   updateStatus(force?: boolean): void;
@@ -130,6 +150,8 @@ export class Interaction {
   /** 标点预览卡（frontmatter `预览:` / `预览层级:`） */
   private mcardEl?: HTMLElement;
   private mcardPlace: Place | null = null;
+  /** 悬停卡按年份取名与出处：年份变了也要重画标题，不然拖时间轴卡片还是旧名 */
+  private mcardYear: number | null = null;
   private noteExcerpt = new Map<string, { text: string; image: string | null }>();
   /** 钉住：点空白不丢预览 */
   private pinned = false;
@@ -154,8 +176,25 @@ export class Interaction {
   private suppressContext = false;
   private rollWheelRemainder = 0;
   private rollWheelReset = 0;
+  /** 连线/绘制草稿按住的指针：捕获后即使移出画布也能收到 move/up，取消时据此释放 */
+  private sketchPointerId: number | null = null;
 
   constructor(private host: InteractionHost) {}
+
+  /** Esc / 面板退出 / 切场：取消草稿，顺手清掉悬停环与顶部提示条。
+   *  不提交任何骨架——取消永远不是「松手在终点上」。 */
+  cancelRouteSketch(): void {
+    if (!this.host.routeSketch) return;
+    this.host.routeSketch = null;
+    const id = this.sketchPointerId;
+    this.sketchPointerId = null;
+    if (id != null) {
+      try { this.host.canvas.releasePointerCapture(id); } catch { /* 指针已失效 */ }
+    }
+    this.setHover(null);
+    this.host.setHudMessage(null);
+    this.host.invalidate();
+  }
 
   bindEvents() {
     const c = this.host.canvas;
@@ -206,7 +245,23 @@ export class Interaction {
         ev.stopPropagation();
         this.host.connectMode = false;
         this.host.updateStatus(true);
-        this.host.routeSketch = { from: hit, mouse: null };
+        const studio = this.host.plugin.settings.routeStudio;
+        if (studio) stripStaleDrawPreset(studio);
+        // 只有本次会话显式选过画笔才进绘制态；旧数据里残留的 activePreset 不劫持 Alt。
+        const presetId = activeDrawPreset();
+        const drawMode = !!presetId;
+        // 起点取命中标记的投影中心，而不是用户按下的那个像素。
+        const start = this.host.project(hit);
+        this.host.routeSketch = {
+          from: hit,
+          mouse: null,
+          points: drawMode && start.visible !== false ? [{ x: start.x, y: start.y }] : undefined,
+          presetId: drawMode ? presetId : undefined,
+          drawMode,
+        };
+        this.sketchPointerId = ev.pointerId;
+        // 捕获指针：拖出画布后 move/up 仍然回到画布，不会卡在草稿态等一个收不到的 up。
+        try { c.setPointerCapture(ev.pointerId); } catch { /* 合成指针/窗口切换时没有活动 pointer */ }
         this.host.invalidate();
         return;
       }
@@ -247,9 +302,18 @@ export class Interaction {
         return;
       }
       if (this.host.routeSketch) {
+        const sk = this.host.routeSketch;
         // 拖线途中：悬停到另一个标记＝「松手就连到这里」
         this.setHover(this.hitTest(mx, my));
-        this.host.routeSketch.mouse = { x: mx, y: my };
+        // 球模式：鼠标跑到球面外/背面时不记采样、也不画橡皮筋，避免跨背断线。
+        const g = sk.drawMode ? this.host.unproject(mx, my) : null;
+        const surf = g ? this.host.project({ gLng: g.lng, gLat: g.lat }) : null;
+        sk.mouse = surf && surf.visible !== false ? { x: surf.x, y: surf.y } : null;
+        if (sk.drawMode && sk.points && sk.mouse) {
+          const preset = presetOf(this.host.plugin.settings.routeStudio, sk.presetId);
+          const last = sk.points[sk.points.length - 1];
+          if (Math.hypot(sk.mouse.x - last.x, sk.mouse.y - last.y) >= preset.spacing) sk.points.push(sk.mouse);
+        }
         this.host.invalidate();
         return;
       }
@@ -390,17 +454,31 @@ export class Interaction {
       // 连线草稿收线：松手在另一个标记上 → 新建路线（两站已引用填好）
       if (this.host.routeSketch) {
         const rect = c.getBoundingClientRect();
-        const to = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
-        const from = this.host.routeSketch.from;
+        const mx = ev.clientX - rect.left;
+        const my = ev.clientY - rect.top;
+        const sk = this.host.routeSketch;
+        const from = sk.from;
+        const presetId = sk.presetId ?? "smooth";
+        const preset = presetOf(this.host.plugin.settings.routeStudio, presetId);
+        // 绘制态按预设 snapPx 吸附终点；普通 Alt 连线仍用原来的命中半径，语义不变。
+        const to = sk.drawMode ? this.host.snapRouteTargetAt(mx, my, preset.snapPx) : this.hitTest(mx, my);
+        const cancelled = ev.type === "pointercancel";
         this.host.routeSketch = null;
+        this.sketchPointerId = null;
         this.setHover(null);
+        this.host.setHudMessage(null);
+        try { c.releasePointerCapture(ev.pointerId); } catch { /* 指针已失效 */ }
         this.host.invalidate();
-        if (to && to.id !== from.id) {
-          this.host.propsPanel.openNewRoute([
-            { ref: from.title, label: from.label || from.title },
-            { ref: to.title, label: to.label || to.title },
-          ]);
+        const hasTarget = !!to && to.id !== from.id;
+        if (!canCommitSketch({ cancelled, hasTarget, drawMode: !!sk.drawMode })) return;
+        if (this.host.commitRouteSketch) {
+          const ok = this.host.commitRouteSketch(from, to!, sk.points ?? [], presetId);
+          if (ok) return;
         }
+        this.host.propsPanel.openNewRoute([
+          { ref: from.title, label: from.label || from.title },
+          { ref: to!.title, label: to!.label || to!.title },
+        ]);
         return;
       }
       // 点选建线：标记 = 引用站，空白 = 坐标站
@@ -532,7 +610,7 @@ export class Interaction {
       menu.addItem((i) =>
         i
           .setTitle("在此新建地点")
-          .setIcon("map-pin")
+          .setIcon(NEW_PLACE_ICON)
           .onClick(() => this.host.openNewPlaceModal(lat, lng))
       );
       menu.addItem((i) =>
@@ -620,20 +698,21 @@ export class Interaction {
   private hitTest(mx: number, my: number): Place | null {
     // 文字素材画在标点之上：落在文字上就不算点到标点，否则一次点击同时选中两个东西
     if (this.host.textHitAt(mx, my)) return null;
-    // 散开态（点过气泡）：成员是真画出来的点，优先按摊开位命中
-    const sp = this.host.spiderPlaceAt(mx, my);
-    if (sp) return sp;
-    if (this.host.bubbles.length > 0 || this.host.effectiveTier(this.host.visiblePlaces()) > 0) return null;
     const places = this.host.visiblePlaces();
+    if (this.host.effectiveTier(places) > 0) {
+      // 散开态（点过气泡）：成员是真画出来的点，优先按摊开位命中
+      return this.host.spiderPlaceAt(mx, my);
+    }
     let best: Place | null = null;
-    let bestD = 13;
+    let bestD = Infinity;
     for (const p of places) {
       // 锁定图层不参与拾取（P0 先接上语义，右键菜单在 P1）
-      if (this.host.layerOf(p)?.locked) continue;
+      if (this.host.layerOf(p)?.locked || !this.host.markerInteractive(p)) continue;
       const s = this.host.project(p);
       if (s.visible === false) continue; // 球模式背面点不参与拾取
       const d = Math.hypot(s.x - mx, s.y - my);
-      if (d < bestD) {
+      const lim = this.host.markerHitRadius(p);
+      if (d <= lim && d < bestD) {
         bestD = d;
         best = p;
       }
@@ -663,14 +742,14 @@ export class Interaction {
 
   /** 框内标点：与单击同一套可见性门槛——聚合/散开态不选、锁定层与球背面点跳过 */
   private boxIds(a: ScreenPoint, b: ScreenPoint): string[] {
-    if (this.host.bubbles.length > 0 || this.host.effectiveTier(this.host.visiblePlaces()) > 0) return [];
+    if (this.host.effectiveTier(this.host.visiblePlaces()) > 0) return [];
     const x0 = Math.min(a.x, b.x);
     const x1 = Math.max(a.x, b.x);
     const y0 = Math.min(a.y, b.y);
     const y1 = Math.max(a.y, b.y);
     const out: string[] = [];
     for (const p of this.host.visiblePlaces()) {
-      if (this.host.layerOf(p)?.locked) continue;
+      if (this.host.layerOf(p)?.locked || !this.host.markerInteractive(p)) continue;
       const s = this.host.project(p);
       if (s.visible === false) continue;
       if (s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) out.push(p.id);
@@ -782,16 +861,23 @@ export class Interaction {
 
   private showCard(p: Place) {
     const el = this.ensureCard();
-    const changed = this.mcardPlace?.path !== p.path || this.mcardPlace?.label !== p.label;
+    const year = this.host.year;
+    const name = textAtYear(p.nameChronicle, year, p.label || p.title);
+    const changed =
+      this.mcardPlace?.path !== p.path || this.mcardPlace?.label !== p.label || this.mcardYear !== year;
     this.mcardPlace = p;
+    this.mcardYear = year;
     el.removeClass("is-hidden");
     if (changed) {
       el.empty();
-      el.createDiv({ cls: "fy-mcard-title", text: p.label || p.title });
+      el.createDiv({ cls: "fy-mcard-title", text: name });
       const meta = el.createDiv({ cls: "fy-mcard-meta" });
+      if (p.layer) meta.createSpan({ cls: "fy-mcard-layer", text: p.layer });
       if (p.hierarchy) meta.createSpan({ text: p.hierarchy });
       const span = formatSpan(p);
       if (span) meta.createSpan({ cls: "fy-mcard-span", text: span });
+      const src = this.sourceAt(p, year);
+      if (src) el.createDiv({ cls: "fy-mcard-src", text: `出处：${src}` });
       const body = el.createDiv({ cls: "fy-mcard-body", text: "…" });
       void this.loadExcerpt(p).then((ex) => {
         if (this.mcardPlace?.path !== p.path) return;
@@ -809,12 +895,23 @@ export class Interaction {
     this.syncCardPosition();
   }
 
+  /** 悬停卡出处：按当前年份取，没写出处沿革就用顶层 `出处:` / `来源:` */
+  private sourceAt(p: Place, year: number | null): string {
+    const file = p.path ? this.host.app.vault.getAbstractFileByPath(p.path) : null;
+    const fm = file instanceof TFile ? this.host.app.metadataCache.getFileCache(file)?.frontmatter : null;
+    const v = fm?.["出处"] ?? fm?.["来源"];
+    const fallback = Array.isArray(v) ? v.map((x) => String(x)).join("、") : String(v ?? "").trim();
+    return p.sourceChronicle ? textAtYear(p.sourceChronicle, year, fallback) : fallback;
+  }
+
   private hideCard() {
     this.mcardPlace = null;
+    this.mcardYear = null;
     this.mcardEl?.addClass("is-hidden");
   }
 
-  /** 每帧重贴：底边中点压在标记上方 14px，上方放不下就翻到下面，横向夹在视口内 */
+  /** 每帧重贴：先试上方，再试下 / 右 / 左，取第一个完全放得下的方向；
+   *  四向都放不下就取溢出最小的那一向，最后整体夹进视口。 */
   syncCardPosition() {
     const el = this.mcardEl;
     const p = this.mcardPlace;
@@ -826,9 +923,33 @@ export class Interaction {
     }
     const w = el.offsetWidth || 232;
     const h = el.offsetHeight || 80;
-    const left = clamp(s.x - w / 2, 6, Math.max(6, this.host.w - w - 6));
-    let top = s.y - h - 14;
-    if (top < 6) top = s.y + 16;
+    const W = this.host.w;
+    const H = this.host.h;
+    const M = 8; // 卡片与画布边缘的最小留白
+    const GAP = 14; // 卡片与标记的间距
+    const cands = [
+      { left: s.x - w / 2, top: s.y - h - GAP }, // 上（默认）
+      { left: s.x - w / 2, top: s.y + GAP + 2 }, // 下
+      { left: s.x + GAP, top: s.y - h / 2 }, // 右
+      { left: s.x - w - GAP, top: s.y - h / 2 }, // 左
+    ];
+    let best = cands[0];
+    let bestOverflow = Infinity;
+    for (const c of cands) {
+      const ox = Math.max(0, M - c.left) + Math.max(0, c.left + w - (W - M));
+      const oy = Math.max(0, M - c.top) + Math.max(0, c.top + h - (H - M));
+      const ov = ox * 2 + oy * 3; // 纵向溢出更伤，权重更高
+      if (ov === 0) {
+        best = c;
+        break;
+      }
+      if (ov < bestOverflow) {
+        bestOverflow = ov;
+        best = c;
+      }
+    }
+    const left = clamp(best.left, M, Math.max(M, W - w - M));
+    const top = clamp(best.top, M, Math.max(M, H - h - M));
     el.style.left = `${Math.round(left)}px`;
     el.style.top = `${Math.round(top)}px`;
   }

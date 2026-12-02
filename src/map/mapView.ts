@@ -1,5 +1,6 @@
 ﻿import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf, routeStopSlots } from "../index/placeIndex";
+import { textAtYear } from "../index/datedText";
 import { routeBrushById } from "../index/routeBrushes";
 import type { PlaceStyle } from "../index/placeIndex";
 import { setSegStyle } from "../index/styleBlock";
@@ -43,25 +44,30 @@ import { ShowEditor, ShowData, ShowLayerInfo } from "../ui/showEditor";
 import { TextEditOverlay } from "../ui/textEditOverlay";
 import type { TextMaterial } from "../core/scene/types";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
+import { sampleClipKeys, toClipKeys } from "../show/clipKeys";
+import {
+  activeDrawPreset, defaultSkins, drawPathVisible, emptyRouteStudio, enterRouteDraw, exitRouteDraw,
+  nearestSnapIndex, newRouteSkeleton, presetOf, sampledByCurve, shapedByCurve, studioForSave,
+  stripStaleDrawPreset, withSketchEndpoints, type RoutePoint, type RouteSkeleton,
+} from "../show/routeStudioModel";
 import { layoutText, textPaintOf } from "../show/textLayout";
 import { parseLanes } from "../core/scene/lanes";
 import { checkHealth, type HealthItem, type HealthReport } from "../show/health";
 import { buildAuditReport } from "../show/auditReport";
 import { buildAgentIndex } from "../show/agentIndex";
 import { HealthModal } from "../ui/healthModal";
+import { AtlasSwitcherModal } from "../ui/atlasSwitcher";
+import { AtlasEditorModal } from "../ui/atlasEditor";
+import { SYSTEM_ATLAS_ID } from "../store/atlasStore";
 import {
-  DEPTH_MAX,
-  DEPTH_MIN,
   DockLayer,
   LEVEL_AVAILABLE,
   LEVEL_LABELS,
-  levelsFromDepth,
-  OutlineLevels,
   type ViewBookmark,
 } from "../settings";
 import { BookmarkManagerModal, BookmarkNameModal } from "../ui/bookmarkModal";
 import { isRouteLocked, layerMatches, resolveLayerOf, routeLayerOf } from "./layers";
-import { LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, WORLD_LOD_MAX_ZOOM, ZOOM_LOD, landPrecision, terrainDetailAlpha } from "./lod";
+import { BOUNDARY_PREFETCH_ZOOM, LOD_COUNTRY_PX, LOD_POINT_BUDGET, MIN_COUNTRY_LABEL_PX, WORLD_LOD_MAX_ZOOM, ZOOM_LOD, boundaryLevelsAt, boundaryTierAt, landPrecision, terrainComfortFactor, terrainDetailAlpha } from "./lod";
 import {
   GRID_COARSE,
   GRID_FINE,
@@ -76,9 +82,9 @@ import {
 import { lineUnit } from "./units";
 import { advanceFlowPhase, bboxOnScreen, flowShouldRun } from "./flowGate";
 import { loadOutline, Outline } from "./outline";
-import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, dropWorldOutline, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
+import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline, admin1AreaPath, loadWorldAdmin1, loadWorldOutline } from "./worldOutline";
 import { SmallCountry, loadSmallCountries } from "./smallCountries";
-import { WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
+import { FOREIGN_ADMIN2_MAX_COUNTRIES, FOREIGN_ADMIN2_MIN_COUNTRY_PX, WorldAdmin2, loadWorldAdmin2 } from "./worldAdmin2";
 import { visibleAdmin1Countries } from "./admin1";
 import { countryZh } from "./countryNames";
 import { Admin2Data, Admin3Block, AdminUnit, loadChinaAdmin2, loadChinaAdmin3 } from "./remoteOutline";
@@ -111,7 +117,7 @@ import { trace } from "../util/diagTrace";
 import { customIconList, iconDef, iconLabel, iconNamesAll, setCustomIcons } from "./icons";
 import { renderGlobe } from "./render/globeRender";
 import { renderFlat } from "./render/flatRender";
-import { renderTiles, renderWorldImage, tierForZoom } from "./render/tiles";
+import { renderTiles, renderWorldImage, tierForZoom, tierForZoomBiased } from "./render/tiles";
 import {
   LabelRenderCtx,
   renderChinaAdmin2Labels,
@@ -122,10 +128,11 @@ import {
   renderProvinceLabels,
   renderRegionLabels,
   renderScaleBar,
+  renderWorldForeignAdmin2Labels,
   renderWorldForeignLabels,
 } from "./render/labels";
 import { scaleBarMetrics } from "./overlay";
-import { MarksRenderCtx, renderMarkers, renderPoint } from "./render/marks";
+import { MarksRenderCtx, markerIconName, renderMarkers, renderPoint } from "./render/marks";
 import {
   PlaceLabel,
   PlaceLabelCtx,
@@ -133,7 +140,7 @@ import {
   planPlaceLabels,
 } from "./render/placeLabels";
 import { MarkerFeedback } from "./feedback";
-import { MARKER, SPIDER, markerRadius, type FeedbackLevel } from "./markerSpec";
+import { FEEDBACK, HOVER_RING_RATIO, MARKER, SPIDER, markerGeometry, markerTierFor, type FeedbackLevel } from "./markerSpec";
 import { StatusBar, StatusBarModel } from "../ui/statusBar";
 import { GlobeRollControls } from "./globeRollControls";
 import { FocusModal } from "../ui/focusModal";
@@ -144,7 +151,7 @@ import type { DockHost } from "../ui/toolDock";
 import { StyleBarCtx, renderStyleBar, renderMultiActions } from "../ui/styleBar";
 import { LayerPanel, LayerPanelHost } from "../ui/layerPanel";
 import { PropsPanel, PropsPanelHost, type PlaceFieldEdit } from "../ui/propsPanel";
-import { LAYER_PALETTE, LAYER_PALETTE_BLUEPRINT, LAYER_PALETTE_DARK } from "../ui/palette";
+import { LAYER_PALETTE, LAYER_PALETTE_BLUEPRINT } from "../ui/palette";
 import {
   RoutesRenderCtx,
   RoutesScreenPoint,
@@ -168,12 +175,15 @@ import {
 } from "./terrainTiles";
 import { terrainPackSources } from "./terrainPack";
 import { releaseTerrainGLBase, releaseTerrainGLTile } from "./render/globeTerrainGL";
-import { drawWaterFlat, drawWaterGlobe, isWaterData, setWaterTexture, type WaterData } from "./render/water";
+import { oceanFillStyle } from "./render/ocean";
+import { insetRect } from "./inset";
 import {
   buildPeriodScale,
   clampHistoryYear,
+  periodAt,
   diffKeyframes,
   ghostFeaturesOf,
+  historyFeatureNameAt,
   historyScopeOf,
   historyYearLabel,
   isHistoryPack,
@@ -249,22 +259,11 @@ import type FangyuPlugin from "../main";
 
 export const VIEW_TYPE_FANGYU_MAP = "fangyu-map-view";
 
-/** 当前图层配色：跟着图面主题走（三套色板统一来自 ui/palette.ts） */
+/** 当前图层配色：屏幕固定使用蓝图配色，旧图版兼容 classic。 */
 const layerPalette = () => {
   const t = paletteTheme();
-  return t === "blueprint" ? LAYER_PALETTE_BLUEPRINT : t === "dark" ? LAYER_PALETTE_DARK : LAYER_PALETTE;
+  return t === "blueprint" ? LAYER_PALETTE_BLUEPRINT : LAYER_PALETTE;
 };
-
-/** 暗色纸面上把路线色提亮一档，避免深褐/深紫糊进陆地；只用于路线，不动图层点色 */
-function lightenHex(hex: string, t = 0.22): string {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return hex;
-  const n = m[1];
-  const r = Math.round(parseInt(n.slice(0, 2), 16) + (255 - parseInt(n.slice(0, 2), 16)) * t);
-  const g = Math.round(parseInt(n.slice(2, 4), 16) + (255 - parseInt(n.slice(2, 4), 16)) * t);
-  const b = Math.round(parseInt(n.slice(4, 6), 16) + (255 - parseInt(n.slice(4, 6), 16)) * t);
-  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-}
 
 /** 消失后留一抹灰影，而不是彻底消失——历史不该被擦掉 */
 const GHOST_ALPHA = 0.16;
@@ -294,6 +293,49 @@ const DEG = Math.PI / 180;
 /** 图层面板悬停隔离时，非目标层的透明度 */
 const HOVER_DIM = 0.2;
 
+/** 游标积木：沙漏阶梯几何（真实 px，与 styles.css 的 .fy-timebar-axis clip-path 同一组数）。
+ *  X/Y 为累计端点；改阶梯必须两处同步。 */
+const CURSOR_BLK_ROWS = 18;
+const CURSOR_BLK_W = 5;
+const CURSOR_AXIS_H = 19;
+/** 积木行覆盖游标本体（18px 高，在 19px 轴里上下各留 0.5px），不是覆盖整条轴 */
+const CURSOR_BLK_TOP = 0.5;
+const CURSOR_STAIR_X = [0, 4, 7.52, 10.53, 12.98, 14.84, 15.98, 15.98];
+const CURSOR_STAIR_Y = [0, 2.96, 5.25, 6.93, 8.05, 8.68, 8.92, 10.08];
+
+/** 某一行 y 中心处，沙漏阶梯的内收宽度。上下两半镜像，腰部最深。 */
+function cursorStairInset(y: number): number {
+  const x = CURSOR_STAIR_X;
+  const ys = CURSOR_STAIR_Y;
+  const n = x.length - 1;
+  if (y <= ys[1]) return x[0];
+  for (let i = 1; i < n; i++) if (y <= ys[i + 1]) return x[i];
+  const yy = CURSOR_AXIS_H - y;
+  for (let i = 0; i < n; i++) if (yy <= ys[i + 1]) return x[i];
+  return x[n - 1];
+}
+
+/** 两控件组贴近时的最小间距：0 = 刚好贴边 */
+const TIME_GROUP_GAP = 0;
+
+/** 两组贴边时的内缩（px）：控件组外缘与画框内缘的距离。
+ *  以前这里是写死的横移量（left -14 / right -1），按当时字号和按钮宽度算的，
+ *  字体或按钮一变就偏；现在由 snapTimeGroupsToEdges() 按画框实时算。 */
+const TIME_GROUP_EDGE_INSET = 6;
+
+/** 年份框测宽用的离屏 canvas（复用，避免每次同步都 new） */
+let fitYearFieldCanvasCache: HTMLCanvasElement | null = null;
+function fitYearFieldCanvas(): HTMLCanvasElement {
+  if (!fitYearFieldCanvasCache) fitYearFieldCanvasCache = document.createElement("canvas");
+  return fitYearFieldCanvasCache;
+}
+
+/** 错峰延迟：腰部先卡、两端后卡；离腰部越远越晚，最多 96ms */
+function cursorStaggerDelay(i: number): number {
+  const mid = (CURSOR_BLK_ROWS - 1) / 2;
+  return Math.round((Math.abs(i - mid) / mid) * 96);
+}
+
 export interface MapDeepLinkTarget {
   year?: number | null;
   place?: Place | null;
@@ -320,8 +362,6 @@ export class FangyuMapView extends ItemView {
   private globeRollControls?: GlobeRollControls;
   private hudZoomEl!: HTMLElement;
   private hudMsgEl!: HTMLElement;
-  /** 全库/空图志的起步卡：只在真的没有任何地点时出现 */
-  private emptyCta?: HTMLElement;
   /** 拖动/导出时的临时读数；有值时整块 HUD 换成消息，松开/结束后还原 */
   private hudMsg: string | null = null;
   private hudScaleW = "";
@@ -377,7 +417,13 @@ export class FangyuMapView extends ItemView {
   private mapPick: { hint: string; cb: (lng: number, lat: number) => void } | null = null;
   private mapPickBarEl: HTMLElement | null = null;
   /** 连线草稿（Alt 从标记拖出）：从哪一点拖、当前鼠标位置 */
-  private routeSketch: { from: Place; mouse: { x: number; y: number } | null } | null = null;
+  private routeSketch: {
+    from: Place;
+    mouse: { x: number; y: number } | null;
+    points?: { x: number; y: number }[];
+    presetId?: string;
+    drawMode?: boolean;
+  } | null = null;
   /** 点选建线的草稿站（跨 modal 保存） */
   private sketchStops: SketchStop[] | null = null;
   /** 连线选站模式（面板/命令进入，Esc 退出） */
@@ -401,9 +447,6 @@ export class FangyuMapView extends ItemView {
   private ro?: ResizeObserver;
   /** 尺寸巡检：RO 在某些布局变化（收起侧栏）下不报事件，用它兜底 */
   private sizeWatch = 0;
-  /** 省名分层混合度 0..1：0 = 完全分层（小盘省随缩放淡入），1 = 不分层（全量）。
-   *  与 gridFade 共用同一个缓动循环，开关时渐强渐弱地走过去。 */
-  private labelMix = 0;
   /** 经纬网当前不透明度 0..1：向目标渐强渐弱，不落状态（重开视图直接到目标值） */
   private gridFade = 0;
   /** 强调线的呼吸相位（度） */
@@ -419,14 +462,20 @@ export class FangyuMapView extends ItemView {
   private worldPromise: Promise<WorldOutline | null> | null = null;
   /** 10m 底图在飞标记：syncWorldPrecision 防止每帧重复触发加载 */
   private worldHiresLoading = false;
+  private worldHiresPrefetchLoading = false;
   /** 10m 上次加载失败的时刻：冷却期内不再重试（否则失败后每帧都会再 parse 一遍 5MB） */
   private worldHiresFailAt = 0;
   /** 110m（回低缩放用）的在飞标记 + 失败冷却 + 已警告标记。
    *  2026-10-25 卡死根因之一：库里缺 world-outline.json 时 else 分支每帧重试，
    *  catch 里 console.error + await 把主线程占满，叠加失活同步重绘 → 全程序无响应 */
   private worldLowLoading = false;
+  private worldLowPrefetchLoading = false;
   private worldLowFailAt = 0;
   private worldLowWarned = false;
+  private boundaryPrefetchQueue: Array<() => Promise<void> | void> = [];
+  private boundaryPrefetchKeys = new Set<string>();
+  private boundaryPrefetchRunning = false;
+  private boundaryPrefetchTimer = 0;
   /** 外国一级行政区（聚焦系统的第二级下拉用） */
   private worldAdmin1: WorldAdmin1 | null = null;
   /** 一级行政区数据正在加载（防止每帧重复触发加载） */
@@ -471,9 +520,6 @@ export class FangyuMapView extends ItemView {
   /** 静态图版：只画当年存世的点，不留鬼影 */
   private stillExport = false;
   /** 逐帧导出时为 true：路线流动相位固定，保证两次导出帧一致 */
-  /** 上一次同步图面主题时 Obsidian 是否处于深色 —— 每帧比对一次，
-   *  兜住「启动时 theme-dark 还没挂上，css-change 又不再发」的那一帧亮图 */
-  private screenDark = false;
   private outline: Outline | null = null;
   private currentWorld = "";
   /** 已加载的底图标识（世界 id + 图片路径）；变了才重新读图 */
@@ -493,20 +539,32 @@ export class FangyuMapView extends ItemView {
   private terrainCubeGen = 0;
   private terrainCubeActive = false;
   private terrainCubeFailed = false;
-  /** 离线水系（河流 / 湖泊），只读 */
-  private water: WaterData | null = null;
-  private waterLoading: Promise<boolean> | null = null;
   /** 历史政区包：中国 / 世界，各自记住年份 */
   private historyPacks: Record<string, HistoryPack> = {};
   private historyMissing: string[] = [];
   private historyLoading: Promise<boolean> | null = null;
   private historyFailed = false;
   private historyYears: Record<string, number> = {};
-  /** 时间条右侧的历史播放按钮（历史层开启时才出现） */
-  private historyPlayBtn?: HTMLButtonElement;
   /** 滑杆底下垫的时期色带（只显示，不抢拖动；总长与滑杆一致） */
   private periodUnderlay?: HTMLElement;
   private periodUnderlayKey = "";
+  /** 时间轴单独一层：滑杆与色带落在状态栏下的页边缝里，按钮仍留在 fy-timebar */
+  private timeAxis?: HTMLElement;
+  /** 按钮行的两个控件组：左组靠左、右组靠右，中间断开；可横向拖动、互不越过 */
+  private timeLeft?: HTMLElement;
+  private timeRight?: HTMLElement;
+  /** 控件组位置写盘的防抖定时器（拖动/夹取后 260ms 落一次 settings） */
+  private timeGroupSaveTimer = 0;
+  /** true = 没被用户锁定过，跟着画框贴边（宽度一变就重算）；false = 用 settings 里锁下的位移 */
+  private timeGroupsAuto = true;
+  /** 时期名浮层：与游标层同级、层级更高，让名字盖过游标；色带留在 axis 内（游标之下） */
+  private periodNames?: HTMLElement;
+  /** 游标积木层：挂在裁切层之外、按行演算卡位；纯视觉，不抢鼠标 */
+  private cursorBlocks?: HTMLElement;
+  private cursorBlks: HTMLElement[] = [];
+  /** 每行上一帧的卡住状态与错峰动画计时器：只在状态切换时启用动画 */
+  private cursorBlkStuck: boolean[] = [];
+  private cursorBlkTimers: number[] = [];
   private historyPlayTimer = 0;
   /** 涂抹蒙版 */
   private historyPaintOn = false;
@@ -526,6 +584,8 @@ export class FangyuMapView extends ItemView {
   private timeMax = 2026;
   /** 本次视图是否已经从 settings.lastUserYear 恢复过；只在打开时恢复一次 */
   private yearRestored = false;
+  /** 已经把播放头落到本场开场的演出路径（重载后纠正 3000 用，一场只做一次） */
+  private sceneYearSeeded = "";
   /** 年份记忆的防抖保存（拖滑杆时不要每个像素写一次 data.json） */
   private userYearSaveTimer = 0;
 
@@ -555,7 +615,7 @@ export class FangyuMapView extends ItemView {
   private propsC: AnimProps = { ...NEUTRAL };
   private playBtn?: HTMLButtonElement;
   private speedBtn?: HTMLButtonElement;
-  private ghostBtn?: HTMLButtonElement;
+  private loopBtn?: HTMLButtonElement;
 
   private fx?: PixiFx;
   private fxCanvas?: HTMLCanvasElement;
@@ -623,10 +683,12 @@ export class FangyuMapView extends ItemView {
   private labelPlaced: Array<[number, number, number, number]> = [];
   /** 本帧的标点名字计划（底图注记之前规划、标点画完之后落笔，两遍共用一份） */
   private placeLabelPlan: PlaceLabel[] = [];
-  /** 外国二级区（admin-2）：聚焦某国时按需读盘，只缓存最近用到的国家 */
-  private worldAdmin2: WorldAdmin2 | null = null;
-  private worldAdmin2For = "";
-  private worldAdmin2Loading = false;
+  /** 外国二级区：全球视图按可见国家懒加载，LRU 保留最近 6 国。 */
+  private worldAdmin2 = new Map<string, WorldAdmin2>();
+  private worldAdmin2Loading = new Set<string>();
+  private worldAdmin2Failed = new Set<string>();
+  private foreignAdmin2FallbackUntil = 0;
+  private frameForeignAdmin2Countries: WorldAdmin1Country[] = [];
   private bubbles: Array<{ x: number; y: number; r: number; key: string; places: Place[] }> = [];
   /** 本帧可见点快照（drawStack 开头建立）：站点标记门控与标点渲染共用同一份可见集合 */
   private framePlaces: Place[] = [];
@@ -634,6 +696,14 @@ export class FangyuMapView extends ItemView {
   private framePlacesById: Map<string, Place> | null = null;
   private lastFit: any = null;
   private interactions = 0;
+  /** 时间条上两枚回正按钮的长按计时器（指针被按钮捕获，松手必定收到 up）。 */
+  private timeRollDelay = 0;
+  private timeRollRepeat = 0;
+
+  private stopTimeRoll(): void {
+    if (this.timeRollDelay) { window.clearTimeout(this.timeRollDelay); this.timeRollDelay = 0; }
+    if (this.timeRollRepeat) { window.clearInterval(this.timeRollRepeat); this.timeRollRepeat = 0; }
+  }
 
   constructor(leaf: WorkspaceLeaf, plugin: FangyuPlugin) {
     super(leaf);
@@ -653,6 +723,9 @@ export class FangyuMapView extends ItemView {
   }
 
   async onOpen() {
+    // 旧 data.json 里若残留 activePreset，打开视图就剥掉——它不该跨会话劫持 Alt
+    const legacyStudio = this.plugin.settings.routeStudio;
+    if (legacyStudio) stripStaleDrawPreset(legacyStudio);
     const root = this.contentEl;
     root.empty();
     root.addClass("fangyu-view");
@@ -698,8 +771,6 @@ export class FangyuMapView extends ItemView {
       }),
       rollFrame: (deltaDegrees) => this.applyGlobeRollFrame(deltaDegrees),
     });
-    this.buildEmptyCta();
-
     this.buildTimeBar();
     this.buildTracks();
     this.buildRouteEditBar();
@@ -730,7 +801,6 @@ export class FangyuMapView extends ItemView {
 
     // 视图刚建好就把两个淡入值补到目标（不用等用户点一下）
     if (this.plugin.settings.globeGraticule) this.gridFade = 1;
-    this.labelMix = this.plugin.settings.provinceLabelTiers ? 0 : 1;
     this.ensureGrid();
 
     this.tiles = new TileLayer(this.app, AMAP_PROVIDER(this.plugin.settings.tileStyle), () =>
@@ -742,9 +812,8 @@ export class FangyuMapView extends ItemView {
 
     this.bindEvents();
     this.registerKeys();
-    // 图面主题跟随 Obsidian 明暗：浅色蓝图 / 深色纸墨夜色。切主题时 Obsidian 发 css-change
+    // 屏幕固定使用一套图纸配色，不跟随 Obsidian 的明暗外观。
     this.syncScreenPalette();
-    this.registerEvent(this.app.workspace.on("css-change", () => this.syncScreenPalette()));
     // 左侧原生 ribbon：只在方舆地图激活时收起，切走立刻恢复。
     // **不能整个 display:none** —— 左上角那个展开/收起按钮在 ribbon 里，
     // 删了就没法把侧栏展开了，所以只隐藏图标组，按钮留成浮动。
@@ -816,7 +885,6 @@ export class FangyuMapView extends ItemView {
       });
     }
     if (this.plugin.settings.historyLayer) void this.ensureHistory();
-    if (this.plugin.settings.waterLayer !== false) void this.ensureWater();
     if (this.currentWorld) {
       this.fitWorld();
       void this.loadWorldImage();
@@ -858,8 +926,6 @@ export class FangyuMapView extends ItemView {
       });
       this.loadScreen.start();
     }
-    // 首次开图：等加载页演完再递三国素材包；只提示一次，已有演出/浏览范围的老用户不打扰
-    window.setTimeout(() => this.plugin.maybeShowPresetIntro(), loadMode === "skip" ? 600 : 2900);
     // 三步上手：等预置包弹窗/浏览器的 modal 都关掉后再出现，避免叠两层
     if (this.plugin.settings.firstRunTourSeen !== true) {
       window.setTimeout(() => this.maybeShowFirstRunTour(), loadMode === "skip" ? 1600 : 4200);
@@ -938,7 +1004,6 @@ export class FangyuMapView extends ItemView {
         this.plugin.settings.firstRunTourSeen = true;
         void this.plugin.saveData(this.plugin.settings);
         this.tour = undefined;
-        this.syncEmptyCta();
         this.invalidate();
       },
     });
@@ -970,8 +1035,7 @@ export class FangyuMapView extends ItemView {
       r.createSpan({ cls: "v", text: v });
     }
 
-    // 左中：竖排图名
-    d.createDiv({ cls: "fy-md vtitle", text: "三国 · 图志叙事" });
+    // 左中竖排图名已撤（2026-12-01）：当前图志名由顶栏图名章显示，不再重复。
 
     // 右下：迷你图签
     const br = d.createDiv({ cls: "fy-md br" });
@@ -1138,12 +1202,18 @@ export class FangyuMapView extends ItemView {
     if (this.connectMode) {
       this.connectMode = false;
       this.hoverPlace = null;
+      this.feedback.setHover(null);
+      this.setHudMessage(null);
       this.updateStatus(true);
       this.invalidate();
     }
     if (this.routeSketch) {
-      this.routeSketch = null;
-      this.invalidate();
+      this.interaction?.cancelRouteSketch();
+      return true;
+    }
+    // 绘制态没有草稿时，Esc = 显式退出绘制（不是再起一笔）
+    if (activeDrawPreset()) {
+      this.exitRouteDrawMode();
       return true;
     }
     if (this.stopsPick) {
@@ -1201,16 +1271,10 @@ export class FangyuMapView extends ItemView {
       getYear: () => this.year,
       isPlaying: () => !!this.player?.playing,
       getSpeed: () => this.player?.speed ?? 1,
-      getLoop: () => !!this.player?.loop,
       togglePlay: () => this.togglePlay(),
       stepYear: (d) => this.stepYear(d),
       cycleSpeed: () => this.cycleSpeed(),
-      toggleLoop: () => {
-        if (!this.player) return;
-        this.player.loop = !this.player.loop;
-        this.syncTimeBar();
-        this.tracks?.syncPlayhead();
-      },
+      toggleLoop: () => this.toggleLoop(),
       // 镜头跟随（16 号批 1 从取景面板挪出来，批 3b 落到演出台头部）
       getCamFollow: () => this.cameraFollow,
       toggleCameraFollow: () => {
@@ -1260,8 +1324,8 @@ export class FangyuMapView extends ItemView {
       syncStatus: () => this.updateStatus(),
       switchShow: async (path, name) => this.switchShowTo(path, name),
       createShow: (opts) => this.createShowNote(opts),
-      duplicateShow: () => this.duplicateShowNote(),
-      toggleRowHidden: (id) => this.toggleShowRow(id),
+      duplicateShow: (path) => this.duplicateShowNote(path),
+      toggleRowLocked: (key) => this.toggleShowRowLocked(key),
       writePlaceInterval: (p, a, b) => this.writePlaceIntervalOp(p, a, b),
       writeRouteInterval: (r, a, b) => this.propsPanel ? this.propsPanel.writeRouteInterval(r, a, b) : Promise.resolve(false),
       writeClipRange: async (key, range) => {
@@ -1280,6 +1344,30 @@ export class FangyuMapView extends ItemView {
         this.invalidate();
         if (this.tracks?.visible) this.tracks.refresh();
         return true;
+      },
+      writeClipGhost: async (key, on) => {
+        const active = this.plugin.settings.activeScene;
+        if (!active) return false;
+        const ok = await this.plugin.writeStoryClipGhost(active, key, on);
+        if (ok) this.invalidate();
+        return ok;
+      },
+      writeClipHidden: async (key, on) => {
+        const active = this.plugin.settings.activeScene;
+        if (!active) return false;
+        const ok = await this.plugin.writeStoryClipHidden(active, key, on);
+        if (ok) {
+          this.invalidate();
+          if (this.tracks?.visible) this.tracks.refresh();
+        }
+        return ok;
+      },
+      writeClipKeyframes: async (key, frames) => {
+        const active = this.plugin.settings.activeScene;
+        if (!active) return false;
+        const ok = await this.plugin.writeStoryClipKeyframes(active, key, frames);
+        if (ok) this.invalidate();
+        return ok;
       },
       writeKeys: (p, keys) => this.writePlaceKeys(p, keys),
       resolveMaterial: (id) => {
@@ -1313,7 +1401,7 @@ export class FangyuMapView extends ItemView {
         if (this.plugin.showEditLocked()) {
           new Notice(
             "方舆：演出数据已关闭，演出册顺序只读。\n" +
-              "可重新开启演出数据；需要把 v1 轨道带回故事笔记时，执行一次性命令「迁移：把演出数据写回故事笔记」。",
+              "可重新开启演出数据；需要把 v1 轨道带回演出笔记时，执行一次性命令「迁移：把演出数据写回演出笔记」。",
             8000
           );
           return;
@@ -1339,21 +1427,16 @@ export class FangyuMapView extends ItemView {
   /** 切场 / 熄灭（演出台与属性面板「引用 → 跳到演出」共用）。
    *  不走 plugin.switchScope 的全局 refreshViews：那条链在当前球体视图里会卡在取景/刷新中间态。 */
   async switchShowTo(path: string, name?: string): Promise<void> {
+    // 切场即退出绘制态：画笔只属于当前会话/当前场，不跟着演出走
+    this.exitRouteDrawMode();
     try {
       const prev = this.plugin.settings.activeScene;
       if (path) this.clearTimeFilter();
       this.plugin.settings.activeScene = path;
-      // 熄灭 = 留在原图志范围内浏览全部素材；点「全库一图」才真正跳出范围
-      if (path) {
-        this.plugin.settings.browseScope = "";
-        this.plugin.settings.browseScopeName = "";
-      } else if (prev) {
-        const folder = prev.split("/").slice(0, -1).join("/");
-        this.plugin.settings.browseScope = folder;
-        this.plugin.settings.browseScopeName = folder.split("/").pop()?.replace(/\.fangyu$/i, "") || "图志";
-        // 演出调度只在内存里覆盖聚焦；熄灭时收回覆盖，settings.focus 原样还用户
-        this.plugin.setActFocus(null);
-      }
+      // 演出只引用当前图志素材；切场与熄灭都不改图志、素材目录或成员。
+      if (!path && prev) this.plugin.setActFocus(null);
+      const atlasId = this.plugin.settings.activeAtlasId || SYSTEM_ATLAS_ID;
+      this.plugin.settings.activeAtlasId = atlasId;
       // 切场 / 熄灭：上一场的上场层覆盖立刻作废，画面交还图层管理
       this.showLayers = null;
       // 直接写盘：saveSettings 会顺带触发全局 refreshViews，那条链在当前球体视图会卡住
@@ -1361,13 +1444,23 @@ export class FangyuMapView extends ItemView {
       await this.plugin.index.rebuild({
         activeScene: path,
         browseScope: this.plugin.settings.browseScope,
+        atlasId,
       });
+      if (await this.plugin.ensureAtlasForCurrentContext()) {
+        await this.plugin.index.rebuild({
+          activeScene: path,
+          browseScope: this.plugin.settings.browseScope,
+          atlasId: this.plugin.settings.activeAtlasId,
+        });
+      }
+      this.plugin.applyActiveAtlasVisual();
       this.updateTimeBounds();
       this.refresh();
       // 熄灭 = 浏览全部素材，不该停在演出的最后一年；年份归 null 才会显示全部存世态。
       if (!path) this.setYear(null);
       this.invalidate();
       if (this.plugin.index.places.length) this.fitToPlaces(this.plugin.index.places, false);
+      else if (this.plugin.index.atlasWorld) this.fitWorld();
       else this.fitAll(false);
       this.updateStatus(true);
       new Notice(
@@ -1493,7 +1586,7 @@ export class FangyuMapView extends ItemView {
     if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
     await this.app.vault.adapter.write(path, JSON.stringify(doc, null, 2));
     new Notice(
-      `方舆：Agent 索引 → ${path}（${doc.counts.places} 点 / ${doc.counts.routes} 路线 / ${doc.counts.stories} 故事）`
+      `方舆：Agent 索引 → ${path}（${doc.counts.places} 点 / ${doc.counts.routes} 路线 / ${doc.counts.stories} 场演出）`
     );
   }
 
@@ -1530,6 +1623,31 @@ export class FangyuMapView extends ItemView {
       memberExists: (p) => !!this.app.vault.getAbstractFileByPath(p),
       existIssues: idx.existIssues,
       placeIssues: idx.placeIssues,
+      // 同一篇笔记的多个点共享文件级规则表：按 路径+字段+序号 去重，别报 N 遍
+      chronicleIssues: (() => {
+        const seen = new Set<string>();
+        const out: Array<{
+          path: string;
+          field: "名称沿革" | "出处沿革";
+          index: number;
+          segment: string;
+          reason: string;
+        }> = [];
+        for (const p of idx.places) {
+          for (const [field, table] of [
+            ["名称沿革", p.nameChronicle],
+            ["出处沿革", p.sourceChronicle],
+          ] as const) {
+            for (const it of table?.issues ?? []) {
+              const key = `${p.path}|${field}|${it.index}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              out.push({ path: p.path, field, index: it.index, segment: it.segment, reason: it.reason });
+            }
+          }
+        }
+        return out;
+      })(),
     });
   }
 
@@ -1698,19 +1816,17 @@ export class FangyuMapView extends ItemView {
    *  演出台开着就把时间条收起来，否则屏幕上有两份播放键、两个年份框。
    *  例外：演出模式里时间条反过来要露出来，它就是那条「迷你播放条」。 */
   private syncTimeBarVisibility() {
-    this.timeBar?.toggleClass("is-hidden", !this.showMode && !!this.tracks?.visible);
+    const hidden = !this.showMode && !!this.tracks?.visible;
+    this.timeBar?.toggleClass("is-hidden", hidden);
+    this.cursorBlocks?.toggleClass("is-hidden", hidden);
   }
 
-  /** 边界档位循环：关 → 省 → 市 → 县 → 关。
-   *  顶栏按钮和图面面板共用这一个出口，免得两处各写一遍又漂移。 */
-  cycleOutlineDepth(): void {
-    const s = this.plugin.settings;
-    const next = (s.outlineDepth ?? -1) + 1;
-    s.outlineDepth = next > DEPTH_MAX ? DEPTH_MIN : next;
-    // 展开成五个布尔：绘制、导出、图面面板读的都是这一份
-    s.outlineLevels = levelsFromDepth(s.outlineDepth);
+  /** 边界总开关；具体级别由缩放自动决定。 */
+  toggleOutline(): void {
+    this.plugin.settings.outlineEnabled = !this.plugin.settings.outlineEnabled;
     void this.plugin.saveSettings();
     this.invalidate();
+    this.updateStatus(true);
   }
 
   /** 球面经纬网开关：顶栏「经纬网」章用（图面面板那组 2026-10-28 撤了） */
@@ -1722,13 +1838,13 @@ export class FangyuMapView extends ItemView {
     if (this.gridFade <= 0.004) this.invalidate();
   }
 
-  /** 省名分层显示开关：顶栏「省名」章用 */
-  toggleProvinceTiers(): void {
-    const s = this.plugin.settings;
-    s.provinceLabelTiers = !s.provinceLabelTiers;
+  /** 底图地名总开关；国/省/市/县随缩放自动交接。 */
+  toggleLabels(): void {
+    this.plugin.settings.outlineLabels = !this.plugin.settings.outlineLabels;
     void this.plugin.saveSettings();
-    this.ensureGrid();
-    if (this.labelMix <= 0.004) this.invalidate();
+    if (this.plugin.settings.outlineLabels) void this.ensureSmallCountries();
+    this.invalidate();
+    this.updateStatus(true);
   }
 
   /** 标点名字上图开关：顶栏「名字」章用（视图类，不动数据） */
@@ -1900,6 +2016,9 @@ export class FangyuMapView extends ItemView {
     this.presentPrev.setAttribute("aria-label", "上一章");
     this.presentNext.setAttribute("aria-label", "下一章");
     this.presentPlay.setAttribute("aria-label", "播放或暂停");
+    this.presentPrev.dataset.fyHint = "上一章";
+    this.presentNext.dataset.fyHint = "下一章";
+    this.presentPlay.dataset.fyHint = "播放 / 暂停";
     this.presentDots = mid.createDiv({ cls: "ph-dots" });
     this.presentPrev.onclick = () => this.presentationMove(-1);
     this.presentNext.onclick = () => this.presentationMove(1);
@@ -1913,6 +2032,7 @@ export class FangyuMapView extends ItemView {
     vol.step = "0.01";
     vol.value = String(this.plugin.settings.soundVolume ?? 0.55);
     vol.setAttribute("aria-label", "演示音量");
+    vol.dataset.fyHint = "演示音量";
     vol.addEventListener("input", () => {
       this.plugin.settings.soundVolume = Number(vol.value);
       this.audio?.setVolume(this.plugin.settings.soundVolume);
@@ -1920,6 +2040,7 @@ export class FangyuMapView extends ItemView {
     vol.addEventListener("change", () => void this.plugin.saveData(this.plugin.settings));
     const exit = right.createEl("button", { cls: "ph-exit", text: "退出 · Esc" });
     exit.setAttribute("aria-label", "退出演示模式");
+    exit.dataset.fyHint = "退出演示";
     exit.onclick = () => this.toggleShowMode(false);
   }
 
@@ -2098,8 +2219,10 @@ export class FangyuMapView extends ItemView {
       trackKeys,
       lanes,
       clipRanges: active ? Object.fromEntries(this.plugin.showClipRangesOf(active)) : {},
+      ghostKeys: active ? this.plugin.showClipGhostsOf(active) : new Set(),
+      clipKeyframes: active ? this.plugin.showClipKeyframesOf(active) : {},
       lockedKeys,
-      rowHidden: s.rowHidden || {},
+      clipHidden: active ? this.plugin.showClipHiddenOf(active) : {},
       texts: meta?.texts ?? [],
       schedule: meta?.schedule ?? null,
       timebase: meta?.timebase ?? null,
@@ -2186,33 +2309,19 @@ export class FangyuMapView extends ItemView {
     };
   }
 
-  private toggleShowRow(id: string) {
+  /** 行锁定切换：与显隐走同一套设置快照 + 撤销栈，误锁可 Ctrl+Z */
+  private toggleShowRowLocked(key: string) {
     const s = this.plugin.settings;
-    const p = this.plugin.index.places.find((x) => x.id === id);
-    const r = this.plugin.index.routes.find((x) => x.path === id || x.id === id);
-    const layerName = p?.layer || r?.layer || "";
-    const layer = s.layers.find((l) => l.name === layerName || l.id === layerName);
-    // 行被「整层隐藏」压住时，点行眼先把这个图层请回来——否则点一次没反应
-    if (layer?.hidden) {
-      const before0 = this.settingsSnap();
-      layer.hidden = false;
-      const after0 = this.settingsSnap();
-      void this.plugin.saveSettings();
-      this.panel?.renderLayers();
-      this.pushOp(`显示图层 ${layer.name}`, () => this.restoreSettingsSnap(before0), () => this.restoreSettingsSnap(after0));
-      this.invalidate();
-      this.refreshTracks();
-      return;
-    }
     const before = this.settingsSnap();
-    const h = (s.rowHidden ??= {});
-    if (h[id]) delete h[id];
-    else h[id] = true;
+    const m = (s.rowLocked ??= {});
+    const on = !m[key];
+    if (on) m[key] = true;
+    else delete m[key];
     const after = this.settingsSnap();
     void this.plugin.saveSettings();
     this.panel?.renderLayers();
     this.pushOp(
-      `${h[id] ? "隐藏" : "显示"}演出行`,
+      `${on ? "锁定" : "解锁"}演出行`,
       () => this.restoreSettingsSnap(before),
       () => this.restoreSettingsSnap(after)
     );
@@ -2249,8 +2358,7 @@ export class FangyuMapView extends ItemView {
     return { path, name };
   }
 
-  private async duplicateShowNote(): Promise<{ path: string; name: string } | null> {
-    const active = this.plugin.settings.activeScene;
+  private async duplicateShowNote(active: string): Promise<{ path: string; name: string } | null> {
     if (!active) { new Notice("方舆：先切到一场演出再复制"); return null; }
     const f = this.app.vault.getAbstractFileByPath(active);
     if (!(f instanceof TFile)) return null;
@@ -2260,81 +2368,130 @@ export class FangyuMapView extends ItemView {
     const path = await uniqueNotePath((p) => !!this.app.vault.getAbstractFileByPath(p), dir, name);
     const text = setFieldLine(raw, ["名称", "name"], yamlQuote(name));
     if (!(await createNote(this.app, path, text))) return null;
+    // 浅复制：笔记带文字/运镜/调度/时基，演出数据带轨道/区间/关键帧/章节。
+    // 少了这一半，复制出来的场次只有字幕没有谱面（v1 的轨道不在笔记里）。
+    const ok = await this.plugin.duplicateShowData(active, path, name);
+    if (!ok) new Notice("方舆：演出笔记已复制，但谱面数据没跟过去（原场可能还没有 v1 数据）", 4000);
     return { path, name };
   }
 
-  private buildEmptyCta() {
-    const box = this.mapWrap!.createDiv({ cls: "fy-empty-cta is-hidden" });
-    box.setAttr("aria-hidden", "true");
-    box.createDiv({ cls: "k", text: "FANGYU · EMPTY SHEET" });
-    box.createDiv({ cls: "t", text: "这张图上还没有地点" });
-    box.createDiv({ cls: "b", text: "从一篇带坐标的笔记开始，或者先导入内置《三国》素材包逛一圈。" });
-    const actions = box.createDiv({ cls: "a" });
-    const imp = actions.createEl("button", { cls: "eb", text: "导入三国素材包" });
-    imp.onclick = () => this.plugin.openPresetBrowser();
-    const add = actions.createEl("button", { cls: "eb pri", text: "新建第一个地点" });
-    add.onclick = () => this.openNewPlaceModal(this.center.lat, this.center.lng);
-    this.emptyCta = box;
-  }
-
-  /** 只在“全库 + 完全没有任何地点 + 地图已加载”时显示起步卡。
-   *  不用 visiblePlaces()===0：图层全隐 / 空场景也会 0，容易误判。 */
-  private syncEmptyCta() {
-    if (!this.emptyCta) return;
-    const show =
-      this.layoutReady &&
-      !document.querySelector(".fy-load") &&
-      !this.stillExport &&
-      this.plugin.settings.firstRunTourSeen !== false &&
-      this.plugin.index.places.length === 0;
-    this.emptyCta.toggleClass("is-hidden", !show);
-    this.emptyCta.setAttr("aria-hidden", show ? "false" : "true");
-  }
-
   private buildTimeBar() {
+    // 轴条先建：必须挂在 .fy-body 上，不能挂 mapWrap——mapWrap 是 overflow:hidden，
+    // 轴条要占用顶部页边的 16px 缝，挂里面会被直接裁掉（2026-12-01 第一次部署踩过）。
+    const axisHost = this.mapWrap.parentElement ?? this.mapWrap;
+    const axis = axisHost.createDiv({ cls: "fy-timebar-axis" });
+    this.timeAxis = axis;
+
+    // 时期名浮层：axis 的兄弟、z-index 6（高于游标层 5）。用与 axis 内完全相同的几何
+    // （left/right/top/height + band 的 left/width）定位，保证名字位置零偏移。
+    const periodNames = axisHost.createDiv({ cls: "fy-period-names" });
+    this.periodNames = periodNames;
+
+    // 游标积木层：必须是 axis 的兄弟、挂在裁切层之外，否则会被阶梯一起裁掉。
+    // 每行一块，初始隐藏；syncTimeBar 里按行演算卡位。
+    const blocks = axisHost.createDiv({ cls: "fy-cursor-blocks" });
+    this.cursorBlocks = blocks;
+    this.cursorBlks = [];
+    this.cursorBlkStuck = [];
+    this.cursorBlkTimers = [];
+    for (let i = 0; i < CURSOR_BLK_ROWS; i++) {
+      const b = blocks.createDiv({ cls: "fy-cursor-blk" });
+      // 高度多给 1px：让相邻块重叠，抹掉亚像素渲染留下的缝（常态要看着是一根无缝游标）。
+      b.style.height = `${18 / CURSOR_BLK_ROWS + 1}px`;
+      b.style.top = `${CURSOR_BLK_TOP + (i * 18) / CURSOR_BLK_ROWS}px`;
+      // 过渡默认关闭：跟手移动零延迟。只有卡住/松开的那一帧才短暂开启错峰动画。
+      this.cursorBlks.push(b);
+    }
+
     const bar = this.mapWrap.createDiv({ cls: "fy-timebar" });
     this.timeBar = bar;
 
+    // 两控件组：左组靠左、右组靠右，中间用 margin-left:auto 断开，不加连接元素。
+    const leftGroup = bar.createDiv({ cls: "fy-time-left" });
+    const rightGroup = bar.createDiv({ cls: "fy-time-right" });
+    this.timeLeft = leftGroup;
+    this.timeRight = rightGroup;
+    // 位置：拖过就用 settings 里锁下的位移；没拖过先落 0，
+    // 等布局稳下来由 snapTimeGroupsToEdges() 按画框实际宽度现算贴边。
+    // 用 transform 而不是 padding，避免把中间的时间滑杆一起拉长。
+    const savedX = this.plugin.settings.timeGroupX;
+    const locked = Number.isFinite(savedX?.left) && Number.isFinite(savedX?.right);
+    this.timeGroupsAuto = !locked;
+    const lx0 = locked ? Number(savedX!.left) : 0;
+    const rx0 = locked ? Number(savedX!.right) : 0;
+    leftGroup.dataset.dragX = String(lx0);
+    leftGroup.style.transform = `translateX(${lx0}px)`;
+    rightGroup.dataset.dragX = String(rx0);
+    rightGroup.style.transform = `translateX(${rx0}px)`;
 
-    const all = bar.createEl("button", { cls: "fy-btn fy-time-all", text: "全部" });
-    all.title = "不限年代，显示全部地点";
-    all.onclick = () => {
-      all.blur();
-      this.setYear(null);
-      this.markUserYear(null);
-    };
-
-    const rangeBtn = bar.createEl("button", { cls: "fy-btn fy-time-rangebtn", text: "区间" });
-    this.rangeBtn = rangeBtn;
-    rangeBtn.title = "只看一段年份：打开后拖时间条两端的把手";
-    rangeBtn.onclick = () => {
-      rangeBtn.blur();
-      this.toggleTimeFilter();
-    };
-
-    const play = bar.createEl("button", { cls: "fy-btn fy-time-play", text: "▶" });
-    this.playBtn = play;
-    play.title = "播放 / 暂停（空格）";
-    play.onclick = () => {
-      play.blur();
-      this.togglePlay();
-    };
-
-    const prev = bar.createEl("button", { cls: "fy-btn fy-time-step", text: "◀" });
+    // 左组 ① 后退：双 chevron，上层蓝 / 下层黑（错位叠放）
+    const prev = leftGroup.createEl("button", { cls: "fy-btn fy-time-step fy-time-step-ico" });
+    this.setStepDoubleIcon(prev, "left");
     prev.title = "后退 0.1 年（按住 Shift 退 1 年）";
+    prev.dataset.fyHint = "后退 0.1 年";
     prev.onclick = (ev: MouseEvent) => {
       prev.blur();
       this.stepYear(ev.shiftKey ? -1 : -0.1);
     };
 
-    const next = bar.createEl("button", { cls: "fy-btn fy-time-step", text: "▶" });
+    // 左组 ② 年份框
+    this.yearField = buildYearField(
+      leftGroup,
+      { getYear: () => this.year, setYear: (y) => { this.setYear(y); this.markUserYear(y); } },
+      "fy-time-year"
+    );
+
+    // 左组 ③ 前进：双 chevron，上层蓝 / 下层黑
+    const next = leftGroup.createEl("button", { cls: "fy-btn fy-time-step fy-time-step-ico" });
+    this.setStepDoubleIcon(next, "right");
     next.title = "前进 0.1 年（按住 Shift 进 1 年）";
+    next.dataset.fyHint = "前进 0.1 年";
     next.onclick = (ev: MouseEvent) => {
       next.blur();
       this.stepYear(ev.shiftKey ? 1 : 0.1);
     };
 
-    this.rangeWrap = bar.createDiv({ cls: "fy-range-wrap" });
+    // 左组 ④ 播放倍速
+    const sp = leftGroup.createEl("button", { cls: "fy-btn fy-time-speed", text: "1×" });
+    this.speedBtn = sp;
+    sp.title = "播放倍速";
+    sp.dataset.fyHint = "播放倍速";
+    sp.onclick = () => {
+      sp.blur();
+      this.cycleSpeed();
+    };
+
+    // 左组 ⑤ 循环：原先只在演出台头部，收起演出台就没有入口，挪到倍速后面
+    const loop = leftGroup.createEl("button", { cls: "fy-btn fy-time-loop", text: "LOOP" });
+    this.loopBtn = loop;
+    loop.title = "循环播放";
+    loop.dataset.fyHint = "循环播放";
+    loop.onclick = () => {
+      loop.blur();
+      this.toggleLoop();
+    };
+
+    // 左组 ⑥ 播放
+    const play = leftGroup.createEl("button", { cls: "fy-btn fy-time-play", text: "▶" });
+    this.playBtn = play;
+    play.title = "播放 / 暂停（空格）";
+    play.dataset.fyHint = "播放 / 暂停";
+    play.onclick = () => {
+      play.blur();
+      this.togglePlay();
+    };
+
+    // 右组 ① 区间
+    const rangeBtn = rightGroup.createEl("button", { cls: "fy-btn fy-time-rangebtn", text: "区间" });
+    this.rangeBtn = rangeBtn;
+    rangeBtn.title = "只看一段年份：打开后拖时间条两端的把手";
+    rangeBtn.dataset.fyHint = "区间筛选";
+    rangeBtn.onclick = () => {
+      rangeBtn.blur();
+      this.toggleTimeFilter();
+    };
+
+    this.rangeWrap = axis.createDiv({ cls: "fy-range-wrap" });
     // 色带是滑杆的底图：先建、垫在 input 下面；左右各内缩半个游标宽（2.5px），
     // 让游标中心与色带两端严格对齐。只显示，pointer-events: none。
     this.periodUnderlay = this.rangeWrap.createDiv({ cls: "fy-period-underlay is-hidden" });
@@ -2351,23 +2508,48 @@ export class FangyuMapView extends ItemView {
     this.wireRangeHandle(this.rangeA, "a");
     this.wireRangeHandle(this.rangeB, "b");
 
-    // 历史政区播放：与主播放分开，只在历史层开启时出现
-    const histPlay = bar.createEl("button", { cls: "fy-btn fy-time-history", text: "史▶" });
-    this.historyPlayBtn = histPlay;
-    histPlay.title = "历史政区：按关键帧播放 / 暂停";
-    histPlay.onclick = () => {
-      histPlay.blur();
-      this.toggleHistoryPlay();
-    };
+    // 历史政区播放已从时间条撤下（2026-12-01）：功能保留在命令面板，留待后续重做。
+    // toggleHistoryPlay / historyPlayTimer 不动，命令面板仍可调用。
 
-    // 轨道面板开关（方案 C）：贴着播放控制——年份轴和轨道是同一个时间域的两层皮
-    const trk = bar.createEl("button", { cls: "fy-btn fy-time-tracks", text: "▤ 演出台" });
+    // 右组 ② 演出台
+    const trk = rightGroup.createEl("button", { cls: "fy-btn fy-time-tracks", text: "▤ 演出台" });
     this.trkBtn = trk;
-    trk.title = "演出台：故事播放列表 · 文字/时基/素材/镜头 · 关键帧编辑";
+    trk.title = "演出台：演出册 · 素材 / 时基 / 关键帧";
+    trk.dataset.fyHint = "演出台";
     trk.onclick = () => {
       trk.blur();
       this.toggleTracks();
     };
+
+    // 右组 ③ / ④ 球面回正：紧跟「演出台」，单击 15°，长按连续旋转。
+    // 原「地球设置」浮窗已撤；Ctrl+滚轮每条 10° 的快捷键仍保留。
+    const rollBtn = (dir: -1 | 1, glyph: string, label: string) => {
+      const b = rightGroup.createEl("button", { cls: "fy-btn fy-time-roll", text: glyph });
+      b.title = `${label}回正 15°；长按连续旋转（仅球体模式）`;
+      b.dataset.fyHint = `${label}回正`;
+      let held = false;
+      b.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        try { b.setPointerCapture(ev.pointerId); } catch {}
+        held = false;
+        this.stopTimeRoll();
+        this.timeRollDelay = window.setTimeout(() => {
+          held = true;
+          this.rollGlobe(dir, 3.6);
+          this.timeRollRepeat = window.setInterval(() => this.rollGlobe(dir, 3.6), 100);
+        }, 180);
+      });
+      b.addEventListener("pointerup", () => {
+        const wasHeld = held;
+        this.stopTimeRoll();
+        if (!wasHeld) this.rollGlobe(dir, 15);
+      });
+      b.addEventListener("pointercancel", () => this.stopTimeRoll());
+      b.addEventListener("lostpointercapture", () => this.stopTimeRoll());
+    };
+    rollBtn(1, "↺", "逆时针");
+    rollBtn(-1, "↻", "顺时针");
+
     this.timeRange.oninput = () => {
       // 拖动时暂停：拖动本身就是精确检索，再跑动画只会打架
       this.player?.pause();
@@ -2376,39 +2558,120 @@ export class FangyuMapView extends ItemView {
       this.markUserYear(y);
     };
 
-    // 年份直接输入：360 / 360.5 / 前208 回车生效；留空 = 不限年代
-    this.yearField = buildYearField(
-      bar,
-      { getYear: () => this.year, setYear: (y) => { this.setYear(y); this.markUserYear(y); } },
-      "fy-time-year"
-    );
-
-    const sp = bar.createEl("button", { cls: "fy-btn fy-time-speed", text: "1×" });
-    this.speedBtn = sp;
-    sp.title = "播放倍速";
-    sp.onclick = () => {
-      sp.blur();
-      this.cycleSpeed();
-    };
-
-    // 时间差分：上一年消失的点/路线用朱砂虚线留在图上，只改渲染态
-    const ghost = bar.createEl("button", { cls: "fy-btn fy-time-ghost", text: "差" });
-    this.ghostBtn = ghost;
-    ghost.title = "时间差分：上一年还在、今年消失的点/路线用朱砂虚线显示";
-    ghost.toggleClass("is-active", !!this.plugin.settings.timeGhosts);
-    ghost.onclick = () => {
-      ghost.blur();
-      this.toggleTimeGhosts();
-    };
+    // 时间差分已从时间条撤下（2026-12-01）：改为演出台里按素材单独开关，
+    // 存在 clip.extensions.ghost。纯浏览态不提供差分。
 
     // 声音 / 特效开关不再在时间条上重复：顶部状态栏是唯一按钮入口
 
-    this.timeAlive = bar.createDiv({ cls: "fy-alive" });
+    // 右组 ③ 状态文字
+    this.timeAlive = rightGroup.createDiv({ cls: "fy-alive" });
     this.timeRange.setAttribute("aria-label", "年份播放头");
     this.yearField?.el.setAttribute("aria-label", "年份");
+    if (this.yearField) this.yearField.el.dataset.fyHint = "输入年份";
     bar.querySelectorAll<HTMLElement>("[title]:not([aria-label])").forEach((el) => {
       if (el.title) el.setAttribute("aria-label", el.title);
     });
+
+    this.wireTimeGroupDrag(leftGroup, rightGroup);
+  }
+
+  /** 双尖角步进图标：两个 chevron 并排（« / »）——前面蓝、后面黑。
+   *  单个 SVG 内两条 path，分别上色；不用 setIcon 以便分层。 */
+  private setStepDoubleIcon(btn: HTMLElement, dir: "left" | "right") {
+    btn.empty();
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "fy-step-arrow");
+    const paths = dir === "left"
+      ? { over: "M11 17 6 12 11 7", under: "M18 17 13 12 18 7" }   // «：左尖蓝、右尖黑
+      : { under: "M6 17 11 12 6 7", over: "M13 17 18 12 13 7" };  // »：左尖黑、右尖蓝
+    for (const layer of ["under", "over"] as const) {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", paths[layer]);
+      path.setAttribute("class", layer);
+      svg.appendChild(path);
+    }
+    btn.appendChild(svg);
+  }
+
+  /** 控件组拖动的左右边界：左 = .fy-map-wrap 左缘（地图绘图区左边，
+   *  不能用 .fy-body 左缘——它有 42px padding，会把控件推出裁剪区）；
+   *  右 = .fy-toolrail 左缘（侧边栏左缘）。两组仍互不越过。
+   *  位移存在 transform 里；松手 / 夹取后写 settings.timeGroupX，重启后从这里恢复。 */
+  private timeGroupBounds(): { lo: number; hi: number } | null {
+    const body = this.mapWrap?.parentElement;
+    if (!body) return null;
+    // 左边界取地图绘图区左缘：body 有 42px padding，用 body.left 会把控件
+    // 推出 mapWrap 的 overflow 裁剪区（后退按钮会被裁掉）。
+    const lo = this.mapWrap.getBoundingClientRect().left;
+    const rail = body.querySelector<HTMLElement>(".fy-toolrail");
+    const hi = rail && rail.style.display !== "none"
+      ? rail.getBoundingClientRect().left
+      : body.getBoundingClientRect().right;
+    return { lo, hi };
+  }
+  private wireTimeGroupDrag(left: HTMLElement, right: HTMLElement) {
+    const groups = [left, right] as const;
+    for (const g of groups) {
+      g.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        // 年份框要能选中输入，不当拖动把手
+        if ((ev.target as HTMLElement).closest("input")) return;
+        const bar = this.timeBar;
+        if (!bar) return;
+
+        // 关键：按下不 preventDefault，纯点击照常触发组内按钮。
+        // 只有横向位移超过阈值才判定为拖动，这时才禁用组内命中。
+        const other = g === left ? right : left;
+        const startX = ev.clientX;
+        let lastX = ev.clientX;
+        let dragStarted = false;
+
+        const move = (e: PointerEvent) => {
+          if (!dragStarted) {
+            if (Math.abs(e.clientX - startX) < 4) return;
+            dragStarted = true;
+            g.classList.add("is-dragging");
+            g.setPointerCapture(e.pointerId);
+          }
+          const bounds = this.timeGroupBounds();
+          if (!bounds) return;
+          const delta = e.clientX - lastX;
+          lastX = e.clientX;
+
+          const cur = g.getBoundingClientRect();
+          const w = cur.width;
+          const o = other.getBoundingClientRect();
+          const GAP = TIME_GROUP_GAP;
+
+          // 边界取视图左缘 / 侧边栏左缘，不是 timebar 的 margin 内缘。
+          let want = cur.left + delta;
+          if (g === left) {
+            want = Math.max(bounds.lo, Math.min(want, o.left - GAP - w));
+          } else {
+            want = Math.max(o.right + GAP, Math.min(want, bounds.hi - w));
+          }
+          const tx = (Number(g.dataset.dragX ?? "0")) + (want - cur.left);
+          g.dataset.dragX = String(tx);
+          g.style.transform = `translateX(${tx}px)`;
+        };
+        const up = () => {
+          if (dragStarted) {
+            g.releasePointerCapture?.(ev.pointerId);
+            // 松手即锁定：拖到哪记到哪，下次打开停在这里（想回贴边用命令「恢复默认位置」）
+            this.timeGroupsAuto = false;
+            this.saveTimeGroupX();
+          }
+          g.classList.remove("is-dragging");
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", up);
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", up);
+      });
+    }
   }
 
   private yearText(y: number) {
@@ -2419,6 +2682,17 @@ export class FangyuMapView extends ItemView {
 
   private canFilterTime(): boolean {
     return !this.plugin.settings.activeScene && !this.showMode;
+  }
+
+  /** 本场演出的年份范围：演出本身就是一段区间，播放时它就是"点亮的区间"。
+   *  读 `sceneNotes[].range`（演出笔记的 `存在:`），没有就返回 null。 */
+  private sceneRange(): { start: number; end: number } | null {
+    const path = this.plugin.settings.activeScene;
+    if (!path) return null;
+    const note = this.plugin.index.sceneNotes.find((n) => n.path === path);
+    const r = note?.range;
+    if (!r || !Number.isFinite(r.start) || !Number.isFinite(r.end)) return null;
+    return { start: r.start, end: r.end };
   }
 
   private activeRange(): { start: number; end: number } | null {
@@ -2434,6 +2708,12 @@ export class FangyuMapView extends ItemView {
 
   private toggleTimeFilter(): void {
     if (this.timeFilter) { this.clearTimeFilter(); return; }
+    const locked = this.sceneRange();
+    if (locked) {
+      // 演出进行中：区间由本场起止年份决定，不给手动开关（那会变成第二个时间真源）
+      new Notice(`区间已由本场演出锁定：${formatYearShort(locked.start)}–${formatYearShort(locked.end)}；手动筛选只在未点亮演出时可用`, 3200);
+      return;
+    }
     if (!this.canFilterTime()) {
       new Notice("演出 / 演示中不能按区间浏览：先退出演出");
       return;
@@ -2530,9 +2810,19 @@ export class FangyuMapView extends ItemView {
 
   private syncTimeFilterUI(): void {
     const on = !!this.timeFilter;
+    // 演出中：区间按钮常亮但锁住——"区间 = 本场起止年份"，不让人手动再开一个
+    const locked = this.sceneRange();
     this.timeBar?.toggleClass("is-ranging", on);
-    this.rangeBtn?.setText(on ? "区间 ✓" : "区间");
-    this.rangeBtn?.toggleClass("is-on", on);
+    this.rangeBtn?.setText("区间");
+    this.rangeBtn?.setAttribute("aria-pressed", String(on || !!locked));
+    this.rangeBtn?.toggleClass("is-on", on || !!locked);
+    this.rangeBtn?.toggleClass("is-locked", !!locked);
+    if (this.rangeBtn) {
+      this.rangeBtn.disabled = false;
+      this.rangeBtn.title = locked
+        ? `区间 = 本场演出 ${formatYearShort(locked.start)}–${formatYearShort(locked.end)}（由演出决定，编辑时不可手动开关）`
+        : "只看一段年份：打开后拖时间条两端的把手";
+    }
     if (this.timeRange) this.timeRange.disabled = on;
     if (this.yearField) this.yearField.el.disabled = on;
     if (!this.rangeWrap) return;
@@ -2574,11 +2864,84 @@ export class FangyuMapView extends ItemView {
     this.sceneRuntime?.syncTimeBar();
   }
 
+  /** 游标逐行卡位：一行能到的最左位置 = 该行阶梯内收 + 半个块宽。
+   *  游标中心比它还靠左就卡住，否则跟着本体走。腰部最深所以先卡；
+   *  往回走时腰部最后松开，归位是同一规则的逆过程。纯视觉，不改本体位置。 */
+  private syncCursorBlocks() {
+    const blocks = this.cursorBlocks;
+    const range = this.timeRange;
+    const axis = this.timeAxis;
+    if (!blocks || !range || !axis) return;
+    const w = axis.clientWidth;
+    if (w <= 0) return;
+
+    const min = Number(range.min);
+    const max = Number(range.max);
+    const ratio = max > min ? clamp((Number(range.value) - min) / (max - min), 0, 1) : 1;
+    const center = ratio * w;
+    const onLeft = center < w / 2;
+
+    // 积木层画的是整根游标：卡住的行钉在边界，没卡住的行继续跟着本体走，
+    // 每一行都始终可见。原生 thumb 全程隐去，避免同屏出现两套游标。
+    for (let i = 0; i < this.cursorBlks.length; i++) {
+      const blk = this.cursorBlks[i];
+      const y = CURSOR_BLK_TOP + ((i + 0.5) * (18 / CURSOR_BLK_ROWS));
+      const bound = cursorStairInset(y) + CURSOR_BLK_W / 2;
+      const isStuck = onLeft ? center < bound : center > w - bound;
+      const target = isStuck ? (onLeft ? bound : w - bound) : center;
+
+      // 只有卡住状态发生翻转的那一帧才开过渡 + 错峰；其余帧（含跟手移动）零延迟。
+      // 否则每行延迟不同，游标还没到阶梯就会散成梳子。
+      if (this.cursorBlkStuck[i] !== isStuck) {
+        const delay = cursorStaggerDelay(i);
+        blk.style.transition = `transform 120ms ease ${delay}ms`;
+        const prev = this.cursorBlkTimers[i];
+        if (prev) window.clearTimeout(prev);
+        this.cursorBlkTimers[i] = window.setTimeout(() => {
+          blk.style.transition = "none";
+          this.cursorBlkTimers[i] = 0;
+        }, 120 + delay + 20);
+        this.cursorBlkStuck[i] = isStuck;
+      }
+      blk.style.transform = `translateX(${(target - CURSOR_BLK_W / 2).toFixed(2)}px)`;
+    }
+    axis.classList.add("is-splitting");
+  }
+
   private syncTimeBar() {
+    this.syncCursorBlocks();
     // 视图半加载（onLoad 中途出错留下一个没有运行时的实例）时，演出台的切场会经过这里；
     // 断言炸掉的话切场整条链静默失败，演出册点了没反应。
     this.sceneRuntime?.syncTimeBar();
+    this.syncLoopBtn();
+    this.syncTimeFilterUI();
+    this.fitYearField();
     this.syncPresentHud();
+  }
+
+  /** 年份框宽度自适应：88px 为下限，内容变长就扩宽；扩宽后把右控件组往右推开。
+   *  用 canvas 按输入框实际字体测量文本，避免 scrollWidth 在 text-align:center 下不准。 */
+  private fitYearField() {
+    const inp = this.yearField?.el;
+    if (!inp) return;
+    // 用户正在输入时不改宽度，否则光标跳动
+    if (document.activeElement === inp) return;
+    const text = inp.value || inp.placeholder || "";
+    const cs = getComputedStyle(inp);
+    const canvas = fitYearFieldCanvas();
+    const ctx = canvas.getContext("2d");
+    if (!ctx) { inp.style.width = ""; this.clampTimeGroups(); return; }
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const need = Math.ceil(ctx.measureText(text).width)
+      + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+      + (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0) + 2;
+    const w = Math.max(88, need);
+    const target = `${w}px`;
+    if (inp.style.width !== target) {
+      inp.style.width = target;
+      // 左组变宽：把紧贴的右组往右推（clampTimeGroups 会在重叠时推开后一组）
+      this.clampTimeGroups();
+    }
   }
 
   // ---------- 播放头 ----------
@@ -2662,7 +3025,7 @@ export class FangyuMapView extends ItemView {
 
   private soundAmbience(): AmbienceKind {
     if (!this.plugin.settings.activeScene) return "ink";
-    // 故事自己写了 `声场:` 就优先，否则按故事名自动匹配。
+    // 故事自己写了 `声场:` 就优先，否则按演出名自动匹配。
     const custom = this.plugin.index.storySound;
     if (custom && custom !== "auto") return custom;
     const k = `${this.activeShowName()} ${this.plugin.settings.activeScene}`;
@@ -2755,7 +3118,6 @@ export class FangyuMapView extends ItemView {
       get year() { return v.year; },
       get playing() { return !!v.player?.playing; },
       get stillExport() { return v.stillExport; },
-      get dark() { return document.body.classList.contains("theme-dark"); },
       project: (p) => v.project(p),
       routeScreenPoints: (r) => v.routeScreenPoints(r),
       pointInGlobe: (x, y) => v.pointInGlobe(x, y),
@@ -2816,14 +3178,19 @@ export class FangyuMapView extends ItemView {
     this.sceneRuntime!.cycleSpeed();
   }
 
-  /** 时间差分开关：只改渲染态与设置，不碰任何笔记/演出数据。 */
-  private toggleTimeGhosts(): void {
-    const on = !this.plugin.settings.timeGhosts;
-    this.plugin.settings.timeGhosts = on;
-    this.ghostBtn?.toggleClass("is-active", on);
-    void this.plugin.saveSettings();
-    this.invalidate();
-    new Notice(on ? "时间差分：朱砂虚线 = 上一年还在、今年已消失" : "时间差分已关");
+  /** 循环开关：时间条与演出台共用一条路径（演出台头部那颗已挪到时间条） */
+  private toggleLoop() {
+    if (!this.player) return;
+    this.player.loop = !this.player.loop;
+    this.syncTimeBar();
+    this.tracks?.syncPlayhead();
+  }
+
+  private syncLoopBtn() {
+    const on = !!this.player?.loop;
+    // 用设计系统里的 is-active：`.fy-btn.is-active` 已经定义好反白，避免再写一套覆盖不掉的样式
+    this.loopBtn?.toggleClass("is-active", on);
+    this.loopBtn?.setAttribute("aria-pressed", on ? "true" : "false");
   }
 
   /** 该地点在这一年的不透明度：走动画采样；没有年代数据或不限年代就是 1 */
@@ -3090,18 +3457,22 @@ export class FangyuMapView extends ItemView {
     }
     else this.applyCamera(this.year);
 
-    // 打开视图时恢复“用户最后一次手选年份”；自动初始化的 max 年不会被记住。
-    // 只在本次视图第一次建时间域时执行；后续切场/播放不覆盖用户的当前画面。
+    // 打开视图时恢复年份：有本场演出就从开场起（上次年份必须落在本场范围内），
+    // 没有演出才恢复“用户最后一次手选年份”。只在本次视图第一次建时间域时执行。
     if (!this.yearRestored) {
       this.yearRestored = true;
-      if (!this.plugin.settings.activeScene) {
-        const pref = this.plugin.settings.lastUserYear;
+      const scene = this.sceneRange();
+      const pref = this.plugin.settings.lastUserYear;
+      if (scene) {
+        this.setYear(typeof pref === "number" && pref >= scene.start && pref <= scene.end ? pref : scene.start);
+      } else if (!this.plugin.settings.activeScene) {
         if (typeof pref === "number" && pref >= min && pref <= max) this.setYear(pref);
       }
     }
   }
 
   async onClose() {
+    exitRouteDraw();
     this.globeRollControls?.dispose();
     this.globeRollControls = undefined;
     this.loadScreen?.dispose();
@@ -3109,6 +3480,10 @@ export class FangyuMapView extends ItemView {
     this.hudEl?.removeClass("is-load-hidden");
     this.ro?.disconnect();
     if (this.sizeWatch) window.clearInterval(this.sizeWatch);
+    if (this.boundaryPrefetchTimer) window.clearTimeout(this.boundaryPrefetchTimer);
+    this.boundaryPrefetchTimer = 0;
+    this.boundaryPrefetchQueue.length = 0;
+    this.boundaryPrefetchKeys.clear();
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.historyGhostRaf) cancelAnimationFrame(this.historyGhostRaf);
     this.historyGhostRaf = 0;
@@ -3166,32 +3541,26 @@ export class FangyuMapView extends ItemView {
   private buildStatusBar(root: HTMLElement) {
     this.statusBar = new StatusBar(root, {
       model: () => this.statusModel(),
-      // 顶栏的边界档位按钮（2026-10-28 改成单档位循环）：
-      // depth 是真源，outlineLevels 是它的展开——绘制/导出读后者，判断一处没改
-      depth: () => this.plugin.settings.outlineDepth ?? -1,
-      cycleDepth: () => this.cycleOutlineDepth(),
+      toggleOutline: () => this.toggleOutline(),
       setBasemap: (mode) => this.setBasemap(mode),
       toggleTerrainRelief: () => void this.toggleTerrainRelief(),
-      toggleDebugBaseLayer: (layer) => this.toggleDebugBaseLayer(layer),
-      toggleWater: () => void this.toggleWater(),
-      cycleHistoryYear: (direction?: number) => this.cycleHistoryYear(direction ?? 1),
-      cycleHistoryScope: () => this.cycleHistoryScope(),
-      openHistoryEvents: () => this.openHistoryEvents(),
+      readout: (clientX, clientY, target) => this.readout(clientX, clientY, target),
       toggleGraticule: () => this.toggleGraticule(),
-      toggleProvinceTiers: () => this.toggleProvinceTiers(),
+      toggleLabels: () => this.toggleLabels(),
       togglePlaceLabels: () => this.togglePlaceLabels(),
       toggleSound: () => this.toggleSound(),
       toggleFx: () => this.toggleFx(),
       openFocusPicker: () => this.openFocusPicker(),
       worlds: () => (this.plugin.settings.worlds ?? []).map((w) => ({ id: w.id, name: w.name })),
       currentWorld: () => this.currentWorld,
+      worldSwitchLocked: () => !!this.plugin.index.atlasWorld || this.plugin.index.atlas?.source === "library",
       setWorld: (id) => this.setWorld(id),
       openSettings: () => {
         const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
         setting?.open();
         setting?.openTabById(this.plugin.manifest.id);
       },
-      openPresets: () => this.plugin.openPresetBrowser(),
+      openAtlasSwitcher: () => void this.openAtlasSwitcher(),
       rebuildIndex: async () => {
         await this.plugin.rebuildIndex();
         this.didFit = false;
@@ -3222,29 +3591,148 @@ export class FangyuMapView extends ItemView {
     });
   }
 
+  private async openAtlasSwitcher(): Promise<void> {
+    const items = await this.plugin.listAtlases();
+    const counts: Record<string, { places: number; routes: number }> = {};
+    for (const atlas of items) {
+      const world = atlas.image?.id ?? "";
+      const placePaths = new Set(atlas.placePaths);
+      const routePaths = new Set(atlas.routePaths);
+      counts[atlas.id] = {
+        places: this.plugin.index.allPlaces.filter(
+          (p) => (p.world || "") === world && (atlas.source === "library" || placePaths.has(p.path))
+        ).length,
+        routes: this.plugin.index.allRoutes.filter(
+          (r) => (r.world || "") === world && (atlas.source === "library" || routePaths.has(r.bookPath ?? r.path))
+        ).length,
+      };
+    }
+    new AtlasSwitcherModal(
+      this.app,
+      items,
+      this.plugin.settings.activeAtlasId ?? "",
+      counts,
+      (id) => this.plugin.switchAtlas(id),
+      () => this.openAtlasEditor(null),
+      () => this.plugin.openPresetBrowser(),
+      (atlas) => this.openAtlasEditor(atlas),
+      (atlas) => {
+        if (!window.confirm(`删除图志「${atlas.name}」？只删除图志条目，不删除笔记和原图片。`)) return Promise.resolve(false);
+        return this.plugin.deleteAtlas(atlas.id);
+      }
+    ).open();
+  }
+
+  private openAtlasEditor(atlas: import("../store/atlasStore").AtlasEntry | null): void {
+    new AtlasEditorModal(this.app, atlas, (result) =>
+      atlas
+        ? this.plugin.updateAtlas(atlas.id, result.name, result.imagePath, result.scopePaths, result.defaultFolder)
+        : this.plugin.createAtlas(result.name, result.imagePath, result.scopePaths ?? [], result.defaultFolder)
+    ).open();
+  }
+
+  /** 顶栏首位读数：时间轴报时期+年份；图面按悬停对象报名字，最后才退回坐标。 */
+  private readout(clientX: number, clientY: number, target: HTMLElement | null): string {
+    if (!target) return "";
+    if (
+      target.closest(
+        ".fy-timebar-axis, .fy-timebar, .fy-period-names, .fy-period-underlay, .fy-cursor-blocks, .fy-range-wrap"
+      )
+    ) {
+      const range = this.timeRange;
+      const min = Number(range?.min ?? this.timeMin);
+      const max = Number(range?.max ?? this.timeMax);
+      const rect = range?.getBoundingClientRect();
+      const year = rect && rect.width > 0
+        ? min + clamp((clientX - rect.left) / rect.width, 0, 1) * (max - min)
+        : this.year;
+      if (year == null) return "时间轴：全部年代";
+      const pack = this.historyPackNow();
+      const period = pack ? periodAt(pack, year)?.name : null;
+      const y = formatYearShort(year);
+      return period ? `${period} · ${y}` : y;
+    }
+    if (!this.canvas || !target.closest(".fy-map-wrap, .fy-canvas")) return "";
+    const rect = this.canvas.getBoundingClientRect();
+    const mx = clientX - rect.left;
+    const my = clientY - rect.top;
+
+    // 南海小图是 canvas 画的：按其几何框单独识别，别报成主图坐标。
+    if (!this.globeActive && !this.currentWorld && this.plugin.settings.outlineInset !== false) {
+      const box = insetRect(this.w, this.h);
+      if (mx >= box.x && mx <= box.x + box.w && my >= box.y && my <= box.y + box.h) {
+        return "南海诸岛（南海小图）";
+      }
+    }
+
+    const geo = this.unproject(mx, my);
+    if (!geo) return "";
+    let { lng, lat } = geo;
+    // 屏幕坐标是 GCJ-02；笔记与 earth.yaml 内部统一 WGS-84，读数跟着数据口径走。
+    if (!this.currentWorld) [lng, lat] = gcj02ToWgs84(lng, lat);
+    const coord = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lng).toFixed(2)}°${lng >= 0 ? "E" : "W"}`;
+
+    // 悬停优先级：标点 → 文字素材 → 聚合气泡 → 路线 → 历史疆域 → 裸坐标。
+    const hover = this.hoverPlace;
+    if (hover) {
+      const name = textAtYear(hover.nameChronicle, this.year, hover.label || hover.title);
+      return `${name} [${hover.layer}] · ${coord}`;
+    }
+    const textId = this.textHitAt(mx, my);
+    if (textId) {
+      const t = (this.plugin.index.storyTexts ?? []).find((x) => x.id === textId);
+      return t ? `文字：${t.text}` : "文字素材";
+    }
+    const bubble = this.bubbleAt(mx, my);
+    if (bubble) return `${bubble.key} · ${bubble.places.length} 个地点`;
+    const route = this.routeAt(mx, my);
+    if (route) return `路线：${route.name || route.title} [${route.layer ?? "路线"}] · ${coord}`;
+    const feature = this.historyFeatureAt(mx, my);
+    if (feature) return `疆域：${historyFeatureNameAt(feature, this.historyYearOf(this.historyPackNow()!))}`;
+    return coord;
+  }
+
+  /** 当前帧历史疆域下，光标落在哪个要素上：先看政权名落点，再看面。 */
+  private historyFeatureAt(mx: number, my: number): HistoryFeature | null {
+    const pack = this.historyPackNow();
+    if (!pack) return null;
+    const kf: HistoryKeyframe | null = resolveKeyframe(pack, this.historyYearOf(pack));
+    if (!kf) return null;
+    for (const f of kf.features) {
+      if (!f.label) continue;
+      const s = this.project({ gLng: f.label[0], gLat: f.label[1] });
+      if (s.visible !== false && Math.hypot(s.x - mx, s.y - my) <= 28) return f;
+    }
+    for (const f of kf.features) {
+      const ring = f.rings[0];
+      if (!ring || ring.length < 6) continue;
+      let inside = false;
+      for (let i = 0, j = ring.length / 2 - 1; i < ring.length / 2; j = i++) {
+        const ax = this.project({ gLng: ring[i * 2], gLat: ring[i * 2 + 1] });
+        const bx = this.project({ gLng: ring[j * 2], gLat: ring[j * 2 + 1] });
+        if ((ax.y > my) !== (bx.y > my) && mx < ((bx.x - ax.x) * (my - ax.y)) / (bx.y - ax.y) + ax.x) {
+          inside = !inside;
+        }
+      }
+      if (inside) return f;
+    }
+    return null;
+  }
+
   private statusModel(): StatusBarModel {
     const s = this.plugin.settings;
-    const lvName: Record<keyof OutlineLevels, string> = {
-      continent: "洲", country: "国", admin1: "省", admin2: "市", admin3: "县",
-    };
-    const lvOn = (["continent", "country", "admin1", "admin2", "admin3"] as const)
-      .filter((k) => s.outlineLevels[k])
-      .map((k) => lvName[k])
-      .join("");
+    const lv = boundaryLevelsAt(this.zoom, s.outlineEnabled);
+    const lvOn = boundaryTierAt(this.zoom, s.outlineEnabled);
     // 演出幕的聚焦是运行期覆盖，状态栏显示「实际生效」的那一份
     const focusNow = this.plugin.effectiveFocus;
     const focusTxt = focusNow.country
       ? `聚焦：${countryZh(focusNow.country)}${focusNow.admin1 && focusNow.admin1 !== "全部" ? "·" + focusNow.admin1 : ""}`
       : "";
-    // 左上角跟「当前演出」走：取激活场景笔记的名称（演出台标题用的是同一个）
-    const activeScene = this.plugin.index.sceneNotes.find(
-      (n) => n.path === this.plugin.index.scope?.source
-    );
-    const showTxt = activeScene
-      ? activeScene.name
-      : s.browseScope
-      ? s.browseScopeName || "浏览图志"
-      : "";
+    // 左上角固定显示当前图志；演出名由模式章单独表达。
+    const activeScene = this.plugin.settings.activeScene
+      ? this.plugin.index.sceneNotes.find((n) => n.path === this.plugin.settings.activeScene)
+      : undefined;
+    const showTxt = this.plugin.index.atlas?.name || activeScene?.name || (s.browseScope ? s.browseScopeName || "浏览图志" : "");
     // 模式章：演出/演示优先，否则浏览 + 当前年份（含“全部年代”）
     const inShow = !!s.activeScene;
     const modeKind: "browse" | "show" | "present" = this.showMode ? "present" : inShow ? "show" : "browse";
@@ -3279,25 +3767,14 @@ export class FangyuMapView extends ItemView {
     const globe = this.currentWorld ? "图世界" : this.globeActive ? "球体" : "在线";
     return {
       basemapMode: s.basemapMode,
-      debugBaseLayers: { ...this.debugBaseLayers },
       terrainRelief: this.basemap === "outline" && !!s.terrainRelief,
-      waterOn: s.waterLayer !== false,
-      history:
-        s.historyLayer && this.historyPackNow() != null
-          ? {
-              label: historyYearLabel(this.historyYearOf(this.historyPackNow()!)),
-              year: this.historyYearOf(this.historyPackNow()!),
-              scope: historyScopeOf(this.historyPackNow()!),
-              scopeLabel: historyScopeOf(this.historyPackNow()!) === "cn" ? "中国" : "世界",
-              events: this.historyEventCount(this.historyPackNow()!, this.historyYearOf(this.historyPackNow()!)),
-            }
-          : null,
       globe,
       showText: showTxt,
       activeActName: this.activeAct?.name ?? null,
       solo: !!this.soloItemId,
       graticule: s.globeGraticule,
-      provinceTiers: s.provinceLabelTiers,
+      labelsOn: s.outlineLabels,
+      outlineEnabled: s.outlineEnabled,
       placeLabels: s.placeLabels,
       soundOn: s.soundEnabled !== false,
       fxOn: s.fxEnabled !== false,
@@ -3317,19 +3794,8 @@ export class FangyuMapView extends ItemView {
 
   private updateStatus(force = false) {
     this.statusBar?.update(force);
-    this.syncHistoryPlayBtn();
     this.renderPeriodUnderlay();
     this.syncRouteEditBar();
-  }
-
-  /** 历史播放按钮：历史层关时收起，播放中显示暂停。 */
-  private syncHistoryPlayBtn(): void {
-    const btn = this.historyPlayBtn;
-    if (!btn) return;
-    const on = !!this.plugin.settings.historyLayer;
-    btn.style.display = on ? "" : "none";
-    btn.setText(this.historyPlayTimer ? "史⏸" : "史▶");
-    btn.toggleClass("is-on", !!this.historyPlayTimer);
   }
 
   /** 时期带：时间条上缘的薄带，中国 / 世界共用同一份时期数据。
@@ -3348,9 +3814,11 @@ export class FangyuMapView extends ItemView {
     const pack = this.historyPackNow();
     const on = !!pack && !!this.plugin.settings.historyLayer;
     underlay.toggleClass("is-hidden", !on);
+    this.periodNames?.toggleClass("is-hidden", !on);
     if (!on || !pack) {
       if (this.periodUnderlayKey) {
         underlay.empty();
+        this.periodNames?.empty();
         this.periodUnderlayKey = "";
       }
       return;
@@ -3363,21 +3831,33 @@ export class FangyuMapView extends ItemView {
       // 短时期会很窄，这是粗调轴的本分；精细定位以后交给侧边的微调轴。
       const scale = buildPeriodScale(pack, 0);
       underlay.empty();
+      this.periodNames?.empty();
       const shortName: Record<string, string> = { 五代十国: "五代", 晋南北朝: "南北朝" };
       for (const p of pack.periods) {
         const seg = scale.segments.find((s) => s.period === p.name);
         if (!seg) continue;
         const width = (seg.end - seg.start) * 100;
+        const leftPct = `${seg.start * 100}%`;
+        const widthPct = `${Math.max(0.2, width)}%`;
         const band = underlay.createDiv({ cls: "fy-period-band" });
         band.dataset.period = p.name;
         band.dataset.from = String(p.from);
         band.dataset.to = String(p.to);
-        band.style.left = `${seg.start * 100}%`;
-        band.style.width = `${Math.max(0.2, width)}%`;
+        band.style.left = leftPct;
+        band.style.width = widthPct;
         const label = shortName[p.name] ?? p.name;
-        if (width >= label.length * 0.9) band.setText(label);
         if (keyframeYearForPeriod(pack, p) == null) band.addClass("is-empty");
         band.title = `${p.name} ${historyYearLabel(p.from)}..${historyYearLabel(p.to)}`;
+
+        // 名字画在浮层：同构 band（同 left/width），位置与原来完全一致。
+        const nameBand = this.periodNames?.createDiv({ cls: "fy-period-name-band" });
+        if (nameBand) {
+          nameBand.style.left = leftPct;
+          nameBand.style.width = widthPct;
+          const nameEl = nameBand.createSpan({ cls: "fy-period-name", text: label });
+          nameEl.dataset.from = String(p.from);
+          nameEl.dataset.to = String(p.to);
+        }
       }
     }
 
@@ -3387,6 +3867,11 @@ export class FangyuMapView extends ItemView {
       const from = Number(band.dataset.from);
       const to = Number(band.dataset.to);
       band.toggleClass("is-current", year != null && year >= from && year <= to);
+    });
+    this.periodNames?.querySelectorAll<HTMLElement>(".fy-period-name").forEach((el) => {
+      const from = Number(el.dataset.from);
+      const to = Number(el.dataset.to);
+      el.classList.toggle("is-current", year != null && year >= from && year <= to);
     });
   }
 
@@ -3455,6 +3940,9 @@ export class FangyuMapView extends ItemView {
       animateTo: (c, z, ms) => v.animateTo(c, z, ms),
       get connectMode() { return v.connectMode; },
       set connectMode(x: boolean) { v.connectMode = x; if (!x) v.hoverPlace = null; },
+      enterRouteDrawMode: (id) => v.enterRouteDrawMode(id),
+      exitRouteDrawMode: () => v.exitRouteDrawMode(),
+      get currentWorld() { return v.currentWorld; },
       get mapPick() { return v.mapPick; },
       set mapPick(x: { hint: string; cb: (lng: number, lat: number) => void } | null) { v.mapPick = x; },
       get mapPickBarEl() { return v.mapPickBarEl; },
@@ -3512,7 +4000,7 @@ export class FangyuMapView extends ItemView {
         if (l) color = l.style.color || this.colorOf(l.filter.type || l.name);
       }
     }
-    return document.body.classList.contains("theme-dark") ? lightenHex(color) : color;
+    return color;
   }
 
   /** 路线是否被藏起：面板自己的开关 优先；挂靠图层 hidden 也连带藏（联动即在此）。
@@ -3521,6 +4009,7 @@ export class FangyuMapView extends ItemView {
     const hold = this.showHold();
     if (hold) {
       if (!hold.keys.has("r:" + r.path)) return true;
+      if (hold.hidden.has("r:" + r.path)) return true;
       if (!hold.layers) return false;
       const l = this.dockLayerOfRoute(r);
       return !!l && !hold.layers.has(l.id);
@@ -3553,11 +4042,12 @@ export class FangyuMapView extends ItemView {
    *  2. 图版（静态出图）不画：那是某一年的快照，不该有正在发生的战斗。
    */
   /** 路线渲染上下文：状态留在视图，几何与画笔在 render/routes.ts。 */
-  private routeGeometry(r: FangyuRoute, anchors: RoutesScreenPoint[]) {
-    const cam = `${this.orientationKey()}|${this.zoom}|${this.w}|${this.h}|${this.globeActive ? 1 : 0}`;
+  private routeGeometry(r: FangyuRoute, anchors: RoutesScreenPoint[], curve = r.curve) {
+    // curve 参与缓存键：片段关键帧按年变化时必须重新生成几何
+    const cam = `${this.orientationKey()}|${this.zoom}|${this.w}|${this.h}|${this.globeActive ? 1 : 0}|${curve}`;
     const hit = this.routeGeomCache.get(r.path);
     if (hit && hit.r === r && hit.cam === cam && hit.n === anchors.length) return hit;
-    const geom = buildRouteGeometry(r.stops, r.curve, anchors, (pt) => this.project(pt));
+    const geom = buildRouteGeometry(r.stops, curve, anchors, (pt) => this.project(pt));
     const entry = { r, cam, n: anchors.length, pts: geom.pts, stopAt: geom.stopAt };
     this.routeGeomCache.set(r.path, entry);
     return entry;
@@ -3578,13 +4068,17 @@ export class FangyuMapView extends ItemView {
       get flowPhase() { return v.flowPhase; },
       get hiddenRoutes() { return v.hiddenRoutes; },
       project: (pt) => v.project(pt as any),
-      routeGeometry: (r, anchors) => v.routeGeometry(r, anchors),
+      routeGeometry: (r, anchors, curve) => v.routeGeometry(r, anchors, curve),
       routeColor: (r) => v.routeColor(r),
       routeHidden: (r) => v.routeHidden(r),
       routeHoverDim: (r) => v.routeHoverDim(r),
       dockLayerOfRoute: (r) => v.dockLayerOfRoute(r),
       routeProgress: (r, y) => v.routeProgress(r, y),
       routeRange: (r) => effectiveRangeAt(`r:${r.path}`, r, v.storyClipRanges),
+      routeClipStyle: (r) => {
+        const eff = effectiveRangeAt(`r:${r.path}`, r, v.storyClipRanges);
+        return v.clipAnimOf("r:" + r.path, v.year ?? 0, eff.start ?? r.start, eff.end ?? r.end, ["opacity", "width", "flow", "curve"]);
+      },
       routesForDraw: (list) => v.routesForDraw(list),
       colorOf: (name) => v.colorOf(name),
       hexA: (hex, a) => v.hexA(hex, a),
@@ -3659,6 +4153,7 @@ export class FangyuMapView extends ItemView {
       colorOfPlace: (p) => v.colorOfPlace(p),
       createPlaceInLayer: (id) => v.propsPanel!.createPlaceInLayer(id),
       enterConnectMode: () => v.propsPanel!.enterConnectMode(),
+      exitShow: () => { void v.tracks?.exitShow(); },
       fitToPlaces: (pts) => v.fitToPlaces(pts as any),
       focusLayerId: (id) => v.focusLayerId(id),
       hoverLayer: (id) => v.setHoverLayer(id),
@@ -3739,6 +4234,7 @@ export class FangyuMapView extends ItemView {
       get propsPanel() { return v.propsPanel!; },
       get dock() { return v.dock!; },
       get w() { return v.w; },
+      get h() { return v.h; },
       get zoom() { return v.zoom; },
       set zoom(x: number) { v.zoom = x; },
       minZoom: v.minZoom,
@@ -3784,7 +4280,9 @@ export class FangyuMapView extends ItemView {
       collapseSpider: () => v.collapseSpider(),
       get spiderKey() { return v.spiderKey; },
       get routeSketch() { return v.routeSketch; },
-      set routeSketch(x: { from: Place; mouse: { x: number; y: number } | null } | null) { v.routeSketch = x; },
+      set routeSketch(x: any) { v.routeSketch = x; },
+      commitRouteSketch: (from, to, points, presetId) => v.commitRouteSketch(from, to, points, presetId),
+      snapRouteTargetAt: (mx, my, radius) => v.snapRouteTargetAt(mx, my, radius),
       get stopsPick() { return v.stopsPick; },
       set stopsPick(x: boolean) { v.stopsPick = x; },
       get sketchStops() { return v.sketchStops; },
@@ -3818,7 +4316,9 @@ export class FangyuMapView extends ItemView {
       unproject: (sx, sy) => v.unproject(sx, sy),
       project: (pt) => v.project(pt),
       visiblePlaces: () => v.visiblePlaces(),
-      effectiveTier: (places) => v.effectiveTier(places),
+      effectiveTier: (places) => v.actualMarkerTier(places),
+      markerHitRadius: (p) => v.markerHitRadius(p),
+      markerInteractive: (p) => v.markerInteractive(p),
       layerOf: (p) => v.layerOf(p),
       invalidate: () => v.invalidate(),
       updateStatus: (force?: boolean) => v.updateStatus(force),
@@ -3885,6 +4385,7 @@ export class FangyuMapView extends ItemView {
       invalidate: () => v.invalidate(),
       isViewActive: () => v.isViewActive(),
       updateStatus: (force?: boolean) => v.updateStatus(force),
+      syncCursorBlocks: () => v.syncCursorBlocks(),
       pokeActBar: (ms?: number) => v.pokeActBar(ms),
     };
   }
@@ -3990,6 +4491,17 @@ export class FangyuMapView extends ItemView {
   refresh() {
     fyDiag.refresh++;
     trace("refresh", "", 5); // 带栈：抓「谁在 refresh」（2026-10-25 applyAct 后必现一次，定位触发者）
+    // 插件重载 / 索引首次就绪：时间域初始化会把 year 设成 max（3000），
+    // 有本场演出时要把播放头拉回开场，否则一打开就停在时间轴末端。
+    // 每场只纠正一次；用户在范围内的选择不覆盖。
+    const sc = this.sceneRange();
+    if (sc && this.sceneYearSeeded !== this.plugin.settings.activeScene) {
+      this.sceneYearSeeded = this.plugin.settings.activeScene;
+      const y = this.year;
+      if (y == null || y > sc.end + 1e-6 || y < sc.start - 1e-6) this.setYear(sc.start);
+    } else if (!this.plugin.settings.activeScene) {
+      this.sceneYearSeeded = "";
+    }
     // 文字表随故事走：换故事/重建索引后旧激活文字可能已不存在——按 name+from+to
     // 还能在表里找到就保留（索引重建不该把进行中的演出状态打掉），找不到才重置
     const texts = this.plugin.index.storyTexts ?? [];
@@ -4010,14 +4522,21 @@ export class FangyuMapView extends ItemView {
     }
     // 设置面板改过开关：渐强渐弱要跟上
     this.ensureGrid();
-    // 场景自带底图：每次都从场景推导，不依赖视图存量状态
-    // （setState 恢复的 world 会把它冲掉，靠"变了才改"是修不住的）
+    // 图志图片底图优先；旧场景底图仅作兼容回退。
+    const aw = this.plugin.index.atlasWorld;
     const sw = this.plugin.index.sceneWorld;
-    const wantWorld = this.plugin.index.scope ? sw?.id ?? "" : this.currentWorld;
+    const wantWorld = aw?.id ?? (
+      this.plugin.index.atlas?.source === "library"
+        ? ""
+        : this.plugin.index.scope
+        ? sw?.id ?? ""
+        : this.currentWorld
+    );
+    const worldImage = aw?.image ?? (sw && sw.id === wantWorld ? sw.image ?? "" : "");
 
     this.currentWorld = wantWorld;
     this.plugin.index.activeWorld = wantWorld;
-    const worldKey = `${wantWorld}|${wantWorld && sw ? sw.image ?? "" : ""}`;
+    const worldKey = `${wantWorld}|${worldImage}`;
     if (worldKey !== this.loadedWorldKey) {
       this.loadedWorldKey = worldKey;
       this.worldImage = null;
@@ -4044,7 +4563,6 @@ export class FangyuMapView extends ItemView {
     this.updateTimeBounds();
     this.syncTimeBar();
     this.renderHistory();
-    this.syncEmptyCta();
     this.rebindSelection();
     this.invalidate();
   }
@@ -4064,16 +4582,10 @@ export class FangyuMapView extends ItemView {
     this.updateStatus(true);
   }
 
-  /**
-   * 屏幕图面主题：**浅色主题 → 蓝图；深色主题 → 纸墨夜色**（2026-10-26 二改，
-   * 旧「红黑」在炭黑上太刺眼，改为对齐路线工作室夜色的蓝灰纸面）。
-   * 图版导出另有自己的主题（见设置 plateTheme），导出时会临时切走、结束再切回这里。
-   */
+  /** 屏幕固定使用图纸配色，不随 Obsidian 外观切换。 */
   private syncScreenPalette() {
-    const want: "blueprint" | "dark" = document.body.classList.contains("theme-dark") ? "dark" : "blueprint";
-    this.screenDark = want === "dark";
-    if (paletteTheme() === want) return;
-    applyPaletteTheme(want);
+    if (paletteTheme() === "blueprint") return;
+    applyPaletteTheme("blueprint");
     this.assignColors();
     this.panel?.renderLayers();
     this.invalidate();
@@ -4173,6 +4685,7 @@ export class FangyuMapView extends ItemView {
   /** 整文件原文写回（撤销/重做闭包用：原始字节就是快照）+ 视图收尾 */
   private async writeRaw(path: string, raw: string) {
     if (!(await writeNoteRaw(this.app, path, raw))) return;
+    this.plugin.touchRecentNote(path);
     await this.plugin.rebuildIndex();
     this.panel!.renderLayers();
     this.updateStatus(true);
@@ -4208,6 +4721,7 @@ export class FangyuMapView extends ItemView {
         new Notice("方舆：样式没写进图数据，未改动");
         return;
       }
+      this.plugin.touchRecentNote(path);
       if (label) {
         this.pushOp(
           label,
@@ -4224,6 +4738,7 @@ export class FangyuMapView extends ItemView {
     }
     const r = await writePlaceAppearance(this.app, path, op);
     if (!r.ok || r.reason === "patch-null") return;
+    if (r.changed) this.plugin.touchRecentNote(path);
     if (r.changed && label) {
       this.pushOp(label, () => this.writeRaw(path, r.before), () => this.writeRaw(path, r.after));
     }
@@ -4261,6 +4776,7 @@ export class FangyuMapView extends ItemView {
       return false;
     };
     const done = async () => {
+      this.plugin.touchRecentNote(p.path);
       await this.plugin.rebuildIndex();
       this.panel!.renderLayers();
       this.dock!.refreshToolBody("props");
@@ -4539,6 +5055,41 @@ export class FangyuMapView extends ItemView {
       if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
       if (r.changed) {
         this.pushOp(`改权重 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+      }
+      await done();
+      return true;
+    }
+
+    // 笔记卡片（`预览:` / `预览层级:`）：earth.yaml 不管这两个字段，只写笔记；
+    // 单地点写顶层，多地点笔记写进目标条目（写顶层会被条目自己的值盖住）。
+    if (op.kind === "preview" || op.kind === "previewTier") {
+      const text =
+        op.kind === "preview"
+          ? op.value === "always"
+            ? "常显"
+            : op.value === "hover"
+              ? "悬停"
+              : null
+          : op.value;
+      const field = op.kind === "preview" ? "preview" : "previewTier";
+      const keys = op.kind === "preview" ? ["预览", "preview"] : ["预览层级", "previewTier"];
+      const what = op.kind === "preview" ? "预览" : "预览层级";
+      let blocked = "";
+      const r = await patchNote(this.app, p.path, (raw) => {
+        if (p.source.field === "list") {
+          const res = patchListItemField(raw, p.source.key, p.source.index, field, text);
+          if (res.blocked) {
+            blocked = res.blocked;
+            return null;
+          }
+          return res.raw;
+        }
+        return setTopField(raw, keys, text);
+      });
+      if (blocked) return fail(blocked);
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+      if (r.changed) {
+        this.pushOp(`改${what} · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
       }
       await done();
       return true;
@@ -4853,14 +5404,17 @@ export class FangyuMapView extends ItemView {
   /** 点亮一场演出 = 画面归它说话。返回 null 表示没接管（未选演出 / 熄灭态）。
    *  纯屏幕态：不改 `settings.layers`、不改笔记，熄灭即原样还回图层管理。
    *  `keys` = 这份谱面里的素材；`layers` = 调度当前要求上场的层（null = 调度没说话）。 */
-  private showHold(): { keys: Set<string>; layers: Set<string> | null } | null {
-    if (!(this.plugin.settings.activeScene || "")) return null;
+  private showHold(): { keys: Set<string>; layers: Set<string> | null; hidden: Set<string> } | null {
+    const active = this.plugin.settings.activeScene || "";
+    if (!active) return null;
     // 演出台收起时 `tracks.scoreKeys()` 还是空的（面板没渲染过）,但谱面成员
     // 仍然在 `storyLanes` 里。两处取并集：点亮故事后关掉演出台，标点/路线
     // 不该整张图消失。
     const keys = new Set<string>(flattenLanes(this.storyLanes));
     for (const k of this.tracks?.scoreKeys() ?? []) keys.add(k);
-    return { keys, layers: this.showLayers };
+    // 素材眼睛只认本场片段的 hidden；图层面板那套在接管期间不参与。
+    const hidden = new Set(Object.keys(this.plugin.showClipHiddenOf(active)));
+    return { keys, layers: this.showLayers, hidden };
   }
 
   /** 这个点所属的层是否隐藏（导出副标题「存 N 处」按画面真实内容过滤用） */
@@ -4922,6 +5476,7 @@ export class FangyuMapView extends ItemView {
       scene: s.activeScene || "",
       holdKeys: hold ? [...hold.keys].sort().join("\u0001") : "",
       holdLayers: hold && hold.layers ? [...hold.layers].sort().join("\u0001") : "",
+      holdHidden: hold ? [...hold.hidden].sort().join("\u0001") : "",
       exit: exit ? exit.at + "|" + [...exit.layers].sort().join("\u0001") : "",
       layersRef: s.layers,
       layerHidden: s.layers.map((l) => (l.hidden ? "1" : "0")).join(""),
@@ -4965,11 +5520,21 @@ export class FangyuMapView extends ItemView {
   /** 陆地环档位：z≥WORLD_LOD_MAX_ZOOM 用全量 10m，以下用屏幕档（landLod）。
    *  球面（drawGlobe）与平面（拼 Path2D）共用同一选择——球↔平面过渡（6.5）
    *  两侧精度必须一致，不然过渡瞬间海岸线会「啪」地变一下。 */
-  private landTier(wd: WorldOutline): { rings: number[][]; boxes: number[][] } {
+  private landTier(wd: WorldOutline): { rings: number[][]; boxes: number[][]; strokeRings: number[][]; strokeBoxes: number[][] } {
     const hasLod = wd.landLodRings.length === wd.landLodBoxes.length && wd.landLodRings.length > 0;
     return hasLod && this.zoom < WORLD_LOD_MAX_ZOOM
-      ? { rings: wd.landLodRings, boxes: wd.landLodBoxes }
-      : { rings: wd.landRings, boxes: wd.landBoxes };
+      ? {
+          rings: wd.landLodRings,
+          boxes: wd.landLodBoxes,
+          strokeRings: wd.landLodStrokeRings,
+          strokeBoxes: wd.landLodStrokeBoxes,
+        }
+      : {
+          rings: wd.landRings,
+          boxes: wd.landBoxes,
+          strokeRings: wd.landStrokeRings,
+          strokeBoxes: wd.landStrokeBoxes,
+        };
   }
 
   /** 调试用：图层匹配报告（控制台 `__fangyuLayerReport()`） */
@@ -5339,6 +5904,11 @@ export class FangyuMapView extends ItemView {
     { r: FangyuRoute; cam: string; n: number; pts: RoutesScreenPoint[]; stopAt: number[] }
   >();
 
+  /** 片段关键帧采样缓存：一帧内同一片段可能被文字/路线/命中反复问到。
+   *  写盘时插件 keyframeRev 自增，下一帧自动失效。 */
+  private clipAnimSig = "";
+  private clipAnimCache = new Map<string, Record<string, number>>();
+
   /** 播放一条路线：有日期就并入统一播放头，没日期才退回独立行进时钟 */
   playRoute(path: string) {
     const r = this.plugin.index.routes.find((x) => x.path === path);
@@ -5523,10 +6093,8 @@ export class FangyuMapView extends ItemView {
   private ensureGrid() {
     if (this.gridRaf) return;
     const s = this.plugin.settings;
-    // 只有「经纬网开着（要呼吸）」或「两个淡入淡出还没到位」才需要循环
-    const animating =
-      Math.abs((s.globeGraticule ? 1 : 0) - this.gridFade) > 0.004 ||
-      Math.abs((s.provinceLabelTiers ? 0 : 1) - this.labelMix) > 0.004;
+    // 只有经纬网开着或淡入淡出还没到位时才需要循环。
+    const animating = Math.abs((s.globeGraticule ? 1 : 0) - this.gridFade) > 0.004;
     if (!s.globeGraticule && !animating) return;
     let last = performance.now();
     let painted = last;
@@ -5536,27 +6104,18 @@ export class FangyuMapView extends ItemView {
         return;
       }
       const g = this.plugin.settings.globeGraticule ? 1 : 0;
-      const l = this.plugin.settings.provinceLabelTiers ? 0 : 1;
       const dt = Math.min(120, now - last);
       last = now;
-      // 帧率无关的指数逼近：420ms 内走完 99.8%
       const k = 1 - Math.pow(0.002, dt / 420);
       this.gridFade += (g - this.gridFade) * k;
-      this.labelMix += (l - this.labelMix) * k;
       if (g > 0) this.gridPhase = (this.gridPhase + (dt / 16.67) * 7.5) % 3600;
-      // 呼吸期间 24fps 足够；淡入淡出期间跟满帧才顺
-      const moving = Math.abs(g - this.gridFade) > 0.01 || Math.abs(l - this.labelMix) > 0.01;
+      const moving = Math.abs(g - this.gridFade) > 0.01;
       if (now - painted > (moving ? 0 : 1000 / 24)) {
         painted = now;
         if (this.isViewActive()) this.invalidate();
       }
-      if (
-        g <= 0 &&
-        this.gridFade <= 0.004 &&
-        Math.abs(l - this.labelMix) <= 0.004
-      ) {
+      if (g <= 0 && this.gridFade <= 0.004) {
         this.gridFade = 0;
-        this.labelMix = l;
         this.gridRaf = 0;
         return;
       }
@@ -5600,9 +6159,9 @@ private gridBreath(): number {
     // 本帧可见点快照：站点标记门控直接查这份，不再自己重算一遍可见性
     this.framePlaces = places;
     this.framePlacesById = null;
-    const tier = this.effectiveTier(places);
+    const tier = this.actualMarkerTier(places);
     const solo = this.soloItemId && !this.stillExport ? this.soloItemId : null;
-    if (!(solo || tier === 0 || this.player?.playing || this.year != null)) {
+    if (!(solo || tier === 0)) {
       this.drawRoutes(ctx);
       this.drawMarkers(ctx);
       return;
@@ -5644,19 +6203,27 @@ private gridBreath(): number {
     this.drawTimeGhosts(ctx);
   }
 
-  /** 上一年还在、今年消失的点/路线：朱砂虚线叠在最上层作对照。只读。 */
+  /** 上一年还在、今年消失的点/路线：朱砂虚线叠在最上层作对照。
+   *  只对当前演出里显式开了差分的素材生效；纯浏览态没有演出 → 不画。只读。 */
   private drawTimeGhosts(ctx: CanvasRenderingContext2D): void {
-    if (this.stillExport || !this.plugin.settings.timeGhosts || this.year == null) return;
+    const active = this.plugin.settings.activeScene;
+    if (this.stillExport || !active || this.year == null) return;
+    const ghostKeys = this.plugin.showClipGhostsOf(active);
+    if (!ghostKeys.size) return;
     const y = this.year;
     const hidden = new Set(this.hiddenLayerNames());
     const rowHidden = this.plugin.settings.rowHidden ?? {};
     const places = this.plugin.index
       .visible(hidden)
-      .filter((p) => !this.layerOf(p)?.hidden && !rowHidden[p.id]);
+      .filter((p) => ghostKeys.has("p:" + p.id) && !this.layerOf(p)?.hidden && !rowHidden[p.id]);
     const gone = ghostPlaces(places, (p, year) => this.aliveAt(p, year), y);
     const goneRoutes = ghostRoutes(
       this.plugin.index.routes.filter(
-        (r) => !this.hiddenRoutes.has(r.path) && !rowHidden[r.path] && !this.dockLayerOfRoute(r)?.hidden
+        (r) =>
+          ghostKeys.has("r:" + r.path) &&
+          !this.hiddenRoutes.has(r.path) &&
+          !rowHidden[r.path] &&
+          !this.dockLayerOfRoute(r)?.hidden
       ),
       y
     );
@@ -5728,7 +6295,9 @@ private gridBreath(): number {
   private routesForDraw(list: FangyuRoute[]): FangyuRoute[] {
     const order = this.plugin.settings.routeOrder ?? {};
     const layerOrder = new Map(this.plugin.settings.layers.map((l) => [l.name, l.order]));
-    return [...list].sort((a, b) => {
+    return list
+      .filter((r) => (r.world || "") === (this.plugin.index.activeWorld || ""))
+      .sort((a, b) => {
       const ga = layerOrder.get(a.layer ?? "") ?? -1e6; // 未挂靠垫底
       const gb = layerOrder.get(b.layer ?? "") ?? -1e6;
       if (ga !== gb) return ga - gb;
@@ -5804,7 +6373,93 @@ private gridBreath(): number {
     fyDiag.onResize++;
     trace("onResize");
     this.resize();
+    // 贴边态由 resize 里的 snapTimeGroupsToEdges 接管；只有锁定过才需要额外夹取
+    if (!this.timeGroupsAuto) this.clampTimeGroups();
     this.dock!.syncDockedFlywinsToRail();
+  }
+
+  /** resize 后把两组夹回容器两端范围内，且互不重叠。`save=false` 用于贴边重排后的兜底夹取：
+   *  贴边是按画框现算的，不该把它当成「用户锁定的位置」写进设置。 */
+  private clampTimeGroups(save = true) {
+    const left = this.timeLeft, right = this.timeRight;
+    if (!left || !right) return;
+    const bounds = this.timeGroupBounds();
+    if (!bounds) return;
+    const GAP = TIME_GROUP_GAP;
+    let changed = false;
+    const apply = (g: HTMLElement, lo: number, hi: number) => {
+      const cur = g.getBoundingClientRect();
+      const want = Math.max(lo, Math.min(cur.left, hi));
+      // 亚像素抖动不算位移，避免每次 resize 都写一次设置
+      if (Math.abs(want - cur.left) < 0.5) return;
+      const tx = (Number(g.dataset.dragX ?? "0")) + (want - cur.left);
+      g.dataset.dragX = String(tx);
+      g.style.transform = `translateX(${tx}px)`;
+      changed = true;
+    };
+    const lw = left.getBoundingClientRect().width;
+    const rw = right.getBoundingClientRect().width;
+    apply(left, bounds.lo, Math.max(bounds.lo, bounds.hi - rw - GAP - lw));
+    apply(right, Math.max(bounds.lo, left.getBoundingClientRect().right + GAP), Math.max(bounds.lo, bounds.hi - rw));
+    // 夹取改了位置也要记住：否则窗口先窄后宽，用户原本拖到右边的那一组会停在夹取后的位置
+    if (changed && save) this.saveTimeGroupX();
+  }
+
+  /** 没锁过位置时按画框实际宽度贴边：左组左缘 = 画框左缘 + 6px，右组右缘 = 画框右缘 − 6px。
+   *  不再用写死的 `-14 / -1`——那组数是照当时字号和按钮宽度算的，字体或按钮一变就偏。
+   *  每次 resize 都重算，窗口变宽变窄都保持贴边。 */
+  private snapTimeGroupsToEdges() {
+    const left = this.timeLeft, right = this.timeRight;
+    if (!left || !right) return;
+    const bounds = this.timeGroupBounds();
+    if (!bounds) return;
+    const INSET = TIME_GROUP_EDGE_INSET;
+    const lw = left.getBoundingClientRect().width;
+    const rw = right.getBoundingClientRect().width;
+    if (lw <= 0 || rw <= 0) return; // 还没排完，等下一次 resize
+    const lcur = left.getBoundingClientRect();
+    const ltx = (Number(left.dataset.dragX ?? "0")) + (bounds.lo + INSET - lcur.left);
+    left.dataset.dragX = String(ltx);
+    left.style.transform = `translateX(${ltx}px)`;
+    const rcur = right.getBoundingClientRect();
+    const rtx = (Number(right.dataset.dragX ?? "0")) + (bounds.hi - INSET - rw - rcur.left);
+    right.dataset.dragX = String(rtx);
+    right.style.transform = `translateX(${rtx}px)`;
+    // 窄窗口下两组可能撞上：夹一次，但不写盘
+    this.clampTimeGroups(false);
+  }
+
+  /** 恢复贴边（命令入口）：清掉锁定态并按当前画框重排一次。设置由调用方负责保存。 */
+  resetTimeGroupPosition() {
+    this.timeGroupsAuto = true;
+    if (this.timeGroupSaveTimer) window.clearTimeout(this.timeGroupSaveTimer);
+    this.timeGroupSaveTimer = 0;
+    const left = this.timeLeft, right = this.timeRight;
+    for (const g of [left, right]) {
+      if (!g) continue;
+      g.dataset.dragX = "0";
+      g.style.transform = "translateX(0px)";
+    }
+    this.snapTimeGroupsToEdges();
+  }
+
+  /** 把左右组的 translateX 记进设置（防抖 260ms）。
+   *  位置只在 transform 里，不记就重启回默认——这是「每次重开都要重拖」的根因。 */
+  private saveTimeGroupX() {
+    if (this.timeGroupSaveTimer) window.clearTimeout(this.timeGroupSaveTimer);
+    this.timeGroupSaveTimer = window.setTimeout(() => {
+      this.timeGroupSaveTimer = 0;
+      const left = this.timeLeft, right = this.timeRight;
+      if (!left || !right) return;
+      const lx = Number(left.dataset.dragX ?? "0");
+      const rx = Number(right.dataset.dragX ?? "0");
+      if (!Number.isFinite(lx) || !Number.isFinite(rx)) return;
+      const round = (v: number) => Math.round(v * 10) / 10;
+      const cur = this.plugin.settings.timeGroupX;
+      if (cur && Math.abs(cur.left - lx) < 0.5 && Math.abs(cur.right - rx) < 0.5) return;
+      this.plugin.settings.timeGroupX = { left: round(lx), right: round(rx) };
+      void this.plugin.saveSettings();
+    }, 260);
   }
 
   private resize() {
@@ -5869,6 +6524,9 @@ private gridBreath(): number {
         this.dock!.renderDock();
       }
     }
+    // 控件组：没锁过就跟着画框贴边（宽度一变就重算），锁过就只做越界夹取
+    if (this.timeGroupsAuto) this.snapTimeGroupsToEdges();
+    else this.clampTimeGroups();
     // 状态章按新宽度重新评估要不要把 chip 收进 ⋯（宽度变了但内容 key 可能没变）
     this.updateStatus(true);
   }
@@ -5880,9 +6538,6 @@ private gridBreath(): number {
     const t0 = performance.now();
     fyDiag.draw++;
     try {
-      if (this.screenDark !== document.body.classList.contains("theme-dark")) {
-        this.syncScreenPalette();
-      }
       this.drawCore();
     } finally {
       this.lastDrawMs = performance.now() - t0;
@@ -5944,12 +6599,17 @@ private gridBreath(): number {
     // 注记计数与占位表每帧清零（在 globe/flat 里画注记时再填）
     this.lastLabelInfo = { provinces: 0, cities: 0, counties: 0, foreign: 0 };
     this.labelPlaced = [];
+    this.frameForeignAdmin2Countries = this.visibleForeignAdmin2Countries();
+    if (!this.anim) {
+      for (const c of this.frameForeignAdmin2Countries) this.ensureWorldAdmin2(c.name);
+    }
     // 标点名字**先占位**：用户数据要赢过装饰注记，所以顺序是 名字 → 国名 → 省名
     this.planPlaceLabels();
 
     // 世界底图精度随缩放换档（z≥4.8 用 10m，低缩放回 110m）。同步态零开销，
     // 异步切换落地后自己 invalidate 补帧
     void this.syncWorldPrecision();
+    this.prefetchBoundaryData();
     // 小国兜底注记（G1）：110m 没收录的小国至少有点和名字，首次读一次小文件
     if (this.plugin.settings.outlineLabels) void this.ensureSmallCountries();
 
@@ -5985,7 +6645,7 @@ private gridBreath(): number {
         ctx.shadowOffsetY = 5 * this.unit;
         ctx.beginPath();
         ctx.arc(this.w / 2, this.h / 2, R, 0, Math.PI * 2);
-        ctx.fillStyle = SEA;
+        ctx.fillStyle = oceanFillStyle(ctx, SEA);
         ctx.fill();
         ctx.restore();
       }
@@ -6004,6 +6664,8 @@ private gridBreath(): number {
       ctx.clip();
       this.drawGlobe(ctx);
       this.drawStack(ctx);
+      // 工作台骨架独立一层：drawStack 在聚合态会提前 return，挂它尾部会整层漏画。
+      this.drawRouteSkeletons(ctx);
       // 名字跟着标点一起裁进球盘：贴着球缘的点，名字不该伸到纸面上去
       this.drawPlaceLabels(ctx);
       this.drawPendingSpot(ctx);
@@ -6022,6 +6684,7 @@ private gridBreath(): number {
     else this.drawOutline(ctx);
 
     this.drawStack(ctx);
+    this.drawRouteSkeletons(ctx);
     this.drawPlaceLabels(ctx);
     this.drawPendingSpot(ctx);
     this.drawEngagements(ctx);
@@ -6109,12 +6772,13 @@ private gridBreath(): number {
       worldAdmin1: this.worldAdmin1,
       worldAdmin1Loading: this.worldAdmin1Loading,
       worldAdmin2: this.worldAdmin2,
-      worldAdmin2For: this.worldAdmin2For,
+      foreignAdmin2Countries: this.frameForeignAdmin2Countries,
+      foreignAdmin2BudgetOk: this.foreignAdmin2BudgetOk(),
       admin2: this.admin2,
       admin2Loading: this.admin2Loading,
       admin3: this.admin3,
       admin3Loading: this.admin3Loading,
-      levels: this.plugin.settings.outlineLevels,
+      levels: boundaryLevelsAt(this.zoom, this.plugin.settings.outlineEnabled),
       focus: this.plugin.effectiveFocus,
       landOn: this.debugBaseLayers.land,
       seaOn: this.debugBaseLayers.sea,
@@ -6124,7 +6788,7 @@ private gridBreath(): number {
       labelsOn: this.plugin.settings.outlineLabels,
       insetOn: this.plugin.settings.outlineInset !== false,
       terrain: this.debugBaseLayers.terrain ? (this.terrainSet() ?? []).filter((l): l is TerrainLayer => "version" in l.meta) : null,
-      water: this.waterData(),
+      water: null,
       history: this.historyKeyframe(),
       historyYear: this.historyPackNow() ? this.historyYearOf(this.historyPackNow()!) : null,
       historyMask: this.historyMaskStrokes(),
@@ -6151,6 +6815,7 @@ private gridBreath(): number {
       drawChinaAdmin3Labels: (c) => this.drawChinaAdmin3Labels(c),
       drawForeignLabels: (c, areas) => this.drawForeignLabels(c, areas),
       drawWorldForeignLabels: (c) => this.drawWorldForeignLabels(c),
+      drawWorldForeignAdmin2Labels: (c) => this.drawWorldForeignAdmin2Labels(c),
       reportTile: (z, drawn, missing) => {
         this.lastTileInfo = { z, drawn, missing };
       },
@@ -6196,12 +6861,19 @@ private gridBreath(): number {
 
   /** 当前缩放对应的有效层级：这一层没人写就往粗一层退 */
   private effectiveTier(places: Place[]): number {
-    let t = tierForZoom(this.zoom);
+    let t = tierForZoomBiased(this.zoom, this.plugin.settings.markerTierBias ?? 0);
     while (t > 0) {
       if (places.some((p) => this.seg(p, t))) return t;
       t--;
     }
     return 0;
+  }
+
+  /** 绘制、命中、框选和名字计划共用的实际聚合档。 */
+  private actualMarkerTier(places: Place[]): number {
+    const solo = this.soloItemId && !this.stillExport ? this.soloItemId : null;
+    if (solo) return 0;
+    return markerTierFor(this.effectiveTier(places), !!this.player?.playing, this.year);
   }
 
   /** 球模式渲染：整颗地球（正交投影）。实现搬到 render/globeRender.ts，
@@ -6221,16 +6893,17 @@ private gridBreath(): number {
       worldAdmin1: this.worldAdmin1,
       worldAdmin1Loading: this.worldAdmin1Loading,
       worldAdmin2: this.worldAdmin2,
-      worldAdmin2For: this.worldAdmin2For,
+      foreignAdmin2Countries: this.frameForeignAdmin2Countries,
+      foreignAdmin2BudgetOk: this.foreignAdmin2BudgetOk(),
       admin2: this.admin2,
       admin2Loading: this.admin2Loading,
       admin3: this.admin3,
       admin3Loading: this.admin3Loading,
-      levels: this.plugin.settings.outlineLevels,
+      levels: boundaryLevelsAt(this.zoom, this.plugin.settings.outlineEnabled),
       focus: this.plugin.effectiveFocus,
       landOn: this.debugBaseLayers.land,
       terrain: this.debugBaseLayers.terrain ? this.terrainSet() : null,
-      water: this.waterData(),
+      water: null,
       history: this.historyKeyframe(),
       historyYear: this.historyPackNow() ? this.historyYearOf(this.historyPackNow()!) : null,
       historyMask: this.historyMaskStrokes(),
@@ -6240,6 +6913,7 @@ private gridBreath(): number {
       refineTerrain: () => this.invalidate(),
       labelsOn: this.plugin.settings.outlineLabels,
       rotating: this.rotating,
+      animating: !!this.anim,
       gridFade: this.gridFade,
       gridBreath: this.gridBreath(),
       ensureOutline: () => void this.ensureOutline(),
@@ -6260,25 +6934,55 @@ private gridBreath(): number {
       drawChinaAdmin3Labels: (c) => this.drawChinaAdmin3Labels(c),
       drawForeignLabels: (c, areas) => this.drawForeignLabels(c, areas),
       drawWorldForeignLabels: (c) => this.drawWorldForeignLabels(c),
+      drawWorldForeignAdmin2Labels: (c) => this.drawWorldForeignAdmin2Labels(c),
       reportTile: (z, drawn, missing) => {
         this.lastTileInfo = { z, drawn, missing };
       },
     });
   }
 
-  /** 外国二级区：聚焦某国时按需读盘（随插件包分发，不联网），到位后重绘一帧 */
+  /** 外国二级区：全球视图按可见国家懒加载，最多 3 个在飞、LRU 6 国。 */
   private ensureWorldAdmin2(country: string) {
-    if (this.worldAdmin2For === country && (this.worldAdmin2 || this.worldAdmin2Loading)) return;
-    if (this.worldAdmin2Loading) return;
-    this.worldAdmin2For = country;
-    this.worldAdmin2 = null;
-    this.worldAdmin2Loading = true;
+    if (this.worldAdmin2.has(country) || this.worldAdmin2Loading.has(country) || this.worldAdmin2Failed.has(country)) return;
+    if (this.worldAdmin2Loading.size >= 2) return;
+    this.worldAdmin2Loading.add(country);
     void loadWorldAdmin2(this.app, country).then((w) => {
-      this.worldAdmin2Loading = false;
-      if (this.worldAdmin2For !== country) return; // 期间又换了国家，丢弃
-      this.worldAdmin2 = w;
-      if (w) this.invalidate();
+      this.worldAdmin2Loading.delete(country);
+      if (!w) {
+        this.worldAdmin2Failed.add(country);
+        return;
+      }
+      this.worldAdmin2.delete(country);
+      this.worldAdmin2.set(country, w);
+      while (this.worldAdmin2.size > 6) {
+        const oldest = this.worldAdmin2.keys().next().value as string | undefined;
+        if (!oldest) break;
+        this.worldAdmin2.delete(oldest);
+      }
+      this.invalidate();
+    }).catch(() => {
+      this.worldAdmin2Loading.delete(country);
+      this.worldAdmin2Failed.add(country);
     });
+  }
+
+  private foreignAdmin2BudgetOk(): boolean {
+    if (this.rotating) return true;
+    if (this.lastDrawMs > 24) this.foreignAdmin2FallbackUntil = performance.now() + 1200;
+    return performance.now() >= this.foreignAdmin2FallbackUntil;
+  }
+
+  private visibleForeignAdmin2Countries(): WorldAdmin1Country[] {
+    if (!this.plugin.settings.outlineEnabled || this.zoom < 7.3 || !this.worldAdmin1 || !this.foreignAdmin2BudgetOk()) return [];
+    const pxPerDeg = this.screenPxPerDeg();
+    const mode = this.globeActive ? "globe" : "flat";
+    const halfLng = this.globeActive ? 90 : this.w / 2 / pxPerDeg;
+    return visibleAdmin1Countries(this.worldAdmin1, mode, {
+      centerLng: this.globeActive ? this.globeCam().lng : this.center.lng,
+      halfLng,
+      zoom: this.zoom,
+      pxPerDeg,
+    }, FOREIGN_ADMIN2_MIN_COUNTRY_PX).slice(0, FOREIGN_ADMIN2_MAX_COUNTRIES);
   }
 
   /** 注记 / 经纬网 / 比例尺：实现搬到 render/labels.ts，这里只装当前帧上下文。 */
@@ -6294,11 +6998,14 @@ private gridBreath(): number {
       outline: this.outline,
       world: this.world,
       worldAdmin1: this.worldAdmin1,
+      worldAdmin2: this.worldAdmin2,
+      foreignAdmin2Countries: this.frameForeignAdmin2Countries,
+      foreignAdmin2BudgetOk: this.foreignAdmin2BudgetOk(),
       smallCountries: this.smallCountries,
       admin2Units: this.admin2?.units ?? null,
       admin3Units: this.admin3Units,
       dim: this.player?.playing ? 0.3 : 1,
-      labelMix: this.labelMix,
+      labelMix: 0,
       placed: this.labelPlaced,
       markers: this.visiblePlaces(),
       labelInfo: this.lastLabelInfo,
@@ -6310,28 +7017,39 @@ private gridBreath(): number {
   /** 标点名字的当帧上下文。占位表就是注记那张，所以名字会挤掉省位、
    *  省名不会压住名字（顺序见 drawCore：先规划名字，再画底图注记）。 */
   private placeLabelCtx(placed: Array<[number, number, number, number]>): PlaceLabelCtx {
-    const places = this.visiblePlaces();
+    const places = this.visiblePlaces().filter(
+      (p) => !this.stillExport || this.year == null || this.aliveAt(p, this.year)
+    );
     return {
       w: this.w,
       h: this.h,
       globeActive: this.globeActive,
       playing: !!this.player?.playing,
       degraded: !!this.player?.degraded,
-      tier: this.effectiveTier(places),
-      selectedId: this.selected?.id ?? null,
-      hoverId: this.feedback.hoverId,
+      tier: this.actualMarkerTier(places),
+      selectedId: this.stillExport ? null : this.selected?.id ?? null,
+      hoverId: this.stillExport ? null : this.feedback.hoverId,
       visiblePlaces: () => places,
       opacityOf: (p) => this.opacityAt(p, this.year) * this.alphaOfPlace(p),
-      labelOf: (p) => p.label || p.title,
+      // 用户写下的年代名字表才改名字；没写 / 没命中 / 年份未定一律钉死默认名。
+      labelOf: (p) => textAtYear(p.nameChronicle, this.year, p.label || p.title),
       // 笔记 `样式:字号` > 图层「点名字号」 > 权重公式（返回 undefined 即走公式）
       labelSizeOf: (p) => p.style?.labelSize ?? this.layerOf(p)?.style.pointLabelSize,
+      markerFootprintOf: (p) => this.markerFootprint(p),
       // 散开的成员画在摊开位而不是地理位，注记必须跟着画在摊开位
       project: (pt) => {
-        const sp = (pt as Place).id ? this.spiderItems.find((it) => it.place.id === (pt as Place).id) : null;
-        return sp ? { x: sp.x, y: sp.y, visible: true } : this.project(pt);
+        if (this.stillExport) return this.project(pt);
+        const id = (pt as Place).id;
+        if (id && this.draggingPlace?.id === id && this.dragCoord) {
+          return this.project({ gLng: this.dragCoord.lng, gLat: this.dragCoord.lat });
+        }
+        const sp = id ? this.spiderItems.find((it) => it.place.id === id) : null;
+        const s = sp ? { x: sp.x, y: sp.y, visible: true } : this.project(pt);
+        const pose = this.actFxPoseFor(pt as Place);
+        return pose ? { x: s.x + pose.dx, y: s.y + pose.lift, visible: s.visible } : s;
       },
       placed,
-      spiderIds: this.spiderIds(),
+      spiderIds: this.stillExport ? null : this.spiderIds(),
     };
   }
 
@@ -6377,13 +7095,59 @@ private gridBreath(): number {
     return best;
   }
 
+  private markerFeedbackGrow(place: Place): number {
+    const level = this.currentFeedbackLevel();
+    if (level === "off") return 0;
+    const fb = this.feedback.of(place.id);
+    const spec = FEEDBACK[level];
+    return fb.hover * spec.grow + fb.press * spec.press;
+  }
+
+  private markerOuterRadius(place: Place): number {
+    const layer = this.layerOf(place);
+    const selected = !this.stillExport && this.selected?.id === place.id;
+    const dragging = !this.stillExport && this.draggingPlace?.id === place.id && !!this.dragCoord;
+    const icon = markerIconName(place, layer, this.plugin.settings.markerIcons);
+    return markerGeometry(
+      place.weight ?? 1,
+      place.style?.size ?? layer?.style.size,
+      this.globeActive ? MARKER.globeScale : 1,
+      selected || dragging ? MARKER.stateGrow : 0,
+      this.markerFeedbackGrow(place),
+      !!icon
+    ).outerR;
+  }
+
+  private markerInteractive(place: Place): boolean {
+    return this.opacityAt(place, this.year) * this.alphaOfPlace(place) > MARKER.skipAlpha;
+  }
+
+  private markerHitRadius(place: Place): number {
+    return Math.max(12, this.markerOuterRadius(place) + 4);
+  }
+
+  private markerFootprint(place: Place): number {
+    let ring = 0;
+    if (!this.stillExport && (this.selected?.id === place.id || (this.draggingPlace?.id === place.id && this.dragCoord))) {
+      ring = MARKER.stateRingGap;
+    } else if (!this.stillExport) {
+      const level = this.currentFeedbackLevel();
+      if (level !== "off") {
+        const fb = this.feedback.of(place.id);
+        if (fb.hover > 0 || fb.press > 0) ring = MARKER.stateRingGap * HOVER_RING_RATIO;
+      }
+    }
+    return this.markerOuterRadius(place) + ring;
+  }
+
   /** 散开态里点成员：命中半径比散点态小（它们本来就摊得很开） */
   spiderPlaceAt(mx: number, my: number): Place | null {
     let best: Place | null = null;
     let bestD = Infinity;
     for (const it of this.spiderItems) {
+      if (this.layerOf(it.place)?.locked || !this.markerInteractive(it.place)) continue;
       const d = Math.hypot(it.x - mx, it.y - my);
-      const lim = markerRadius(it.place.weight ?? 1) + SPIDER.hitPad;
+      const lim = this.markerOuterRadius(it.place) + SPIDER.hitPad;
       if (d <= lim && d < bestD) {
         bestD = d;
         best = it.place;
@@ -6445,6 +7209,9 @@ private gridBreath(): number {
   private drawWorldForeignLabels(ctx: CanvasRenderingContext2D) {
     renderWorldForeignLabels(ctx, this.labelCtx());
   }
+  private drawWorldForeignAdmin2Labels(ctx: CanvasRenderingContext2D) {
+    renderWorldForeignAdmin2Labels(ctx, this.labelCtx());
+  }
   /** 左下角比例尺，长度取 1/2/5 ×10ⁿ 公里 */
   private drawScaleBar(ctx: CanvasRenderingContext2D, alignRight = false) {
     renderScaleBar(ctx, this.labelCtx(), alignRight);
@@ -6470,24 +7237,24 @@ private gridBreath(): number {
       playing: !!this.player?.playing,
       degraded: !!this.player?.degraded,
       markerIcons: this.plugin.settings.markerIcons,
-      selectedId: this.selected?.id ?? null,
-      draggingPlaceId: this.draggingPlace?.id ?? null,
-      dragCoord: this.dragCoord,
+      selectedId: this.stillExport ? null : this.selected?.id ?? null,
+      draggingPlaceId: this.stillExport ? null : this.draggingPlace?.id ?? null,
+      dragCoord: this.stillExport ? null : this.dragCoord,
       // 档位每帧现读（设置页改完立刻生效）；图版导出态永远关。
       // setLevel 只在真的换档时做事，写在 ctx 构造里是为了省掉一个订阅
       feedbackLevel: this.currentFeedbackLevel(),
       feedbackFor: (place) => this.feedback.of(place.id),
       bubbles: this.bubbles,
-      spiderKey: this.spiderKey,
+      spiderKey: this.stillExport ? null : this.spiderKey,
       spiderOut: this.spiderItems,
       markerInfo: this.lastMarkerInfo,
       visiblePlaces: () => this.visiblePlaces(),
-      effectiveTier: (places) => this.effectiveTier(places),
+      effectiveTier: (places) => this.actualMarkerTier(places),
       seg: (place, tier) => this.seg(place, tier),
       opacityAt: (place, y) => this.opacityAt(place, y),
       aliveAt: (place, y) => this.aliveAt(place, y),
       propsFor: (place, pose) => this.propsFor(place, pose),
-      actFxPoseFor: (place) => this.actFxPoseFor(place),
+      actFxPoseFor: (place) => this.stillExport ? null : this.actFxPoseFor(place),
       project: (pt) => this.project(pt),
       layerOf: (place) => this.layerOf(place),
       colorOfPlace: (place) => this.colorOfPlace(place),
@@ -6503,6 +7270,42 @@ private gridBreath(): number {
 
   /** 取该地点在当前 playhead 下的动画属性：presence（透明度/缩放）与 emphasis（光环）混合，
    *  再乘上分镜演出姿势（③入场/④出场，墙钟驱动，与播放头无关） */
+  /** 本场片段关键帧（v1 clip.keyframes）在给定年的采样值。
+   *  只作用于当前演出，不改素材笔记——这是片段级与素材级关键帧的分界。 */
+  private clipAnimOf(
+    key: string,
+    year: number,
+    start: number | null,
+    end: number | null,
+    props: string[]
+  ): Record<string, number> {
+    const out: Record<string, number> = {};
+    const active = this.plugin.settings.activeScene;
+    if (!active || !Number.isFinite(year)) return out;
+    const sig = `${active}|${year}|${this.plugin.keyframeRev}`;
+    if (sig !== this.clipAnimSig) {
+      this.clipAnimSig = sig;
+      this.clipAnimCache.clear();
+    }
+    const ck = `${key}|${start}|${end}|${props.join(",")}`;
+    const hit = this.clipAnimCache.get(ck);
+    if (hit) return hit;
+    const frames = this.plugin.showClipKeyframesOf(active)[key];
+    if (!frames?.length) {
+      this.clipAnimCache.set(ck, out);
+      return out;
+    }
+    const s = start ?? year;
+    const e = end == null || end <= s ? s + 1 : end;
+    const keys = toClipKeys(frames, s, e);
+    for (const prop of props) {
+      const v = sampleClipKeys(keys, year, prop);
+      if (v != null) out[prop] = v;
+    }
+    this.clipAnimCache.set(ck, out);
+    return out;
+  }
+
   private propsFor(p: Place, pose: EnterPose | null = null): AnimProps {
     if (this.stillExport) return NEUTRAL; // 图版是全强度静态渲染
     const out = this.propsA;
@@ -6523,7 +7326,17 @@ private gridBreath(): number {
     if (em) sampleTrack(em, y, emph);
     else Object.assign(emph, NEUTRAL);
 
-    return withPose(blend(out, pres, emph), pose);
+    const blended = blend(out, pres, emph);
+    // 片段级关键帧最后盖上：一场一套，不会串到别的演出
+    const clip = this.clipAnimOf(
+      "p:" + p.id,
+      y,
+      p.start,
+      p.end,
+      ["opacity", "scale", "aura", "auraAlpha", "lift", "saturate"]
+    );
+    if (Object.keys(clip).length) Object.assign(blended, clip);
+    return withPose(blended, pose);
   }
 
   /** p 当前的演出姿势：所在层在入场/出场窗口内则给出姿势，否则 null */
@@ -6541,6 +7354,83 @@ private gridBreath(): number {
   }
 
   /** 连线草稿的橡皮筋：从起点到当前鼠标的虚线 + 端点高亮 */
+  /** 路线工作台的骨架叠层：多层皮肤 + 两种动画（点沿线走 / 线生长）。 */
+  private drawRouteSkeletons(ctx: CanvasRenderingContext2D): void {
+    const studio = this.plugin.settings.routeStudio;
+    if (!studio?.skeletons.length || this.stillExport) return;
+    for (const sk of studio.skeletons) {
+      const raw = sk.points
+        .map((p) => this.project({ gLng: p.lng, gLat: p.lat }))
+        .filter((s): s is { x: number; y: number } => !!s && s.visible !== false);
+      if (raw.length < 2) continue;
+      // 预设 curve 真正参与渲染：平滑预设走一次切角，直线/折线原样画。
+      const pts = shapedByCurve(raw, presetOf(studio, sk.presetId).curve);
+      const trace = (until: number) => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < Math.min(pts.length, until + 1); i++) ctx.lineTo(pts[i].x, pts[i].y);
+      };
+      for (const layer of studio.skins[sk.id] ?? []) {
+        if (!layer.on) continue;
+        ctx.save();
+        ctx.globalAlpha = layer.opacity;
+        ctx.strokeStyle = layer.color;
+        ctx.lineWidth = Math.max(0.5, layer.width) * this.unit;
+        ctx.setLineDash(layer.dash === "dashed" ? [6 * this.unit, 4 * this.unit]
+          : layer.dash === "dotted" ? [1.5 * this.unit, 3 * this.unit] : []);
+        trace(pts.length - 1);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const y = this.year;
+      for (const a of studio.anims[sk.id] ?? []) {
+        if (y == null || y < a.from || y > a.to) continue;
+        const u = clamp((y - a.from) / Math.max(1e-6, a.to - a.from), 0, 1);
+        const seg: number[] = [];
+        let total = 0;
+        for (let i = 1; i < pts.length; i++) {
+          const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+          seg.push(d); total += d;
+        }
+        if (total <= 0) continue;
+        ctx.save();
+        if (a.mode === "grow") {
+          ctx.strokeStyle = "#b04a35";
+          ctx.lineWidth = 3 * this.unit;
+          let left = total * u;
+          ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length && left > 0; i++) {
+            const d = seg[i - 1];
+            if (left >= d) { ctx.lineTo(pts[i].x, pts[i].y); left -= d; }
+            else {
+              const t = left / d;
+              ctx.lineTo(pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
+                pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t);
+              left = 0;
+            }
+          }
+          ctx.stroke();
+        } else {
+          let left = total * u;
+          let at = pts[0];
+          for (let i = 1; i < pts.length; i++) {
+            const d = seg[i - 1];
+            if (left <= d) {
+              const t = d <= 0 ? 0 : left / d;
+              at = { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
+                y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t };
+              break;
+            }
+            left -= d; at = pts[i];
+          }
+          ctx.fillStyle = "#b04a35";
+          ctx.beginPath(); ctx.arc(at.x, at.y, 4.5 * this.unit, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
   private drawRouteSketch(ctx: CanvasRenderingContext2D) {
     if (!this.routeSketch) return;
     const a = this.project(this.routeSketch.from);
@@ -6551,6 +7441,9 @@ private gridBreath(): number {
     ctx.setLineDash([6, 5]);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
+    const curve = presetOf(this.plugin.settings.routeStudio, this.routeSketch.presetId).curve;
+    const pts = shapedByCurve(this.routeSketch.points ?? [], curve);
+    for (const p of pts) ctx.lineTo(p.x, p.y);
     ctx.lineTo(m.x, m.y);
     ctx.stroke();
     ctx.setLineDash([]);
@@ -6878,11 +7771,14 @@ private gridBreath(): number {
       // 不会出现「拖到这条文字上却看不见」的编辑错觉。
       const ain = smooth(clamp((y - (from - dur)) / dur, 0, 1));
       const aout = smooth(clamp((to - y) / dur, 0, 1));
-      const alpha = Math.min(ain, aout);
+      let alpha = Math.min(ain, aout);
+      // 本场片段关键帧在入场/出场之后叠加，只作用于这一场
+      const clipAnim = this.clipAnimOf("t:" + t.id, y, from, to, ["opacity", "scale", "x", "y"]);
+      if (clipAnim.opacity != null) alpha *= clipAnim.opacity;
       if (alpha <= 0.01) continue;
       // 图上锚点（map space）仍按世界宽度折行；屏幕锚点贴字不折行，交给 `框宽` 管
       const autoW = t.space === "map" ? Math.min(this.w * 0.6, 360 * u) : Number.POSITIVE_INFINITY;
-      const paint = textPaintOf(t, u, autoW, this.screenDark ? "#f1e8d6" : "#2f2920");
+      const paint = textPaintOf(t, u, autoW, "#2f2920");
       ctx.save();
       ctx.font = `${paint.italic ? "italic " : ""}${paint.weight} ${paint.fontPx.toFixed(1)}px ${paint.fontCss}`;
       if (paint.trackPx && "letterSpacing" in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${paint.trackPx}px`;
@@ -6903,6 +7799,10 @@ private gridBreath(): number {
       if (t.enter === "grow") sc = 0.82 + 0.18 * ain;
       else if (t.enter === "flyin") dy = -(1 - ain) * 20 * u;
       else if (t.enter === "slide") dx = -(1 - ain) * 30 * u;
+      if (clipAnim.scale != null) sc *= clipAnim.scale;
+      // x / y 是屏幕比例位移（0 = 不动），与入场位移叠加
+      if (clipAnim.x != null) dx += clipAnim.x * this.w;
+      if (clipAnim.y != null) dy += clipAnim.y * usableH;
       ctx.globalAlpha = alpha * paint.opacity;
       ctx.translate(p.x + dx, p.y + dy);
       if (sc !== 1) ctx.scale(sc, sc);
@@ -6927,7 +7827,7 @@ private gridBreath(): number {
       }
       const halo = t.stroke
         ? { color: t.stroke.color, width: Math.max(0, paint.stroke?.width ?? 0) }
-        : { color: this.screenDark ? "rgba(22,24,27,0.62)" : "rgba(247,241,227,0.9)", width: Math.max(2.4, paint.fontPx * 0.17) };
+        : { color: "rgba(247,241,227,0.9)", width: Math.max(2.4, paint.fontPx * 0.17) };
       if (halo.width > 0) {
         ctx.lineWidth = halo.width;
         ctx.strokeStyle = halo.color;
@@ -7076,7 +7976,10 @@ private gridBreath(): number {
     const all = r.stops.map((s) => this.project(s));
     const anchors = this.globeActive ? all.filter((a) => a.visible !== false) : all;
     if (anchors.length < 2) return [];
-    return buildRouteScreenPoints(r.stops, r.curve, anchors, (pt) => this.project(pt));
+    // 命中侧跟渲染侧用同一份曲度，否则片段关键帧一改就点不中
+    const style = this.routesCtx().routeClipStyle?.(r) ?? {};
+    const curve = typeof style.curve === "number" ? style.curve : r.curve;
+    return buildRouteScreenPoints(r.stops, curve, anchors, (pt) => this.project(pt));
   }
 
   private pointInGlobe(x: number, y: number): boolean {
@@ -7192,6 +8095,109 @@ private gridBreath(): number {
     this.invalidate();
   }
 
+  /** 工作台绘制收线：屏幕轨迹 → 世界坐标骨架，写进设置并刷新路线工作室。 */
+  private commitRouteSketch(
+    from: Place, to: Place, points: { x: number; y: number }[], presetId: string
+  ): boolean {
+    const s = this.plugin.settings;
+    const studio = s.routeStudio ?? (s.routeStudio = emptyRouteStudio());
+    stripStaleDrawPreset(studio);
+    const a = this.project(from);
+    const b = this.project(to);
+    if (a.visible === false || b.visible === false) {
+      new Notice("两端标记在球体背面，未生成骨架");
+      return false;
+    }
+    // 起点/终点钉在命中标记的投影中心；curve 参与采样，背面样本一律拒绝。
+    const screen = sampledByCurve(withSketchEndpoints(points, a, b), presetOf(studio, presetId).curve);
+    const geo: RoutePoint[] = [];
+    const flags: boolean[] = [];
+    for (const p of screen) {
+      const g = this.unproject(p.x, p.y);
+      if (!g) { new Notice("轨迹落在球面外，未生成骨架"); return false; }
+      const surf = this.project({ gLng: g.lng, gLat: g.lat });
+      if (surf.visible === false) { new Notice("轨迹跨过球体背面，未生成骨架"); return false; }
+      geo.push(g);
+      flags.push(true);
+    }
+    if (!drawPathVisible(flags)) { new Notice("骨架采样点不足，未生成骨架"); return false; }
+    const now = Date.now();
+    const sk: RouteSkeleton = newRouteSkeleton({
+      id: "sk_" + now.toString(36) + Math.random().toString(36).slice(2, 6),
+      fromId: from.id,
+      toId: to.id,
+      fromName: from.label || from.title,
+      toName: to.label || to.title,
+      presetId,
+      points: geo,
+      createdAt: now,
+    });
+    studio.skeletons.push(sk);
+    studio.skins[sk.id] = defaultSkins();
+    studio.anims[sk.id] = [];
+    studio.activeSkeleton = sk.id;
+    // activePreset 是会话态：走同一个 saveData 串行队列，但不落到 data.json。
+    void this.plugin.saveData(studioForSave(s));
+    this.dock?.refreshToolBody("routes");
+    this.dock?.refreshToolBody("props");
+    this.invalidate();
+    new Notice(`已生成骨架「${sk.name}」· ${geo.length} 个采样点`);
+    return true;
+  }
+
+  /** 从绘制页选画笔：只进内存态，绝不写盘——下次打开地图还是原来的 Alt 连线语义。 */
+  private enterRouteDrawMode(presetId: string): void {
+    const studio = this.plugin.settings.routeStudio ?? (this.plugin.settings.routeStudio = emptyRouteStudio());
+    stripStaleDrawPreset(studio);
+    enterRouteDraw(presetId);
+    this.connectBarKey = "";
+    this.updateStatus(true);
+    this.dock?.refreshToolBody("routes");
+    this.invalidate();
+  }
+
+  /** 显式退出绘制态：Esc / 面板按钮 / 关面板 / 切场共用。草稿按取消处理，不提交。 */
+  private exitRouteDrawMode(): void {
+    const drawing = !!activeDrawPreset();
+    this.interaction?.cancelRouteSketch();
+    if (!drawing) return;
+    exitRouteDraw();
+    this.hoverPlace = null;
+    this.feedback.setHover(null);
+    this.setHudMessage(null);
+    this.connectBarKey = "";
+    this.updateStatus(true);
+    this.dock?.refreshToolBody("routes");
+    this.invalidate();
+  }
+
+  /** 绘制态按预设 snapPx 吸附终点；普通 Alt 不经过这里。 */
+  private snapRouteTargetAt(mx: number, my: number, radius: number): Place | null {
+    if (this.textHitAt(mx, my)) return null;
+    const places = this.visiblePlaces();
+    if (this.actualMarkerTier(places) > 0) return this.spiderPlaceAt(mx, my);
+    const cands = places
+      .filter((p) => !this.layerOf(p)?.locked && this.markerInteractive(p))
+      .map((p) => ({ place: p, ...this.project(p) }))
+      .filter((s) => s.visible !== false);
+    const i = nearestSnapIndex(cands, mx, my, radius);
+    return i < 0 ? null : cands[i].place;
+  }
+
+  /** 路线面板还开着吗（浮窗 / 展开面板）：关掉面板就退出绘制态。 */
+  private routePanelVisible(): boolean {
+    const nodes = this.contentEl.querySelectorAll<HTMLElement>(
+      '.fy-flybody[data-tool="routes"], .fy-toolbody[data-tool="routes"]'
+    );
+    for (const n of Array.from(nodes)) {
+      const host = n.closest<HTMLElement>(".fy-flywin, .fy-dockpanel");
+      if (host && window.getComputedStyle(host).display === "none") continue;
+      const r = n.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return true;
+    }
+    return false;
+  }
+
   private buildConnectBar() {
     this.connectBarEl = this.mapWrap.createDiv({ cls: "fy-connectbar is-hidden" });
     this.connectBarEl.setAttr("aria-live", "polite");
@@ -7201,8 +8207,14 @@ private gridBreath(): number {
   private syncConnectBar() {
     const el = this.connectBarEl;
     if (!el) return;
+    const presetId = activeDrawPreset();
+    if (presetId && !this.routePanelVisible()) {
+      // 关掉路线面板（或切到别的工具）就退出，绘制态不脱离面板偷偷留着
+      this.exitRouteDrawMode();
+      return;
+    }
     const sketch = this.routeSketch;
-    if (!this.connectMode && !sketch) {
+    if (!this.connectMode && !sketch && !presetId) {
       if (!el.hasClass("is-hidden")) el.addClass("is-hidden");
       this.connectBarKey = "";
       return;
@@ -7211,7 +8223,12 @@ private gridBreath(): number {
     const name = p ? p.label || p.title : "";
     let key: string;
     let msg: string;
-    if (sketch) {
+    if (sketch && presetId) {
+      key = p && p.id !== sketch.from.id ? "draw-target" : "draw-drag";
+      msg = p && p.id !== sketch.from.id
+        ? `松手生成骨架到「${name}」· Esc 取消`
+        : "绘制中：拖到另一个标点松手 · Esc 取消（不提交）";
+    } else if (sketch) {
       if (p && p.id !== sketch.from.id) {
         key = "target";
         msg = `连到「${name}」`;
@@ -7222,14 +8239,20 @@ private gridBreath(): number {
         key = "drag";
         msg = "拖到第二个标记上松手 · Esc 取消";
       }
+    } else if (presetId) {
+      const preset = presetOf(this.plugin.settings.routeStudio, presetId);
+      key = "draw";
+      msg = `绘制态「${preset.name}」· 按住标点起笔 · Esc 退出绘制`;
     } else {
       key = p ? "hover" : "mode";
       msg = p ? `按住「${name}」从这里起线` : "按住第一个标记拖到第二个 · Esc 退出";
     }
-    const cacheKey = (sketch ? "s:" : "c:") + key + msg;
+    const cacheKey = (presetId ? "d:" : sketch ? "s:" : "c:") + (presetId ?? "") + key + msg;
     if (cacheKey === this.connectBarKey) return;
     this.connectBarKey = cacheKey;
-    const chip = sketch
+    const chip = presetId
+      ? sketch ? "绘制中" : "绘制态"
+      : sketch
       ? key === "target"
         ? "松手"
         : key === "source"
@@ -7305,6 +8328,7 @@ private gridBreath(): number {
     this.routeEditBar = bar;
     this.routeEditNameEl = bar.createSpan({ cls: "n" });
     const lock = bar.createEl("button", { cls: "fy-route-edit-lock is-hidden", text: "🔒 挂靠图层已锁定 · 解锁" });
+    lock.dataset.fyHint = "解锁挂靠图层";
     this.routeEditLockEl = lock;
     lock.onclick = () => {
       lock.blur();
@@ -7321,16 +8345,19 @@ private gridBreath(): number {
       new Notice(`图层「${l.name}」已解锁`);
     };
     this.routeEditAddEl = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 加站" });
+    this.routeEditAddEl.dataset.fyHint = "在路线上加站";
     this.routeEditAddEl.onclick = () => {
       this.routeEditAddEl?.blur();
       this.toggleRouteAddMode();
     };
     this.routeEditDelEl = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删站" });
+    this.routeEditDelEl.dataset.fyHint = "删除选中站点";
     this.routeEditDelEl.onclick = () => {
       this.routeEditDelEl?.blur();
       void this.deleteSelectedRouteStop();
     };
     const exit = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "退出" });
+    exit.dataset.fyHint = "退出路线编辑";
     exit.onclick = () => {
       exit.blur();
       this.clearRouteSelection();
@@ -7809,10 +8836,12 @@ private gridBreath(): number {
   }
 
   private async createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string> {
-    // 落盘目录跟随当前图志范围（browseScope / 故事自带的 `范围:`，都落在 index.scope.folder）。
-    // 否则在图志「地图场景/三国」里新建会写到「地图场景」根下，重建时被范围前缀直接滤掉。
-    const scopeFolder = this.plugin.index.scope?.folder || "";
-    const folder = (scopeFolder || this.plugin.settings.newNoteFolder || "地图场景").replace(/\/$/, "");
+    // 普通图志用显式 defaultFolder（空串 = 库根）；系统全库图志沿用插件新建目录。
+    const folder = (
+      this.plugin.index.atlas
+        ? this.plugin.index.atlas.defaultFolder ?? this.plugin.settings.newNoteFolder ?? "地图场景"
+        : this.plugin.index.scope?.folder || this.plugin.settings.newNoteFolder || "地图场景"
+    ).replace(/\/$/, "");
     const safe = safeNoteName(d.name, { max: 60, fallback: "未命名地点" });
 
     const coord = this.currentWorld
@@ -7857,6 +8886,10 @@ private gridBreath(): number {
   /** 新标点 / 已有笔记注入的共用收尾：补成员表 → 重建索引 → 选中并飞过去。
    *  只有 members 制的层需要补（规则型层由规则自己收）；含「弹窗里当场新建」的层。 */
   private async finishPlace(path: string, layerName: string, created: boolean): Promise<string> {
+    this.plugin.touchRecentNote(path);
+    if (!(await this.plugin.addAtlasMember("place", path))) {
+      new Notice("方舆：笔记已写入，但图志素材成员保存失败；请检查「方舆/图志.yaml」", 9000);
+    }
     const layer = this.ensureLayerNamed(layerName);
     const f = (layer?.filter ?? {}) as { type?: string; tag?: string; dir?: string };
     const membersBased = !!layer && !f.type && !f.tag && !f.dir;
@@ -7915,15 +8948,19 @@ private gridBreath(): number {
       layerNames: () => v.newPlaceLayerChoices().names,
       defaultLayer: () => v.newPlaceLayerChoices().pick,
       hierarchyLevels: () => v.hierarchyLevels(),
+      recentMode: () => v.plugin.settings.newPlaceRecentMode ?? "mixed",
+      recentRecords: () => v.plugin.settings.newPlaceRecentNotes ?? [],
+      scopePaths: () =>
+        v.plugin.index.atlas?.source === "library" ? null : v.plugin.index.atlas?.scopePaths ?? null,
+      touchRecentNote: (path) => v.plugin.touchRecentNote(path),
       iconOpts: () => v.propsPanel!.iconOptsForModal(),
       noteInfo: (file) => {
-        const scope = (v.plugin.index.scope?.folder || "").replace(/\/$/, "");
-        const scoped = !scope || file.path.startsWith(scope + "/");
-        const places = v.plugin.index.places.filter((p) => p.path === file.path);
+        const places = v.plugin.index.allPlaces.filter(
+          (p) => p.path === file.path && (p.world || "") === (v.currentWorld || "")
+        );
         const fm = (v.app.metadataCache.getFileCache(file)?.frontmatter ?? {}) as Record<string, unknown>;
         return {
           title: file.basename,
-          scoped,
           placeCount: places.length,
           hasTopCoord: places.some((p) => p.source.field === "coord"),
           layer: String(fm["图层"] ?? fm["分组"] ?? "").trim(),
@@ -7933,6 +8970,21 @@ private gridBreath(): number {
       clearPending: () => v.clearPendingSpot(),
       createPlace: (lat, lng, d) => v.createPlace(lat, lng, d),
       injectPlace: (file, lat, lng, d, replace) => v.injectPlaceIntoNote(file, lat, lng, d, replace),
+      // 迁移复用拖动坐标那条写回链：只改坐标，保留撤销与图数据真源，不碰其它字段。
+      migratePlace: async (file, lat, lng) => {
+        const places = v.plugin.index.allPlaces.filter(
+          (p) => p.path === file.path && (p.world || "") === (v.currentWorld || "")
+        );
+        const target = places.find((p) => p.source.field === "coord") ?? places[places.length - 1];
+        if (!target) {
+          new Notice("方舆：找不到可迁移的坐标行，未写入", 6000);
+          v.clearPendingSpot();
+          return false;
+        }
+        await v.commitPlaceCoord(target, lat, lng);
+        v.clearPendingSpot();
+        return true;
+      },
     };
   }
 
@@ -8004,12 +9056,10 @@ private gridBreath(): number {
     d: NewPlaceData,
     replace: boolean
   ): Promise<boolean> {
-    const places = this.plugin.index.places.filter((p) => p.path === file.path);
+    const places = this.plugin.index.allPlaces.filter(
+      (p) => p.path === file.path && (p.world || "") === (this.currentWorld || "")
+    );
     const target = places.find((p) => p.source.field === "coord") ?? places[places.length - 1];
-    if (target?.world) {
-      new Notice("方舆：这篇笔记在图片世界里，暂不支持从地图注入坐标", 6000);
-      return false;
-    }
     if (replace && !target) {
       new Notice("方舆：找不到可覆盖的坐标行，未写入", 6000);
       return false;
@@ -8039,12 +9089,10 @@ private gridBreath(): number {
           next = r;
           coordWritten = true;
         } else if (this.currentWorld) {
-          // 图片世界：坐标键必须是「世界 + 位置」，单写 `坐标:` 会变成非法经纬度
-          if (!topHas(next, ["世界", "world"])) next = setTopField(next, ["世界"], this.currentWorld);
-          if (!topHas(next, ["位置", "pos", "position"])) {
-            next = setTopField(next, ["位置"], coord);
-            coordWritten = true;
-          }
+          // 显式导入到图片图志：写「世界 + 位置」，不碰笔记原来的地球坐标。
+          next = setTopField(next, ["世界", "world"], this.currentWorld);
+          next = setTopField(next, ["位置", "pos", "position"], coord);
+          coordWritten = true;
         } else if (!topHas(next, ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"])) {
           next = setTopField(next, ["坐标"], coord);
           coordWritten = true;
@@ -8140,6 +9188,7 @@ private gridBreath(): number {
 
   /** 命令面板用：在真实地理与自定义世界之间轮换 */
   cycleWorld() {
+    if (this.plugin.index.atlasWorld || this.plugin.index.atlas?.source === "library") return;
     const ids = ["", ...(this.plugin.settings.worlds || []).map((w) => w.id)];
     const i = ids.indexOf(this.currentWorld);
     const next = ids[(i + 1) % ids.length];
@@ -8151,6 +9200,8 @@ private gridBreath(): number {
 
   /** 切换底图世界：空字符串 = 真实地理 */
   setWorld(id: string) {
+    if (this.plugin.index.atlasWorld && id !== this.plugin.index.atlasWorld.id) return;
+    if (this.plugin.index.atlas?.source === "library" && id !== "") return;
     fyDiag.setWorld++;
     trace("setWorld", id);
     this.currentWorld = id;
@@ -8335,30 +9386,6 @@ private gridBreath(): number {
     this.invalidate();
   }
 
-  /** 加载离线水系包；失败返回 false，不影响地形与笔记。 */
-  private async ensureWater(): Promise<boolean> {
-    if (this.water) return true;
-    if (this.waterLoading) return this.waterLoading;
-    this.waterLoading = (async () => {
-      try {
-        const path = `${this.app.vault.configDir}/plugins/fangyu/data/water/water.json`;
-        const raw = await this.app.vault.adapter.read(path);
-        const doc: unknown = JSON.parse(raw);
-        if (!isWaterData(doc)) throw new Error("water.json 结构不对");
-        this.water = doc;
-        return true;
-      } catch (e) {
-        console.warn("[fangyu] 水系数据加载失败", e);
-        this.water = null;
-        return false;
-      } finally {
-        this.waterLoading = null;
-        this.invalidate();
-      }
-    })();
-    return this.waterLoading;
-  }
-
   /** 调试：把历史年份直接拨到某一年（截图验证用）。 */
   debugSetYear(year: number): void {
     const pack = this.historyPackNow();
@@ -8372,27 +9399,6 @@ private gridBreath(): number {
     this.setCenter({ lng, lat });
     this.zoom = Math.max(1, Math.min(14, zoom));
     this.invalidate();
-  }
-
-  /** 当前要画的水系；开关关掉或还没加载完时返回 null。 */
-  private waterData(): WaterData | null {
-    if (this.plugin.settings.waterLayer === false) return null;
-    // 湖面质感开关：每帧一次，值没变时是纯比较，开销可忽略
-    setWaterTexture(this.plugin.settings.waterTexture !== false);
-    return this.water;
-  }
-
-  /** 顶栏「水系」章：开关离线河流 / 湖泊。 */
-  async toggleWater(): Promise<void> {
-    const next = this.plugin.settings.waterLayer === false;
-    this.plugin.settings.waterLayer = next;
-    await this.plugin.saveSettings();
-    if (next) {
-      const ok = await this.ensureWater();
-      if (!ok) new Notice("方舆：水系数据缺失（data/water/water.json）");
-    }
-    this.invalidate();
-    this.updateStatus(true);
   }
 
   /** 屏幕每度对应多少像素：平面按 Mercator，球面按可见半球直径。 */
@@ -8419,10 +9425,10 @@ private gridBreath(): number {
    */
   private terrainSet(): GlobeTerrainLayer[] | null {
     const theme = paletteTheme();
-    if (theme === "dark") return null;
-    const factor = theme === "classic" ? 0.94 : 0.55;
+    const factor = theme === "classic" ? 0.94 : 0.46;
     const strength = this.plugin.settings.terrainStrength ?? "normal";
     const mul = strength === "soft" ? 0.78 : strength === "strong" ? 1.28 : 1;
+    const comfort = terrainComfortFactor(this.zoom);
     const legacyTiles = this.plugin.settings.terrainTiles === false ? [] : this.terrainTiles?.loadedLayers() ?? [];
 
     if (this.globeActive && this.terrainCube?.hasBaseCoverage()) {
@@ -8432,10 +9438,11 @@ private gridBreath(): number {
         return group === "world-z7" || group.startsWith("world-z8") || group.startsWith("china-z") || !!l.meta.pack;
       });
       return [...cube, ...regional].map((l) => {
+        if ("face" in l.meta) return { ...l, alpha: 1 };
         const fade = "version" in l.meta && l.meta.tile ? tileFade(this.zoom, l.meta) : 1;
         return {
           ...l,
-          alpha: Math.max(0, Math.min(1, 0.92 * mul * fade)),
+          alpha: Math.max(0, Math.min(1, 0.92 * mul * fade * comfort)),
         };
       });
     }
@@ -8466,12 +9473,12 @@ private gridBreath(): number {
 
     return [...globals, ...detail].map((l) => {
       if (l.meta.tile) {
-        return { ...l, alpha: Math.max(0, Math.min(1, 0.92 * mul * tileFade(this.zoom, l.meta))) };
+        return { ...l, alpha: Math.max(0, Math.min(1, 0.92 * mul * tileFade(this.zoom, l.meta) * comfort)) };
       }
       const themeFactor = l.meta.wrap ? factor : 1;
       return {
         ...l,
-        alpha: Math.max(0, Math.min(1, (l.alpha ?? 0.6) * themeFactor * mul)),
+        alpha: Math.max(0, Math.min(1, (l.alpha ?? 0.6) * themeFactor * mul * comfort)),
       };
     });
   }
@@ -8894,6 +9901,7 @@ private gridBreath(): number {
       s.style.background = c;
       s.setAttr("data-color", c);
       s.title = c;
+      s.dataset.fyHint = `疆域笔刷：${c}`;
       s.onclick = () => pick(c);
       swatches.push(s);
     }
@@ -8903,14 +9911,18 @@ private gridBreath(): number {
     size.max = "80";
     size.value = String(this.historyPaintWidth);
     size.title = "笔刷大小";
+    size.dataset.fyHint = "笔刷大小";
     size.oninput = () => {
       this.historyPaintWidth = Number(size.value) || 28;
     };
     const undo = bar.createEl("button", { cls: "fy-btn", text: "撤销" });
+    undo.dataset.fyHint = "撤销上一笔";
     undo.onclick = () => this.undoMaskStroke();
     const clear = bar.createEl("button", { cls: "fy-btn", text: "清除本帧" });
+    clear.dataset.fyHint = "清除本帧笔迹";
     clear.onclick = () => this.clearMaskFrame();
     const done = bar.createEl("button", { cls: "fy-btn", text: "完成" });
+    done.dataset.fyHint = "完成绘制";
     done.onclick = () => void this.toggleHistoryPaint();
     this.historyMaskBar = bar;
     return bar;
@@ -9125,6 +10137,63 @@ private gridBreath(): number {
     }
   }
 
+  private queueBoundaryPrefetch(key: string, run: () => Promise<void> | void): void {
+    if (this.boundaryPrefetchKeys.has(key)) return;
+    this.boundaryPrefetchKeys.add(key);
+    this.boundaryPrefetchQueue.push(run);
+    this.pumpBoundaryPrefetch();
+  }
+
+  private pumpBoundaryPrefetch(): void {
+    if (this.boundaryPrefetchRunning || this.boundaryPrefetchTimer || !this.boundaryPrefetchQueue.length) return;
+    const wait = this.anim || this.renderingPlate || this.stillExport || !this.isViewActive() ? 120 : 0;
+    this.boundaryPrefetchTimer = window.setTimeout(() => {
+      this.boundaryPrefetchTimer = 0;
+      if (this.anim || this.renderingPlate || this.stillExport || !this.isViewActive()) {
+        this.pumpBoundaryPrefetch();
+        return;
+      }
+      const job = this.boundaryPrefetchQueue.shift();
+      if (!job) return;
+      this.boundaryPrefetchRunning = true;
+      void Promise.resolve().then(job).catch(() => {}).finally(() => {
+        this.boundaryPrefetchRunning = false;
+        this.pumpBoundaryPrefetch();
+      });
+    }, wait);
+  }
+
+  /** 边界数据提前一级预热：串行执行，缩放动画期间让出主线程。 */
+  private prefetchBoundaryData(): void {
+    if (!this.plugin.settings.outlineEnabled || this.currentWorld || this.basemap !== "outline") return;
+    if (this.renderingPlate || this.stillExport) return;
+    if (this.zoom >= BOUNDARY_PREFETCH_ZOOM.admin1) this.queueBoundaryPrefetch("admin1", () => this.ensureWorldAdmin1());
+    if (this.zoom >= BOUNDARY_PREFETCH_ZOOM.admin2) this.queueBoundaryPrefetch("admin2", () => this.ensureAdmin2());
+    if (this.zoom >= BOUNDARY_PREFETCH_ZOOM.admin3) this.queueBoundaryPrefetch("admin3", () => this.ensureAdmin3());
+    if (this.zoom >= BOUNDARY_PREFETCH_ZOOM.world10 && this.world?.precision !== 10 && !this.worldHiresLoading && !this.worldHiresPrefetchLoading) {
+      this.queueBoundaryPrefetch("world10", async () => {
+        if (this.world?.precision === 10 || this.worldHiresLoading || this.worldHiresPrefetchLoading) return;
+        this.worldHiresPrefetchLoading = true;
+        try {
+          await loadWorldOutline(this.app, 10);
+        } finally {
+          this.worldHiresPrefetchLoading = false;
+        }
+      });
+    }
+    if (this.zoom <= BOUNDARY_PREFETCH_ZOOM.world110 && this.world?.precision !== 110 && !this.worldLowLoading && !this.worldLowPrefetchLoading) {
+      this.queueBoundaryPrefetch("world110", async () => {
+        if (this.world?.precision === 110 || this.worldLowLoading || this.worldLowPrefetchLoading) return;
+        this.worldLowPrefetchLoading = true;
+        try {
+          await loadWorldOutline(this.app, 110);
+        } finally {
+          this.worldLowPrefetchLoading = false;
+        }
+      });
+    }
+  }
+
   /** 世界底图精度随缩放同步：z≥WORLD_HIRES_ZOOM 换 10m，低于（滞回）回 110m。
    *
    *  每帧调一次，同步时只比较一次 precision，零开销；切换本身是异步加载，
@@ -9134,6 +10203,7 @@ private gridBreath(): number {
     fyDiag.syncPrec++;
     trace("syncPrec", `zoom=${this.zoom.toFixed(2)}`);
     if (this.renderingPlate || this.stillExport) return;
+    if (this.anim) return;
     if (this.currentWorld || this.basemap !== "outline") return;
     const want10 = landPrecision(this.zoom, this.world?.precision === 10 ? 10 : 110) === 10;
     const have10 = this.world?.precision === 10;
@@ -9169,8 +10239,7 @@ private gridBreath(): number {
         if (landPrecision(this.zoom, 110) === 110 && w110) {
           this.world = w110;
           this.worldLowFailAt = 0;
-          // 10m 缓存扔掉：常驻会让 GC 抖动（图版导出需要时自己会再要）
-          dropWorldOutline(10);
+          // 保留 10m 缓存，快速来回缩放时不再重复 parse。
           this.invalidate();
         } else if (!w110) {
           this.worldLowFailAt = performance.now();
@@ -9365,13 +10434,15 @@ private gridBreath(): number {
       this.invalidate();
       return;
     }
-    // 场景自带底图优先（包里的 `底图.png` 就是这种）；否则回落到插件设置里的世界
+    // 图志图片底图优先；否则回落到场景底图或插件世界库。
+    const aw = this.plugin.index.atlasWorld;
     const sw = this.plugin.index.sceneWorld;
-    let imagePath: string | null = null;
-    if (sw && sw.id === this.currentWorld && sw.image) {
+    let imagePath: string | null = aw?.image ?? null;
+    if (!imagePath && sw && sw.id === this.currentWorld && sw.image) {
       const dir = sw.source.split("/").slice(0, -1).join("/");
       imagePath = sw.image.includes("/") || !dir ? sw.image : `${dir}/${sw.image}`;
-    } else {
+    }
+    if (!imagePath) {
       imagePath = this.plugin.settings.worlds.find((w) => w.id === this.currentWorld)?.image ?? null;
     }
     if (!imagePath) {
@@ -9470,6 +10541,7 @@ private gridBreath(): number {
         return;
       }
       this.plugin.index.updateLocalWorld(p, px, py);
+      this.plugin.touchRecentNote(p.path);
       this.select(p);
       new Notice(
         `已更新「${p.label || p.title}」：${(px * 100).toFixed(1)}%, ${(py * 100).toFixed(1)}% · Ctrl+Z 可撤销`
@@ -9507,6 +10579,7 @@ private gridBreath(): number {
       }
     }
     this.plugin.index.updateLocal(p, lat, lng);
+    this.plugin.touchRecentNote(p.path);
     this.plugin.recordEdit({
       path: p.path,
       source: { ...p.source },

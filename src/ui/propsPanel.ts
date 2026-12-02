@@ -6,12 +6,19 @@ import { LEVEL_LABELS } from "../settings";
 import { NewIconModal } from "./newIconModal";
 import { IconPickerModal } from "./iconPickerModal";
 import { makeSearchField, stepHits, type SearchField } from "./searchField";
+import { mountWorkbench } from "./propsWorkbench";
+import {
+  activeDrawPreset, allPresets, BUILTIN_PRESETS, defaultSkins, emptyRouteStudio,
+  studioForSave, stripStaleDrawPreset, type RouteAnimClip, type RouteSkinLayer,
+} from "../show/routeStudioModel";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
 import { LAYER_PALETTE, PLACE_PALETTE } from "./palette";
 import { noteRefsOf, type NoteRefs } from "../index/backrefs";
 import { placeAlmanac } from "../index/placeAlmanac";
+import { formatDatedSpan, textAtYear } from "../index/datedText";
+import { latToWorldY, lngToWorldX, TILE } from "../geo/mercator";
 import {
   appendRouteBookItem,
   emptyRouteBook,
@@ -77,7 +84,11 @@ export type PlaceFieldEdit =
   | { kind: "exists"; value: string | null }
   | { kind: "coord"; lat: number; lng: number }
   | { kind: "icon"; icon: string | null }
-  | { kind: "weight"; value: number };
+  | { kind: "weight"; value: number }
+  /** 标点笔记卡片：常显（选中后一直挂）/ 悬停 / 关（null 删字段） */
+  | { kind: "preview"; value: "always" | "hover" | null }
+  /** 卡片起显层级：国 4 / 省 6.6 / 市 9；null = 默认（省） */
+  | { kind: "previewTier"; value: "国" | "省" | "市" | null };
 
 /** 属性面板 / 图标库 / 新建层与标点菜单：只通过 host 反查视图与另外两个 UI 模块。 */
 export interface PropsPanelHost {
@@ -88,6 +99,10 @@ export interface PropsPanelHost {
   canvas: HTMLCanvasElement;
   colorOf(name: string): string;
   connectMode: boolean;
+  /** 绘制态入口：只改内存，不写盘；普通 Alt 连线语义不受影响 */
+  enterRouteDrawMode(presetId: string): void;
+  exitRouteDrawMode(): void;
+  currentWorld: string;
   focusRouteByPath(path: string | null): void;
   createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string>;
   dock: ToolDock;
@@ -168,7 +183,7 @@ const STYLE_KEY_CN: Record<string, string> = {
 };
 
 export class PropsPanel {
-  routeStudioTab: "library" | "current" = "library";
+  routeStudioTab: "library" | "current" | "draw" = "library";
   private routeStudioFilter = "全部";
   private routeStudioSearch = "";
   /** ↑↓ 当前停在第几个命中的笔刷卡（0 基） */
@@ -236,7 +251,7 @@ export class PropsPanel {
     newRoute.onclick = () => this.openNewRoute();
 
     const tabs = container.createDiv({ cls: "fy-rs-tabs" });
-    for (const [id, label] of [["library", "库"], ["current", "当前"]] as const) {
+    for (const [id, label] of [["library", "库"], ["current", "当前"], ["draw", "绘制"]] as const) {
       const b = tabs.createEl("button", {
         cls: "fy-rs-tab" + (this.routeStudioTab === id ? " is-on" : ""),
         text: label,
@@ -251,8 +266,183 @@ export class PropsPanel {
     const body = container.createDiv({ cls: "fy-rs-body" });
     body.onscroll = () => { this.routeStudioScroll = body.scrollTop; };
     if (this.routeStudioTab === "library") this.renderRouteLibrary(body, route);
+    else if (this.routeStudioTab === "draw") this.renderRouteDraw(body);
     else this.renderRouteCurrent(body, route);
     body.scrollTop = this.routeStudioScroll;
+  }
+
+  private getRouteStudio() {
+    const s = this.host.plugin.settings;
+    const studio = s.routeStudio ?? (s.routeStudio = emptyRouteStudio());
+    stripStaleDrawPreset(studio);
+    return studio;
+  }
+
+  /** 工作台唯一的写盘出口：走 plugin.saveData 串行队列 + 重画 + 需要时刷新路线面板。
+   *  activePreset 是会话态，写盘副本里剥掉，避免跨会话残留。 */
+  private studioSaveTimer = 0;
+  private commitStudio(opts: { refresh?: boolean; debounceMs?: number; liveDraw?: boolean } = {}) {
+    if (opts.liveDraw) this.host.invalidate(); // 滑杆先动画布，不等防抖
+    const write = () => {
+      void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
+      this.host.invalidate();
+      if (opts.refresh && this.routeStudioEl) this.host.dock.refreshToolBody("routes");
+    };
+    if (this.studioSaveTimer) {
+      window.clearTimeout(this.studioSaveTimer);
+      this.studioSaveTimer = 0;
+    }
+    if (opts.debounceMs) {
+      this.studioSaveTimer = window.setTimeout(() => {
+        this.studioSaveTimer = 0;
+        write();
+      }, opts.debounceMs);
+    } else {
+      write();
+    }
+  }
+
+  /** 绘制页：预设 → 骨架 → 皮肤层 → 动画段（方案 B 三层） */
+  private renderRouteDraw(body: HTMLElement): void {
+    const studio = this.getRouteStudio();
+    const drawing = activeDrawPreset();
+    // 结构性改动都走同一个提交口：保存 + 重画 + 需要时刷新路线面板
+    const redraw = () => this.commitStudio({ refresh: true });
+
+    const sec = (title: string) => body.createDiv({ cls: "fy-rsg", text: title });
+    const row = (parent: HTMLElement) => parent.createDiv({ cls: "fy-rsr" });
+
+    const presetHead = sec("画笔预设 · 内置可改，＋ 自定义");
+    presetHead.addClass("fy-rsg-h");
+    const presetName = drawing ? allPresets(studio).find((p) => p.id === drawing)?.name ?? drawing : "";
+    presetHead.createSpan({
+      cls: "fy-rs-meta",
+      text: drawing ? `绘制中：${presetName}` : "未绘制 · Alt 仍是原连线语义",
+    });
+    const exitDraw = presetHead.createEl("button", { cls: "fy-btn fy-btn-mini", text: "退出绘制" });
+    exitDraw.disabled = !drawing;
+    exitDraw.onclick = () => { exitDraw.blur(); this.host.exitRouteDrawMode(); };
+
+    const presetRow = row(body);
+    for (const p of allPresets(studio)) {
+      const on = drawing === p.id;
+      const b = presetRow.createEl("button", {
+        cls: "fy-btn fy-btn-mini" + (on ? " is-primary" : ""),
+        text: p.name,
+      });
+      b.title = `${p.curve} · 采样 ${p.spacing}px · 吸附 ${p.snapPx}px${p.builtin ? "（内置）" : "（自定义）"}`;
+      b.onclick = () => {
+        if (on) this.host.exitRouteDrawMode();
+        else this.host.enterRouteDrawMode(p.id);
+        new Notice(on ? "已退出绘制模式" : `绘制预设「${p.name}」：按住标点起笔，拖到另一个标点松手`);
+      };
+    }
+    const addPreset = presetRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 自定义" });
+    addPreset.onclick = () => {
+      const name = window.prompt("预设名（曲线样式用平滑，采样 14px）", "我的笔刷");
+      if (!name?.trim()) return;
+      studio.customPresets.push({
+        id: "preset_" + Date.now().toString(36), name: name.trim(), curve: "smooth",
+        spacing: 14, snapPx: 18,
+      });
+      redraw();
+    };
+
+    sec(`骨架 · ${studio.skeletons.length}`).addClass("fy-rsg-h");
+    const list = body.createDiv({ cls: "fy-rslist" });
+    if (!studio.skeletons.length) {
+      list.createDiv({ cls: "fy-rs-hint", text: "选一个预设进入绘制态，在地图上按住标点拖到另一个标点松手；「退出绘制」或 Esc 退出。" });
+    }
+    for (const sk of studio.skeletons) {
+      const r = row(list);
+      r.toggleClass("is-on", studio.activeSkeleton === sk.id);
+      r.createSpan({ text: sk.name });
+      r.createSpan({ cls: "fy-rs-meta", text: `${sk.points.length} 点` });
+      r.onclick = () => { studio.activeSkeleton = sk.id; redraw(); };
+      const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
+      del.onclick = (ev) => {
+        ev.stopPropagation();
+        studio.skeletons = studio.skeletons.filter((x) => x.id !== sk.id);
+        delete studio.skins[sk.id];
+        delete studio.anims[sk.id];
+        if (studio.activeSkeleton === sk.id) studio.activeSkeleton = studio.skeletons[0]?.id;
+        redraw();
+      };
+    }
+
+    const active = studio.skeletons.find((x) => x.id === studio.activeSkeleton);
+    if (!active) return;
+
+    sec(`皮肤层 · ${(studio.skins[active.id] ?? []).length}`).addClass("fy-rsg-h");
+    const skins = studio.skins[active.id] ?? (studio.skins[active.id] = defaultSkins());
+    for (const layer of skins) {
+      const r = row(body);
+      const on = r.createEl("button", { cls: "fy-btn fy-btn-mini" + (layer.on ? " is-primary" : ""), text: layer.on ? "开" : "关" });
+      on.onclick = () => { layer.on = !layer.on; redraw(); };
+      const color = r.createEl("input", { type: "color" });
+      color.value = layer.color;
+      color.oninput = () => {
+        layer.color = color.value;
+        // 颜色滑动是高频输入：先重画，防抖落盘
+        this.commitStudio({ liveDraw: true, debounceMs: 200 });
+      };
+      const w = r.createEl("input", { type: "number" });
+      w.value = String(layer.width); w.min = "0.5"; w.max = "16"; w.step = "0.5"; w.title = "线宽";
+      w.onchange = () => { layer.width = Number(w.value); this.commitStudio({ liveDraw: true }); };
+      const op = r.createEl("input", { type: "range" });
+      op.min = "0"; op.max = "1"; op.step = "0.05"; op.value = String(layer.opacity); op.title = "透明度";
+      op.oninput = () => { layer.opacity = Number(op.value); this.commitStudio({ liveDraw: true, debounceMs: 200 }); };
+      r.createSpan({ cls: "fy-rs-meta", text: layer.name });
+      const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
+      del.onclick = () => {
+        studio.skins[active.id] = skins.filter((x) => x.id !== layer.id);
+        redraw();
+      };
+    }
+    const addSkin = body.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 皮肤层" });
+    addSkin.onclick = () => {
+      const l: RouteSkinLayer = {
+        id: "skin_" + Date.now().toString(36), name: `层 ${skins.length + 1}`,
+        color: "#b04a35", width: 1.6, opacity: 0.6, dash: "dashed", on: true,
+      };
+      skins.push(l);
+      redraw();
+    };
+
+    sec(`动画 · ${(studio.anims[active.id] ?? []).length}`).addClass("fy-rsg-h");
+    const anims = studio.anims[active.id] ?? (studio.anims[active.id] = []);
+    for (const a of anims) {
+      const r = row(body);
+      r.createSpan({ text: a.mode === "travel" ? "点沿线走" : "线生长" });
+      const from = r.createEl("input", { type: "number" });
+      from.value = String(a.from); from.title = "起年";
+      from.onchange = () => { a.from = Number(from.value); this.commitStudio({ liveDraw: true }); };
+      const to = r.createEl("input", { type: "number" });
+      to.value = String(a.to); to.title = "止年";
+      to.onchange = () => { a.to = Number(to.value); this.commitStudio({ liveDraw: true }); };
+      const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
+      del.onclick = () => {
+        studio.anims[active.id] = anims.filter((x) => x.id !== a.id);
+        redraw();
+      };
+    }
+    const animRow = body.createDiv({ cls: "fy-rsr" });
+    for (const [mode, label] of [["travel", "＋ 点沿线走"], ["grow", "＋ 线生长"]] as const) {
+      const b = animRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: label });
+      b.onclick = () => {
+        const w = this.sceneWinOfActive();
+        const clip: RouteAnimClip = { id: "anim_" + Date.now().toString(36), mode, from: w.start, to: w.end };
+        anims.push(clip);
+        redraw();
+      };
+    }
+  }
+
+  /** 当前场的年份范围（没有场就退回全库），给动画段一个合理默认值 */
+  private sceneWinOfActive(): { start: number; end: number } {
+    const path = this.host.plugin.settings.activeScene;
+    const n = this.host.plugin.index.sceneNotes.find((x) => x.path === path);
+    return n?.range ?? { start: 0, end: 10 };
   }
 
   private renderRouteLibrary(body: HTMLElement, route: FangyuRoute | null) {
@@ -937,9 +1127,9 @@ export class PropsPanel {
       return el;
     };
 
-    // ── ① 身份：名称 / 归属图层 / 坐标 ──
+    // ── ① 身份：路线名 / 归属图层 / 坐标 ──
     sec("身份");
-    const nameRow = row("名称");
+    const nameRow = row("路线名");
     const nameInp = nameRow.createEl("input", { cls: "fy-props-edit", type: "text" });
     nameInp.value = r.name;
     nameInp.spellcheck = false;
@@ -1146,7 +1336,9 @@ export class PropsPanel {
   /** 当前场景/目录的路线册；没有就建一篇。 */
   async ensureRouteBook(): Promise<string | null> {
     const app = this.host.app;
-    const scope = this.host.plugin.index.scope?.folder ?? this.host.plugin.settings.newNoteFolder ?? "地图场景";
+    const scope = this.host.plugin.index.atlas
+      ? this.host.plugin.index.atlas.defaultFolder ?? this.host.plugin.settings.newNoteFolder ?? "地图场景"
+      : this.host.plugin.index.scope?.folder ?? this.host.plugin.settings.newNoteFolder ?? "地图场景";
     const folder = String(scope).replace(/\/$/, "");
     await ensureFolder(app, folder);
     const existing = app.vault.getMarkdownFiles().find((f) => {
@@ -1574,7 +1766,7 @@ export class PropsPanel {
     // 多地点笔记的 `地点:` 列表项：层级/存在/名称 都是条目内字段，顶层改写会误伤同篇其它点
     const topLevel = p.source.field === "coord";
 
-    const nameRow = row("名称");
+    const nameRow = row("显示名");
     {
       const inp = nameRow.createEl("input", { cls: "fy-props-edit", type: "text" });
       commitOnEnter(inp);
@@ -1717,8 +1909,8 @@ export class PropsPanel {
       }
     }
 
-    // ── ③ 时间：存在（清空 = 一直存在）──
-    sec("时间");
+    // ── ③ 存在区间（清空 = 一直存在）──
+    sec("存在区间");
     const existsRow = row("存在");
     if (topLevel || p.source.field === "list") {
       const spans = spansOf(p);
@@ -1888,7 +2080,94 @@ export class PropsPanel {
       };
     }
 
-    value(row("预览"), p.preview ? `${p.preview === "always" ? "常显" : "悬停"} · 从「${p.previewTier ?? "省"}」级起` : "关（不弹卡片）");
+    const showRow = row("显示名字");
+    {
+      const seg = showRow.createDiv({ cls: "fy-props-seg" });
+      const opts: Array<[string, boolean | null]> = [["自动", null], ["显示", true], ["隐藏", false]];
+      for (const [label, val] of opts) {
+        const b = seg.createEl("button", { cls: "fy-lvbtn", text: label });
+        b.toggleClass("on", (st.showLabel ?? null) === val);
+        b.title = "只作用于这个点；选中或悬停时仍强制出名字";
+        b.onclick = () => {
+          const next = { ...st };
+          if (val == null) delete next.showLabel;
+          else next.showLabel = val;
+          this.host.writePlaceStyle(p, next);
+        };
+      }
+    }
+
+    const labelAlphaRow = row("名字浓度");
+    {
+      const inp = labelAlphaRow.createEl("input", {
+        type: "range",
+        cls: "fy-style-range",
+        attr: { min: "0", max: "100", step: "5" },
+      });
+      inp.value = String(Math.round((st.labelAlpha ?? 1) * 100));
+      const val = labelAlphaRow.createSpan({ cls: "fy-props-n", text: `${inp.value}%` });
+      inp.title = "点级名字浓度，乘在自动浓度之上；100% = 不覆盖";
+      inp.onchange = () => {
+        const next = { ...st };
+        const pct = Number(inp.value);
+        if (pct >= 100) delete next.labelAlpha;
+        else next.labelAlpha = pct / 100;
+        val.setText(`${inp.value}%`);
+        this.host.writePlaceStyle(p, next);
+      };
+    }
+
+    const anchorRow = row("名字锚位");
+    {
+      const seg = anchorRow.createDiv({ cls: "fy-props-seg" });
+      const opts: Array<[string, PlaceStyle["labelAnchor"] | undefined]> = [
+        ["自动", undefined], ["右", "right"], ["左", "left"], ["下", "bottom"], ["上", "top"],
+      ];
+      for (const [label, val] of opts) {
+        const b = seg.createEl("button", { cls: "fy-lvbtn", text: label });
+        b.toggleClass("on", (st.labelAnchor ?? undefined) === val);
+        b.title = "名字优先放在这个方向；放不下时仍会换到其它方向";
+        b.onclick = () => {
+          const next = { ...st };
+          if (val == null) delete next.labelAnchor;
+          else next.labelAnchor = val;
+          this.host.writePlaceStyle(p, next);
+        };
+      }
+    }
+
+    // 笔记卡片：三态开关。写入笔记顶层 `预览:`（多地点笔记写进条目），改完立刻重绘本面板。
+    const pvRow = row("预览");
+    {
+      const seg = pvRow.createDiv({ cls: "fy-props-seg" });
+      const opts: Array<[string, "always" | "hover" | null, string]> = [
+        ["常显", "always", "选中这个标点后卡片一直挂着，鼠标移开也不收起"],
+        ["悬停", "hover", "鼠标经过标点时弹出卡片"],
+        ["关", null, "不弹笔记卡片"],
+      ];
+      for (const [label, val, tip] of opts) {
+        const b = seg.createEl("button", { cls: "fy-lvbtn", text: label });
+        b.toggleClass("on", (p.preview ?? null) === val);
+        b.title = tip;
+        b.onclick = () => void this.host.writePlaceField(p, { kind: "preview", value: val });
+      }
+    }
+    // 起显层级：只在开了卡片时出现——绝大多数「设了却不弹」都是缩放没到这一级。
+    if (p.preview) {
+      const tierRow = row("起显层级");
+      const seg = tierRow.createDiv({ cls: "fy-props-seg" });
+      const opts: Array<["国" | "省" | "市", string]> = [
+        ["国", "缩到国级（z≥4）就显示"],
+        ["省", "缩到省级（z≥6.6）才显示，默认"],
+        ["市", "缩到市级（z≥9）才显示"],
+      ];
+      for (const [val, tip] of opts) {
+        const b = seg.createEl("button", { cls: "fy-lvbtn", text: val });
+        b.toggleClass("on", (p.previewTier ?? "省") === val);
+        b.title = tip;
+        b.onclick = () => void this.host.writePlaceField(p, { kind: "previewTier", value: val === "省" ? null : val });
+      }
+    }
 
     const weightRow = row("权重");
     {
@@ -1942,6 +2221,31 @@ export class PropsPanel {
     almaLine("别称", alma.aliases.length ? alma.aliases.join(" / ") : "—");
     const srcLine = almaLine("出处", alma.source || "未写出处");
     if (alma.source) srcLine.title = alma.source;
+
+    // 名称沿革：只展示用户写下的规则，不自动编时间线；当前年份命中的那条高亮。
+    // 出处沿革按同一行年份取值，没写就沿用顶层 `出处:`。
+    const hostAny = this.host as any;
+    const yearNow: number | null = hostAny.getYear?.() ?? hostAny.year ?? null;
+    if (p.nameChronicle?.rules.length) {
+      almaCard.createDiv({ cls: "fy-almanac-sub", text: "名称沿革 · 自定义" });
+      p.nameChronicle.rules.forEach((r) => {
+        const row = almaCard.createDiv({ cls: "fy-almanac-rule" });
+        const current =
+          yearNow != null && (r.start == null || yearNow >= r.start) && (r.end == null || yearNow <= r.end);
+        if (current) row.addClass("is-current");
+        row.createSpan({ cls: "fy-almanac-rule-year", text: formatDatedSpan(r) });
+        row.createSpan({ cls: "fy-almanac-rule-name", text: r.text });
+        const probe = yearNow ?? r.start ?? r.end ?? 0;
+        const srcText = p.sourceChronicle ? textAtYear(p.sourceChronicle, probe, alma.source) : alma.source;
+        const srcCell = row.createSpan({ cls: "fy-almanac-rule-src", text: srcText || "—" });
+        if (srcText) srcCell.title = srcText;
+        row.title = current ? "当前年份显示这个名字" : r.raw;
+      });
+    }
+    const badRules = (p.nameChronicle?.issues.length ?? 0) + (p.sourceChronicle?.issues.length ?? 0);
+    if (badRules) {
+      almaCard.createDiv({ cls: "fy-almanac-warn", text: `${badRules} 条年代规则写法有问题，体检里可看原因` });
+    }
 
     const refRow = almaCard.createDiv({ cls: "fy-almanac-row" });
     refRow.createSpan({ cls: "fy-almanac-k", text: "引用" });
@@ -2045,6 +2349,19 @@ export class PropsPanel {
     });
   }
 
+  /** 任务工作台外壳：页签状态写 settings，跨类型共用；节点由 mountWorkbench 搬运，事件不丢。 */
+  private finishWorkbench(container: HTMLElement, kind: string, name: string, status: string): void {
+    const p = this.host.plugin;
+    const tab = p.settings.propsWorkbenchTab ?? "stage";
+    mountWorkbench(container, {
+      kind,
+      name,
+      status,
+      tab,
+      onTab: (t) => { p.settings.propsWorkbenchTab = t; void p.saveData(p.settings); },
+    });
+  }
+
   /** 「属性」面板：选中层的样式工作台（形状/颜色/大小/字号/描边/不透明度）。
    *  单独成面板而不是塞进图层行，是为了让层列表永远保持单行干净（方案 A）。 */
   renderPropsBody(container: HTMLElement) {
@@ -2053,17 +2370,17 @@ export class PropsPanel {
     const ids = this.host.selectedIds();
     if (ids.length > 1) {
       this.renderMultiProps(container, ids);
+      this.finishWorkbench(container, "多选", `${ids.length} 项`, "");
       return;
     }
     // 演出对象（文字 / 运镜 / 调度 / 时基）：属性页只做摘要，完整编辑在演出台
     const showBox = container.createDiv();
     if (this.host.renderShowProps(showBox)) {
-      container.createDiv({ cls: "fy-props-sec", text: "摘要" });
-      container.createDiv({
-        cls: "fy-muted",
-        text: "这里是演出对象的摘要：时间 / 动画 / 缓动等完整编辑在演出台，字段没有丢",
-      });
+      // 工作台改造后这里展示的是完整字段（按任务排布），不再是"只有摘要"的占位说明
       container.appendChild(showBox);
+      const code = showBox.querySelector(".ins-head .code")?.textContent?.trim() || "演出";
+      const nm = showBox.querySelector(".ins-head .nm")?.textContent?.trim() || "演出对象";
+      this.finishWorkbench(container, code, nm, "");
       return;
     }
     showBox.remove();
@@ -2074,12 +2391,15 @@ export class PropsPanel {
     if (r) {
       this.renderRouteProps(container, r);
       this.host.appendShowProps(container, r.path);
+      this.finishWorkbench(container, "路线", r.name, `${routeStopSlots(r).length} 站`);
       return;
     }
     // 选中标点时切「标点模式」：先给这个点的身份与入口，不把属性页空在那儿
     if (this.host.selected) {
       this.renderPlaceProps(container, this.host.selected);
       this.host.appendShowProps(container, this.host.selected.id);
+      const p = this.host.selected;
+      this.finishWorkbench(container, "标点", p.label || p.title, this.host.layerOf(p)?.name ?? "");
       return;
     }
     const s = this.host.plugin.settings;
@@ -2218,6 +2538,7 @@ export class PropsPanel {
       this.host.invalidate();
     };
     op.onchange = () => commit();
+    this.finishWorkbench(container, "图层", l.name, "");
   }
 
   /** 通用小输入弹窗（新建/重命名图层、命名收编等） */
@@ -2345,8 +2666,14 @@ export class PropsPanel {
       return;
     }
     const id = newRouteId();
+    const world = this.host.currentWorld || "";
     const stops = d.stops.map((st) => {
       if (st.ref) return `[[${st.ref}]]${st.date ? ` | ${st.date}` : ""}`;
+      if (world) {
+        const x = (lngToWorldX(st.coord![1], 0) / TILE) * 100;
+        const y = (latToWorldY(st.coord![0], 0) / TILE) * 100;
+        return `${st.label} | ${x.toFixed(1)}%, ${y.toFixed(1)}%${st.date ? ` | ${st.date}` : ""}`;
+      }
       return `${st.label} | ${st.coord![0].toFixed(4)}, ${st.coord![1].toFixed(4)}${st.date ? ` | ${st.date}` : ""}`;
     });
     const item: Record<string, any> = {
@@ -2356,6 +2683,7 @@ export class PropsPanel {
       停靠: stops,
     };
     if (d.style) item["风格"] = d.style;
+    if (world) item["世界"] = world;
     if (d.layer) item["挂靠"] = d.layer;
     if (d.span) item["存在"] = d.span;
     const r = await patchNote(this.host.app, bookPath, (raw) => appendRouteBookItem(raw, item));
@@ -2366,6 +2694,9 @@ export class PropsPanel {
     if (r.reason === "patch-null") {
       new Notice("创建失败：路线册格式不标准");
       return;
+    }
+    if (!(await this.host.plugin.addAtlasMember("route", bookPath))) {
+      new Notice("路线已写入，但图志素材成员保存失败；请检查「方舆/图志.yaml」", 9000);
     }
     await new Promise((r) => window.setTimeout(r, 260));
     await this.host.plugin.rebuildIndex();
