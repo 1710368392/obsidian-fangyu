@@ -977,9 +977,13 @@ export class ShowEditor {
       }
     }
     // 音效：每条 cue 一根条（key = snd:<id>），跟普通素材一起排轨
+    const sw = this.sceneWin();
+    const tmDur = this.tm().duration;
+    const rate = tmDur > 0 ? (sw.end - sw.start) / tmDur : 1;
     for (const c of d.sounds ?? []) {
       const key = `snd:${c.id}`;
       const entry = soundEntryOf(c.soundId);
+      const secs = entry?.seconds ?? 0.6;
       pool.set(key, {
         key,
         kind: "sound",
@@ -989,7 +993,7 @@ export class ShowEditor {
         color: "#7a5ea8",
         hidden: false,
         start: c.at,
-        end: c.at + 0.5,
+        end: c.at + Math.max(0.15, secs * rate),
         keys: [],
         order: 0,
       });
@@ -1722,13 +1726,27 @@ export class ShowEditor {
       const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${spanTxt}</em>` : "";
       const kindCls = r.kind === "sound" ? "sound" : r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
       const off = this.kindFilter !== "all" && r.kind !== this.kindFilter ? " is-off" : "";
+      // 多段生命：按 spans 画分段块，中间空档保持透明
+      const multi = !!(r.spans && r.spans.length > 1 && r.start != null);
+      const barTotal = Math.max(1e-6, (r.end ?? r.start!) - (r.start as number));
+      const segs = multi
+        ? r.spans!.map((sp) => {
+            const a = Math.max(r.start as number, w.start);
+            const b = Math.min(sp.end ?? (r.end ?? (r.start as number)), w.end);
+            if (!(b > a)) return "";
+            const left = ((a - (r.start as number)) / barTotal) * 100;
+            const width = ((b - a) / barTotal) * 100;
+            return `<span class="seg" style="left:${left}%;width:${width}%"></span>`;
+          }).join("")
+        : "";
       const icon = r.kind === "sound" ? "volume-2" : r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
       const kindName = r.materialKindName ?? (r.kind === "sound" ? "音效" : r.kind === "route" ? "路线" : r.kind === "skeleton" ? "骨架" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点");
       const fzCls = (r.fuzzyS ? " fz-s" : "") + (r.fuzzyE ? " fz-e" : "");
       const cov = r.overridden
         ? `<span class="cov" title="${r.clipEmpty ? "本场片段整段落在空档期，这个点不会出现（打包不折算）" : "本场片段区间覆盖素材笔记（右键可恢复跟随）"}">${r.clipEmpty ? "空" : "覆"}</span>`
         : "";
-      return `<div class="bar ${kindCls}${fzCls}${off} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}${mask}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.overridden ? "（片段覆盖）" : ""}${r.spans && r.spans.length > 1 ? "（多段生命）" : ""}${r.clipEmpty ? "（片段落在空档）" : ""}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
+      return `<div class="bar ${kindCls}${fzCls}${off}${multi ? " multi-span" : ""} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}${mask}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.overridden ? "（片段覆盖）" : ""}${r.spans && r.spans.length > 1 ? "（多段生命）" : ""}${r.clipEmpty ? "（片段落在空档）" : ""}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
+        ${segs}
         <button class="clip-eye" data-eye="${esc(r.key)}" data-ico="${r.hidden ? "eye-off" : "eye"}" title="${r.hidden ? "显示这条素材" : "隐藏这条素材"}"></button>
         <span class="clip-thumb" data-ico="${icon}"></span>${cov}<span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
       </div>${kfHTML}`;

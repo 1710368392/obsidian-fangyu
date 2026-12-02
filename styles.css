@@ -11004,3 +11004,15 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   color: var(--ink);
 }
 .fy-show-score .bar.is-off { opacity: .14; filter: grayscale(1); pointer-events: none; }
+
+/* 多段生命：分段块；空档保持透明 */
+.fy-show-score .bar.multi-span { background: transparent; border-color: transparent; box-shadow: none; }
+.fy-show-score .bar .seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--c) 22%, transparent);
+  border-bottom: 2px solid var(--c);
+}
+.fy-show-score .bar.multi-span .lb { z-index: 2; }

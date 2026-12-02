@@ -12,6 +12,8 @@ export interface SoundEntry {
   name: string;
   category: string;
   file: string;
+  /** 采样时长（秒）：谱面音效条按它算宽度 */
+  seconds?: number;
   /** 相对增益，默认 1 */
   gain?: number;
   loop?: boolean;
@@ -20,17 +22,17 @@ export interface SoundEntry {
 export const SOUND_CATEGORIES = ["都邑", "交战", "关隘", "水战", "会战", "开场", "环境"] as const;
 
 export const SOUND_LIBRARY: SoundEntry[] = [
-  { id: "city", name: "都邑钟声", category: "都邑", file: "city.wav", gain: 0.9 },
-  { id: "battle", name: "战鼓", category: "交战", file: "battle.wav", gain: 1 },
-  { id: "clash", name: "兵刃相接", category: "交战", file: "clash.wav", gain: 0.9 },
-  { id: "pass", name: "关隘号角", category: "关隘", file: "pass.wav", gain: 0.85 },
-  { id: "navy", name: "水战", category: "水战", file: "navy.wav", gain: 0.9 },
-  { id: "title", name: "开场锣", category: "开场", file: "title.wav", gain: 0.9 },
-  { id: "paper", name: "纸页", category: "环境", file: "paper.wav", gain: 0.6 },
-  { id: "wind", name: "风", category: "环境", file: "wind.wav", gain: 0.5, loop: true },
-  { id: "fire", name: "火", category: "环境", file: "fire.wav", gain: 0.5, loop: true },
-  { id: "river", name: "江", category: "环境", file: "river.wav", gain: 0.5, loop: true },
-  { id: "stone", name: "殿石", category: "环境", file: "stone.wav", gain: 0.45, loop: true },
+  { id: "city", name: "都邑钟声", category: "都邑", file: "city.wav", gain: 0.9, seconds: 1.6 },
+  { id: "battle", name: "战鼓", category: "交战", file: "battle.wav", gain: 1, seconds: 1.2 },
+  { id: "clash", name: "兵刃相接", category: "交战", file: "clash.wav", gain: 0.9, seconds: 1.0 },
+  { id: "pass", name: "关隘号角", category: "关隘", file: "pass.wav", gain: 0.85, seconds: 1.1 },
+  { id: "navy", name: "水战", category: "水战", file: "navy.wav", gain: 0.9, seconds: 1.4 },
+  { id: "title", name: "开场锣", category: "开场", file: "title.wav", gain: 0.9, seconds: 2.6 },
+  { id: "paper", name: "纸页", category: "环境", file: "paper.wav", gain: 0.6, seconds: 1.8 },
+  { id: "wind", name: "风", category: "环境", file: "wind.wav", gain: 0.5, loop: true, seconds: 4 },
+  { id: "fire", name: "火", category: "环境", file: "fire.wav", gain: 0.5, loop: true, seconds: 4 },
+  { id: "river", name: "江", category: "环境", file: "river.wav", gain: 0.5, loop: true, seconds: 4 },
+  { id: "stone", name: "殿石", category: "环境", file: "stone.wav", gain: 0.45, loop: true, seconds: 4 },
 ];
 
 export function soundEntryOf(id: string): SoundEntry | null {
