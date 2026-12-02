@@ -19,6 +19,9 @@ import { keyframeBlockLines, KEYFRAME_KEYS, clearPropKeys, extractPropKeys, merg
 import { routeStudioOf, type RouteSkeleton } from "../show/routeStudioModel";
 import { skeletonKey, skeletonRowInfo, skinKey, animKey } from "../show/routeMaterials";
 import { materialYearWindow, parseRouteMaterialKey } from "../show/routeMaterials";
+import { SoundPickerModal } from "./soundPickerModal";
+import { soundEntryOf } from "../audio/soundLibrary";
+import type { ShowSoundV1 } from "../store/showStore";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { parseYearText } from "./transport";
 import { bindTermHints, closeTermCard, termHintHTML } from "./termHint";
@@ -1973,6 +1976,43 @@ export class ShowEditor {
     </div>`;
   }
 
+  private soundSectionHTML(d: ShowData): string {
+    const cues = d.activePath ? this.host.plugin.showSoundsOf(d.activePath) : [];
+    const rows = cues.map((c) => {
+      const e = soundEntryOf(c.soundId);
+      return `<div class="kv"><span>${fmtYear(c.at)} · ${esc(e?.name || c.soundId)}</span>
+        <b><button class="b" data-sound-preview="${esc(c.soundId)}">试听</button>
+        <button class="b" data-sound-del="${esc(c.id)}">删</button></b></div>`;
+    }).join("");
+    return `<div class="ins-sec"><div class="k">音效 <span class="r">${cues.length} 条</span></div>
+      ${rows || `<div class="tiny">还没有音效：把播放头停在要响的年份，再从音效库选一条。</div>`}
+      <div class="btns"><button class="b" data-sound-add ${d.activePath ? "" : "disabled"}>＋ 在播放头加音效</button></div>
+      <div class="tiny">音效只存本场（演出文件 extensions.sounds），不影响素材笔记与其他场。</div>
+    </div>`;
+  }
+
+  /** 音效增删：一次操作一条撤销。 */
+  private async commitSounds(mutate: (list: ShowSoundV1[]) => ShowSoundV1[]): Promise<void> {
+    const path = this.data?.activePath;
+    if (!path) return;
+    const before = this.host.plugin.showSoundsOf(path);
+    const after = mutate(before.map((c) => ({ ...c })));
+    const ok = await this.host.plugin.writeStorySounds(path, after);
+    if (!ok) {
+      new Notice("音效写入失败（演出文件可能不可写）");
+      return;
+    }
+    this.host.plugin.history.pushGeneric({
+      kind: "generic",
+      label: "改本场音效",
+      at: Date.now(),
+      undo: async () => { await this.host.plugin.writeStorySounds(path, before); },
+      redo: async () => { await this.host.plugin.writeStorySounds(path, after); },
+    });
+    this.repaintProps();
+    this.host.refresh();
+  }
+
   private sceneInspector(d: ShowData): string {    const w = this.sceneWin();
     const texts = d.texts?.length ?? 0;
     return `<div class="insp">
@@ -1985,6 +2025,7 @@ export class ShowEditor {
         <div class="kv"><span>素材</span><b>${d.places.length} 标点 / ${d.routes.length} 路线</b></div>
       </div>
       ${this.storyLookSoundHTML(d)}
+      ${this.soundSectionHTML(d)}
       <div class="ins-sec"><div class="k">怎么改</div>
         <div class="tips">· 文字就是普通素材：在谱面上拖、放、拉长；内容 / 位置 / 样式在检视里改。<br>· 上场层 / 聚焦 / 取景是演出默认（调度），每条文字可以单独覆盖。<br>· 关键帧写回标点笔记的 <code>关键帧:</code>；区间写回 <code>存在:</code>。</div>
         <div class="btns"><button class="b" data-open-scene ${d.activePath ? "" : "disabled"}>打开演出笔记</button></div>
@@ -3029,6 +3070,28 @@ export class ShowEditor {
         commands?: { executeCommandById: (id: string) => unknown };
       };
       appWithCommands.commands?.executeCommandById("fangyu:open-route-studio");
+      return;
+    }
+    const sndAdd = t.closest("[data-sound-add]") as HTMLElement | null;
+    if (sndAdd) {
+      const at = this.host.getYear() ?? this.sceneWin().start;
+      new SoundPickerModal(this.host.plugin.app, {
+        onPreview: (id) => void this.host.plugin.soundLibrary.play(id, 1),
+        onPick: (id) => void this.commitSounds((list) =>
+          [...list, { id: `snd_${Date.now().toString(36)}`, at, soundId: id, gain: 1 }]
+            .sort((a, b) => a.at - b.at)
+        ),
+      }).open();
+      return;
+    }
+    const sndPlay = t.closest("[data-sound-preview]") as HTMLElement | null;
+    if (sndPlay) {
+      void this.host.plugin.soundLibrary.play(sndPlay.dataset.soundPreview!, 1);
+      return;
+    }
+    const sndDel = t.closest("[data-sound-del]") as HTMLElement | null;
+    if (sndDel) {
+      void this.commitSounds((list) => list.filter((c) => c.id !== sndDel.dataset.soundDel));
       return;
     }
     const clr = t.closest("[data-pl-filter-clear]") as HTMLElement | null;

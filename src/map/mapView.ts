@@ -596,6 +596,8 @@ export class FangyuMapView extends ItemView {
   private player: Player | null = null;
   /** 演出音效：程序化合成；只在播放故事时出声 */
   private audio?: ShowAudio;
+  /** 本场音效的上一帧年份：只在正向跨过事件年时触发。 */
+  private lastShowSoundYear: number | null = null;
   private timeMap: TimeMap | null = null;
   /** 文字素材（旧 `幕:`）：驱动字幕条与年代色调 */
   private acts: Act[] = [];
@@ -3047,6 +3049,21 @@ export class FangyuMapView extends ItemView {
     this.audio.configure(this.buildSoundCues(), this.soundAmbience(), this.activeShowName());
   }
 
+  /** 本场音效：播放时正向跨过年份才响；拖动/跳年不补播。 */
+  private tickShowSounds(year: number | null, playing: boolean): void {
+    const path = this.plugin.settings.activeScene;
+    if (!path || !playing || year == null) {
+      this.lastShowSoundYear = year;
+      return;
+    }
+    const prev = this.lastShowSoundYear;
+    this.lastShowSoundYear = year;
+    if (prev == null || year <= prev) return;
+    for (const c of this.plugin.showSoundsOf(path)) {
+      if (c.at > prev && c.at <= year) void this.plugin.soundLibrary.play(c.soundId, c.gain ?? 1);
+    }
+  }
+
   /** 画面特效：点亮故事才加载 Pixi；谱面/风格/强度变了只重建计划，不重开渲染器。 */
   private syncFx(): void {
     const active = this.plugin.settings.activeScene;
@@ -3443,6 +3460,7 @@ export class FangyuMapView extends ItemView {
           if (!s.playing) this.pokeActBar(1200);
         }
         this.audio?.update(s.year, s.playing);
+        this.tickShowSounds(s.year, s.playing);
         this.syncTimeBar();
         this.invalidate();
       };

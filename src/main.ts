@@ -66,6 +66,8 @@ import {
   loadShowIndex,
   loadShowRuntime,
   showClipRanges,
+  showSoundsOf as showSoundsOfStore,
+  writeShowSounds,
   showClipGhosts,
   showClipHidden,
   showClipKeyframes,
@@ -78,12 +80,14 @@ import {
   writeShowLanes,
   writeShowOrder,
   type ShowRuntime,
+  type ShowSoundV1,
 } from "./store/showStore";
 import { offModeStatusText, shouldLockShowEdits, writeBackRows, type WriteBackRow } from "./store/showGuard";
 import type { IndexIssue } from "./core/schema/indexFile";
 import { normalizeStoryPath } from "./core/schema/id";
 import { showFileRelPath, type ClipKeyframeV1, type RangeV1, type ShowIndexV1, type ShowV1 } from "./core/schema/types";
 import { fromClipKeys } from "./show/clipKeys";
+import { SoundLibrary } from "./audio/soundLibrary";
 import { clipRangeOf, effectiveSpans } from "./show/effectiveRange";
 import { formatSpansField, isMultiLife, spansOf } from "./core/geo/year";
 import { fmtInterval } from "./ui/timeTracks";
@@ -104,6 +108,8 @@ import { ensureNewPlaceIcon } from "./ui/newPlaceIcon";
 
 export default class FangyuPlugin extends Plugin {
   settings!: FangyuSettings;
+  /** 音效库：采样文件在插件目录 data/audio/，首次播放时懒解码。 */
+  soundLibrary!: SoundLibrary;
   index!: PlaceIndex;
   history!: EditHistory;
   /** 演出幕接管的聚焦：运行期覆盖，不写 settings、不落盘。
@@ -243,6 +249,8 @@ export default class FangyuPlugin extends Plugin {
   async onload() {
     ensureNewPlaceIcon();
     await this.loadSettings();
+    this.soundLibrary = new SoundLibrary(`${this.audioBaseDir()}/data/audio`);
+    this.soundLibrary.setVolume(this.settings.soundVolume ?? 0.45);
     // 档位来自设置，所以必须排在 loadSettings 之后
     initDiagTrace(this.app, `${this.app.vault.configDir}/plugins/fangyu`, this.settings.diagTrace ?? "lean");
     this.index = new PlaceIndex(this.app);
@@ -1960,6 +1968,42 @@ export default class FangyuPlugin extends Plugin {
     if (this.settings.schemaV1 === false || !storyPath) return null;
     const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
     return show ? showLaneKeys(show) : null;
+  }
+
+  /** 插件目录的绝对路径：manifest.dir 是相对库的，fs 需要绝对路径。 */
+  private audioBaseDir(): string {
+    const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
+    const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
+    const dir = this.manifest.dir ?? `\.obsidian/plugins/${this.manifest.id}`;
+    return base ? `${base}/${dir}`.replace(/\\/g, "/") : dir;
+  }
+
+  /** 本场音效（`extensions.sounds`）；没演出或没写就是空表。 */
+  showSoundsOf(storyPath: string): ShowSoundV1[] {
+    if (!storyPath) return [];
+    const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
+    return showSoundsOfStore(show);
+  }
+
+  /** 写本场音效；成功后就地更新运行时缓存。 */
+  async writeStorySounds(storyPath: string, sounds: ShowSoundV1[]): Promise<boolean> {
+    const from = normalizeStoryPath(storyPath);
+    const r = await this.enqueueShowTask(async () => {
+      const index = this.showRuntime.index ?? this.showIndex;
+      if (!index) return { ok: false, issue: undefined as IndexIssue | undefined };
+      const res = await writeShowSounds(this.app, index, from, sounds);
+      if (res.show) this.showRuntime.byPath.set(from, res.show);
+      return res;
+    });
+    if (!r.ok) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return false;
+    }
+    this.refreshViews();
+    return true;
   }
 
   /** v1 索引里的演出册名次；null = 该故事没在 v1 索引里（按路径兜底排序）。 */

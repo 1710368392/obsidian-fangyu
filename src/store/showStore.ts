@@ -487,6 +487,78 @@ export async function writeShowLanes(
   }
 }
 
+export interface ShowSoundV1 {
+  id: string;
+  /** 世界年 */
+  at: number;
+  /** 音效库条目 id */
+  soundId: string;
+  /** 0–2，默认 1 */
+  gain?: number;
+}
+
+/** 读本场音效（存在 `extensions.sounds`，旧文件没有就是空表）。 */
+export function showSoundsOf(show?: ShowV1 | null): ShowSoundV1[] {
+  const raw = show?.extensions?.sounds;
+  if (!Array.isArray(raw)) return [];
+  const out: ShowSoundV1[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const soundId = typeof o.soundId === "string" ? o.soundId : "";
+    const at = Number(o.at);
+    if (!soundId || !Number.isFinite(at)) continue;
+    const gain = Number(o.gain);
+    out.push({
+      id: typeof o.id === "string" && o.id ? o.id : `snd_${soundId}_${at}`,
+      at,
+      soundId,
+      gain: Number.isFinite(gain) ? Math.max(0, Math.min(2, gain)) : 1,
+    });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** 写本场音效；空表时清掉 `extensions.sounds`，不删其他扩展字段。 */
+export async function writeShowSounds(
+  app: App,
+  index: ShowIndexV1,
+  storyPath: string,
+  sounds: ShowSoundV1[]
+): Promise<{ ok: boolean; show?: ShowV1; issue?: IndexIssue }> {
+  const from = normalizeStoryPath(storyPath);
+  const id = (index.storyMap ?? {})[from];
+  if (!id) {
+    return {
+      ok: false,
+      issue: { code: "mapping-missing", severity: "warning", message: `${from} 没有演出 id 映射，音效没有写入`, storyPath: from },
+    };
+  }
+  const path = showFileRelPath(id);
+  if (!(app.vault.getAbstractFileByPath(path) instanceof TFile)) {
+    return {
+      ok: false,
+      issue: { code: "orphan-story-map", severity: "warning", message: `演出 ${id} 的单场文件不存在，音效没有写入`, showId: id, storyPath: from },
+    };
+  }
+  try {
+    const show = parseShowV1(await readJson(app, path));
+    const extensions = { ...(show.extensions ?? {}) } as Record<string, unknown>;
+    if (sounds.length) extensions.sounds = sounds.map((s) => ({ ...s }));
+    else delete extensions.sounds;
+    const next: ShowV1 = { ...show };
+    if (Object.keys(extensions).length) next.extensions = extensions;
+    else delete next.extensions;
+    await writeJson(app, path, next);
+    return { ok: true, show: next };
+  } catch (e) {
+    return {
+      ok: false,
+      issue: { code: "invalid-show", severity: "error", message: `${path} 写入失败：${e instanceof Error ? e.message : String(e)}` },
+    };
+  }
+}
+
 /** 只改片段区间，不动轨序。`patch[key] = null` = 恢复跟随素材笔记。 */
 export async function writeShowClipRanges(
   app: App,
