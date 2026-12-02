@@ -99,6 +99,7 @@ import {
   SKELETON_NOTE_DIR, mergeSkeletonNote, parseSkeletonNote, skeletonNotePath, skeletonNoteText,
 } from "./show/routeSkeletonNote";
 import { mergePackedStudio } from "./show/routeStudioTransfer";
+import { appendKeysToLanes, routeMaterialKeysOf, skeletonKey } from "./show/routeMaterials";
 import { ensureNewPlaceIcon } from "./ui/newPlaceIcon";
 
 export default class FangyuPlugin extends Plugin {
@@ -1086,6 +1087,12 @@ export default class FangyuPlugin extends Plugin {
       callback: () => void this.importPackedRouteStudio(),
     });
 
+    this.addCommand({
+      id: "route-skeletons-to-show",
+      name: "路线：把骨架加入本场",
+      callback: () => void this.addRouteSkeletonsToShow(),
+    });
+
     // 聚焦的重置入口：聚焦状态存在设置里，用命令可以一键回全世界
     this.addCommand({
       id: "focus-reset",
@@ -1382,6 +1389,75 @@ export default class FangyuPlugin extends Plugin {
     } catch (e) {
       new Notice(`方舆：恢复骨架失败\n${e instanceof Error ? e.message : String(e)}`, 8000);
     }
+  }
+
+  /** 单条素材（骨架 / 皮肤 / 动画）加入或移出当前演出；可撤销。 */
+  async toggleShowMaterial(key: string, on: boolean): Promise<boolean> {
+    const story = this.settings.activeScene;
+    if (!story) {
+      new Notice("方舆：先点亮一场演出");
+      return false;
+    }
+    if (this.settings.schemaV1 === false) {
+      new Notice("方舆：演出数据（v1）关闭时轨道只读");
+      return false;
+    }
+    const lanes = this.showLanesOf(story);
+    if (!lanes) {
+      new Notice("方舆：这一场还没有演出文件；先在演出台改一次轨道再试");
+      return false;
+    }
+    const before = lanes.map((lane) => [...lane]);
+    const next = on
+      ? appendKeysToLanes(before, [key])
+      : before.map((lane) => lane.filter((k) => k !== key));
+    if (JSON.stringify(next) === JSON.stringify(before)) return true;
+    const r = await this.writeStoryLanes(story, next);
+    if (r !== "v1") {
+      new Notice("方舆：写入演出文件失败（演出索引可能尚未就绪）");
+      return false;
+    }
+    this.pushShowUndo(on ? "加入素材到本场" : "从本场移出素材", story, before, next);
+    this.refreshViews();
+    return true;
+  }
+
+  /** 把当前图志的全部骨架加入正在点亮的演出（写演出文件，可撤销）。 */
+  async addRouteSkeletonsToShow(): Promise<void> {
+    const story = this.settings.activeScene;
+    if (!story) {
+      new Notice("方舆：先点亮一场演出再加入骨架");
+      return;
+    }
+    if (this.settings.schemaV1 === false) {
+      new Notice("方舆：演出数据（v1）关闭时轨道只读，无法加入素材");
+      return;
+    }
+    const studio = routeStudioOf(this.settings);
+    if (!studio.skeletons.length) {
+      new Notice("方舆：当前图志还没有骨架");
+      return;
+    }
+    const lanes = this.showLanesOf(story);
+    if (!lanes) {
+      new Notice("方舆：这一场还没有演出文件；先在演出台改一次轨道再试");
+      return;
+    }
+    const before = lanes.map((lane) => [...lane]);
+    const next = appendKeysToLanes(before, studio.skeletons.flatMap((s) => routeMaterialKeysOf(studio, s)));
+    const added = next.flat().length - before.flat().length;
+    if (!added) {
+      new Notice("方舆：骨架都已经在本场里");
+      return;
+    }
+    const r = await this.writeStoryLanes(story, next);
+    if (r !== "v1") {
+      new Notice("方舆：写入演出文件失败（演出索引可能尚未就绪）");
+      return;
+    }
+    this.pushShowUndo("把骨架加入本场", story, before, next);
+    this.refreshViews();
+    new Notice(`方舆：已把 ${added} 条骨架加入本场（演出谱面会出现新轨）`);
   }
 
   /** 从地图包（`.fangyu/manifest.json`）取最新一份的 routeStudio，合并进当前图志。

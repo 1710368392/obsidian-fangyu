@@ -16,6 +16,8 @@ import { DEFAULT_RATE, TimeMap } from "../core/anim/timeMap";
 import { easeOf } from "../core/anim/ease";
 import { formatSpansDisplay, formatYearShort, inSpans, isMultiLife, parseYearToken, spanEnvelope, spansOf, type YearSpan } from "../core/geo/year";
 import { keyframeBlockLines, KEYFRAME_KEYS, clearPropKeys, extractPropKeys, mergePropKeys, otherKeyYears, shiftPropKeys, spreadPropKeys, stepKeyYear } from "../show/keyframes";
+import { routeStudioOf, type RouteSkeleton } from "../show/routeStudioModel";
+import { skeletonKey, skeletonRowInfo, skinKey, animKey } from "../show/routeMaterials";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { parseYearText } from "./transport";
 import { bindTermHints, closeTermCard, termHintHTML } from "./termHint";
@@ -221,15 +223,19 @@ type ShowSel =
   | { kind: "text"; id: string }
   | { kind: "schedule" }
   | { kind: "camera"; id: string }
+  | { kind: "skeleton"; id: string }
   | null;
 
 interface TrackRow {
   key: string;
-  kind: "place" | "route" | "text" | "camera";
+  kind: "place" | "route" | "text" | "camera" | "skeleton";
   place?: Place;
   route?: FangyuRoute;
   text?: TextMaterial;
   cam?: CameraClip;
+  skeleton?: RouteSkeleton;
+  /** 骨架类素材的细分标签：皮肤 / 动画（谱面类型名用） */
+  materialKindName?: string;
   name: string;
   layerName: string;
   color: string;
@@ -876,6 +882,67 @@ export class ShowEditor {
         keys: [],
         order: l ? l.order : -998,
       });
+    }
+    // 骨架：图志级素材，演出只引用 sk:<id>；时间窗与地图同一套年份语义
+    const studio = routeStudioOf(this.host.plugin.settings);
+    const sceneRange = this.host.plugin.settings.activeScene ? this.host.plugin.index.sceneRange ?? null : null;
+    const rangeOfPlace = (id: string) => {
+      const p = d.places.find((x) => x.id === id);
+      return p && p.start != null && p.end != null ? { start: p.start, end: p.end } : null;
+    };
+    for (const sk of studio.skeletons) {
+      const info = skeletonRowInfo(sk, studio, {
+        fromRange: rangeOfPlace(sk.fromId),
+        toRange: rangeOfPlace(sk.toId),
+        sceneRange,
+      });
+      pool.set(info.key, {
+        key: info.key,
+        kind: "skeleton",
+        skeleton: sk,
+        name: info.name,
+        layerName: "骨架",
+        color: info.color,
+        hidden: !!d.clipHidden[info.key],
+        start: info.start,
+        end: info.end,
+        keys: [],
+        order: 0,
+      });
+      for (const layer of studio.skins[sk.id] ?? []) {
+        const k = skinKey(sk.id, layer.id);
+        pool.set(k, {
+          key: k,
+          kind: "skeleton",
+          skeleton: sk,
+          materialKindName: "皮肤",
+          name: `皮肤 · ${layer.name}`,
+          layerName: "骨架",
+          color: layer.color,
+          hidden: !!d.clipHidden[k],
+          start: info.start,
+          end: info.end,
+          keys: [],
+          order: 0,
+        });
+      }
+      for (const a of studio.anims[sk.id] ?? []) {
+        const k = animKey(sk.id, a.id);
+        pool.set(k, {
+          key: k,
+          kind: "skeleton",
+          skeleton: sk,
+          materialKindName: "动画",
+          name: `动画 · ${a.mode === "travel" ? "点沿线走" : "线生长"}`,
+          layerName: "骨架",
+          color: info.color,
+          hidden: !!d.clipHidden[k],
+          start: a.from,
+          end: a.to,
+          keys: [],
+          order: 0,
+        });
+      }
     }
     // 片段显式覆盖：谱面条目、属性面板都按「有效区间」显示（与播放/导出同口径）
     for (const row of pool.values()) {
@@ -1588,7 +1655,7 @@ export class ShowEditor {
     const lanes = this.laneRows();
     const y = this.host.getYear();
     const clipHTML = (r: TrackRow): string => {
-      const sel = this.sel && ((this.sel.kind === "place" && r.place?.id === (this.sel as any).id) || (this.sel.kind === "route" && r.route?.path === (this.sel as any).path) || (this.sel.kind === "text" && r.text?.id === (this.sel as any).id) || (this.sel.kind === "camera" && r.cam?.id === (this.sel as any).id));
+      const sel = this.sel && ((this.sel.kind === "place" && r.place?.id === (this.sel as any).id) || (this.sel.kind === "route" && r.route?.path === (this.sel as any).path) || (this.sel.kind === "text" && r.text?.id === (this.sel as any).id) || (this.sel.kind === "camera" && r.cam?.id === (this.sel as any).id) || (this.sel.kind === "skeleton" && r.key === skeletonKey((this.sel as any).id)));
       const live = y != null && (r.spans?.length
         ? inSpans(r.spans, y)
         : r.start != null && y >= r.start && (r.end == null || y <= r.end));
@@ -1608,9 +1675,9 @@ export class ShowEditor {
       const spanTxt = r.spans && r.spans.length > 1 ? formatSpansDisplay(r.spans) : fmtRange(r.start, r.end, r.fuzzyS, r.fuzzyE);
       const mask = this.spanMaskStyle(r, w, span, l, widthPct);
       const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${spanTxt}</em>` : "";
-      const kindCls = r.kind === "route" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
-      const icon = r.kind === "route" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
-      const kindName = r.kind === "route" ? "路线" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点";
+      const kindCls = r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
+      const icon = r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "type" : r.kind === "camera" ? "video" : "map-pin";
+      const kindName = r.materialKindName ?? (r.kind === "route" ? "路线" : r.kind === "skeleton" ? "骨架" : r.kind === "text" ? "文字" : r.kind === "camera" ? "镜头" : "标点");
       const fzCls = (r.fuzzyS ? " fz-s" : "") + (r.fuzzyE ? " fz-e" : "");
       const cov = r.overridden
         ? `<span class="cov" title="${r.clipEmpty ? "本场片段整段落在空档期，这个点不会出现（打包不折算）" : "本场片段区间覆盖素材笔记（右键可恢复跟随）"}">${r.clipEmpty ? "空" : "覆"}</span>`

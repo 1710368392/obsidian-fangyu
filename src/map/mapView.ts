@@ -46,6 +46,7 @@ import type { TextMaterial } from "../core/scene/types";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 import { sampleClipKeys, toClipKeys } from "../show/clipKeys";
 import { newSkeletonId } from "../show/routeHealth";
+import { routeMaterialVisibility, showGatesSkeletons } from "../show/routeMaterials";
 import {
   activeDrawPreset, captureVias, cloneStudio, defaultAnimWindow, defaultSkins, drawPathVisible, emptyRouteStudio,
   enterRouteDraw, exitRouteDraw, inYearWindow, nearestSnapIndex, newRouteSkeleton, presetOf,
@@ -7521,7 +7522,13 @@ private gridBreath(): number {
     const studio = routeStudioOf(this.plugin.settings);
     if (!studio.skeletons.length) return;
     const y = this.year;
+    // 演出接管：谱面里出现过 sk: 才隔离；没加过骨架的老演出不受影响
+    const gates = showGatesSkeletons(this.storyLanes);
+    const hold = gates ? this.showHold() : null;
     for (const sk of studio.skeletons) {
+      // 骨架 / 皮肤 / 动画都是独立素材：各画各自加进本场的那部分
+      const vis = routeMaterialVisibility(studio, sk, hold);
+      if (!vis.draw) continue;
       // 年份语义：骨架只在两端素材存在区间（没有就看本场区间）内出现
       const win = this.routeYearWindowOf(sk);
       if (!inYearWindow(y, win)) continue;
@@ -7541,11 +7548,11 @@ private gridBreath(): number {
         ctx.moveTo(pts[0].x, pts[0].y);
         for (let i = 1; i < Math.min(pts.length, until + 1); i++) ctx.lineTo(pts[i].x, pts[i].y);
       };
-      for (const layer of studio.skins[sk.id] ?? []) {
+      for (const layer of vis.skins) {
         this.drawRouteSkin(ctx, pts, layer);
       }
       if (this.stillExport) continue;
-      for (const a of studio.anims[sk.id] ?? []) {
+      for (const a of vis.anims) {
         if (y == null || y < a.from || y > a.to) continue;
         const u = clamp((y - a.from) / Math.max(1e-6, a.to - a.from), 0, 1);
         const seg: number[] = [];

@@ -15,6 +15,7 @@ import {
 import { RoutePresetModal } from "./routePresetModal";
 import { ConfirmModal } from "./confirmModal";
 import { cleanRouteHealth, routeHealthOf } from "../show/routeHealth";
+import { animKey, skeletonKey, skinKey } from "../show/routeMaterials";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
@@ -356,6 +357,17 @@ export class PropsPanel {
     const sec = (title: string) => body.createDiv({ cls: "fy-rsg", text: title });
     const row = (parent: HTMLElement) => parent.createDiv({ cls: "fy-rsr" });
 
+    // 本场已加入的素材（骨架 / 皮肤 / 动画各自独立）；没点亮演出时按钮置灰
+    const activeShow = this.host.plugin.settings.activeScene;
+    const showKeys = new Set((activeShow ? this.host.plugin.showLanesOf(activeShow) : null)?.flat() ?? []);
+    const inShow = (key: string) => showKeys.has(key);
+    const toggleMaterial = (key: string, on: boolean) => {
+      if (!activeShow) { new Notice("先点亮一场演出"); return; }
+      void this.host.plugin.toggleShowMaterial(key, on).then((ok) => {
+        if (ok && this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
+      });
+    };
+
     // 引用体检：只有坏引用时才出现（没坏不添乱）
     const health = routeHealthOf(studio, this.placeIdSet());
     if (!health.clean) {
@@ -432,6 +444,16 @@ export class PropsPanel {
       r.createSpan({ text: sk.name });
       r.createSpan({ cls: "fy-rs-meta", text: `${sk.points.length} 点${sk.viaIds.length ? ` · 途经 ${sk.viaIds.length}` : ""}` });
       r.onclick = () => { studio.activeSkeleton = sk.id; redraw(); };
+      const showBtn = r.createEl("button", {
+        cls: "fy-btn fy-btn-mini" + (inShow(skeletonKey(sk.id)) ? " is-primary" : ""),
+        text: inShow(skeletonKey(sk.id)) ? "出本场" : "入本场",
+      });
+      showBtn.title = "把整条骨架加入/移出正在点亮的演出";
+      showBtn.disabled = !activeShow;
+      showBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        toggleMaterial(skeletonKey(sk.id), !inShow(skeletonKey(sk.id)));
+      };
       const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
       del.onclick = (ev) => {
         ev.stopPropagation();
@@ -500,6 +522,13 @@ export class PropsPanel {
         layer.arrow = arrow.value === "end" || arrow.value === "along" ? arrow.value : "none";
       });
       r.createSpan({ cls: "fy-rs-meta", text: layer.name });
+      const skinShow = r.createEl("button", {
+        cls: "fy-btn fy-btn-mini" + (inShow(skinKey(active.id, layer.id)) ? " is-primary" : ""),
+        text: inShow(skinKey(active.id, layer.id)) ? "出" : "入",
+      });
+      skinShow.title = "只把这一层皮肤加入/移出本场";
+      skinShow.disabled = !activeShow;
+      skinShow.onclick = () => toggleMaterial(skinKey(active.id, layer.id), !inShow(skinKey(active.id, layer.id)));
       const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
       del.onclick = () => this.editStudio(`删除皮肤层「${layer.name}」`, () => {
         studio.skins[active.id] = skins.filter((x) => x.id !== layer.id);
@@ -537,6 +566,13 @@ export class PropsPanel {
         if (!Number.isFinite(v)) { to.value = String(a.to); return; }
         this.editStudio(`改动画止年「${active.name}」`, () => { a.to = Math.max(v, a.from); });
       };
+      const animShow = r.createEl("button", {
+        cls: "fy-btn fy-btn-mini" + (inShow(animKey(active.id, a.id)) ? " is-primary" : ""),
+        text: inShow(animKey(active.id, a.id)) ? "出" : "入",
+      });
+      animShow.title = "只把这一段动画加入/移出本场";
+      animShow.disabled = !activeShow;
+      animShow.onclick = () => toggleMaterial(animKey(active.id, a.id), !inShow(animKey(active.id, a.id)));
       const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
       del.onclick = () => this.editStudio("删除动画段", () => {
         studio.anims[active.id] = anims.filter((x) => x.id !== a.id);
