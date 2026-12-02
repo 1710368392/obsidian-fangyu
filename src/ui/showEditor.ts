@@ -22,6 +22,7 @@ import { materialYearWindow, parseRouteMaterialKey } from "../show/routeMaterial
 import { SoundPickerModal } from "./soundPickerModal";
 import { TextPromptModal } from "./textPromptModal";
 import { ConfirmModal } from "./confirmModal";
+import { RangePromptModal } from "./rangePromptModal";
 import { soundEntryOf } from "../audio/soundLibrary";
 import type { ShowSoundV1 } from "../store/showStore";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
@@ -3066,6 +3067,9 @@ export class ShowEditor {
         menu.addItem((i) => i.setTitle(`解锁所选（${keys.length}）`).setIcon("unlock").onClick(() => {
           for (const k of keys) if (this.isLocked(k)) this.toggleLock(k);
         }));
+        menu.addItem((i) => i.setTitle(`批量改区间…（${keys.length}）`).setIcon("calendar").onClick(() => this.openBatchRange(keys)));
+        const allHidden = keys.every((k) => !!this.data?.clipHidden[k]);
+        menu.addItem((i) => i.setTitle(allHidden ? `显示所选（${keys.length}）` : `隐藏所选（${keys.length}）`).setIcon(allHidden ? "eye" : "eye-off").onClick(() => void this.setSelectedHidden(keys, !allHidden)));
         menu.addItem((i) => i.setTitle(`从谱面移除所选（${keys.length}）`).setIcon("trash-2").onClick(() => void this.removeTracks(keys)));
       }
       menu.addItem((i) => i.setTitle("清空选择").setIcon("x").onClick(() => {
@@ -3118,6 +3122,65 @@ export class ShowEditor {
 
   private async removeTracks(keys: string[]): Promise<void> {
     for (const k of keys) await this.removeTrack(k);
+  }
+
+  /** 批量改区间：预填所选的最小起 / 最大止，应用后一条撤销。 */
+  private openBatchRange(keys: string[]): void {
+    const rows = keys.map((k) => this.rowOf(k)).filter((r): r is TrackRow => !!r);
+    if (!rows.length) return;
+    const starts = rows.map((r) => r.start).filter((n): n is number => n != null);
+    const ends = rows.map((r) => r.end).filter((n): n is number => n != null);
+    new RangePromptModal(this.host.app, {
+      start: starts.length ? Math.min(...starts) : null,
+      end: ends.length ? Math.max(...ends) : null,
+      count: rows.length,
+      onSubmit: (a, b) => void this.applyBatchRange(rows, a, b),
+    }).open();
+  }
+
+  private async applyBatchRange(rows: TrackRow[], start: number, end: number): Promise<void> {
+    const path = this.data?.activePath;
+    if (!path) return;
+    const before = new Map(rows.map((r) => [r.key, this.host.plugin.showClipRangesOf(path).get(r.key) ?? null]));
+    for (const r of rows) await this.host.writeClipRange(r.key, { start, end });
+    const after = this.host.plugin.showClipRangesOf(path);
+    this.host.plugin.history.pushGeneric({
+      kind: "generic",
+      label: `批量改区间（${rows.length}）`,
+      at: Date.now(),
+      undo: async () => {
+        for (const [k, rr] of before) await this.host.writeClipRange(k, rr ? { start: rr.start, end: rr.end } : null);
+      },
+      redo: async () => {
+        for (const r of rows) {
+          const rr = after.get(r.key);
+          await this.host.writeClipRange(r.key, rr ? { start: rr.start, end: rr.end } : null);
+        }
+      },
+    });
+    this.host.refresh();
+    this.rerenderScore();
+    new Notice(`已把 ${rows.length} 条改到 ${formatYearShort(start)}–${formatYearShort(end)}`);
+  }
+
+  /** 批量隐藏 / 显示：一次操作一条撤销。 */
+  private async setSelectedHidden(keys: string[], on: boolean): Promise<void> {
+    if (!keys.length) return;
+    const before = new Map(keys.map((k) => [k, !!this.data?.clipHidden[k]]));
+    for (const k of keys) await this.host.writeClipHidden(k, on);
+    this.host.plugin.history.pushGeneric({
+      kind: "generic",
+      label: on ? `隐藏所选（${keys.length}）` : `显示所选（${keys.length}）`,
+      at: Date.now(),
+      undo: async () => {
+        for (const [k, b] of before) await this.host.writeClipHidden(k, b);
+      },
+      redo: async () => {
+        for (const k of keys) await this.host.writeClipHidden(k, on);
+      },
+    });
+    this.host.refresh();
+    this.rerenderScore();
   }
 
   private onClick(ev: MouseEvent) {
