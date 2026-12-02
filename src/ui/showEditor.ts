@@ -1587,10 +1587,6 @@ export class ShowEditor {
       <div class="ruler"><div class="rl" data-ruler>${cell}<span class="chip" data-chip style="left:${pct}%">${by == null ? "—" : fmtYear(by)}</span></div></div>
       <div class="rows" data-rows><div class="inner">${rows}${d.activePath ? `<div class="drop-hint">把素材拖到谱面 · 落点即入点</div>` : ""}</div></div>
       <div class="panbar">
-        <span class="tlabel">轨道${termHintHTML("轨道")}</span>
-        <button class="zoombtn" data-zoomdir="-1" data-ico="minus" title="缩小比例：看更多年"></button>
-        <div class="zoom-track" data-zoomtrack title="轨道比例 · Ctrl+滚轮在光标处缩放"><div class="zoom-thumb" data-zoomthumb style="left:${zoomPct}%"></div></div>
-        <button class="zoombtn" data-zoomdir="1" data-ico="plus" title="放大比例：看更细"></button>
         <div class="pan-track" data-panbar title="拖动 / 点击横向浏览时间轴 · Shift+滚轮平移"><div class="pan-thumb" data-panthumb style="left:${panLeft}%;width:${panWidth}%"></div></div>
       </div>
       <div class="playhead" data-playhead style="left:${pct}%"></div>
