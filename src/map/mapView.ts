@@ -46,7 +46,7 @@ import type { TextMaterial } from "../core/scene/types";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 import { sampleClipKeys, toClipKeys } from "../show/clipKeys";
 import { newSkeletonId } from "../show/routeHealth";
-import { routeMaterialVisibility, showGatesSkeletons } from "../show/routeMaterials";
+import { routeMaterialVisibility, showGatesSkeletons, skeletonKey } from "../show/routeMaterials";
 import {
   activeDrawPreset, captureVias, cloneStudio, defaultAnimWindow, defaultSkins, drawPathVisible, emptyRouteStudio,
   enterRouteDraw, exitRouteDraw, inYearWindow, nearestSnapIndex, newRouteSkeleton, presetOf,
@@ -7593,8 +7593,11 @@ private gridBreath(): number {
       }
       if (this.stillExport) continue;
       for (const a of vis.anims) {
-        if (y == null || y < a.from || y > a.to) continue;
-        const u = clamp((y - a.from) / Math.max(1e-6, a.to - a.from), 0, 1);
+        const clipR = this.storyClipRanges.get(skeletonKey(sk.id));
+        const aFrom = clipR && clipR.start != null ? Math.max(a.from, clipR.start) : a.from;
+        const aTo = clipR && clipR.end != null ? Math.min(a.to, clipR.end) : a.to;
+        if (y == null || y < aFrom || y > aTo) continue;
+        const u = clamp((y - aFrom) / Math.max(1e-6, aTo - aFrom), 0, 1);
         const seg: number[] = [];
         let total = 0;
         for (let i = 1; i < pts.length; i++) {

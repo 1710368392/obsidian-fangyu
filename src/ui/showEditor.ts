@@ -407,6 +407,8 @@ export class ShowEditor {
   private panRaf = 0;
   private zoomRaf = 0;
   private sel: ShowSel = null;
+  /** 谱面条上是否显示区间文字（工具栏开关，会话内） */
+  private hideSpanLabels = false;
   /** 谱面多选的条 key（Shift 点选 / 框选）。sel 仍指向主项，检视器只显示主项。 */
   private multiKeys: string[] = [];
   /** 检视器现在住在工具坞「属性」面板里的那块容器（null = 没挂上） */
@@ -1777,11 +1779,12 @@ export class ShowEditor {
     const canKf = !!p && !locked;
     const canDel = !!(sel?.kind === "place" && (sel as any).keyT != null && !locked);
     const inScore = has && this.rows().some((x) => x.key === rowKey);
-    // 这里只摆功能键：「选中了什么」由顶部状态栏的「选中」章统一报，两处各写一份迟早对不上
+    // 分组：素材 | 关键帧 | 行 | 显示
     return `<div class="fy-show-editleft">
       <button class="eb-ico" data-add-text data-ico="type" title="在播放头添加一条文字素材" ${d.activePath ? "" : "disabled"}></button>
       <button class="eb-ico" data-add-cam data-ico="video" title="在播放头添加一段运镜（起景=止景=当前视图）" ${d.activePath ? "" : "disabled"}></button>
       <button class="eb-ico" data-auto-cam data-ico="wand-2" title="一键运镜：选中路线或标点，自动生成 1–3 段镜头" ${(p || r) && d.activePath ? "" : "disabled"}></button>
+      <span class="eb-sep"></span>
       <button class="eb-ico" data-add-kf data-ico="plus" title="给选中的标点加关键帧（播放头处）" ${canKf ? "" : "disabled"}></button>
       <button class="eb-ico" data-del-kf data-ico="minus" title="删掉选中的关键帧" ${canDel ? "" : "disabled"}></button>
       <span class="eb-sep"></span>
@@ -1789,6 +1792,8 @@ export class ShowEditor {
       <button class="eb-ico" data-lane-up data-ico="chevrons-up" title="上移一层：更靠前（压住下面的轨）" ${laneIdx >= 0 ? "" : "disabled"}></button>
       <button class="eb-ico" data-lane-down data-ico="chevrons-down" title="下移一层：更靠后" ${laneIdx >= 0 ? "" : "disabled"}></button>
       <button class="eb-ico" data-remove-track="${esc(rowKey)}" data-ico="trash-2" title="${t ? "删除这条文字素材" : c ? "删除这段运镜" : "从本场谱面移除（素材笔记不动）"}" ${inScore && !locked ? "" : "disabled"}></button>
+      <span class="eb-sep"></span>
+      <button class="eb-ico ${this.hideSpanLabels ? "on" : ""}" data-toggle-labels data-ico="tags" title="显示/隐藏素材条上的区间文字"></button>
     </div>`;
   }
 
@@ -3061,6 +3066,7 @@ export class ShowEditor {
         }));
       }
       if (keys.length) {
+        menu.addItem((i) => i.setTitle(`复制所选（${keys.length}）`).setIcon("copy").onClick(() => void this.duplicateSelected()));
         menu.addItem((i) => i.setTitle(`锁定所选（${keys.length}）`).setIcon("lock").onClick(() => {
           for (const k of keys) if (!this.isLocked(k)) this.toggleLock(k);
         }));
@@ -3070,6 +3076,8 @@ export class ShowEditor {
         menu.addItem((i) => i.setTitle(`批量改区间…（${keys.length}）`).setIcon("calendar").onClick(() => this.openBatchRange(keys)));
         const allHidden = keys.every((k) => !!this.data?.clipHidden[k]);
         menu.addItem((i) => i.setTitle(allHidden ? `显示所选（${keys.length}）` : `隐藏所选（${keys.length}）`).setIcon(allHidden ? "eye" : "eye-off").onClick(() => void this.setSelectedHidden(keys, !allHidden)));
+        menu.addItem((i) => i.setTitle(`在播放头左切（删左留右）`).setIcon("scissors").onClick(() => void this.cutSelectedAtPlayhead("left")));
+        menu.addItem((i) => i.setTitle(`在播放头右切（删右留左）`).setIcon("scissors").onClick(() => void this.cutSelectedAtPlayhead("right")));
         menu.addItem((i) => i.setTitle(`从谱面移除所选（${keys.length}）`).setIcon("trash-2").onClick(() => void this.removeTracks(keys)));
       }
       menu.addItem((i) => i.setTitle("清空选择").setIcon("x").onClick(() => {
@@ -3118,6 +3126,44 @@ export class ShowEditor {
     this.paintMulti();
     this.render();
     this.host.syncStatus();
+  }
+
+  /** 播放头处切分：左切删左留右，右切删右留左；一次一条撤销。 */
+  private async cutSelectedAtPlayhead(side: "left" | "right"): Promise<void> {
+    const path = this.data?.activePath;
+    const y = this.host.getYear();
+    if (!path) return;
+    if (y == null) { new Notice("先把播放头停在切点"); return; }
+    const keys = (this.multiKeys.length ? this.multiKeys : (this.selRow()?.key ? [this.selRow()!.key] : []))
+      .filter((k) => !this.isLocked(k));
+    const rows = keys.map((k) => this.rowOf(k)).filter((r): r is TrackRow => !!r && r.start != null);
+    const hits = rows.filter((r) => y > (r.start as number) + 1e-6 && y < (r.end ?? (r.start as number) + 0.5) - 1e-6);
+    if (!hits.length) { new Notice("播放头不在所选素材的区间内"); return; }
+    const ranges = this.host.plugin.showClipRangesOf(path);
+    const before = new Map(hits.map((r) => [r.key, ranges.get(r.key) ?? null]));
+    for (const r of hits) {
+      const start = side === "left" ? y : (r.start as number);
+      const end = side === "left" ? (r.end as number) : y;
+      await this.host.writeClipRange(r.key, { start, end });
+    }
+    const after = this.host.plugin.showClipRangesOf(path);
+    this.host.plugin.history.pushGeneric({
+      kind: "generic",
+      label: side === "left" ? `左切（${hits.length}）` : `右切（${hits.length}）`,
+      at: Date.now(),
+      undo: async () => {
+        for (const [k, rr] of before) await this.host.writeClipRange(k, rr ? { start: rr.start, end: rr.end } : null);
+      },
+      redo: async () => {
+        for (const r of hits) {
+          const rr = after.get(r.key);
+          await this.host.writeClipRange(r.key, rr ? { start: rr.start, end: rr.end } : null);
+        }
+      },
+    });
+    this.host.refresh();
+    this.rerenderScore();
+    new Notice(`${side === "left" ? "左切" : "右切"}完成：${hits.length} 条`);
   }
 
   private async removeTracks(keys: string[]): Promise<void> {
@@ -3187,6 +3233,12 @@ export class ShowEditor {
     const t = ev.target as HTMLElement;
     if (t.closest("input,textarea,select")) return;
     if (this.clickGuard.consume(ev)) return;
+    if (t.closest("[data-toggle-labels]")) {
+      this.hideSpanLabels = !this.hideSpanLabels;
+      this.root.toggleClass("hide-span-labels", this.hideSpanLabels);
+      this.renderRail();
+      return;
+    }
     const laneEl = t.closest(".fy-show-score .lane[data-lane]") as HTMLElement | null;
     if (laneEl && !t.closest("[data-bar]") && (ev.shiftKey || ev.detail >= 2)) {
       ev.preventDefault();
