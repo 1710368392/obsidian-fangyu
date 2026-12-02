@@ -165,17 +165,6 @@ export function cssColorToInt(hex: string, fallback = 0xb13a2d): number {
   return parseInt(m[1], 16);
 }
 
-/** 仅在深色主题用它提亮文字 / 细线；色相不变。 */
-export function lightenHex(hex: string, amount: number): string {
-  const n = cssColorToInt(hex, 0xb13a2d);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  const k = Math.max(0, Math.min(1, amount));
-  const mix = (v: number) => Math.round(v + (255 - v) * k);
-  return `#${((1 << 24) + (mix(r) << 16) + (mix(g) << 8) + mix(b)).toString(16).slice(1)}`;
-}
-
 function placeKindOf(p: Place): FxPlaceKind {
   const blob = `${p.layer ?? ""} ${p.icon ?? ""}`;
   if (/关|隘|pass|mountain|gate/i.test(blob)) return "pass";

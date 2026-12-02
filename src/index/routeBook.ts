@@ -146,6 +146,7 @@ export function routeBookItemToRaw(
     name,
     nameIndex: index,
     stops,
+    world: pick(["世界", "world"]),
     style: pick(["风格", "style"]),
     brushId: pick(["笔刷", "brush"]),
     curve: pick(["曲度", "curve"]),

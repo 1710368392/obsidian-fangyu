@@ -43,16 +43,15 @@ const countries = JSON.parse(fs.readFileSync(countriesPath, "utf8"));
 const landRings = [];
 for (const f of land.features) landRings.push(...ringsOf(f.geometry));
 
-// 中国另有更精确的边界（DataV），这里剔掉，避免两套线叠在一起
-const skip = new Set(["China"]);
+// 中国也进入通用国界层；低缩放不再依赖额外的特殊描边通道。
 const list = [];
 for (const f of countries.features) {
   const p = f.properties || {};
   const name = p.ADMIN || p.NAME || p.name || "";
-  if (!name || skip.has(name)) continue;
+  if (!name) continue;
   const rings = ringsOf(f.geometry);
   if (!rings.length) continue;
-  // 包围盒：绘制时按视口裁剪，世界图有 176 个国家，不裁会白白遍历
+  // 包围盒：绘制时按视口裁剪，世界图有 177 个国家，不裁会白白遍历
   let minX = 999, maxX = -999, minY = 999, maxY = -999;
   for (const r of rings) {
     for (let i = 0; i < r.length; i += 2) {

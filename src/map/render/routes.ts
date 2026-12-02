@@ -155,7 +155,7 @@ export interface RoutesRenderCtx {
   hiddenRoutes: Set<string>;
   project(pt: { gLng: number; gLat: number }): RoutesScreenPoint;
   /** 整条路线的屏幕几何 + 每站下标；视图实现可做同机位缓存。 */
-  routeGeometry?(r: FangyuRoute, anchors: RoutesScreenPoint[]): RouteGeometry;
+  routeGeometry?(r: FangyuRoute, anchors: RoutesScreenPoint[], curve?: number): RouteGeometry;
   routeColor(r: FangyuRoute): string;
   routeHidden(r: FangyuRoute): boolean;
   /** 图层面板悬停隔离：目标层 1，其他层压暗；无悬停时 1 */
@@ -164,6 +164,8 @@ export interface RoutesRenderCtx {
   routeProgress(r: FangyuRoute, y: number | null): number;
   /** 路线在本场的有效区间：片段覆盖优先，否则跟随笔记。 */
   routeRange(r: FangyuRoute): { start: number | null; end: number | null };
+  /** 本场片段关键帧在当前年的采样值（透明度 / 线宽 / 流速）；没有帧返回空表 */
+  routeClipStyle?(r: FangyuRoute): Record<string, number>;
   routesForDraw(list: FangyuRoute[]): FangyuRoute[];
   colorOf(name: string): string;
   hexA(hex: string, a: number): string;
@@ -495,15 +497,16 @@ class RoutesRenderer {
    *  逐像素一致（路线整体在下、标点按索引在上），本批不改观感。 */
   private routeStyle(r: FangyuRoute, seg: number | null): RouteDrawStyle {
     const so = seg == null ? undefined : r.segStyles?.[seg];
+    const clip = this.host.routeClipStyle?.(r) ?? {};
     return {
       color: so?.color ?? this.host.routeColor(r),
       dash: String(so?.dash ?? r.dash ?? "solid"),
       dashPattern: so?.dashPattern ?? r.dashPattern,
-      width: so?.width ?? r.width ?? 2,
-      flow: so?.flow ?? r.flow ?? 0,
+      width: so?.width ?? clip.width ?? r.width ?? 2,
+      flow: so?.flow ?? clip.flow ?? r.flow ?? 0,
       flowMode: so?.flowMode ?? r.flowMode ?? "dash",
       taper: so?.taper ?? r.taper ?? 0,
-      opacity: (so?.opacity ?? r.opacity ?? 1) * this.host.routeHoverDim(r),
+      opacity: (so?.opacity ?? clip.opacity ?? r.opacity ?? 1) * this.host.routeHoverDim(r),
       casing: so?.casing ?? r.casing !== false,
       glow: so?.glow ?? r.glow ?? 0,
       arrow: so?.arrow ?? r.arrow ?? "end",
@@ -902,9 +905,10 @@ class RoutesRenderer {
     const drawRect = this.rectWithinDisk(drawRectRaw) ? drawRectRaw : null;
     const flat = !this.host.globeActive || !!drawRect;
 
+    const curve = this.host.routeClipStyle?.(r)?.curve ?? r.curve;
     const geom = this.host.routeGeometry
-      ? this.host.routeGeometry(r, anchors)
-      : buildRouteGeometry(r.stops, r.curve, anchors, (pt) => this.host.project(pt));
+      ? this.host.routeGeometry(r, anchors, curve)
+      : buildRouteGeometry(r.stops, curve, anchors, (pt) => this.host.project(pt));
     const pts = geom.pts;
     const rl = this.host.dockLayerOfRoute(r);
     const traceActive = this.host.year != null && !!(rl?.routeTrace ?? rl?.role === "trace");
@@ -956,7 +960,7 @@ class RoutesRenderer {
           const segPts =
             geom.stopAt.length === r.stops.length
               ? pts.slice(geom.stopAt[i], geom.stopAt[i + 1] + 1)
-              : this.routePolyline([r.stops[i], r.stops[i + 1]], r.curve, [allAnchors[i], allAnchors[i + 1]]);
+              : this.routePolyline([r.stops[i], r.stops[i + 1]], curve, [allAnchors[i], allAnchors[i + 1]]);
           this.drawStyledPath(ctx, segPts, segStyle, pathAlpha, drawRect);
         }
       }

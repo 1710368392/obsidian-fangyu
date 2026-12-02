@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { extractForFile, insertCoordField, findPlaces, setCoordLine } from "../src/ai/extract";
 import { buildGazetteerMap } from "../src/ai/gazetteer";
 
-const VAULT = "D:/Obsidian/one";
+const VAULT = "D:/ObsidianWork/one";
 const gazObj = JSON.parse(readFileSync("data/gazetteer.json", "utf-8")) as Record<string, [number, number]>;
 const gaz = buildGazetteerMap(gazObj);
 

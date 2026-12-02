@@ -1,6 +1,6 @@
 // Obsidian CDP 调试客户端（node REPL 用）：连接 --remote-debugging-port=9222 的
 // Electron 页面，执行 JS / 截图。用法：
-//   const { cdpEval, cdpScreenshot } = await import(pathToFileURL('D:/Obsidian/fangyu-dev/tools/cdp-client.mjs').href);
+//   const { cdpEval, cdpScreenshot } = await import(pathToFileURL('D:/ObsidianWork/fangyu-dev/tools/cdp-client.mjs').href);
 //   const v = await cdpEval(`app.workspace...`);
 import net from 'node:net';
 import crypto from 'node:crypto';

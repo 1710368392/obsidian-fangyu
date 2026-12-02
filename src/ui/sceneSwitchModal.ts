@@ -2,13 +2,13 @@ import { App, SuggestModal } from "obsidian";
 import { styleFangyuModal } from "./modalStyle";
 
 export interface SceneChoice {
-  /** 空字符串 = 全库一图 */
+  /** 空字符串 = 不点亮演出，继续浏览当前图志 */
   path: string;
   name: string;
   folder: string;
 }
 
-/** 切换「图志范围」：全库，或某个故事所辖的目录 */
+/** 切换演出：不点亮，或某个故事；不改变当前图志。 */
 export class SceneSwitchModal extends SuggestModal<SceneChoice> {
   constructor(
     app: App,
@@ -16,7 +16,7 @@ export class SceneSwitchModal extends SuggestModal<SceneChoice> {
     private onPick: (c: SceneChoice) => void
   ) {
     super(app);
-    this.setPlaceholder("选择故事 / 图志范围（输入可筛选；第一项恢复全库）");
+    this.setPlaceholder("选择演出（输入可筛选；第一项熄灭演出）");
   }
 
   onOpen(): void {
@@ -34,7 +34,7 @@ export class SceneSwitchModal extends SuggestModal<SceneChoice> {
 
   renderSuggestion(item: SceneChoice, el: HTMLElement) {
     el.createDiv({ text: item.name });
-    el.createEl("small", { text: item.folder ? `范围：${item.folder}` : "所有笔记" });
+    el.createEl("small", { text: item.folder ? `目录：${item.folder}` : "当前图志全部素材" });
   }
 
   onChooseSuggestion(item: SceneChoice) {

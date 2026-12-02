@@ -259,6 +259,11 @@ export function iconForLayer(layer: string): string {
   return "";
 }
 
+/** 图层名 → 图标的推导规则（只读）。设置页列出来，用户不必读代码猜为什么是这个图标。 */
+export function iconRulesAll(): Array<{ pattern: string; icon: string; label: string }> {
+  return RULES.map(([re, icon]) => ({ pattern: re.source, icon, label: iconLabel(icon) }));
+}
+
 /** 内置图标的中文名（选择器与图标库共用） */
 const ICON_LABELS: Record<string, string> = {
   school: "院校",

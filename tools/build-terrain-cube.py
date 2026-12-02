@@ -22,6 +22,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH, lighting_metadata
+from terrain_palette import ACCENT, LAND_RGB, PALETTE_ID, POLAR_STOPS_C, POLAR_STOPS_E, STOPS_C, STOPS_E
 
 ROOT = Path(__file__).resolve().parent.parent
 TERRAIN_DIR = ROOT / "data" / "terrain"
@@ -48,8 +49,6 @@ STEP = 500.0
 NODATA = -9999.0
 Z7_WORLD_SIZE = 256 * 2**7
 Z7_BLOCK_SIZE = 8 * 256
-LAND_RGB = np.array([250, 250, 243], dtype=np.float32)
-ACCENT = np.array([132, 110, 82], dtype=np.float32)
 BEDMAP_DATA_DOI = "10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2"
 BEDMAP_PAPER_DOI = "10.1038/s41597-025-04672-y"
 LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/"
@@ -149,7 +148,7 @@ def direction_to_geo(direction: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     direction = np.asarray(direction, dtype=np.float64)
     direction = direction / np.linalg.norm(direction, axis=-1, keepdims=True)
     x, y, z = np.moveaxis(direction, -1, 0)
-    # World axes are X=0E, Y=North, Z=90E.
+    # Legacy ordinary Cube faces use X=0E, Z=90E.
     return np.degrees(np.arctan2(z, x)), np.degrees(np.arcsin(np.clip(y, -1, 1)))
 
 
@@ -330,6 +329,7 @@ def antarctic_shade(
     valid: np.ndarray,
     norm: tuple[float, float] | None,
     stats: bool = False,
+    polar: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Bedmap3 fixed-light hillshade in cube-pixel neighborhoods, measured in EPSG:3031 metres."""
     x = np.zeros_like(elev, dtype=np.float32)
@@ -365,13 +365,12 @@ def antarctic_shade(
         Image.fromarray((t * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(0.8)),
         dtype=np.float32,
     ) / 255.0
-    stops_e = np.array([0, 500, 1500, 3000, 5000], dtype=np.float32)
-    stops_c = np.array(
-        [[250, 250, 243], [248, 244, 233], [240, 230, 210], [228, 208, 178], [205, 180, 145]],
-        dtype=np.float32,
-    )
-    e = np.clip(land, 0, 5000)
-    rgb = np.stack([np.interp(e, stops_e, stops_c[:, i]) for i in range(3)], axis=-1).astype(np.float32)
+    if polar:
+        e = np.clip(land, 0, 5000)
+        rgb = np.stack([np.interp(e, POLAR_STOPS_E, POLAR_STOPS_C[:, i]) for i in range(3)], axis=-1).astype(np.float32)
+    else:
+        e = np.clip(land, 0, 5500)
+        rgb = np.stack([np.interp(e, STOPS_E, STOPS_C[:, i]) for i in range(3)], axis=-1).astype(np.float32)
     rgb *= (0.58 + 0.42 * t)[..., None]
     steep = np.clip((slope - math.radians(12)) / math.radians(20), 0, 1)
     rgb = rgb * (1 - 0.18 * steep[..., None]) + ACCENT * (0.18 * steep[..., None])
@@ -419,7 +418,7 @@ def render_face(
         if need_dem.any():
             elev[need_dem], coverage[need_dem] = sample_dem(dem, lat[need_dem], lng[need_dem])
         valid = need_dem & (coverage > 1e-6)
-        rgb, hs = antarctic_shade(elev, lat, lng, valid, norm)
+        rgb, hs = antarctic_shade(elev, lat, lng, valid, norm, polar=(face == "ny"))
         legacy_pm = np.zeros_like(legacy_rgba)
         legacy_pm[..., :3] = legacy_rgba[..., :3] * legacy_rgba[..., 3:4]
         legacy_pm[..., 3] = legacy_rgba[..., 3]
@@ -497,7 +496,7 @@ def source_metadata(dem_path: Path, legacy_hash: str, legacy_count: int) -> dict
             "modifications": (
                 "Correct EPSG:3031 +Y projection; bilinear resampling to cube directions; "
                 "DEM-validity alpha; fixed 315/45-degree hillshade with one Antarctic 2/98 normalization; "
-                "-62 to -58 degree legacy blend; WebP encoding"
+                "alpine emerald palette with polar ice colors; -62 to -58 degree legacy blend; WebP encoding"
             ),
         },
     }
@@ -597,6 +596,7 @@ def build(args: argparse.Namespace) -> Path:
         "format": "fangyu-terrain-cube/1",
         "version": 1,
         "faces": ordered,
+        "palette": PALETTE_ID,
         "source": "AWS Terrain Tiles / Joerd legacy z7 + Bedmap3 surface 500 m (Antarctica, EPSG:3031)",
         "license": "Mixed: Bedmap3 CC BY 4.0; AWS/Joerd upstream terms retained; modified Fangyu renderings",
         "attribution": attribution,

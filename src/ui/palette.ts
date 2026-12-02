@@ -5,7 +5,7 @@
  *  - 属性页的颜色按钮（ui/propsPanel.ts）
  *  - 状态栏样式条（ui/styleBar.ts）
  *
- *  只放「界面展示用」的色板常量；纸/海/陆等图面主题色仍在 map/palette.ts。
+ *  只放「界面展示用」的色板常量；纸/海/陆等图面配色仍在 map/palette.ts。
  *  颜色值一律保持原样，要改配色只改这一个文件。
  */
 
@@ -31,18 +31,6 @@ export const LAYER_PALETTE_BLUEPRINT: readonly string[] = [
   "#83A2E2",
   "#9BB7E9",
   "#B4CBF0",
-];
-
-/** 深色模式：图层用哑色纸面墨色，红色只留给路线/演出。 */
-export const LAYER_PALETTE_DARK: readonly string[] = [
-  "#c2a26d",
-  "#86a9a2",
-  "#a996bd",
-  "#8db1c8",
-  "#d07a64",
-  "#a7adb4",
-  "#b9a279",
-  "#7e9bb3",
 ];
 
 /** 标点样式八色：样式条给标点用的完整色板。 */

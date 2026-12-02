@@ -5,7 +5,7 @@ import { AnimProps } from "../../core/anim/track";
 import { desaturate, withAlpha } from "../../util/color";
 import { BUBBLE_TEXT, HALO_BUBBLE, HALO_TEXT } from "../palette";
 import { drawMarker } from "../marker";
-import { ALPHA_BUCKETS, BUBBLE, FEEDBACK, MARKER, RIPPLE, breaksOut } from "../markerSpec";
+import { ALPHA_BUCKETS, BUBBLE, FEEDBACK, MARKER, RIPPLE, breaksOut, markerTierFor } from "../markerSpec";
 import type { FeedbackLevel } from "../markerSpec";
 import type { FeedbackTrack } from "../feedback";
 import { iconDef, iconForLayer, iconPath } from "../icons";
@@ -87,12 +87,9 @@ export function renderMarkers(ctx: CanvasRenderingContext2D, p: MarksRenderCtx):
   p.spiderOut.length = 0;
   if (places.length === 0) return;
 
-  const tier = p.effectiveTier(places);
+  const tier = markerTierFor(p.effectiveTier(places), p.playing, p.year);
   p.markerInfo.tier = tier;
-  // 两种情况不聚合：
-  //   播放中——气泡里的数字每帧都在变，跳动比聚合更刺眼
-  //   按年代过滤——此时"谁活着谁死了"本身就是信息，一个气泡全吞了
-  if (tier === 0 || p.playing || p.year != null) {
+  if (tier === 0) {
     p.markerInfo.mode = "point";
     for (const place of places) {
       // 静态图版按「当年是否存世」判断，不沿用出现/消失动画：
@@ -104,6 +101,16 @@ export function renderMarkers(ctx: CanvasRenderingContext2D, p: MarksRenderCtx):
   }
   p.markerInfo.mode = "group";
   drawGroups(ctx, p, places, tier);
+}
+
+export function markerIconName(place: Place, layer: DockLayer | null, enabled: boolean): string {
+  return place.icon && iconPath(place.icon)
+    ? place.icon
+    : layer?.icon && iconPath(layer.icon)
+      ? layer.icon
+      : enabled
+        ? iconForLayer(place.layer)
+        : "";
 }
 
 export function renderPoint(
@@ -175,14 +182,7 @@ export function renderPoint(
 
   // 图标：显式指定的不受设置里的「图标总开关」管；也没有尺寸闸——低权重点一样画。
   // 白盘随半径自适应，但剪影字号有下限（markerSpec.iconMinGlyph），最小也看得见。
-  const layerIcon = layer?.icon;
-  const iconName = place.icon && iconPath(place.icon)
-    ? place.icon
-    : layerIcon && iconPath(layerIcon)
-      ? layerIcon
-      : p.markerIcons
-        ? iconForLayer(place.layer)
-        : "";
+  const iconName = markerIconName(place, layer, p.markerIcons);
 
   // 反馈：档位给"加多少"，进度轨给"现在加到几成"。图版导出态调用方直接给 off。
   const fb = p.feedbackLevel === "off" ? { hover: 0, press: 0 } : p.feedbackFor(place);
@@ -308,7 +308,6 @@ function drawGroups(
         p.spiderOut.push({ place: members[i], x: at.x, y: at.y });
         p.drawPoint(ctx, members[i], at);
       }
-      p.markerInfo.drawn += members.length;
       // 中心仍登记成一颗泡：再点一下那儿就是把这一组收回去
       p.bubbles.push({ x: cx, y: cy, r: BUBBLE.radiusMin, key, places: members });
       continue;

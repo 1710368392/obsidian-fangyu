@@ -1,6 +1,6 @@
 /** 世界边界（陆地 + 国界），用于「洲 / 国」两个详细度层级。
  *
- *  数据由 tools/build-world.mjs 从 Natural Earth 1:110m 生成，约 230KB，
+ *  数据由 tools/build-world.mjs 从 Natural Earth 1:110m 生成，约 300KB，
  *  只含外轮廓，不含属性。坐标同样按 WGS-84 转 GCJ-02 后落到 z=0 世界平面，
  *  和国内边界那套保持一致。
  */
@@ -10,6 +10,7 @@ import { wgs84ToGcj02 } from "../geo/gcj02";
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
 import { lngSpanOfRings } from "../geo/wrap";
 import { decimateRing } from "./lod";
+import { hasCoastStroke } from "./coastStroke";
 
 export interface WorldCountry {
   name: string;
@@ -24,11 +25,14 @@ export interface WorldCountry {
   latMin: number;
   latMax: number;
   path: Path2D;
+  strokePath: Path2D;
   /** GCJ-02 度坐标环（球模式用） */
   rings: number[][];
+  strokeRings: number[][];
   /** 每个环的包围盒（与 rings 同序）：俄罗斯一国 1.2 万点，人只看到远东时
    *  其余环的 trace 全是白烧——靠它把视口外的环整条跳过 */
   ringBoxes: number[][];
+  strokeRingBoxes: number[][];
 }
 
 export interface WorldOutline {
@@ -43,6 +47,10 @@ export interface WorldOutline {
    *  旧格式数据没有这一档时为空数组，调用方回退到 landRings。 */
   landLodRings: number[][];
   landLodBoxes: number[][];
+  landStrokeRings: number[][];
+  landStrokeBoxes: number[][];
+  landLodStrokeRings: number[][];
+  landLodStrokeBoxes: number[][];
   /** 底图精度等级（110 / 10）：10m 时不再需要「110m 换 10m」的 LOD 补丁 */
   precision: number;
   countries: WorldCountry[];
@@ -71,12 +79,12 @@ export function dropWorldOutline(precision: number) {
 const caches = new Map<number, WorldOutline>();
 const loadingBy = new Map<number, Promise<WorldOutline | null>>();
 
-function buildRings(rings: number[][], path: Path2D | null, out?: number[][]) {
+function buildRings(rings: number[][], path: Path2D | null, out?: number[][], convert = true) {
   for (const ring of rings || []) {
     if (!Array.isArray(ring) || ring.length < 6) continue;
     const conv: number[] = [];
     for (let i = 0; i < ring.length; i += 2) {
-      const [lng, lat] = wgs84ToGcj02(ring[i], ring[i + 1]);
+      const [lng, lat] = convert ? wgs84ToGcj02(ring[i], ring[i + 1]) : [ring[i], ring[i + 1]];
       conv.push(lng, lat);
       if (path) {
         const x = lngToWorldX(lng, 0);
@@ -107,6 +115,25 @@ function ringBox(ring: number[]): [number, number, number, number] {
   return [minX, minY, maxX, maxY];
 }
 
+function strokePathOf(rings: number[][]): Path2D {
+  const path = new Path2D();
+  for (const ring of rings) {
+    if (!hasCoastStroke(ring)) continue;
+    for (let i = 0; i < ring.length; i += 2) {
+      const x = lngToWorldX(ring[i], 0);
+      const y = latToWorldY(Math.max(-89.9, Math.min(89.9, ring[i + 1])), 0);
+      if (i === 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+    }
+    path.closePath();
+  }
+  return path;
+}
+
+function strokeRingBoxes(rings: number[][]): number[][] {
+  return rings.filter(hasCoastStroke).map(ringBox);
+}
+
 /** 外国一级行政区：一个国家一条合并路径
  *
  *  为什么不逐个要素存：全球 4000+ 个一级区，逐个 stroke 会把渲染拖垮。
@@ -117,8 +144,10 @@ export interface WorldAdmin1Country {
   name: string;
   /** 全部一级区的边界合并路径（平面模式用） */
   path: Path2D;
+  strokePath: Path2D;
   /** 合并后的度坐标环（球模式用） */
   rings: number[][];
+  strokeRings: number[][];
   /** [minLng, minLat, maxLng, maxLat] —— 视口裁剪用。
    *  跨 ±180° 的国家（俄罗斯/美国/新西兰/斐济）这个盒子是 [-180, 180]，
    *  取最短差值会算成 0° 跨度 —— 判宽与取景一律改用 centerLng/halfSpanLng */
@@ -134,12 +163,15 @@ export interface WorldAdmin1Country {
   areas: WorldAdmin1Area[];
   /** 10m 环的抽稀版（0.02° ≈ 2.2km）：世界层 LOD 用，点数约为全量的 1/3 */
   midRings: number[][];
+  midStrokeRings: number[][];
   /** 抽稀版的 Path2D（平面模式直接 stroke，不用逐帧建路径） */
   midPath: Path2D;
+  midStrokePath: Path2D;
   /** 抽稀后的总点数：世界层 LOD 的预算用（最宽的国家先上，点数吃满就停） */
   midPts: number;
   /** 全量环的包围盒（与 rings 同序）：球面描边按视口逐环裁剪用 */
   ringBoxes: number[][];
+  strokeRingBoxes: number[][];
 }
 
 export interface WorldAdmin1Area {
@@ -157,6 +189,7 @@ export interface WorldAdmin1Area {
   /** 面积代理（包围盒，度²）：标注优先级，大的先占位 */
   weight: number;
   rings: number[][];
+  strokeRings: number[][];
 }
 
 export interface WorldAdmin1 {
@@ -165,6 +198,7 @@ export interface WorldAdmin1 {
   countries: WorldAdmin1Country[];
   /** 单个一级区的 Path2D 缓存（聚焦到某个区时才建） */
   areaPaths: Map<string, Path2D>;
+  strokeAreaPaths: Map<string, Path2D>;
 }
 
 let a1Cache: WorldAdmin1 | null = null;
@@ -192,6 +226,7 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
         if (c.n === "Antarctica") continue;
         const path2d = new Path2D();
         const rings: number[][] = [];
+        const strokeRings: number[][] = [];
         const areas: WorldAdmin1Area[] = [];
         let minX = 999, maxX = -999, minY = 999, maxY = -999;
 
@@ -199,7 +234,9 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
           const areaRings: number[][] = [];
           buildRings(a.rings || [], path2d, areaRings);
           if (!areaRings.length) continue;
+          const areaStrokeRings = areaRings.filter(hasCoastStroke);
           for (const r of areaRings) rings.push(r);
+          strokeRings.push(...areaStrokeRings);
           const box = (a.b as [number, number, number, number]) ?? [-180, -90, 180, 90];
           minX = Math.min(minX, box[0]);
           maxY = Math.max(maxY, box[3]);
@@ -228,6 +265,7 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
             anchor,
             weight: Math.max(1e-6, (box[2] - box[0]) * (box[3] - box[1])),
             rings: areaRings,
+            strokeRings: areaStrokeRings,
           });
         }
         if (!areas.length) continue;
@@ -240,12 +278,17 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
         buildRings(
           rings.map((r) => decimateRing(r)),
           midPath,
-          midRings
+          midRings,
+          false
         );
+        const midStrokeRings = midRings.filter(hasCoastStroke);
+        const midStrokePath = strokePathOf(midStrokeRings);
         byCountry.set(c.n, {
           name: c.n,
           path: path2d,
+          strokePath: strokePathOf(strokeRings),
           rings,
+          strokeRings,
           box: [minX, minY, maxX, maxY],
           centerLng: span.centerLng,
           halfSpanLng: span.halfSpanLng,
@@ -253,14 +296,17 @@ export async function loadWorldAdmin1(app: App): Promise<WorldAdmin1 | null> {
           latMax: span.latMax,
           areas,
           midRings,
+          midStrokeRings,
           midPath,
+          midStrokePath,
           midPts: midRings.reduce((n, r) => n + r.length / 2, 0),
           ringBoxes: rings.map(ringBox),
+          strokeRingBoxes: strokeRingBoxes(rings),
         });
       }
 
       const countries = [...byCountry.values()].sort((a, b) => a.name.localeCompare(b.name, "en"));
-      a1Cache = { byCountry, countries, areaPaths: new Map() };
+      a1Cache = { byCountry, countries, areaPaths: new Map(), strokeAreaPaths: new Map() };
       return a1Cache;
     } catch (e) {
       console.error("[fangyu] 世界一级行政区加载失败", e);
@@ -277,7 +323,7 @@ export function admin1AreaPath(
   admin1: WorldAdmin1,
   country: string,
   areaName: string
-): { area: WorldAdmin1Area; path: Path2D } | null {
+): { area: WorldAdmin1Area; path: Path2D; strokePath: Path2D } | null {
   const c = admin1.byCountry.get(country);
   if (!c) return null;
   const area = c.areas.find((a) => a.name === areaName);
@@ -296,7 +342,12 @@ export function admin1AreaPath(
     }
     admin1.areaPaths.set(area.key, p);
   }
-  return { area, path: p };
+  let strokePath = admin1.strokeAreaPaths.get(area.key);
+  if (!strokePath) {
+    strokePath = strokePathOf(area.strokeRings);
+    admin1.strokeAreaPaths.set(area.key, strokePath);
+  }
+  return { area, path: p, strokePath };
 }
 
 /** 加载失败的报错只打一次：syncWorldPrecision 每帧都会调 loadWorldOutline，
@@ -333,12 +384,15 @@ export async function loadWorldOutline(app: App, precision = 110): Promise<World
       }
       buildRings(landInput, land, landRings);
       const landBoxesOut = landInputBoxes;
+      const landStrokeRings = landRings.filter(hasCoastStroke);
+      const landStrokeBoxes = landRings.flatMap((ring, i) => hasCoastStroke(ring) ? [landBoxesOut[i]] : []);
 
       const countries: WorldCountry[] = [];
       for (const c of data.countries || []) {
         const p = new Path2D();
         const rings: number[][] = [];
         buildRings(c.rings, p, rings);
+        const strokeRings = rings.filter(hasCoastStroke);
         const span = lngSpanOfRings(rings);
         countries.push({
           name: c.n,
@@ -348,8 +402,11 @@ export async function loadWorldOutline(app: App, precision = 110): Promise<World
           latMin: span.latMin,
           latMax: span.latMax,
           path: p,
+          strokePath: strokePathOf(strokeRings),
           rings,
+          strokeRings,
           ringBoxes: rings.map(ringBox),
+          strokeRingBoxes: strokeRingBoxes(rings),
         });
       }
       const byName = new Map<string, WorldCountry>();
@@ -370,12 +427,18 @@ export async function loadWorldOutline(app: App, precision = 110): Promise<World
         }
         buildRings(lodRings, null, landLodRings);
       }
+      const landLodStrokeRings = landLodRings.filter(hasCoastStroke);
+      const landLodStrokeBoxes = landLodRings.flatMap((ring, i) => hasCoastStroke(ring) ? [landLodBoxes[i]] : []);
       const built: WorldOutline = {
         land,
         landRings,
         landBoxes: landBoxesOut,
         landLodRings,
         landLodBoxes,
+        landStrokeRings,
+        landStrokeBoxes,
+        landLodStrokeRings,
+        landLodStrokeBoxes,
         precision: data.precision ?? precision,
         countries,
         byName,

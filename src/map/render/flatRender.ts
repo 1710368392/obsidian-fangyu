@@ -4,11 +4,11 @@ import { OutlineLevels } from "../../settings";
 import { Outline } from "../outline";
 import { Admin2Data, Admin3Block } from "../remoteOutline";
 import { MIN_PROVINCE_PX, MODERN_YEAR } from "../lod";
-import { BORDER_ADMIN1, BORDER_ADMIN2, COAST_CN, COAST_WORLD, HALO, LAND, SEA, admin1Border } from "../palette";
+import { BORDER_CORE_WIDTH, LAND, SEA, admin1Border, borderLevelAlpha } from "../palette";
 import { visibleAdmin1Countries } from "../admin1";
 import { countryZh } from "../countryNames";
 import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
-import { WorldAdmin2 } from "../worldAdmin2";
+import { WorldAdmin2, foreignAdmin2VisibleAt } from "../worldAdmin2";
 import { drawSouthSeaInset } from "../inset";
 import { drawTerrainLayers, type TerrainLayer } from "./terrain";
 import { drawWaterFlat, type WaterData } from "./water";
@@ -35,8 +35,9 @@ export interface FlatRenderCtx {
   readonly worldLoading: boolean;
   readonly worldAdmin1: WorldAdmin1 | null;
   readonly worldAdmin1Loading: boolean;
-  readonly worldAdmin2: WorldAdmin2 | null;
-  readonly worldAdmin2For: string;
+  readonly worldAdmin2: ReadonlyMap<string, WorldAdmin2>;
+  readonly foreignAdmin2Countries: readonly WorldAdmin1Country[];
+  readonly foreignAdmin2BudgetOk: boolean;
   readonly admin2: Admin2Data | null;
   readonly admin2Loading: boolean;
   readonly admin3: Admin3Block[] | null;
@@ -71,7 +72,7 @@ export interface FlatRenderCtx {
   ensureWorldAdmin2(country: string): void;
   ensureAdmin2(): void;
   ensureAdmin3(): void;
-  landTier(wd: WorldOutline): { rings: number[][]; boxes: number[][] };
+  landTier(wd: WorldOutline): { rings: number[][]; boxes: number[][]; strokeRings: number[][]; strokeBoxes: number[][] };
   lodCountries(
     mode: "flat" | "globe",
     centerLng: number,
@@ -80,7 +81,7 @@ export interface FlatRenderCtx {
     onScreen: (c: WorldAdmin1Country) => boolean
   ): WorldAdmin1Country[];
   centerOnScreen(lng: number, lat: number): boolean;
-  foreignArea(country: string, areaName: string): { area: WorldAdmin1Area; path: Path2D } | null;
+  foreignArea(country: string, areaName: string): { area: WorldAdmin1Area; path: Path2D; strokePath: Path2D } | null;
   drawGraticule(ctx: CanvasRenderingContext2D): void;
   drawScaleBar(ctx: CanvasRenderingContext2D, alignRight?: boolean): void;
   /** 大洋 / 大洲标题：档位互斥，只有一档有 alpha */
@@ -91,6 +92,7 @@ export interface FlatRenderCtx {
   drawChinaAdmin3Labels(ctx: CanvasRenderingContext2D): void;
   drawForeignLabels(ctx: CanvasRenderingContext2D, areas: WorldAdmin1Area[]): void;
   drawWorldForeignLabels(ctx: CanvasRenderingContext2D): void;
+  drawWorldForeignAdmin2Labels(ctx: CanvasRenderingContext2D): void;
   reportTile(z: number, drawn: number, missing: number): void;
 }
 
@@ -140,8 +142,9 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     const prov = p.outline?.provinces.find((x) => x.name === fa);
     const foreignArea = fc && fc !== "中国" ? p.foreignArea(fc, fa) : undefined;
     const path = prov?.path ?? foreignArea?.path;
+    const strokePath = prov?.strokePath ?? foreignArea?.strokePath;
     if (p.graticuleOn) p.drawGraticule(ctx);
-    if (path) {
+    if (path && strokePath) {
       for (const k of copies) {
         ctx.save();
         ctx.translate(ox + k * TILE * scale, oy);
@@ -149,17 +152,20 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.lineJoin = "round";
         ctx.fillStyle = LAND;
         if (p.landOn) ctx.fill(path, "evenodd");
-        ctx.strokeStyle = COAST_CN;
-        ctx.lineWidth = 0.9 * p.unit / scale;
-        ctx.stroke(path);
+        const outlineAlpha = Math.max(lv.country / 0.70, lv.admin1 / 0.46);
+        if (outlineAlpha > 0.004) {
+          ctx.strokeStyle = admin1Border(borderLevelAlpha(outlineAlpha, 1));
+          ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+          if (strokePath) ctx.stroke(strokePath);
+        }
         // 省内还想看市/县界：裁剪在省的范围里，省外的不会漏出来
         if (lv.admin3 && p.admin3) {
           const pr = p.admin3.find((x) => x.name === fa);
           if (pr) {
             ctx.save();
-            ctx.clip(path, "evenodd");
-            ctx.strokeStyle = admin1Border(0.18);
-            ctx.lineWidth = 0.5 * p.unit / scale;
+            ctx.clip(strokePath, "evenodd");
+            ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin3, 0.18));
+            ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
             ctx.stroke(pr.path);
             ctx.restore();
           }
@@ -168,9 +174,9 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
           if (!p.admin2 && !p.admin2Loading) p.ensureAdmin2();
           if (p.admin2) {
             ctx.save();
-            ctx.clip(path, "evenodd");
-            ctx.strokeStyle = admin1Border(0.3);
-            ctx.lineWidth = 0.8 * p.unit / scale;
+            ctx.clip(strokePath, "evenodd");
+            ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin2, 0.24));
+            ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
             ctx.stroke(p.admin2.path);
             ctx.restore();
           }
@@ -191,8 +197,9 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     if (!p.worldAdmin1 && !p.worldAdmin1Loading) p.ensureWorldAdmin1();
     const fc1 = p.worldAdmin1?.byCountry.get(fc);
     const shell = fc1?.areas?.length ? fc1.path : c?.path;
+    const strokeShell = fc1?.areas?.length ? fc1.strokePath : c?.strokePath;
     if (p.graticuleOn) p.drawGraticule(ctx);
-    if (c && shell) {
+    if (c && shell && strokeShell) {
       for (const k of copies) {
         ctx.save();
         ctx.translate(ox + k * TILE * scale, oy);
@@ -202,29 +209,28 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         ctx.fillStyle = LAND;
         if (p.landOn) ctx.fill(shell, "evenodd");
         if (lv.country) {
-          ctx.strokeStyle = COAST_CN;
-          ctx.lineWidth = 0.9 * p.unit / scale;
-          ctx.stroke(shell);
+          ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.country, 0.70));
+          ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+          if (strokeShell) ctx.stroke(strokeShell);
         }
         if (fc1 && lv.admin1) {
           ctx.save();
-          ctx.clip(shell, "evenodd");
-          ctx.strokeStyle = "rgba(120,113,98,0.55)";
-          ctx.lineWidth = 1.1 * p.unit / scale;
-          ctx.stroke(fc1.path);
+          ctx.clip(strokeShell, "evenodd");
+          ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin1, 0.46));
+          ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+          ctx.stroke(fc1.strokePath);
           ctx.restore();
         }
         // 外国二级区：按单元路径画，视口粗筛掉大半（加拿大/俄罗斯这类大包）
-        if (lv.admin2 && p.zoom >= 5.5) {
+        if (lv.admin2 > 0.004) {
           p.ensureWorldAdmin2(fc);
-          const a2 = p.worldAdmin2For === fc ? p.worldAdmin2 : null;
-          // ADM3 包（欧洲小国等）单元很密，放大到 z7.2 再画，避免中等缩放的头发丝
-          const minZ = a2?.level === 3 ? 7.2 : 5.5;
+          const a2 = p.worldAdmin2.get(fc) ?? null;
+          const minZ = a2?.level === 3 ? 7.6 : 7.3;
           if (a2 && p.zoom >= minZ) {
             ctx.save();
-            ctx.clip(shell, "evenodd");
-            ctx.strokeStyle = BORDER_ADMIN2;
-            ctx.lineWidth = 0.6 * p.unit / scale;
+            ctx.clip(strokeShell, "evenodd");
+            ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin2, 0.24));
+            ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
             if (copies.length === 1) {
               // 视口经纬度粗筛（多拷贝时几何会平移，直接画全量，不省这点）
               const cw = p.w / 2 / scale;
@@ -295,16 +301,17 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
   // 详细度只控制界线：全关时陆地与地形仍要铺底
   const lv0 = p.levels;
 
-  // 世界底：洲（陆地轮廓）与国（国界）。中国另有更精确的一套，画在它上面。
+  // 世界底：洲（陆地轮廓）与国（国界）。中国省界另用 DataV，国界走通用层。
   // 不设 zoom 上限：z>7 原来整层关掉（默认放大只看中国，外国交给空白），
   // 2026-10-24 用户反馈外国深层缩放「渲染失效」——视口逐环裁剪让深层缩放
   // 只 trace 画得见的几环，10m 底图全程跟着画
   let frameLand: Path2D | null = null;
+  let frameStrokeLand: Path2D | null = null;
   if (!p.currentWorld && !fc) {
     if (!p.world && !p.worldLoading) p.ensureWorld();
     const wd = p.world;
     if (wd) {
-      // 视口范围，用来裁剪 176 个国家（经度用最短差值，跨日界线的国家不误裁）
+      // 视口范围，用来裁剪 177 个国家（经度用最短差值，跨日界线的国家不误裁）
       const halfLng = p.w / 2 / pxPerDeg;
       const zs = Math.pow(2, p.zoom);
       const maxLat = worldYToLat(latToWorldY(p.center.lat, 0) - p.h / 2 / zs, 0);
@@ -313,15 +320,17 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
       // 陆地不再整份 Path2D 每帧 fill（10m 全份 ~12 万点，光走路径就不够快）：
       // 用档位环按视口现场拼一条（可见环只有几千点），所有拷贝共用同一条
       // path——拷贝差异只是 ctx 平移，几何是同一份世界坐标
-      const { rings: landRings, boxes: landBoxes } = p.landTier(wd);
-      frameLand = new Path2D();
-      if (landBoxes.length === landRings.length) {
+      const { rings: landRings, boxes: landBoxes, strokeRings, strokeBoxes } = p.landTier(wd);
+      const appendLand = (target: Path2D, rings: number[][], boxes: number[][]) => {
+        if (boxes.length !== rings.length) {
+          target.addPath(wd.land);
+          return;
+        }
         const pxPerDegEq = (256 * Math.pow(2, p.zoom)) / 360;
-        for (let i = 0; i < landRings.length; i++) {
-          const b = landBoxes[i] as [number, number, number, number];
+        for (let i = 0; i < rings.length; i++) {
+          const b = boxes[i] as [number, number, number, number];
           if (!lngBoxVisible(p.center.lng, halfLng, b)) continue;
           if (b[3] < minLat || b[1] > maxLat) continue;
-          // 亚像素环跳过（同球面：两条边都不可见才跳，短边判会误杀细长岛）
           if (Math.max(b[2] - b[0], b[3] - b[1]) < 8) {
             const latEdge = Math.min(Math.abs(b[1]), Math.abs(b[3]));
             const cosMax = Math.max(0.25, Math.cos(Math.min(88, latEdge) * DEG));
@@ -329,19 +338,20 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
             const pxLat = (b[3] - b[1]) * pxPerDegEq;
             if (Math.max(pxLng, pxLat) < 1.5) continue;
           }
-          const ring = landRings[i];
+          const ring = rings[i];
           for (let j = 0; j * 2 < ring.length; j++) {
             const x = lngToWorldX(ring[j * 2], 0);
-            // 南极环有真正的 ±90° 顶点，Mercator 会算出 ±Infinity（见 worldOutline.buildRings）
             const y = latToWorldY(Math.max(-89.9, Math.min(89.9, ring[j * 2 + 1])), 0);
-            if (j === 0) frameLand.moveTo(x, y);
-            else frameLand.lineTo(x, y);
+            if (j === 0) target.moveTo(x, y);
+            else target.lineTo(x, y);
           }
-          frameLand.closePath();
+          target.closePath();
         }
-      } else {
-        frameLand.addPath(wd.land);
-      }
+      };
+      frameLand = new Path2D();
+      appendLand(frameLand, landRings, landBoxes);
+      frameStrokeLand = new Path2D();
+      appendLand(frameStrokeLand, strokeRings, strokeBoxes);
 
       for (const k of copies) {
         ctx.save();
@@ -352,16 +362,13 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
         if (p.landOn) ctx.fill(frameLand, "evenodd");
 
         if (lv0.continent) {
-          ctx.save();
-          ctx.globalAlpha = 0.65;
-          ctx.strokeStyle = COAST_WORLD;
-          ctx.lineWidth = 0.75 * p.unit / scale;
-          ctx.stroke(frameLand);
-          ctx.restore();
+          ctx.strokeStyle = admin1Border(borderLevelAlpha(lv0.continent, 1));
+          ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+          if (frameStrokeLand) ctx.stroke(frameStrokeLand);
         }
         if (lv0.country) {
-          ctx.strokeStyle = admin1Border(0.7);
-          ctx.lineWidth = 1.3 * p.unit / scale;
+          ctx.strokeStyle = admin1Border(borderLevelAlpha(lv0.country, 0.70));
+          ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
           // F2 世界层 LOD（平面）：够宽的国家换 10m 抽稀 Path2D（现成的，几乎免费）。
           // 底图本身已是 10m 时补丁歇菜（与球面同一判据）
           const lodList = (wd.precision ?? 110) <= 10
@@ -372,28 +379,20 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
           const lodNames = new Set(lodList.map((c) => c.name));
           for (const c of wd.countries) {
             if (lodNames.has(c.name)) continue;
-            // 中国由下面 DataV 分支覆盖（与球面同一跳过理由）
-            if (c.name === "China" && p.outline) continue;
             const [, b, , y2] = c.box;
             if (!lngBoxVisible(p.center.lng, halfLng, c.box)) continue;
             if (y2 < minLat || b > maxLat) continue;
-            ctx.strokeStyle = HALO;
-            ctx.lineWidth = 1.9 * p.unit / scale;
-            ctx.stroke(c.path);
-            ctx.strokeStyle = BORDER_ADMIN1;
-            ctx.lineWidth = 1.3 * p.unit / scale;
-            ctx.stroke(c.path);
+            ctx.strokeStyle = admin1Border(borderLevelAlpha(lv0.country, 0.70));
+            ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+            ctx.stroke(c.strokePath);
           }
           for (const c of lodList) {
             ctx.fillStyle = LAND;
             if (p.landOn) ctx.fill(c.midPath, "evenodd");
             if (lv0.country) {
-              ctx.strokeStyle = HALO;
-              ctx.lineWidth = 1.9 * p.unit / scale;
-              ctx.stroke(c.midPath);
-              ctx.strokeStyle = admin1Border(0.7);
-              ctx.lineWidth = 1.3 * p.unit / scale;
-              ctx.stroke(c.midPath);
+              ctx.strokeStyle = admin1Border(borderLevelAlpha(lv0.country, 0.70));
+              ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+              ctx.stroke(c.midStrokePath);
             }
           }
         }
@@ -495,14 +494,20 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
     ctx.scale(scale, scale);
     ctx.lineJoin = "round";
 
+    if (fc === "中国" && lv.country > 0.004) {
+      ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.country, 0.70));
+      ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+      ctx.stroke(o.countryStrokePath);
+    }
+
     if (lv.admin1) {
-      ctx.strokeStyle = BORDER_ADMIN1;
-      ctx.lineWidth = 0.85 * p.unit / scale;
+      ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin1, 0.46));
+      ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
       // R5.1：合并成一条 Path2D（34 → 1 次 stroke），按 outline 对象缓存
       let merged = mergedProvincePaths.get(o);
       if (!merged) {
         merged = new Path2D();
-        for (const prov of o.provinces) merged.addPath(prov.path);
+        for (const prov of o.provinces) merged.addPath(prov.strokePath);
         mergedProvincePaths.set(o, merged);
       }
       ctx.stroke(merged);
@@ -521,23 +526,51 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
           pxPerDeg,
         });
         if (list.length) {
-          ctx.strokeStyle = BORDER_ADMIN1;
-          ctx.lineWidth = 0.85 * p.unit / scale;
-          for (const c of list) ctx.stroke(c.path);
+          ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin1, 0.46));
+          ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+          for (const c of list) ctx.stroke(c.strokePath);
         }
       }
     }
 
+    // 外国市界：全球视图按可见国家懒加载；过密国家回退一级界。
+    if (lv.admin2 > 0.004 && !fc && !p.rotating && p.foreignAdmin2BudgetOk) {
+      const cw = p.w / 2 / scale;
+      const ch = p.h / 2 / scale;
+      const cx = lngToWorldX(p.center.lng, 0);
+      const cy = latToWorldY(p.center.lat, 0);
+      const west = worldXToLng(cx - cw, 0) - 2;
+      const east = worldXToLng(cx + cw, 0) + 2;
+      const north = worldYToLat(cy - ch, 0) + 2;
+      const south = worldYToLat(cy + ch, 0) - 2;
+      for (const c of p.foreignAdmin2Countries) {
+        const a2 = p.worldAdmin2.get(c.name);
+        if (!a2 || !foreignAdmin2VisibleAt(a2.level, a2.units.length, p.zoom)) continue;
+        ctx.save();
+        ctx.clip(c.strokePath, "evenodd");
+        ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin2, 0.24));
+        ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
+        for (const u of a2.units) {
+          const b = u.box;
+          if (copies.length === 1 && (b[2] < west || b[0] > east || b[3] < south || b[1] > north)) continue;
+          ctx.stroke(u.path);
+        }
+        ctx.restore();
+      }
+    }
+
     // 县级：按省分块 + 视口裁剪，只画看得见的省
-    if (lv.admin3 && p.zoom >= 7.4 && !p.rotating) {
+    if (lv.admin3 > 0.004 && !p.rotating) {
       if (!p.admin3 && !p.admin3Loading) p.ensureAdmin3();
       if (p.admin3) {
         const halfLng3 = p.w / 2 / pxPerDeg;
         const zs3 = Math.pow(2, p.zoom);
         const maxLat3 = worldYToLat(latToWorldY(p.center.lat, 0) - p.h / 2 / zs3, 0);
         const minLat3 = worldYToLat(latToWorldY(p.center.lat, 0) + p.h / 2 / zs3, 0);
-        ctx.strokeStyle = admin1Border(0.18);
-        ctx.lineWidth = 0.5 * p.unit / scale;
+        ctx.save();
+        ctx.clip(o.countryStrokePath, "evenodd");
+        ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin3, 0.18));
+        ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
         for (const pr of p.admin3) {
           const [, b, , y2] = pr.box;
           if (!lngBoxVisible(p.center.lng, halfLng3, pr.box)) continue;
@@ -546,32 +579,23 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
           if ((pr.box[2] - pr.box[0]) * pxPerDeg < MIN_PROVINCE_PX) continue;
           ctx.stroke(pr.path);
         }
+        ctx.restore();
       }
     }
 
-    // 市级：内置离线包；z<5.5 画了也是糊成一团，z≥9 让位给区县界
-    if (lv.admin2 && p.zoom >= 5.5 && p.zoom < 9) {
+    // 市级：随自动信息档淡入，县档后退成淡参照。
+    if (lv.admin2 > 0.004) {
       if (!p.admin2 && !p.admin2Loading) p.ensureAdmin2();
       if (p.admin2) {
-        ctx.strokeStyle = BORDER_ADMIN2;
-        ctx.lineWidth = 0.6 * p.unit / scale;
+        ctx.save();
+        ctx.clip(o.countryStrokePath, "evenodd");
+        ctx.strokeStyle = admin1Border(borderLevelAlpha(lv.admin2, 0.24));
+        ctx.lineWidth = BORDER_CORE_WIDTH * p.unit / scale;
         ctx.stroke(p.admin2.path);
+        ctx.restore();
       }
     }
 
-    // 海岸线：只保留一层低对比细线，白衬底会在海面形成锯齿灰边。
-    ctx.save();
-    ctx.globalAlpha = 0.75;
-    if (lv.country) {
-      ctx.strokeStyle = COAST_CN;
-      ctx.lineWidth = 0.85 * p.unit / scale;
-      ctx.stroke(o.country);
-    } else if (lv.admin1) {
-      ctx.strokeStyle = COAST_CN;
-      ctx.lineWidth = 0.8 * p.unit / scale;
-      ctx.stroke(o.country);
-    }
-    ctx.restore();
     ctx.restore();
   }
 
@@ -588,9 +612,12 @@ export function renderFlat(ctx: CanvasRenderingContext2D, p: FlatRenderCtx): voi
       p.drawCountryLabels(ctx);
       p.drawProvinceLabels(ctx);
       // G3：市名 / 区县名跟着「市」「县」档走，数据是内置离线包
-      if (lv.admin2 && p.zoom >= 5.5) p.drawChinaAdmin2Labels(ctx);
-      if (lv.admin3 && p.zoom >= 7.4) p.drawChinaAdmin3Labels(ctx);
-      if (lv.admin1 && !fc) p.drawWorldForeignLabels(ctx);
+      if (lv.admin2 > 0.004) {
+        p.drawChinaAdmin2Labels(ctx);
+        if (!fc) p.drawWorldForeignAdmin2Labels(ctx);
+      }
+      if (lv.admin3 > 0.004) p.drawChinaAdmin3Labels(ctx);
+      if (lv.admin1 > 0.004 && !fc) p.drawWorldForeignLabels(ctx);
     }
   }
 

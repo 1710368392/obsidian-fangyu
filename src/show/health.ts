@@ -49,8 +49,10 @@ export interface HealthInput {
   memberExists: (path: string) => boolean;
   /** 索引里记下的非法 `存在:` 段（多段写法里某段读不出来） */
   existIssues?: ExistIssue[];
-  /** 索引里记下的坐标解析失败 / 越界 */
+  /** 索引里记下的坐标解析失败 / 越界 / 疑似经纬颠倒 */
   placeIssues?: PlaceCoordIssue[];
+  /** `名称沿革:` / `出处沿革:` 里写坏的条目（坏条已跳过，其余照常生效） */
+  chronicleIssues?: Array<{ path: string; field: "名称沿革" | "出处沿革"; index: number; segment: string; reason: string }>;
 }
 
 export interface HealthReport {
@@ -104,19 +106,37 @@ export function checkHealth(input: HealthInput): HealthReport {
     });
   }
 
-  // 坐标读不出来 / 越界：这些点不会上图，必须逐条报出来，否则就是「无声消失」。
+  // 坐标读不出来 / 越界 / 经纬颠倒：前两种点直接不上图，第三种能读通但多半写反了。
   for (const it of input.placeIssues ?? []) {
     const where = it.index >= 0 ? `地点: 第 ${it.index + 1} 项` : "坐标";
     add({
-      severity: it.reason === "out-of-range" ? "warn" : "error",
+      severity: it.reason === "swapped" ? "info" : it.reason === "out-of-range" ? "warn" : "error",
       category: "坐标",
-      title: `${where}读不出来：${clip(it.raw, 24)}`,
+      title:
+        it.reason === "swapped"
+          ? `${where}疑似经纬颠倒：${clip(it.raw, 24)}`
+          : `${where}读不出来：${clip(it.raw, 24)}`,
       detail:
-        it.reason === "out-of-range"
-          ? "数值超过纬度 ±90 / 经度 ±180，这一条不会上图。"
-          : "读不出两个数，这一条不会上图；检查逗号两侧是否都是数字。",
+        it.reason === "swapped"
+          ? "第一个数超过 ±90，已按「经度在前」自动读入；建议把纬度写在前面，免得别的工具读错。"
+          : it.reason === "out-of-range"
+            ? "数值超过纬度 ±90 / 经度 ±180，这一条不会上图。"
+            : "读不出两个数，这一条不会上图；检查逗号两侧是否都是数字。",
       path: it.path,
       kind: "coord",
+      ref: it.path,
+    });
+  }
+
+  // 沿革规则写坏：坏条已跳过，其余照常；这里只报原文与原因，不替用户改。
+  for (const it of input.chronicleIssues ?? []) {
+    add({
+      severity: "warn",
+      category: "沿革",
+      title: `${it.field} 第 ${it.index} 条有问题：${clip(it.segment, 24)}`,
+      detail: `${it.reason}。这一条已跳过，其余规则照常生效。`,
+      path: it.path,
+      kind: "place",
       ref: it.path,
     });
   }

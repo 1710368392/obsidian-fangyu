@@ -13,6 +13,7 @@ import { clamp } from "../geo/mercator";
 import { applyPaletteTheme } from "../map/palette";
 import { effectiveRangeAt } from "../show/effectiveRange";
 import { globeRadius } from "../map/globe";
+import { boundaryLevelsAt } from "../map/lod";
 import type { GlobeQuaternion } from "../map/globeOrientation";
 import { formatSpan } from "../core/geo/year";
 import { countryZh } from "../map/countryNames";
@@ -225,9 +226,9 @@ export class Exporters {
     return path;
   }
 
-  /** 屏幕当前该用哪套图面色板（导出结束要还原到它，不能写死 classic） */
-  private screenPalette(): "blueprint" | "dark" {
-    return document.body.classList.contains("theme-dark") ? "dark" : "blueprint";
+  /** 屏幕固定使用图纸配色，导出结束后还原到它。 */
+  private screenPalette(): "blueprint" {
+    return "blueprint";
   }
 
   /** 图版页脚的出处行：底图来源 */
@@ -863,8 +864,8 @@ export class Exporters {
     }
     if (this.host.basemap !== "outline") return;
     if (!this.host.outline) await this.host.ensureOutline();
-    const lv = this.host.plugin.settings.outlineLevels;
-    if (lv.continent || lv.country) await this.host.ensureWorld();
+    const lv = boundaryLevelsAt(this.host.zoom, this.host.plugin.settings.outlineEnabled);
+    if (lv.continent > 0.004 || lv.country > 0.004) await this.host.ensureWorld();
   }
 
   async exportSnapshot(): Promise<string> {

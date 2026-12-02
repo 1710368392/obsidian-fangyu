@@ -163,6 +163,25 @@ export function markerRadius(weight: number, size?: number): number {
   return size ?? Math.max(MARKER.radiusMin, Math.min(MARKER.radiusMax, MARKER.radiusBase + MARKER.radiusPerWeight * weight));
 }
 
+/** 绘制、命中与名字避让共用的标点几何：状态放大、球面缩放和图标白盘只算一次。 */
+export function markerGeometry(
+  weight: number,
+  size?: number,
+  scale = 1,
+  stateGrow = 0,
+  hoverGrow = 0,
+  hasIcon = false
+): { r: number; discR: number; outerR: number } {
+  const r = (markerRadius(weight, size) + stateGrow + hoverGrow) * scale;
+  const discR = hasIcon ? Math.max(r * MARKER.discRatio, MARKER.iconMinGlyph / MARKER.glyphRatio) : 0;
+  return { r, discR, outerR: Math.max(r, discR) };
+}
+
+/** 本帧实际聚合档：播放、年份过滤和显式散点态一律返回 0。 */
+export function markerTierFor(tier: number, playing: boolean, year: number | null): number {
+  return tier > 0 && !playing && year == null ? tier : 0;
+}
+
 /** 权重 → 名字字号 px；`size` 给了就用它（钳在 [sizeMinPoint, sizeMaxPoint]）。 */
 export function labelSize(weight: number, size?: number): number {
   if (size != null) return Math.max(LABEL.sizeMinPoint, Math.min(LABEL.sizeMaxPoint, size));

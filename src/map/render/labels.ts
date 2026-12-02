@@ -5,9 +5,11 @@ import { countryZh } from "../countryNames";
 import { Outline } from "../outline";
 import { AdminUnit } from "../remoteOutline";
 import { SmallCountry } from "../smallCountries";
-import { WorldAdmin1, WorldAdmin1Area, WorldOutline } from "../worldOutline";
+import { WorldAdmin1, WorldAdmin1Area, WorldAdmin1Country, WorldOutline } from "../worldOutline";
+import { WorldAdmin2, foreignAdmin2VisibleAt } from "../worldAdmin2";
 import {
   CountryLabelItem,
+  LABEL_SANS,
   ViewFrame,
   drawCountryLabels as paintCountryLabels,
   drawForeignLabels as paintForeignLabels,
@@ -28,6 +30,9 @@ export interface LabelRenderCtx {
   readonly outline: Outline | null;
   readonly world: WorldOutline | null;
   readonly worldAdmin1: WorldAdmin1 | null;
+  readonly worldAdmin2: ReadonlyMap<string, WorldAdmin2>;
+  readonly foreignAdmin2Countries: readonly WorldAdmin1Country[];
+  readonly foreignAdmin2BudgetOk: boolean;
   /** 110m 底图缺收的小国兜底；null = 未加载（不画点，不影响其余注记） */
   readonly smallCountries: SmallCountry[] | null;
   /** 中国地级市单元（离线包，已按面积降序）；null = 未加载 */
@@ -64,6 +69,7 @@ export function renderProvinceLabels(ctx: CanvasRenderingContext2D, p: LabelRend
     tierMix: p.labelMix,
     placed: p.placed,
     alpha: tier.admin1Label * tier.chinaAdmin1,
+    maxLabels: 24,
   });
 }
 
@@ -83,8 +89,10 @@ export function renderChinaAdmin2Labels(ctx: CanvasRenderingContext2D, p: LabelR
     // 交接初期只放行面积大的市，避免半透明碎名糊成一片；市名本来就比省名多，
     // 门槛要比一级区名严得多（z7.2 实测 150 条 → 目标 15–30 条）
     minAreaPx: 100 + (1 - alpha) * 90,
-    size: 11,
+    size: 11.5,
+    family: LABEL_SANS,
     alpha,
+    maxLabels: 18,
     sorted: true,
   });
 }
@@ -97,8 +105,10 @@ export function renderChinaAdmin3Labels(ctx: CanvasRenderingContext2D, p: LabelR
     markers: p.markers,
     placed: p.placed,
     minAreaPx: 40 + (1 - alpha) * 40,
-    size: 11,
+    size: 10.5,
+    family: LABEL_SANS,
     alpha,
+    maxLabels: 28,
     sorted: true,
   });
 }
@@ -162,6 +172,7 @@ export function renderCountryLabels(
     placed: p.placed,
     minPx: MIN_COUNTRY_LABEL_PX,
     alpha,
+    maxLabels: 10,
   });
 }
 
@@ -179,7 +190,9 @@ export function renderForeignLabels(
     // 交接初期只放行面积大的区：半透明的碎州名会变成一片灰噪点，
     // 等淡入完成（alpha=1）再回到聚焦态原本的 45px 门槛。
     minAreaPx: 45 + (1 - alpha) * 60,
+    size: 11.5,
     alpha,
+    maxLabels: 24,
   });
 }
 
@@ -216,10 +229,40 @@ export function renderWorldForeignLabels(ctx: CanvasRenderingContext2D, p: Label
       placed: p.placed,
       // 同聚焦态：淡入初期只留大区，避免半透明碎名糊成一片
       minAreaPx: 70 + (1 - alpha) * 80,
-      size: 11,
+      size: 11.5,
       alpha,
+      maxLabels: 24,
     });
   }
+}
+
+/** 外国市名：市档在全球视图跟随可见国家显示，总量受同一预算限制。 */
+export function renderWorldForeignAdmin2Labels(ctx: CanvasRenderingContext2D, p: LabelRenderCtx): void {
+  const alpha = zoomTier(p.zoom).admin2Label;
+  if (alpha <= 0.004 || !p.foreignAdmin2BudgetOk) return;
+  const items: Array<{ zh: string; anchor: { lng: number; lat: number }; weight: number }> = [];
+  for (const c of p.foreignAdmin2Countries) {
+    const a2 = p.worldAdmin2.get(c.name);
+    if (!a2 || !foreignAdmin2VisibleAt(a2.level, a2.units.length, p.zoom)) continue;
+    for (const u of a2.units) {
+      const b = u.box;
+      items.push({
+        zh: u.name,
+        anchor: { lng: (b[0] + b[2]) / 2, lat: (b[1] + b[3]) / 2 },
+        weight: Math.max(0.001, (b[2] - b[0]) * (b[3] - b[1])),
+      });
+    }
+  }
+  p.labelInfo.cities += paintForeignLabels(ctx, frameOf(p), items, {
+    dim: p.dim,
+    markers: p.markers,
+    placed: p.placed,
+    minAreaPx: 55 + (1 - alpha) * 45,
+    size: 11,
+    family: LABEL_SANS,
+    alpha,
+    maxLabels: 18,
+  });
 }
 
 /* ───────────── 大洋 / 大洲：只有 12 条，直接内联，不建 JSON ─────────────
@@ -264,7 +307,7 @@ export function renderRegionLabels(ctx: CanvasRenderingContext2D, p: LabelRender
       placed: p.placed,
       minAreaPx: 0,
       size: 17,
-      tone: 0.42,
+      tone: 0.48,
       alpha: tier.oceanLabel,
       sorted: true,
     });
@@ -274,8 +317,8 @@ export function renderRegionLabels(ctx: CanvasRenderingContext2D, p: LabelRender
       dim: p.dim,
       placed: p.placed,
       minAreaPx: 0,
-      size: 16,
-      tone: 0.55,
+      size: 17,
+      tone: 0.72,
       alpha: tier.continentLabel,
       sorted: true,
     });

@@ -69,7 +69,7 @@ export class NewShowWizard extends Modal {
   onOpen(): void {
     styleFangyuModal(this);
     this.modalEl.addClass("fy-wz-modal");
-    this.titleEl.setText("新建故事");
+    this.titleEl.setText("新建演出");
     this.contentEl.addClass("fy-wz-content");
     this.contentEl.addEventListener("click", (ev) => this.onClick(ev));
     this.contentEl.addEventListener("input", (ev) => this.onInput(ev));
@@ -126,16 +126,16 @@ export class NewShowWizard extends Modal {
         <div class="tpl-grid">${cards}</div>
       </div>
       <div class="wz-fields">
-        <label class="wz-field"><span>故事名</span><input data-f="name" value="${esc(this.name)}" placeholder="故事名" /></label>
+        <label class="wz-field"><span>演出名</span><input data-f="name" value="${esc(this.name)}" placeholder="演出名" /></label>
         <label class="wz-field"><span>文件夹</span><input data-f="folder" value="${esc(this.folder)}" placeholder="留空 = 库根目录" /></label>
       </div>
-      <div class="wz-note">模板只铺第一版：文字 / 运镜 / 轨道 / 调度 / 画面 / 声场；建完就是普通故事笔记，随时可改。</div>
+      <div class="wz-note">模板只铺第一版：文字 / 运镜 / 轨道 / 调度 / 画面 / 声场；建完就是普通演出笔记，随时可改。</div>
       ${this.foot(true)}`;
   }
 
   private stepTwo(): string {
     return `<div class="wz-sec">
-        <div class="wz-lbl">02 · 故事发生在哪一段</div>
+        <div class="wz-lbl">02 · 演出发生在哪一段</div>
         <div class="wz-years">
           <label class="wz-year"><span>起</span><input data-f="start" value="${esc(this.startText)}" placeholder="184" /></label>
           <span class="wz-arrow">→</span>
@@ -151,7 +151,7 @@ export class NewShowWizard extends Modal {
     if (this.template === "blank") {
       return `<div class="wz-sec">
           <div class="wz-lbl">03 · 素材</div>
-          <div class="wz-note">空白模板只建故事与年份，不铺素材。建完可以自己从图层把标点 / 路线拖进谱面。</div>
+          <div class="wz-note">空白模板只建演出与年份，不铺素材。建完可以自己从图层把标点 / 路线拖进谱面。</div>
         </div>
         ${this.foot(false, true)}`;
     }
@@ -235,7 +235,7 @@ export class NewShowWizard extends Modal {
         first
           ? `<button type="button" class="wz-btn" data-cancel>取消</button><button type="button" class="wz-btn pri" data-next>下一步</button>`
           : create
-          ? `<button type="button" class="wz-btn" data-back>上一步</button><button type="button" class="wz-btn pri" data-create ${this.busy ? "disabled" : ""}>${this.busy ? "正在建故事…" : "创建故事"}</button>`
+          ? `<button type="button" class="wz-btn" data-back>上一步</button><button type="button" class="wz-btn pri" data-create ${this.busy ? "disabled" : ""}>${this.busy ? "正在建演出…" : "创建演出"}</button>`
           : `<button type="button" class="wz-btn" data-back>上一步</button><button type="button" class="wz-btn pri" data-next>下一步</button>`
       }
     </div>`;
@@ -322,7 +322,7 @@ export class NewShowWizard extends Modal {
     if (this.busy) return;
     this.error("");
     if (this.step === 1) {
-      if (!this.name.trim()) { this.error("先给故事起个名字"); return; }
+      if (!this.name.trim()) { this.error("先给演出起个名字"); return; }
       this.step = 2;
       this.render();
       return;
@@ -448,7 +448,7 @@ export class NewShowWizard extends Modal {
 
   private async submit(): Promise<void> {
     if (this.busy) return;
-    if (!this.name.trim()) { this.error("先给故事起个名字"); return; }
+    if (!this.name.trim()) { this.error("先给演出起个名字"); return; }
     const places = this.scopedPlaces().filter((p) => this.selectedPlaces.has(p.id));
     const routes = this.scopedRoutes().filter((r) => this.selectedRoutes.has(r.path));
     if (this.template === "trail" && !bestTrailRoute(routes, this.start, this.end)) {
@@ -461,7 +461,7 @@ export class NewShowWizard extends Modal {
     }
     this.busy = true;
     const btn = this.contentEl.querySelector("[data-create]") as HTMLButtonElement | null;
-    if (btn) { btn.disabled = true; btn.setText("正在建故事…"); }
+    if (btn) { btn.disabled = true; btn.setText("正在建演出…"); }
     try {
       const ok = await this.opts.onSubmit({
         name: this.name.trim(),

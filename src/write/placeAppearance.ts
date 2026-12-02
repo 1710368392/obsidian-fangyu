@@ -24,7 +24,7 @@ import { patchStyleKeys, spliceStyleBlock } from "../index/styleBlock";
 import { patchNote, type PatchOutcome } from "./noteWrite";
 
 export type PlaceStylePatch = Partial<
-  Record<"color" | "shape" | "size" | "stroke" | "icon" | "opacity" | "labelSize", string | number | boolean | null>
+  Record<"color" | "shape" | "size" | "stroke" | "icon" | "opacity" | "labelSize" | "showLabel" | "labelAlpha" | "labelAnchor", string | number | boolean | null>
 >;
 
 export type PlaceAppearanceOp =

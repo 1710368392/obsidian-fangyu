@@ -7,7 +7,7 @@
  */
 
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
-import { COAST_CN, LAND } from "./palette";
+import { BORDER_CORE_WIDTH, LAND, admin1Border } from "./palette";
 import type { Outline } from "./outline";
 
 /** 小图覆盖的经纬范围（含九段线全部） */
@@ -23,12 +23,12 @@ export interface InsetStyle {
 const INSET_LIGHT: InsetStyle = {
   sea: "#eef2f6",
   land: LAND,
-  line: COAST_CN,
+  line: admin1Border(0.75),
   label: "#8a8172",
 };
 
 /** 小框的位置与大小（默认左下角：居中取景时右下角常被台湾占着） */
-function insetRect(w: number, h: number, align: "left" | "right" = "left") {
+export function insetRect(w: number, h: number, align: "left" | "right" = "left") {
   const boxW = Math.round(Math.min(200, Math.max(96, w * 0.17)));
   const boxH = Math.round(boxW * 1.12);
   const pad = Math.round(Math.min(w, h) * 0.035);
@@ -75,8 +75,8 @@ export function drawSouthSeaInset(
   ctx.fillStyle = style.land;
   ctx.fill(outline.all, "evenodd");
   ctx.strokeStyle = style.line;
-  ctx.lineWidth = 0.9 / s;
-  ctx.stroke(outline.country);
+  ctx.lineWidth = BORDER_CORE_WIDTH / s;
+  ctx.stroke(outline.countryStrokePath);
 
   ctx.restore();
 

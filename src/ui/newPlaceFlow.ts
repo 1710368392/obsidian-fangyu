@@ -1,12 +1,22 @@
-import { App, Modal, TFile } from "obsidian";
+import { App, Modal, TFile, setIcon } from "obsidian";
 import { NewPlaceData, NewPlaceModal } from "./newPlaceModal";
 import { styleFangyuModal } from "./modalStyle";
+import { loadNoteSourceData } from "./noteSourceData";
+import {
+  NoteFileLike,
+  SourceFolderNode,
+  SourceNode,
+  SOURCE_TREE_INDENT_PX,
+  buildNoteTree,
+  flattenTree,
+  matchingNotes,
+  resolveRecentPaths,
+} from "./sourceTree";
+import type { NewPlaceRecentMode, NewPlaceRecentRecord } from "../settings";
 
 /** 已有笔记的现状：能不能看见、是不是已经是点、现有图层 */
 export interface ExistingNoteInfo {
   title: string;
-  /** 路径在当前图志范围内（范围外注入也不会出现在图上） */
-  scoped: boolean;
   /** 当前已收录的点数（顶层坐标 + 地点/多处 列表项） */
   placeCount: number;
   /** 是否已有顶层坐标：true = 覆盖；false = 列表点，再添会多一个点 */
@@ -20,6 +30,11 @@ export interface NewPlaceFlowHost {
   layerNames(): string[];
   defaultLayer(): string;
   hierarchyLevels(): [string[], string[], string[]];
+  recentMode(): NewPlaceRecentMode;
+  recentRecords(): NewPlaceRecentRecord[];
+  /** null = 不限；数组 = 只允许这些文件／文件夹范围内的已有笔记 */
+  scopePaths(): string[] | null;
+  touchRecentNote?(path: string): void;
   iconOpts(): {
     iconChoices: Array<{ id: string; name: string }>;
     onCreateIcon?: () => Promise<{ id: string; name: string } | null>;
@@ -31,15 +46,31 @@ export interface NewPlaceFlowHost {
   createPlace(lat: number, lng: number, d: NewPlaceData): Promise<string>;
   /** 往已有笔记注入字段 + 补成员 + 重建 + 选中；replace = 覆盖现有顶层坐标 */
   injectPlace(file: TFile, lat: number, lng: number, d: NewPlaceData, replace: boolean): Promise<boolean>;
+  /** 只把现有那一个点的坐标移到新位置；图层/层级/年代/图标等字段一个字不动 */
+  migratePlace(file: TFile, lat: number, lng: number): Promise<boolean>;
 }
 
-/** 第一步：选来源。模糊搜索全库 markdown，或直接起个新名字。 */
+/** 第一步：选来源。全库文件树 + 置顶最近文件，或直接起个新名字。 */
 class NewPlaceSourceModal extends Modal {
+  private files: NoteFileLike[] = [];
+  private tree: SourceFolderNode | null = null;
+  private fileByPath = new Map<string, NoteFileLike>();
+  private recent: NoteFileLike[] = [];
+  private expanded = new Set<string>();
+  private recentOpen = true;
+  private query = "";
+  private loading = true;
+  private firstVisible: HTMLButtonElement | null = null;
+  private list!: HTMLDivElement;
+
   constructor(
     app: App,
     private opts: {
       onPickNote: (f: TFile) => void;
       onCreate: (name: string) => void;
+      recentMode: NewPlaceRecentMode;
+      recentRecords: NewPlaceRecentRecord[];
+      scopePaths: string[] | null;
       /** Esc / 取消：把（右键带进来的）候选点清掉，保证取消零残留 */
       onCancel?: () => void;
     }
@@ -62,58 +93,28 @@ class NewPlaceSourceModal extends Modal {
     this.titleEl.setText("新建标点 · 选择来源");
     contentEl.createDiv({
       cls: "fy-form-desc",
-      text: "从已有笔记里挑一篇，或新建一篇。下一步才在地图上点位置；选中的位置在确认前不会写盘。",
+      text: "从当前图志允许导入的笔记里挑一篇，或新建一篇。下一步才在地图上点位置；确认前不会写盘。",
     });
 
-    // ---------- 已有笔记：模糊搜索 ----------
-    const searchRow = this.formRow("已有笔记", "输入标题或路径片段；点一行即选中");
+    const searchRow = this.formRow("已有笔记", "搜索标题或路径；清空后按文件树浏览");
     const input = searchRow.ctrl.createEl("input", {
       cls: "fy-form-name fy-nps-search",
       attr: { type: "text", placeholder: "搜索全库笔记…" },
     });
-    const list = contentEl.createDiv({ cls: "fy-nps-list" });
-    const files = this.app.vault
-      .getMarkdownFiles()
-      .sort((a, b) => a.basename.localeCompare(b.basename, "zh"));
-    const render = (q: string) => {
-      list.empty();
-      const needle = q.trim().toLowerCase();
-      const hits = (needle
-        ? files.filter((f) => f.path.toLowerCase().includes(needle))
-        : files
-      ).slice(0, 40);
-      if (!hits.length) {
-        list.createDiv({ cls: "fy-nps-empty", text: "没有匹配的笔记" });
-        return;
-      }
-      for (const f of hits) {
-        const row = list.createEl("button", { cls: "fy-nps-item", attr: { type: "button" } });
-        row.createSpan({ cls: "fy-nps-name", text: f.basename });
-        const dir = f.parent?.path && f.parent.path !== "/" ? f.parent.path : "";
-        if (dir) row.createSpan({ cls: "fy-nps-dir", text: dir });
-        row.onclick = () => {
-          this.picked = true;
-          this.close();
-          this.opts.onPickNote(f);
-        };
-      }
+    this.list = contentEl.createDiv({ cls: "fy-nps-list fy-nps-tree" });
+    input.oninput = () => {
+      this.query = input.value;
+      this.render(false);
     };
-    input.oninput = () => render(input.value);
     input.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
-      if (ev.key === "Enter") {
-        const first = list.querySelector<HTMLElement>(".fy-nps-item");
-        first?.click();
-      }
+      if (ev.key === "Enter") this.firstVisible?.click();
     });
-    render("");
-    setTimeout(() => input.focus(), 0);
 
-    // ---------- 新建一篇 ----------
     const newRow = this.formRow("新建笔记", "新建一篇普通内容笔记：插件只写标点字段，正文留空由你自己写");
     const nameIn = newRow.ctrl.createEl("input", {
       cls: "fy-form-name",
-      attr: { type: "text", placeholder: "例：秭归北沱隧道" },
+      attr: { type: "text", placeholder: "输入新标点名称" },
     });
     const go = newRow.ctrl.createEl("button", { cls: "fy-form-chip", text: "新建" });
     const submit = () => {
@@ -131,10 +132,176 @@ class NewPlaceSourceModal extends Modal {
       ev.stopPropagation();
       if (ev.key === "Enter") submit();
     });
+    setTimeout(() => input.focus(), 0);
+    void this.load();
+  }
 
-    const bar = contentEl.createDiv({ cls: "fy-modal-actions" });
-    const cancel = bar.createEl("button", { text: "取消" });
-    cancel.onclick = () => this.close();
+  private async load() {
+    const data = await loadNoteSourceData(this.app);
+    this.files = data.files;
+    this.tree = buildNoteTree(data.files, data.order);
+    this.fileByPath = new Map(data.files.map((f) => [f.path, f]));
+    const paths = resolveRecentPaths(
+      this.opts.recentMode,
+      data.files,
+      this.opts.recentRecords,
+      data.recentPluginPaths,
+      data.lastOpenPaths
+    );
+    this.recent = paths.map((p) => this.fileByPath.get(p)).filter((f): f is NoteFileLike => !!f);
+    this.loading = false;
+    this.render();
+  }
+
+  private render(preserveScroll = true) {
+    if (!this.list) return;
+    const scrollTop = preserveScroll ? this.list.scrollTop : 0;
+    try {
+      this.renderContent();
+    } finally {
+      this.list.scrollTop = scrollTop;
+    }
+  }
+
+  private renderContent() {
+    this.list.empty();
+    this.firstVisible = null;
+    if (this.loading) {
+      this.list.createDiv({ cls: "fy-nps-empty", text: "正在读取文件树…" });
+      return;
+    }
+
+    const q = this.query.trim();
+    const recent = q ? this.recent.filter((f) => f.path.toLocaleLowerCase().includes(q.toLocaleLowerCase())) : this.recent;
+    this.renderRecentFolder(recent);
+
+    if (q) {
+      const order = new Map(flattenTree(this.tree!).map((n, i) => [n.path, i]));
+      const matches = matchingNotes(this.files, q)
+        .sort((a, b) => (order.get(a.path) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.path) ?? Number.MAX_SAFE_INTEGER));
+      this.list.createDiv({ cls: "fy-nps-section", text: `搜索结果 · ${matches.length}` });
+      if (matches.length) {
+        for (const file of matches) this.renderFile(file, 0, true);
+      } else {
+        this.list.createDiv({ cls: "fy-nps-empty", text: "没有匹配的笔记" });
+      }
+      return;
+    }
+
+    if (this.tree) this.renderNodes(this.tree.children, 0);
+  }
+
+  private renderRecentFolder(recent: NoteFileLike[]) {
+    const row = this.folderRow("最近文件", 0, recent.length, "history", this.recentOpen, () => {
+      this.recentOpen = !this.recentOpen;
+      this.render();
+    });
+    row.addClass("fy-nps-recent");
+    if (!this.recentOpen) return;
+    if (recent.length) {
+      for (const file of recent) this.renderFile(file, 1, true);
+    } else {
+      const empty = this.list.createDiv({ cls: "fy-nps-empty", text: this.query.trim() ? "最近文件里没有匹配项" : "暂无最近文件" });
+      empty.style.paddingLeft = `${8 + SOURCE_TREE_INDENT_PX}px`;
+    }
+  }
+
+  private folderRow(
+    name: string,
+    depth: number,
+    count: number | string,
+    iconName: string,
+    open: boolean,
+    toggle: () => void
+  ): HTMLButtonElement {
+    const row = this.list.createEl("button", { cls: "fy-nps-folder" });
+    row.style.paddingLeft = `${8 + depth * SOURCE_TREE_INDENT_PX}px`;
+    row.createSpan({ cls: "fy-nps-chevron", text: open ? "▾" : "▸" });
+    const icon = row.createSpan({ cls: "fy-nps-icon" });
+    setIcon(icon, iconName);
+    row.createSpan({ cls: "fy-nps-folder-name", text: name });
+    row.createSpan({ cls: "fy-nps-count", text: String(count) });
+    row.onclick = toggle;
+    return row;
+  }
+
+  private renderNodes(nodes: SourceNode[], depth: number) {
+    for (const node of nodes) {
+      if (node.kind === "file") {
+        this.renderFile(node.file, depth, false);
+        continue;
+      }
+      const open = this.expanded.has(node.path);
+      const allowed = this.allowedCount(node);
+      const row = this.folderRow(
+        node.name,
+        depth,
+        allowed === this.countFiles(node) ? allowed : `${allowed}/${this.countFiles(node)}`,
+        "folder",
+        open,
+        () => {
+          if (this.expanded.has(node.path)) this.expanded.delete(node.path);
+          else this.expanded.add(node.path);
+          this.render();
+        }
+      );
+      if (!allowed) {
+        row.addClass("is-out-of-scope");
+        row.setAttr("aria-disabled", "true");
+        row.title = "该内容未被图志引入范围";
+        row.onclick = () => undefined;
+      }
+      if (open) this.renderNodes(node.children, depth + 1);
+    }
+  }
+
+  private countFiles(folder: SourceFolderNode): number {
+    let n = 0;
+    for (const child of folder.children) n += child.kind === "file" ? 1 : this.countFiles(child);
+    return n;
+  }
+
+  private allowed(path: string): boolean {
+    const scopes = this.opts.scopePaths;
+    if (!scopes) return true;
+    return scopes.some((scope) => path === scope || path.startsWith(scope + "/"));
+  }
+
+  private allowedCount(folder: SourceFolderNode): number {
+    let n = 0;
+    for (const child of folder.children) {
+      if (child.kind === "file") n += this.allowed(child.path) ? 1 : 0;
+      else n += this.allowedCount(child);
+    }
+    return n;
+  }
+
+  private renderFile(file: NoteFileLike, depth: number, showPath: boolean) {
+    const row = this.list.createEl("button", { cls: "fy-nps-item fy-nps-file" });
+    const ok = this.allowed(file.path);
+    if (!ok) {
+      row.addClass("is-out-of-scope");
+      row.setAttr("aria-disabled", "true");
+    }
+    row.style.paddingLeft = `${8 + depth * SOURCE_TREE_INDENT_PX}px`;
+    row.createSpan({ cls: "fy-nps-chevron" });
+    const icon = row.createSpan({ cls: "fy-nps-icon" });
+    setIcon(icon, "file-text");
+    row.createSpan({ cls: "fy-nps-name", text: file.basename });
+    if (showPath) {
+      const dir = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
+      if (dir) row.createSpan({ cls: "fy-nps-dir", text: dir });
+    }
+    row.title = ok ? file.path : `该内容未被图志引入范围：${file.path}`;
+    row.onclick = () => {
+      if (!ok) return;
+      const f = this.app.vault.getAbstractFileByPath(file.path);
+      if (!(f instanceof TFile)) return;
+      this.picked = true;
+      this.close();
+      this.opts.onPickNote(f);
+    };
+    if (ok && !this.firstVisible) this.firstVisible = row;
   }
 
   /** 与 NewPlaceModal 同款的两列行（左标签右控件） */
@@ -148,7 +315,8 @@ class NewPlaceSourceModal extends Modal {
   }
 }
 
-/** 通用二选一：范围警告、已是点时的覆盖/取消，都用它 */
+/** 通用确认弹窗：次要按钮可以是「取消」，也可以是第二个操作（迁移）；
+ *  右上角 × / Esc 的关闭永远走 onCancel，不会误触发操作。 */
 class ChoiceModal extends Modal {
   constructor(
     app: App,
@@ -159,6 +327,9 @@ class ChoiceModal extends Modal {
       cancelLabel?: string;
       onCancel?: () => void;
       onOk: () => void;
+      /** 给了就在次要按钮位置取代「取消」；真正的取消仍走右上角 × 与 Esc */
+      altLabel?: string;
+      onAlt?: () => void;
     }
   ) {
     super(app);
@@ -180,11 +351,13 @@ class ChoiceModal extends Modal {
     this.titleEl.setText(this.opts.title);
     contentEl.createDiv({ cls: "fy-form-desc", text: this.opts.body });
     const bar = contentEl.createDiv({ cls: "fy-modal-actions" });
-    const cancel = bar.createEl("button", { text: this.opts.cancelLabel || "取消" });
-    cancel.onclick = () => {
+    // 有 alt 时这个按钮是第二个「操作」，不是取消；取消交给右上角 × / Esc。
+    const secondary = bar.createEl("button", { text: this.opts.altLabel || this.opts.cancelLabel || "取消" });
+    secondary.onclick = () => {
       this.proceeded = true;
       this.close();
-      this.opts.onCancel?.();
+      if (this.opts.onAlt) this.opts.onAlt();
+      else this.opts.onCancel?.();
     };
     const ok = bar.createEl("button", { text: this.opts.okLabel, cls: "mod-cta" });
     ok.onclick = () => {
@@ -223,6 +396,7 @@ export function startNewPlaceFlow(
 
   /** 第二步 + 第三步（已有笔记）：注入缺字段 → 确认 → 写盘 */
   const existingPath = (file: TFile) => {
+    host.touchRecentNote?.(file.path);
     const info = host.noteInfo(file);
     const confirm = (lng: number, lat: number) => {
       new NewPlaceModal(host.app, {
@@ -255,32 +429,30 @@ export function startNewPlaceFlow(
       new ChoiceModal(host.app, {
         title: "这篇笔记已经是一个点",
         body: info.hasTopCoord
-          ? "它已有顶层坐标。继续会覆盖那一个坐标，不会新增点。"
-          : "它已经通过「地点/多处」挂了点。继续会在笔记里再加一个顶层点（坐标 + 图层），原有点保持不变。",
+          ? "它已有顶层坐标。覆盖会重写这一个坐标，不会新增点；「迁移到这里」只移动坐标，其它字段不动。"
+          : "它已经通过「地点/多处」挂了点。继续会再加一个顶层点（坐标 + 图层），原有点不变；「迁移到这里」只移动原有点坐标。",
         okLabel: info.hasTopCoord ? "覆盖坐标" : "仍要再添加一个点",
+        // 次要按钮取代取消：取消仍由右上角 × / Esc 完成
+        altLabel: "迁移到这里",
+        onAlt: () => {
+          const apply = (lng: number, lat: number) => void host.migratePlace(file, lat, lng);
+          if (seed) apply(seed.lng, seed.lat);
+          else host.pickMapPoint(`点选「${info.title}」的新位置（Esc 取消）`, apply);
+        },
         onOk: pick,
         onCancel: () => host.clearPending(),
       }).open();
     };
 
-    /** 范围警告：让用户自己决定继续还是取消 */
-    if (!info.scoped) {
-      new ChoiceModal(host.app, {
-        title: "这篇笔记在当前图志范围外",
-        body: "它的路径不在当前图志的扫描范围内，注入坐标后也不会出现在这张地图上。仍然继续？",
-        okLabel: "仍然继续",
-        cancelLabel: "取消",
-        onOk: afterChoice,
-        onCancel: () => host.clearPending(),
-      }).open();
-    } else {
-      afterChoice();
-    }
+    afterChoice();
   };
 
   new NewPlaceSourceModal(host.app, {
     onPickNote: existingPath,
     onCreate: newPath,
+    recentMode: host.recentMode(),
+    recentRecords: host.recentRecords(),
+    scopePaths: host.scopePaths(),
     onCancel: () => host.clearPending(),
   }).open();
 }

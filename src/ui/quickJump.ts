@@ -4,6 +4,7 @@ import { FuzzySuggestModal } from "obsidian";
 import type FangyuPlugin from "../main";
 import type { FangyuRoute, Place } from "../index/placeIndex";
 import { formatYearShort } from "../core/geo/year";
+import { allDatedTexts } from "../index/datedText";
 import { styleFangyuModal } from "./modalStyle";
 
 type JumpKind = "place" | "route" | "show" | "bookmark";
@@ -87,7 +88,9 @@ class QuickJumpModal extends FuzzySuggestModal<JumpItem> {
   }
 
   getItemText(item: JumpItem): string {
-    return `${item.title} ${item.sub} ${item.path} ${KIND_LABEL[item.kind]}`;
+    // 古今名互搜：规则里写过的旧名也进搜索文本，列表仍显示默认名。
+    const names = item.place ? allDatedTexts(item.place.nameChronicle, item.title) : [item.title];
+    return `${names.join(" ")} ${item.sub} ${item.path} ${KIND_LABEL[item.kind]}`;
   }
 
   renderSuggestion(match: { item: JumpItem }, el: HTMLElement): void {

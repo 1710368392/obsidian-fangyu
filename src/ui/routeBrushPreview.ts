@@ -49,14 +49,6 @@ function arrow(ctx: CanvasRenderingContext2D, x: number, y: number, angle: numbe
   ctx.restore();
 }
 
-function lighten(hex: string, t: number): string {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return hex;
-  const n = m[1];
-  const v = [0, 2, 4].map((i) => Math.round(parseInt(n.slice(i, i + 2), 16) + (255 - parseInt(n.slice(i, i + 2), 16)) * t));
-  return `#${v.map((x) => x.toString(16).padStart(2, "0")).join("")}`;
-}
-
 export function drawRouteBrushPreview(canvas: HTMLCanvasElement, brush: RouteBrush, opts: { color?: string; width?: number; height?: number } = {}) {
   const W = opts.width ?? 240;
   const H = opts.height ?? 80;
@@ -68,9 +60,8 @@ export function drawRouteBrushPreview(canvas: HTMLCanvasElement, brush: RouteBru
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
   const spec = brush.spec;
-  const dark = document.body.classList.contains("theme-dark");
   const baseColor = spec.color === "auto" ? opts.color ?? "#8c6d4f" : spec.color;
-  const color = dark ? lighten(baseColor, 0.2) : baseColor;
+  const color = baseColor;
 
   // 极淡的参考网格
   ctx.save();
@@ -109,7 +100,7 @@ export function drawRouteBrushPreview(canvas: HTMLCanvasElement, brush: RouteBru
   if (spec.casing !== false) {
     ctx.save();
     ctx.globalAlpha = 0.9;
-    ctx.strokeStyle = dark ? "rgba(20,25,29,0.9)" : "rgba(255,255,255,0.72)";
+    ctx.strokeStyle = "rgba(255,255,255,0.72)";
     ctx.lineWidth = Math.max(1, spec.width) + 2.4;
     ctx.setLineDash(dash);
     ctx.stroke(path);

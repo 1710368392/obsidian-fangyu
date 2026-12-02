@@ -40,6 +40,8 @@ export interface PlaceLabelCtx {
   labelOf(p: Place): string;
   /** 点级/图层默认字号；未给 = 沿用权重公式 */
   labelSizeOf?(p: Place): number | undefined;
+  /** 实际标点外缘（含点级大小、图标白盘、状态放大）；未给时回退权重半径 */
+  markerFootprintOf?(p: Place): number;
   project(p: { gLng: number; gLat: number }): { x: number; y: number; visible?: boolean };
   /** 与底图注记共享的占位表：本模块往里 push，之后的省名会避开这些框 */
   placed: LabelBox[];
@@ -74,6 +76,8 @@ function wantsLabel(p: Place, c: PlaceLabelCtx): boolean {
     // 聚合态里成员没被单独画出来，给它挂个悬空名字不如不挂
     return c.tier === 0 || breaksOut(w) || spider;
   }
+  // 点级开关（选中/悬停上面已豁免）：关名字或浓度 0 都让这个点安静，权重不再替它说话
+  if (p.style?.showLabel === false || p.style?.labelAlpha === 0) return false;
   // 聚合态：只有破格者与「被散开的这一组」报名字
   if (c.tier > 0 && !breaksOut(w) && !spider) return false;
   if (spider && (c.spiderIds?.size ?? 0) > SPIDER.nameCap && w < LABEL.tryWeight) return false;
@@ -92,6 +96,7 @@ function prio(p: Place, c: PlaceLabelCtx): number {
 /** 名字要让开的是图标白盘而不是光点：白盘 = r × discRatio，这里取固定余量，
  *  免得注记侧再算一遍盘的几何（那又是一处独立入口）。 */
 function footprint(p: Place, c: PlaceLabelCtx): number {
+  if (c.markerFootprintOf) return c.markerFootprintOf(p) + LABEL.gap;
   const r = markerRadius(p.weight ?? 1) * (c.globeActive ? MARKER.globeScale : 1);
   return r + LABEL.discSlack + LABEL.gap;
 }
@@ -104,9 +109,15 @@ function tryAnchors(
   off: number,
   bw: number,
   bh: number,
-  c: PlaceLabelCtx
+  c: PlaceLabelCtx,
+  p: Place
 ): { box: LabelBox; tx: number; ty: number; align: CanvasTextAlign; baseline: CanvasTextBaseline; anchor: (typeof LABEL.anchors)[number] } | null {
-  for (const a of LABEL.anchors) {
+  // 用户指定的锚位排第一，撞了仍按右→左→下→上的原顺序兜底，不会让名字消失
+  const pref = p.style?.labelAnchor;
+  const anchors: readonly (typeof LABEL.anchors)[number][] = pref
+    ? [pref, ...LABEL.anchors.filter((a) => a !== pref)]
+    : LABEL.anchors;
+  for (const a of anchors) {
     let box: LabelBox;
     let tx: number;
     let ty: number;
@@ -170,7 +181,7 @@ export function planPlaceLabels(c: PlaceLabelCtx, measure: FontMeasure): PlaceLa
     const size = labelSize(weight, c.labelSizeOf?.(p));
     const bw = measure.width(text, size);
     const bh = size + 4;
-    const hit = tryAnchors(s.x, s.y, footprint(p, c), bw, bh, c);
+    const hit = tryAnchors(s.x, s.y, footprint(p, c), bw, bh, c, p);
     if (!hit) continue;
     c.placed.push(hit.box);
     const anchor = hit.anchor;
@@ -184,7 +195,10 @@ export function planPlaceLabels(c: PlaceLabelCtx, measure: FontMeasure): PlaceLa
       align: hit.align,
       baseline: hit.baseline,
       size,
-      alpha: Math.max(0, Math.min(1, op * dim * ghost * (weight >= LABEL.mustWeight ? LABEL.alphaMust : LABEL.alphaTry))),
+      alpha: Math.max(
+        0,
+        Math.min(1, op * dim * ghost * (weight >= LABEL.mustWeight ? LABEL.alphaMust : LABEL.alphaTry) * (p.style?.labelAlpha ?? 1))
+      ),
       box: hit.box,
     });
   }

@@ -16,6 +16,9 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 # Importing the sibling builder must not create unrequested __pycache__ files.
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parent))
+from terrain_water import ocean_color
+
 SPEC = importlib.util.spec_from_file_location("build_terrain_cube", Path(__file__).with_name("build-terrain-cube.py"))
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError("cannot import build-terrain-cube.py")
@@ -58,7 +61,9 @@ def verify_geometry() -> None:
         center = CUBE.cube_directions(face, np.array(0.0), np.array(0.0))
         require(np.allclose(center, normals[face], atol=1e-12), f"{face} center direction is wrong")
         lng, lat = CUBE.direction_to_geo(center)
-        close(float(lng), expected_geo[face][0], 1e-12, f"{face} center longitude")
+        if face not in ("py", "ny"):
+            delta = abs((float(lng) - expected_geo[face][0] + 180.0) % 360.0 - 180.0)
+            require(delta <= 1e-12, f"{face} center longitude: {lng} != {expected_geo[face][0]}")
         close(float(lat), expected_geo[face][1], 1e-12, f"{face} center latitude")
         for s in (-0.9, -0.5, -0.1, 0.0, 0.1, 0.5, 0.9):
             for t in (-0.9, -0.5, -0.1, 0.0, 0.1, 0.5, 0.9):
@@ -78,6 +83,13 @@ def verify_geometry() -> None:
         require(np.max(np.abs(pixel_i - ii)) < 1e-9, f"{face} pixel U round-trip failed")
         require(np.max(np.abs(pixel_j - jj)) < 1e-9, f"{face} pixel V round-trip failed")
     require(max_uv_error < 1e-12, f"continuous UV round-trip error {max_uv_error}")
+
+    for lng, lat in ((0.0, 0.0), (90.0, 0.0), (30.0, 45.0), (-78.5253, -85.6169)):
+        la, lo = math.radians(lat), math.radians(lng)
+        direction = np.array([math.cos(la) * math.cos(lo), math.sin(la), math.cos(la) * math.sin(lo)])
+        got_lng, got_lat = CUBE.direction_to_geo(direction)
+        close(float(got_lng), lng, 1e-10, f"legacy geographic longitude {lng},{lat}")
+        close(float(got_lat), lat, 1e-10, f"legacy geographic latitude {lng},{lat}")
 
     # Pair every face edge by its shared direction curve.  Each of the twelve
     # cube edges must have exactly one partner, in either parameter direction.
@@ -114,6 +126,11 @@ def verify_geometry() -> None:
 def verify_manifest(doc: dict, manifest_path: Path, size: int | None) -> tuple[int, dict[str, list[dict]]]:
     require(doc.get("format") == "fangyu-terrain-cube/1", "wrong manifest format")
     require(doc.get("version") == 1, "wrong manifest version")
+    require(doc.get("palette") == CUBE.PALETTE_ID, "wrong terrain palette")
+    if doc.get("oceanBaked"):
+        require(doc.get("waterBaked") is False, "water features must stay disabled in the baked terrain")
+        require(doc.get("oceanPalette") == "ocean-paper/1", "wrong baked ocean palette")
+        close(float(doc.get("coastTransitionM", math.nan)), 20000.0, 1e-9, "coastTransitionM")
     require(doc.get("faceOrder") == list(CUBE.FACE_ORDER), "faceOrder must be px,nx,py,ny,pz,nz")
     close(float(doc.get("legacyCutLat", math.nan)), -58.0, 1e-12, "legacyCutLat")
     for key in ("source", "license", "attribution"):
@@ -150,7 +167,8 @@ def verify_manifest(doc: dict, manifest_path: Path, size: int | None) -> tuple[i
     require("public domain" not in str(doc.get("license", "")).lower(), "mixed AWS/Joerd data must not be labeled public domain")
 
     faces = doc.get("faces")
-    require(isinstance(faces, list) and len(faces) == 17, "manifest must contain exactly 17 faces")
+    ocean_baked = bool(doc.get("oceanBaked"))
+    require(isinstance(faces, list) and len(faces) == (12 if ocean_baked else 17), "manifest face count does not match ocean mode")
     if size is None:
         low_sizes = {
             int(face["size"])
@@ -161,16 +179,22 @@ def verify_manifest(doc: dict, manifest_path: Path, size: int | None) -> tuple[i
         size = low_sizes.pop()
     require(size >= 8 and not (size & (size - 1)), "verification size must be a power of two >= 8")
     if size >= 256:
-        require(size == 1024, "production low face size must be 1024")
+        require(size == (2048 if ocean_baked else 1024), "production low face size does not match ocean mode")
     expected_zooms: dict[tuple[str, int], tuple[float, float]] = {}
     for face in CUBE.FACE_ORDER:
         specs = (
+            [(size, 0.0, 5.6), (2 * size, 5.4, 14.0)]
+            if face == "ny"
+            else [(size, 0.0, 6.6), (2 * size, 6.4, 14.0)]
+        ) if ocean_baked else (
             [(2 * size, 0.0, 5.6), (4 * size, 5.4, 14.0)]
             if face == "ny"
             else [(size, 0.0, 5.6), (2 * size, 5.4, 6.6), (4 * size, 6.4, 14.0)]
         )
         for n, min_zoom, max_zoom in specs:
             expected_zooms[(face, n)] = (min_zoom, max_zoom)
+    doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+    ocean_baked = bool(doc.get("oceanBaked"))
     seen: set[tuple[str, int]] = set()
     grouped: dict[str, list[dict]] = {face: [] for face in CUBE.FACE_ORDER}
     for face in faces:
@@ -192,24 +216,29 @@ def verify_manifest(doc: dict, manifest_path: Path, size: int | None) -> tuple[i
         require(face.get("bytes") == actual_bytes, f"byte count mismatch for {path}")
         with Image.open(path) as im:
             require(im.format == "WEBP", f"not WebP: {path}")
-            require(im.mode == "RGBA", f"not RGBA: {path} ({im.mode})")
+            require(im.mode in (("RGB", "RGBA") if ocean_baked else ("RGBA",)), f"unexpected mode: {path} ({im.mode})")
             require(im.size == (n, n), f"dimension mismatch for {path}: {im.size}")
             im.load()
         grouped[code].append(face)
     require(seen == set(expected_zooms), "face/size coverage is incomplete")
-    print(f"manifest: 17 WebPs match dimensions, byte counts, names and zoom ranges (low size {size})")
+    print(f"manifest: {len(faces)} WebPs match dimensions, byte counts, names and zoom ranges (low size {size})")
     return size, grouped
 
 
 def verify_images(manifest_path: Path, grouped: dict[str, list[dict]]) -> None:
+    doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+    ocean_baked = bool(doc.get("oceanBaked"))
     for code in CUBE.FACE_ORDER:
         for face in grouped[code]:
             path = manifest_path.parent / "cube" / face["file"]
             with Image.open(path) as im:
                 rgba = np.array(im.convert("RGBA"))
-            transparent = rgba[..., 3] == 0
-            if transparent.any():
-                require(not np.any(rgba[transparent, :3]), f"transparent RGB is not zero: {path}")
+            if ocean_baked:
+                require(int(rgba[..., 3].min()) == 255, f"baked ocean has a transparent hole: {path}")
+            else:
+                transparent = rgba[..., 3] == 0
+                if transparent.any():
+                    require(not np.any(rgba[transparent, :3]), f"transparent RGB is not zero: {path}")
 
     # Every direction below -85 degrees is deep Antarctic ice.  No transparent
     # or lossy-alpha hole is allowed there in either South Pole face level.
@@ -242,15 +271,16 @@ def verify_images(manifest_path: Path, grouped: dict[str, list[dict]]) -> None:
         require(int(alpha[vj, vi]) >= 250, f"Vinson Massif is transparent in {path}")
         print(f"Antarctica: {path.name} deep-cap pixels {polar_pixels}, min alpha {min_alpha}, pole/Vinson opaque")
 
-    # North has no dedicated DEM in this South-first delivery. Keep the old
-    # Mercator edge out of the cube instead of stretching it across the pole.
+    # North has no dedicated DEM in this South-first delivery. Without baked
+    # ocean the legacy Mercator edge must stay transparent; with baked ocean it
+    # becomes opaque polar water instead of leaking a stretched land edge.
     for face in grouped["py"]:
         path = manifest_path.parent / "cube" / face["file"]
         n = int(face["size"])
         with Image.open(path) as im:
             alpha = np.array(im.convert("RGBA"))[..., 3]
         s = 2 * (np.arange(n, dtype=np.float64) + 0.5) / n - 1
-        max_alpha = 0
+        extrema = 255 if ocean_baked else 0
         polar_pixels = 0
         for start in range(0, n, 128):
             end = min(n, start + 128)
@@ -260,10 +290,15 @@ def verify_images(manifest_path: Path, grouped: dict[str, list[dict]]) -> None:
             polar = lat > 85.0
             polar_pixels += int(polar.sum())
             if polar.any():
-                max_alpha = max(max_alpha, int(alpha[start:end][polar].max()))
+                value = int(alpha[start:end][polar].min() if ocean_baked else alpha[start:end][polar].max())
+                extrema = min(extrema, value) if ocean_baked else max(extrema, value)
         require(polar_pixels > 0, f"no north-cap pixels in {path}")
-        require(max_alpha == 0, f"legacy Mercator edge leaks across North Pole in {path}: max alpha {max_alpha}")
-        print(f"Arctic: {path.name} above 85N stays transparent pending real Arctic data")
+        if ocean_baked:
+            require(extrema >= 250, f"baked polar ocean is transparent above 85N in {path}: min alpha {extrema}")
+            print(f"Arctic: {path.name} above 85N is opaque baked ocean")
+        else:
+            require(extrema == 0, f"legacy Mercator edge leaks across North Pole in {path}: max alpha {extrema}")
+            print(f"Arctic: {path.name} above 85N stays transparent pending real Arctic data")
 
 
 def geo_direction_s_t(lat: float, lng: float) -> tuple[np.ndarray, np.ndarray]:
@@ -274,6 +309,27 @@ def geo_direction_s_t(lat: float, lng: float) -> tuple[np.ndarray, np.ndarray]:
     z = math.cos(la) * math.sin(lo)
     m = -y
     return np.asarray(x / m), np.asarray(-z / m)
+
+
+def verify_surface_colors(manifest_path: Path, grouped: dict[str, list[dict]]) -> None:
+    def pixel(lat: float, lng: float) -> np.ndarray:
+        la, lo = math.radians(lat), math.radians(lng)
+        direction = np.array([math.cos(la) * math.cos(lo), math.sin(la), math.cos(la) * math.sin(lo)])
+        face, s, t = CUBE.direction_to_cube(direction)
+        meta = max(grouped[str(face)], key=lambda item: int(item["size"]))
+        n = int(meta["size"])
+        x = min(n - 1, max(0, int((float(s) + 1) * n / 2)))
+        y = min(n - 1, max(0, int((float(t) + 1) * n / 2)))
+        with Image.open(manifest_path.parent / "cube" / meta["file"]) as im:
+            return np.asarray(im.convert("RGB"))[y, x].astype(np.float32)
+
+    for lng, lat in ((-150.0, 0.0), (-30.0, 0.0), (-44.5, -61.3)):
+        expected = ocean_color(np.array(lat), np.array(lng))
+        require(float(np.linalg.norm(pixel(lat, lng) - expected)) < 8.0, f"ocean is not slate blue at {lng},{lat}")
+    for lat, lng in ((-66.37, 103.82), (-89.0, 0.0)):
+        expected = ocean_color(np.array(lat), np.array(lng))
+        require(float(np.linalg.norm(pixel(lat, lng) - expected)) > 5.0, f"Antarctic DEM hole exposes ocean at {lng},{lat}")
+    print("surface: ocean uses paper gray; Antarctic sample points are not ocean-colored holes")
 
 
 def verify_dem(doc: dict, dem_path: Path, tiles_path: Path) -> None:
@@ -322,7 +378,7 @@ def verify_dem(doc: dict, dem_path: Path, tiles_path: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--manifest", default=str(ROOT / "data" / "terrain" / "cube.json"))
-    ap.add_argument("--size", type=int, help="expected low face size (default: infer; production must be 1024)")
+    ap.add_argument("--size", type=int, help="expected low face size (default: infer; production must be 2048)")
     ap.add_argument("--dem", default=str(CUBE.DEFAULT_DEM))
     ap.add_argument("--tiles-manifest", default=str(CUBE.TILES_MANIFEST))
     args = ap.parse_args()
@@ -331,6 +387,7 @@ def main() -> None:
     verify_geometry()
     _, grouped = verify_manifest(doc, manifest_path, args.size)
     verify_images(manifest_path, grouped)
+    verify_surface_colors(manifest_path, grouped)
     verify_dem(doc, Path(args.dem).resolve(), Path(args.tiles_manifest).resolve())
     print("PASS: terrain cube geometry, Antarctic coverage, WebPs, manifest and source hashes")
 

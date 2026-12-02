@@ -13,7 +13,7 @@ if os.name == "nt":
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-ROOT = r"D:\Obsidian\one\地图场景\三国"
+ROOT = r"D:\ObsidianWork\one\地图场景\三国"
 
 # (文件名, 标题, 类型, lat, lng, 图层, 层级, 存在, 势力, 一句话, 出处, 备注, 权重, 正文)
 CAPITALS = [

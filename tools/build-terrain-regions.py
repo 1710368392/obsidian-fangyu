@@ -3,7 +3,7 @@
 
 用法：
   python tools/build-terrain-regions.py
-  python tools/build-terrain-regions.py --packs-dir D:/Obsidian/fangyu-terrain-packs
+  python tools/build-terrain-regions.py --packs-dir D:/ObsidianWork/fangyu-terrain-packs
 
 输出：
   <packs-dir>/index.html
@@ -34,7 +34,7 @@ def read_header(path: Path) -> dict | None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--packs-dir", default="D:/Obsidian/fangyu-terrain-packs")
+    ap.add_argument("--packs-dir", default="D:/ObsidianWork/fangyu-terrain-packs")
     ap.add_argument("--out-meta", default=str(ROOT / "data" / "terrain" / "regions.json"))
     args = ap.parse_args()
 

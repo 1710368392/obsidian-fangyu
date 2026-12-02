@@ -57,14 +57,14 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from terrain_alpha import clean_rgba
 from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH, lighting_metadata
+from terrain_palette import ACCENT, COAST_TRANSITION_M, LAND_RGB, PALETTE_ID, STOPS_C, STOPS_E, coastal_blend
+from terrain_water import draw_mercator, load_water, ocean_color
 
 ROOT = Path(__file__).resolve().parent.parent
 TILE = 256
 EARTH_M = 40075016.686
 
-# 纸色：低地接近 LAND，陡坡用暖褐压一档。色值由方舆自己的纸面调色板决定。
-LAND_RGB = np.array([250, 250, 243], dtype=np.float32)
-ACCENT = np.array([132, 110, 82], dtype=np.float32)
+# Alpine 山海底色：低地石英白、山体翠绿、高处灰白；海洋一并烘焙，不包含水系。
 TERRAIN_SOURCE = "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)"
 TERRAIN_LICENSE = "public domain elevation; rendered hillshade generated for Fangyu"
 TILE_SOURCE = "AWS Terrain Tiles（公有领域高程）"
@@ -104,6 +104,10 @@ def terrain_build_key(
         "worldSha256": world_sha256,
         "chinaSha256": china_sha256,
         "alphaClean": 1,
+        "palette": PALETTE_ID,
+        "ocean": "ocean-paper/1",
+        "water": "disabled",
+        "coastTransitionM": COAST_TRANSITION_M,
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
@@ -236,21 +240,9 @@ def hillshade(
         az, alt = math.radians(az_deg), math.radians(alt_deg)
         return np.sin(alt) * np.cos(slope) + np.cos(alt) * np.sin(slope) * np.cos(az - aspect)
 
-    # 分层设色：低地留白，越高越暖；色阶与方舆纸面主题对齐
-    stops_e = np.array([0, 180, 700, 1600, 3000, 5000], dtype=np.float32)
-    stops_c = np.array(
-        [
-            [250, 250, 243],
-            [247, 241, 228],
-            [240, 230, 211],
-            [230, 214, 188],
-            [215, 195, 165],
-            [198, 176, 144],
-        ],
-        dtype=np.float32,
-    )
-    e = np.clip(land, 0, 5000)
-    rgb = np.stack([np.interp(e, stops_e, stops_c[:, i]) for i in range(3)], axis=-1)
+    # 自然地貌分层设色：绿色低地 → 黄绿丘陵 → 褐棕山地。
+    e = np.clip(land, 0, 5500)
+    rgb = np.stack([np.interp(e, STOPS_E, STOPS_C[:, i]) for i in range(3)], axis=-1)
 
     # 单一固定方向光：运行时不再叠加相机自由光，坡向只由 DEM 与烘焙光决定。
     hs = shade(FIXED_LIGHT_AZIMUTH, FIXED_LIGHT_ALTITUDE)
@@ -277,13 +269,15 @@ def hillshade(
         )
         / 255.0
     )
-    rgb *= (0.70 + 0.30 * t)[..., None]
+    rgb *= (0.52 + 0.68 * t)[..., None]
+    shadow = np.clip((0.62 - t) / 0.62, 0, 1)
+    rgb = rgb * (1 - 0.34 * shadow[..., None]) + np.array([16, 58, 66], dtype=np.float32) * 0.34 * shadow[..., None]
 
-    # 陡坡压一档暖褐；平地进一步回到纸色，避免整块陆地发灰
-    steep = np.clip((slope - math.radians(16)) / math.radians(22), 0, 1)
-    rgb = rgb * (1 - 0.14 * steep[..., None]) + ACCENT * (0.14 * steep[..., None])
+    # 陡坡压深青，平地进一步回到石英白，强化山体与低地的分工。
+    steep = np.clip((slope - math.radians(14)) / math.radians(20), 0, 1)
+    rgb = rgb * (1 - 0.20 * steep[..., None]) + ACCENT * (0.20 * steep[..., None])
     flat = np.clip((math.radians(3) - slope) / math.radians(3), 0, 1)
-    rgb = rgb * (1 - 0.22 * flat[..., None]) + LAND_RGB * (0.22 * flat[..., None])
+    rgb = rgb * (1 - 0.38 * flat[..., None]) + LAND_RGB * (0.38 * flat[..., None])
     return np.clip(rgb, 0, 255).astype(np.uint8)
 
 
@@ -352,6 +346,23 @@ def land_mask(
     return Image.fromarray(arr.astype(np.uint8), "L")
 
 
+def finalize_ocean_water(rgba: np.ndarray, bounds: dict[str, float], water_doc: dict) -> np.ndarray:
+    height, width = rgba.shape[:2]
+    lngs = bounds["west"] + (np.arange(width, dtype=np.float64) + 0.5) / width * (bounds["east"] - bounds["west"])
+    north_y = (1 - math.log(math.tan(math.pi / 4 + math.radians(bounds["north"]) / 2)) / math.pi) / 2
+    south_y = (1 - math.log(math.tan(math.pi / 4 + math.radians(bounds["south"]) / 2)) / math.pi) / 2
+    my = north_y + (np.arange(height, dtype=np.float64) + 0.5) / height * (south_y - north_y)
+    lats = np.degrees(np.arctan(np.sinh(math.pi * (1 - 2 * my))))
+    sea = ocean_color(lats[:, None], lngs[None, :])
+    alpha = rgba[..., 3:4].astype(np.float32) / 255.0
+    meters_per_pixel = (bounds["east"] - bounds["west"]) / 360 * EARTH_M / width * np.cos(np.radians(lats))
+    land_rgb = coastal_blend(rgba[..., :3], alpha, sea, meters_per_pixel)
+    rgb = land_rgb * alpha + sea * (1 - alpha)
+    image = Image.fromarray(np.dstack([np.clip(rgb, 0, 255).astype(np.uint8), np.full((height, width), 255, dtype=np.uint8)]), "RGBA")
+    draw_mercator(image, bounds, water_doc)
+    return np.array(image.convert("RGBA"))
+
+
 def tile_range(bounds: dict[str, float], z: int) -> tuple[int, int, int, int]:
     n = 2 ** z
     x0 = max(0, math.floor((bounds["west"] + 180) / 360 * n))
@@ -399,6 +410,7 @@ def build_block(
     world_path: Path,
     china_path: Path,
     cache: Path,
+    water_doc: dict,
     fade_bounds: dict[str, float] | None = None,
     workers: int = 10,
 ) -> tuple[np.ndarray, dict[str, float]]:
@@ -414,6 +426,7 @@ def build_block(
     bounds = tile_bounds(z, px0, py0, tx, ty)
     mask = land_mask(tx * TILE, ty * TILE, bounds, world_path, china_path, False, edge_fade=False)
     rgba = np.dstack([rgb, np.asarray(mask, dtype=np.uint8)])
+    rgba = finalize_ocean_water(rgba, bounds, water_doc)
     left = (x0 - px0) * TILE
     top = (y0 - py0) * TILE
     out = rgba[top:top + size * TILE, left:left + size * TILE]
@@ -442,6 +455,7 @@ def run_tiles(args) -> None:
     tile_dir = out_dir / "tiles"
     tile_dir.mkdir(parents=True, exist_ok=True)
     cache = Path(tempfile.gettempdir()) / "fangyu-terrain"
+    water_doc = load_water(ROOT / "data" / "water" / "water.json")
     world_path = Path(args.world)
     china_path = Path(args.mask)
     bounds = {
@@ -524,6 +538,9 @@ def run_tiles(args) -> None:
             "feather": 0,
             "group": args.tag,
             "lighting": light,
+            "palette": PALETTE_ID,
+            "oceanBaked": True,
+            "waterBaked": False,
             "source": TILE_SOURCE,
             "license": TILE_LICENSE,
             "norm": norm_value,
@@ -549,6 +566,7 @@ def run_tiles(args) -> None:
             world_path,
             china_path,
             cache,
+            water_doc,
             fade_bounds,
             args.workers,
         )
@@ -566,6 +584,7 @@ def run_tiles(args) -> None:
         "source": TILE_SOURCE,
         "license": TILE_LICENSE,
         "lighting": light,
+        "palette": PALETTE_ID,
     }
     if isinstance(old_doc, dict):
         doc["tiles"] = [t for t in old_tiles if t.get("group") != args.tag]
@@ -678,10 +697,11 @@ def main() -> None:
     print(f"经纬：{bounds}")
 
     cache = Path(tempfile.gettempdir()) / "fangyu-terrain"
+    water_doc = load_water(ROOT / "data" / "water" / "water.json")
     elev = build_elevation(z, x0, y0, tx, ty, cache, args.workers)
     rgb = hillshade(elev, z, row0=y0 * TILE)
     alpha = np.asarray(land_mask(tx * TILE, ty * TILE, bounds, Path(args.world), Path(args.mask), args.wrap), dtype=np.uint8)
-    rgba = np.dstack([rgb, alpha])
+    rgba = finalize_ocean_water(np.dstack([rgb, alpha]), bounds, water_doc)
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -699,6 +719,11 @@ def main() -> None:
         "source": TERRAIN_SOURCE,
         "license": TERRAIN_LICENSE,
         "lighting": lighting_metadata(),
+        "palette": PALETTE_ID,
+        "oceanBaked": True,
+        "waterBaked": False,
+        "oceanPalette": "ocean-paper/1",
+        "coastTransitionM": COAST_TRANSITION_M,
     }
     if args.wrap:
         meta["wrap"] = True
@@ -721,6 +746,11 @@ def main() -> None:
                 "layers": layers,
                 "source": meta["source"],
                 "license": meta["license"],
+                "palette": PALETTE_ID,
+                "oceanBaked": True,
+                "waterBaked": False,
+                "oceanPalette": "ocean-paper/1",
+                "coastTransitionM": COAST_TRANSITION_M,
             },
             ensure_ascii=False,
             indent=2,

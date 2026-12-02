@@ -66,7 +66,7 @@ export class HealthModal extends Modal {
             </div>`
           )
           .join("")
-      : `<div class="health-empty">${all.length ? "这个筛选下没有项。" : "没有发现问题：索引、故事轨道和图层成员都能对上。"}</div>`;
+      : `<div class="health-empty">${all.length ? "这个筛选下没有项。" : "没有发现问题：索引、演出轨道和图层成员都能对上。"}</div>`;
     const btn = (f: Filter, label: string, n: number) =>
       `<button class="health-filter ${this.filter === f ? "on" : ""}" data-filter="${f}">${label} <em>${n}</em></button>`;
     this.contentEl.innerHTML = `<div class="fy-health">

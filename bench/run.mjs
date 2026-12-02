@@ -5,7 +5,7 @@
  *  的笔记；唯一的外部接触是创建/删除这个临时库窗口，以及最后从 obsidian.json 摘掉它。
  *
  *  用法：
- *    node bench/run.mjs --scales 1000 --runs 3 --routes 50 --out D:/Obsidian/docs-archive/backup-2026-11-05-light/bench-raw.json
+ *    node bench/run.mjs --scales 1000 --runs 3 --routes 50 --out D:/ObsidianWork/docs-archive/backup-2026-11-05-light/bench-raw.json
  *    node bench/run.mjs --scales 5000,10000,20000
  *
  *  每个 scale × run 都重新生成笔记内容并整窗 reload（冷启动），然后注入 bench/probe.js。

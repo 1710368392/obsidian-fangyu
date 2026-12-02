@@ -41,6 +41,15 @@ export function coordIssue(v: any): "unparsable" | "out-of-range" | null {
   return normalize(pair[0], pair[1]) ? null : "out-of-range";
 }
 
+/** 是否靠「第一个数是经度」才读通的：纬度不可能超过 ±90，所以这是明确证据。
+ *  只用于体检提示，解析端仍然照旧自动纠正，不改用户写下的顺序。 */
+export function looksSwapped(v: any): boolean {
+  const pair = extractPair(v);
+  if (!pair) return false;
+  const [a, b] = pair;
+  return Math.abs(a) > 90 && Math.abs(a) <= 180 && Math.abs(b) <= 90;
+}
+
 function normalize(a: number, b: number): [number, number] | null {
   // 常规：第一个是纬度
   if (Math.abs(a) <= 90 && Math.abs(b) <= 180) return [a, b];

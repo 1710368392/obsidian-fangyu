@@ -17,7 +17,8 @@ export interface GlobeBasis {
   forward: GlobeVec3;
 }
 
-export const GLOBE_CAMERA_DISTANCE = 3;
+/** 0 = 正交投影；球缘不再有透视压缩。 */
+export const GLOBE_CAMERA_DISTANCE = 0;
 
 export function qIdentity(): GlobeQuaternion {
   return { x: 0, y: 0, z: 0, w: 1 };

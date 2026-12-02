@@ -10,6 +10,7 @@ import fs from "fs";
 import path from "path";
 import type FangyuPlugin from "../main";
 import type { DockLayer } from "../settings";
+import { parseLookPreset, type LookPreset } from "../store/lookPreset";
 
 const PRESET_FOLDER = "三国.fangyu";
 const PLACEHOLDER = "__PACK__";
@@ -53,6 +54,8 @@ export interface PresetCatalog {
   stories: PresetItem[];
   routes: PresetItem[];
   places: PresetItem[];
+  /** 包内自带的外观；旧包没有这个字段，导入时安静跳过。 */
+  look?: LookPreset;
 }
 
 function pluginPresetDir(plugin: FangyuPlugin): string {
@@ -108,6 +111,13 @@ export function loadPresetCatalog(plugin: FangyuPlugin): PresetCatalog | null {
     manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   } catch (e) {
     return null;
+  }
+
+  // 包内外观走同一个消毒器：坏字段丢掉，旧包没有 look 就当没写。
+  let look: LookPreset | undefined;
+  if (manifest.look) {
+    const parsed = parseLookPreset(JSON.stringify(manifest.look));
+    if (parsed.preset) look = parsed.preset;
   }
 
   const files: PresetFile[] = [];
@@ -225,6 +235,7 @@ export function loadPresetCatalog(plugin: FangyuPlugin): PresetCatalog | null {
     stories,
     routes,
     places,
+    look,
   };
 }
 
@@ -268,8 +279,8 @@ export interface InstalledPreset {
 /**
  * 把内置包复制进库。这是用户点「导入」才发生的动作：
  *  - 所有 `p:` / `r:` 谱面引用里的 `__PACK__` 换成目标目录，引用才是真实路径；
- *  - 新库（没有任何分组）顺手建 都邑 / 战役 / 关隘 / 路线 四层，把包内笔记装进去；
- *  - 导入后进入「只浏览」态，不自动点亮演出。
+ *  - 包内地点／路线显式加入当前图志，同名层收下新成员；
+ *  - 导入后留在当前图志，不自动点亮演出。
  */
 export async function installPreset(
   plugin: FangyuPlugin,
@@ -280,6 +291,12 @@ export async function installPreset(
   const dest = normalizeDest(destInput);
   if (await app.vault.adapter.exists(dest)) {
     throw new Error(`目标目录已存在：${dest}。换一个名字再导入。`);
+  }
+  await plugin.ensureAtlasForCurrentContext();
+  const active = (await plugin.listAtlases()).find((a) => a.id === plugin.settings.activeAtlasId);
+  if (!active) throw new Error("当前图志不可用，请先修复「方舆/图志.yaml」后再导入整合包。");
+  if (active.image) {
+    throw new Error("当前图志使用图片底图，不能安装真实地理素材包；请先切换到「地球壹号」或地理图志。");
   }
   await ensureDir(app, dest);
 
@@ -304,9 +321,23 @@ export async function installPreset(
   };
   await Promise.all(Array.from({ length: Math.min(8, Math.max(1, queue.length)) }, worker));
 
-  // 包里的标点必须进图层成员表：已有分组的用户不强行改栈序，
-  // 但同名层要收下新成员；缺的层补上（否则演出调度的 `层:` 只匹配到一半，
-  // 剩下几类标点会被 showHold 全藏掉——导入进老库就是一张空图）。
+  // 等 metadataCache 把新笔记认完，再重建当前图志。
+  const made = created
+    .filter((p) => p.toLowerCase().endsWith(".md"))
+    .map((p) => app.vault.getAbstractFileByPath(p))
+    .filter((f): f is TFile => f instanceof TFile);
+  for (let i = 0; i < 30; i++) {
+    if (made.every((f) => !!app.metadataCache.getFileCache(f))) break;
+    await new Promise((r) => window.setTimeout(r, 120));
+  }
+  await new Promise((r) => window.setTimeout(r, 260));
+  await plugin.rebuildIndex();
+
+  const placePaths = [...new Set(catalog.places.map((p) => `${dest}/${p.rel}`))];
+  const routePaths = [...new Set(catalog.routes.map((r) => `${dest}/${r.rel}`))];
+  for (const path of placePaths) await plugin.addAtlasMember("place", path);
+  for (const path of routePaths) await plugin.addAtlasMember("route", path);
+
   if (catalog.layers.length) {
     const stamp = Date.now().toString(36);
     catalog.layers.forEach((d, i) => {
@@ -315,9 +346,7 @@ export async function installPreset(
         .map((f) => `${dest}/${f.rel}`);
       const exist = plugin.settings.layers.find((l) => l.name === d.name);
       if (exist) {
-        const set = new Set(exist.members ?? []);
-        for (const m of members) set.add(m);
-        exist.members = [...set];
+        exist.members = [...new Set([...(exist.members ?? []), ...members])];
         return;
       }
       const layer: DockLayer = {
@@ -332,26 +361,19 @@ export async function installPreset(
         locked: false,
         members,
       };
+      // preset < 图层 < 点：只给新建图层套包内外观；用户已经改过的同名层保持原样。
+      const lookLayer = catalog.look?.layers.find((x) => x.name === d.name);
+      if (lookLayer?.style) layer.style = { ...layer.style, ...lookLayer.style };
+      if (lookLayer?.icon) layer.icon = lookLayer.icon;
+      if (lookLayer?.alpha !== undefined) layer.alpha = lookLayer.alpha;
       plugin.settings.layers.push(layer);
     });
   }
 
-  // 等 metadataCache 把新笔记认完，再切范围；否则第一次重建会少点。
-  const made = created
-    .filter((p) => p.toLowerCase().endsWith(".md"))
-    .map((p) => app.vault.getAbstractFileByPath(p))
-    .filter((f): f is TFile => f instanceof TFile);
-  for (let i = 0; i < 30; i++) {
-    if (made.every((f) => !!app.metadataCache.getFileCache(f))) break;
-    await new Promise((r) => window.setTimeout(r, 120));
-  }
-  await new Promise((r) => window.setTimeout(r, 260));
-  await plugin.browsePackScope(dest, catalog.title);
-  // 极端情况下（大库 / 缓存慢一拍）再补一次重建，保证点数对得上
-  for (let i = 0; i < 8 && plugin.index.places.length < catalog.places.length; i++) {
-    await new Promise((r) => window.setTimeout(r, 180));
-    await plugin.rebuildIndex();
-  }
+  plugin.settings.activeScene = "";
+  await plugin.saveSettings();
+  await plugin.rebuildIndex();
+  plugin.refreshViews();
   return {
     dest,
     scenePath: `${dest}/${catalog.scene}`,

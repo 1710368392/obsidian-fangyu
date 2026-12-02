@@ -7,7 +7,18 @@
 import type { CameraClip, CameraView, StoryLook, StorySchedule, StorySound, TextMaterial } from "../core/scene/types";
 import { formatYearShort } from "../core/geo/year";
 import type { FangyuRoute, Place } from "../index/placeIndex";
-import { overlapsRange } from "./storyboard";
+
+/** 素材是否在 [from, to] 里露过面；没有开始年的素材不算，避免每场都挂一长串。 */
+function overlapsRange(
+  start: number | null | undefined,
+  end: number | null | undefined,
+  from: number,
+  to: number
+): boolean {
+  if (start == null || !Number.isFinite(start)) return false;
+  const e = end == null || !Number.isFinite(end) ? start : end;
+  return start <= to + 1e-9 && e >= from - 1e-9;
+}
 
 export type ShowTemplateId = "blank" | "battle" | "event" | "river" | "capital" | "march" | "trail";
 

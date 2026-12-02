@@ -36,9 +36,18 @@ export interface WorldAdmin2 {
   units: Admin2Unit[];
 }
 
+export const FOREIGN_ADMIN2_MIN_COUNTRY_PX = 150;
+export const FOREIGN_ADMIN2_MAX_COUNTRIES = 2;
+export const FOREIGN_ADMIN2_MAX_UNITS = 4500;
+
+export function foreignAdmin2VisibleAt(level: number, unitCount: number, zoom: number): boolean {
+  return unitCount <= FOREIGN_ADMIN2_MAX_UNITS && !(level === 3 && zoom < 7.6);
+}
+
 const DIR = "data/world-admin2";
 let index: Record<string, string> | null = null;
 const cache = new Map<string, WorldAdmin2>();
+const MAX_CACHED_COUNTRIES = 6;
 
 function pluginDir(app: App): string {
   return `${app.vault.configDir}/plugins/fangyu/${DIR}`;
@@ -126,7 +135,13 @@ export async function loadWorldAdmin2(app: App, country: string): Promise<WorldA
       units.push({ name: u.n, parent: u.p, box: u.b, rings: conv, path: unitPath });
     }
     const w: WorldAdmin2 = { iso: doc.iso, country: doc.country, level: doc.level, path, rings, units };
+    cache.delete(iso);
     cache.set(iso, w);
+    while (cache.size > MAX_CACHED_COUNTRIES) {
+      const oldest = cache.keys().next().value as string | undefined;
+      if (!oldest) break;
+      cache.delete(oldest);
+    }
     return w;
   } catch (e) {
     console.error("[fangyu] 读取外国二级区失败", country, e);

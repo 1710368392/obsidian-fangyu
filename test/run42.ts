@@ -10,7 +10,7 @@
 // ③ 几个「改了会不会静默变样」的推导关系（权重 → 半径 → 图标闸）钉成断言。
 import { readFileSync } from "node:fs";
 
-import { ALPHA_BUCKETS, BUBBLE, MARKER, RIPPLE } from "../src/map/markerSpec";
+import { ALPHA_BUCKETS, BUBBLE, MARKER, RIPPLE, markerGeometry, markerTierFor } from "../src/map/markerSpec";
 
 let pass = 0;
 let fail = 0;
@@ -89,6 +89,17 @@ async function main() {
   ok(MARKER.discRatio > 1 && MARKER.glyphRatio > 1, "白盘比光点大、字形比白盘小但仍大于半径", `${MARKER.discRatio}/${MARKER.glyphRatio}`);
   ok(MARKER.degradeRatio < 1, "降级实心圆必须小于原半径", String(MARKER.degradeRatio));
   ok(MARKER.stateGrow > 0, "选中/拖拽必须真的变大", String(MARKER.stateGrow));
+
+  // ---- ③.5 实际聚合档与标点几何：绘制/命中/注记共用 -----------------------
+  ok(markerTierFor(2, false, null) === 2, "静止无年份过滤时保留聚合档");
+  ok(markerTierFor(2, true, null) === 0, "播放中强制散点");
+  ok(markerTierFor(2, false, 208) === 0, "年份过滤强制散点");
+  ok(markerTierFor(0, false, null) === 0, "无聚合数据时仍为散点");
+  const geom = markerGeometry(1, 20, 1, 3, 2, true);
+  ok(geom.r === 25, "点级大小、选中与悬停增幅先相加再缩放", String(geom.r));
+  ok(Math.abs(geom.discR - 35.5) < 1e-9 && geom.outerR === geom.discR, "图标外缘使用真实白盘半径");
+  const plain = markerGeometry(1, 20, 0.8, 0, 0, false);
+  ok(plain.r === 16 && plain.outerR === 16 && plain.discR === 0, "无图标时外缘就是球面缩放后的点径");
 
   // ---- ④ 涟漪：新鲜度插值必须打满，否则最外一圈永远达不到标称透明度 --------
   ok(Math.abs(RIPPLE.floorFresh + RIPPLE.freshGain - 1) < 1e-9, "老化的下限 + 新鲜增益必须凑满 1", `${RIPPLE.floorFresh}+${RIPPLE.freshGain}`);

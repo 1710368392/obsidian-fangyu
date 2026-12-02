@@ -4,6 +4,7 @@ import {
   basisFromQuaternion,
   dot,
   geoVector,
+  GLOBE_CAMERA_DISTANCE,
   GLOBE_ROLL_STEP,
   orientationFromGeo,
   projectionScale,
@@ -17,7 +18,7 @@ import {
   trackballRotate,
   vectorGeo,
 } from "../src/map/globeOrientation";
-import { globeProject, globeUnproject } from "../src/map/globe";
+import { globeProject, globeRadius, globeUnproject, traceGlobeRing } from "../src/map/globe";
 
 let pass = 0;
 let fail = 0;
@@ -115,11 +116,35 @@ const ortho = globeProject(10, 0, { lng: 0, lat: 0, zoom: 3, w: 1000, h: 800 });
 const persp = globeProject(10, 0, { lng: 0, lat: 0, zoom: 3, w: 1000, h: 800, perspective: 3 });
 ok(persp.x > ortho.x, "透视让近侧同纬度点更大");
 ok(near(persp.z, ortho.z), "透视不改变相机系深度");
+ok(GLOBE_CAMERA_DISTANCE === 0, "生产球面相机使用正交投影");
 ok(near(projectionScale(1, 0), 1), "正交投影中心密度倍率为 1");
 ok(near(projectionScale(1, 3), Math.SQRT2), "距离 3 的透视中心密度倍率为 √2");
 
 const q = qNormalize({ x: 0.1, y: -0.2, z: 0.3, w: 0.9 });
 ok(nearVec(rotateVector(qMultiply(qIdentity(), q), { x: 1, y: 2, z: 3 }), rotateVector(q, { x: 1, y: 2, z: 3 })), "单位四元数不改变向量");
+
+const horizonCam = { lng: 0, lat: 0, zoom: 2, w: 400, h: 400, perspective: 3 };
+const ha = globeProject(60, -25, horizonCam);
+const hb = globeProject(80, 85, horizonCam);
+const horizon = 1 / 3;
+const ht = (ha.z - horizon) / (ha.z - hb.z);
+const hsa = projectionScale(ha.z, 3);
+const hsb = projectionScale(hb.z, 3);
+const hR = globeRadius(2);
+const hax = (ha.x - 200) / (hR * hsa);
+const hay = (200 - ha.y) / (hR * hsa);
+const hbx = (hb.x - 200) / (hR * hsb);
+const hby = (200 - hb.y) / (hR * hsb);
+const hscale = projectionScale(horizon, 3);
+const hx = 200 + hR * (hax + (hbx - hax) * ht) * hscale;
+const hy = 200 - hR * (hay + (hby - hay) * ht) * hscale;
+const horizonPoints: Array<[number, number]> = [];
+const horizonCtx = {
+  moveTo: (x: number, y: number) => horizonPoints.push([x, y]),
+  lineTo: (x: number, y: number) => horizonPoints.push([x, y]),
+} as unknown as CanvasRenderingContext2D;
+traceGlobeRing(horizonCtx, [60, -25, 80, 85, 80, -85, 60, -25], horizonCam);
+ok(horizonPoints.some(([x, y]) => near(x, hx, 1e-4) && near(y, hy, 1e-4)), "透视地平线交点与真实球面投影一致", `${hx},${hy}`);
 
 console.log(`第 100 组：透视轨迹球（${pass} 项通过，${fail} 项失败）`);
 if (fail) process.exit(1);

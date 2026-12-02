@@ -2,12 +2,16 @@ import { App } from "obsidian";
 import { latToWorldY, lngToWorldX } from "../geo/mercator";
 import { wgs84ToGcj02 } from "../geo/gcj02";
 import { diagFile } from "../util/diagTrace";
+import { hasCoastStroke } from "./coastStroke";
 
 export interface OutlineProvince {
   name: string;
   /** 简称，用于标注：北京市 → 北京 */
   short: string;
   path: Path2D;
+  /** 只含值得描边的环；填充与命中仍使用 path / rings */
+  strokePath: Path2D;
+  strokeRings: number[][];
   /** GCJ-02 度坐标环（球模式逐顶点投影用；平面模式走预烘焙 Path2D） */
   rings: number[][];
   /** 标注锚点（GCJ-02） */
@@ -25,6 +29,8 @@ export interface Outline {
   all: Path2D;
   /** 国界单独一份，可以画得更粗更深 */
   country: Path2D;
+  countryStrokePath: Path2D;
+  countryStrokeRings: number[][];
   /** 国界环的度坐标（球模式用） */
   countryRings: number[][];
   bounds: { minLng: number; maxLng: number; minLat: number; maxLat: number };
@@ -75,6 +81,21 @@ function buildRings(rings: number[][], path: Path2D, out?: number[][]): number {
   return weight;
 }
 
+function strokePathOf(rings: number[][]): Path2D {
+  const path = new Path2D();
+  for (const ring of rings) {
+    if (!hasCoastStroke(ring)) continue;
+    for (let i = 0; i < ring.length; i += 2) {
+      const x = lngToWorldX(ring[i], 0);
+      const y = latToWorldY(ring[i + 1], 0);
+      if (i === 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+    }
+    path.closePath();
+  }
+  return path;
+}
+
 /**
  * 加载轻量轮廓数据（data/china-outline.json，约 530KB）。
  * WGS-84 → GCJ-02 后转成 z=0 世界平面坐标，每省一个 Path2D，国界单独一份。
@@ -101,6 +122,7 @@ export async function loadOutline(app: App): Promise<Outline | null> {
         const rings: number[][] = [];
         const weight = buildRings(f.g || [], p, rings);
         if (weight <= 0) continue;
+        const strokeRings = rings.filter(hasCoastStroke);
         all.addPath(p);
         // 每个行政区的包围盒：聚焦该省时取景用
         let bMinX = 999, bMaxX = -999, bMinY = 999, bMaxY = -999;
@@ -115,6 +137,8 @@ export async function loadOutline(app: App): Promise<Outline | null> {
           name: f.n,
           short: f.s || f.n,
           path: p,
+          strokePath: strokePathOf(strokeRings),
+          strokeRings,
           rings,
           anchor: { lng: alng, lat: alat },
           weight,
@@ -134,6 +158,7 @@ export async function loadOutline(app: App): Promise<Outline | null> {
       const country = new Path2D();
       const countryRings: number[][] = [];
       buildRings(data.country || [], country, countryRings);
+      const countryStrokeRings = countryRings.filter(hasCoastStroke);
 
       // 主图范围：把 17.5°N 以南（南海诸岛与九段线）排除在外。
       // 不排的话主图会被拉到 3°N，中国只占画面一半。
@@ -161,6 +186,8 @@ export async function loadOutline(app: App): Promise<Outline | null> {
         provinces,
         all,
         country,
+        countryStrokePath: strokePathOf(countryStrokeRings),
+        countryStrokeRings,
         countryRings,
         bounds: { minLng, maxLng, minLat, maxLat },
         boundsMain:

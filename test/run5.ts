@@ -2,10 +2,13 @@
 import {
   GLOBE_SWITCH_ZOOM,
   clipPolylineToDisk,
+  globeBoxOnScreen,
   globeBoxVisible,
+  globeBasis,
   globeGraticule,
   globeProject,
   globeRadius,
+  globeRingBox,
   globeUnproject,
   rotateCamera,
   shouldUseGlobe,
@@ -29,6 +32,17 @@ function ok(cond: boolean, msg: string) {
 }
 
 const CAM = { lng: 105, lat: 35, zoom: 3, w: 1000, h: 800 };
+
+{
+  const ring = [100, 30, 110, 30, 110, 40, 100, 40];
+  const box = globeRingBox(ring);
+  ok(box[0] === 100 && box[1] === 30 && box[2] === 110 && box[3] === 40, "环包围盒按经纬度最小/最大值计算");
+  ok(globeRingBox(ring) === box, "环包围盒按环身份缓存");
+  ok(!globeBoxOnScreen({ ...CAM, lng: -120, lat: 0 }, box, undefined, 1000, 800), "屏外环可被视口粗筛排除");
+  const basis = globeBasis(CAM);
+  ok(globeBasis(CAM) === basis, "同一帧相机基复用");
+  ok(globeBasis({ ...CAM, lng: CAM.lng + 1 }) !== basis, "相机变化时重新计算基");
+}
 
 // —— 半径映射：与 Mercator 中心地面尺度连续，翻倍关系 ——
 ok(near(globeRadius(0), 256 / (2 * Math.PI), 1e-9), "R(0) = 256/2π");

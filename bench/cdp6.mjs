@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, ex
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-const ROOT = "D:/Obsidian/fangyu-dev";
+const ROOT = "D:/ObsidianWork/fangyu-dev";
 const VAULT = path.join(tmpdir(), "fangyu-cdp6");
 const SHOT = path.join(tmpdir(), "fy-cdp6-shots");
 const PORT = 9222;

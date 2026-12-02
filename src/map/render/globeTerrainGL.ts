@@ -6,6 +6,8 @@
  *  （globeTerrain.ts），功能不受影响。
  */
 import { globeRadius, type GlobeCam } from "../globe";
+import { SEA } from "../palette";
+import { oceanFillStyle } from "./ocean";
 import { basisFromQuaternion, orientationFromGeo } from "../globeOrientation";
 import { terrainDetailAlpha } from "../lod";
 import { cubeFaceIndex, type CubeLayer, type GlobeTerrainLayer } from "./cubeTerrain";
@@ -128,7 +130,7 @@ void main() {
     vec3 d = vec3(world.z, world.y, world.x);
     if (abs(cubeOwner(d) - u_cubeFace) > 0.1) discard;
     vec2 uv = cubeUV(u_cubeFace, d);
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+    uv = clamp(uv, 0.0, 1.0);
     c = texture2D(u_tex, uv);
     c.a *= u_fade;
   }
@@ -383,7 +385,8 @@ export function drawGlobeTerrainGL(
   layers: GlobeTerrainLayer[] | null | undefined,
   cam: GlobeCam,
   w: number,
-  h: number
+  h: number,
+  oceanUnderlay = true
 ): boolean {
   if (!layers?.length || w <= 0 || h <= 0) return false;
   if (!init() || !gl || !glCanvas || !prog || !vao || !loc) return fail("init");
@@ -394,6 +397,15 @@ export function drawGlobeTerrainGL(
   if (glCanvas.width !== W || glCanvas.height !== H) {
     glCanvas.width = W;
     glCanvas.height = H;
+  }
+
+  if (oceanUnderlay) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, globeRadius(cam.zoom), 0, Math.PI * 2);
+    ctx.fillStyle = oceanFillStyle(ctx, SEA);
+    ctx.fill();
+    ctx.restore();
   }
 
   // 全球打底层：只有 meta.wrap 的才是「一整张地球」。以前这里写

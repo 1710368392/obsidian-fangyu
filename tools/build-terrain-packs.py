@@ -41,7 +41,7 @@ def run(cmd: list[str]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--packs-dir", default="D:/Obsidian/fangyu-terrain-packs")
+    ap.add_argument("--packs-dir", default="D:/ObsidianWork/fangyu-terrain-packs")
     ap.add_argument("--only", default="")
     ap.add_argument("--skip-existing", action="store_true")
     args = ap.parse_args()

@@ -157,8 +157,8 @@ async function storeCase(): Promise<void> {
   ok((store.debug() as { loaded: number }).loaded >= 6, "六面低层预加载完成", String((store.debug() as { loaded: number }).loaded));
   ok((store.debug() as { baseReady: boolean }).baseReady, "低层覆盖完整后才切换");
   const layers = store.loadedLayers(cam(0, -90, 7.5));
-  ok(layers.length === 1 && layers[0].meta.face === "ny", "南极只绘制 -Y 面");
-  ok(layers[0]?.meta.size === 4096, "南极高层已接管", String(layers[0]?.meta.size));
+  ok(layers.length === 6, "球缘缺块修复：Cube 始终保留六面底层覆盖");
+  ok(layers.find((layer) => layer.meta.face === "ny")?.meta.size === 4096, "南极高层已接管", String(layers.find((layer) => layer.meta.face === "ny")?.meta.size));
   ok(invalidates >= 6, "加载完成触发重绘");
   store.clear();
   ok(closed.length >= 6, "清缓存关闭全部位图");
@@ -175,11 +175,16 @@ storeCase()
     const actualTiles = JSON.parse(readFileSync("data/terrain/tiles.json", "utf8"));
     const actualWorld = JSON.parse(readFileSync("data/terrain/world.json", "utf8"));
     ok(isCubeManifest(actualCube), "生产 Cube 清单通过严格校验");
-    ok(actualCube.faces.length === 17, "生产 Cube 为普通面三层、南极两层");
+    ok(actualCube.palette === "dem-alpine-emerald/4", "生产 Cube 使用 DEM 翡翠森林色阶");
+    ok(actualTiles.palette === "dem-alpine-emerald/4", "生产 Mercator 瓦片使用 DEM 翡翠森林色阶");
+    ok(actualCube.faces.length === 12, "生产 Cube 为 2048/4096 两档、共 12 面");
+    ok(actualCube.oceanBaked === true && actualCube.waterBaked === false, "生产 Cube 已烘焙海洋且不包含水系");
     ok(actualCube.lighting?.type === "fixed" && actualCube.lighting?.azimuth === 315 && actualCube.lighting?.altitude === 45, "生产 Cube 资产记录固定 315°/45° 光源");
     ok(actualTiles.lighting?.type === "fixed" && actualTiles.lighting?.azimuth === 315 && actualTiles.lighting?.altitude === 45, "生产瓦片清单记录固定 315°/45° 光源");
     ok(actualWorld.lighting?.type === "fixed" && actualWorld.lighting?.azimuth === 315 && actualWorld.lighting?.altitude === 45, "全球回退资产记录固定 315°/45° 光源");
 ok(shader.includes("float cubeOwner(vec3 d)"), "Cube shader 有明确面归属函数");
+ok(shader.includes("uv = clamp(uv, 0.0, 1.0)"), "Cube 面边缘夹取采样，避免球缘细缝");
+ok(shader.includes("oceanFillStyle(ctx, SEA)"), "地形绘制前铺海洋底色，Cube 缝隙不会露出纸面");
 ok(shader.includes("abs(cubeOwner(d) - u_cubeFace) > 0.1"), "Cube shader 拒绝非所属面，防止多面叠印");
 const cubePassAt = shader.indexOf('if (!("face" in l.meta)) continue;');
 const detailPassAt = shader.indexOf("const details: TerrainLayer[] = [];");

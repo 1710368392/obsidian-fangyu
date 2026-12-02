@@ -123,6 +123,13 @@ async function main() {
   ok(labelSize(1) >= LABEL.sizeBase && labelSize(9) <= LABEL.sizeMax, "字号钳在 [sizeBase, sizeMax]");
   ok(labelSize(3) > labelSize(2), "权重越高字号越大");
   ok(LABEL.discSlack > 0 && LABEL.gap > 0, "名字让开的是白盘不是光点");
+  const large = planPlaceLabels(ctxOf([mk("big", 500, 400, 3)], { markerFootprintOf: () => 100 }), measure);
+  ok(large.length === 1 && large[0].box[0] >= 600, "名字避让使用真实标点外缘而不是权重半径", JSON.stringify(large[0]?.box));
+  const shifted = planPlaceLabels(
+    ctxOf([mk("drag", 500, 400, 3)], { project: () => ({ x: 620, y: 450 }) }),
+    measure
+  );
+  ok(shifted.length === 1 && shifted[0].box[0] >= 620, "名字使用拖拽/入场后的实际屏幕位置", JSON.stringify(shifted[0]?.box));
 
   // ---- 8. 每个名字都真的占了位 ----------------------------------------------
   const c8 = ctxOf([mk("a", 200, 200, 3), mk("b", 600, 400, 3)], { placed: [] });

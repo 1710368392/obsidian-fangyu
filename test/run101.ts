@@ -115,7 +115,7 @@ for (let zoom = 2.4; zoom <= 4.4; zoom += 0.1) {
   ok(near(Math.hypot(lowerCenter.x - rackCenter.x, lowerCenter.y - rackCenter.y), pitchDistance), `${zoom.toFixed(1)} 缩放保持下齿轮节圆相切`);
   ok(near(layout.gearMeshAngles[1] - layout.gearMeshAngles[0], GLOBE_ROLL_MESH_PITCHES * scaled.pitchDegrees), `${zoom.toFixed(1)} 缩放保持双齿轮整数齿距`);
   ok(near(scaled.pitchDegrees, referencePitch), `${zoom.toFixed(1)} 缩放保持弧齿角距`);
-  ok(scaled.count === referenceCount, `${zoom.toFixed(1)} 缩放保持齿数`);
+  ok(scaled.count === referenceCount, `${zoom.toFixed(1)} 缩放保持齿数且无需重建齿牙 DOM`);
   ok(near(scaled.gearPitchRadius / scaled.edgePitchRadius, referenceRatio), `${zoom.toFixed(1)} 缩放保持传动比`);
   ok(near(scaled.toothWidth, metrics.toothWidth) && near(scaled.toothHeight, metrics.toothHeight), `${zoom.toFixed(1)} 缩放保持齿形比例`);
 }

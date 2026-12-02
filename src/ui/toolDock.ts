@@ -407,6 +407,7 @@ export class ToolDock {
           t.setAttribute("role", "button");
           t.tabIndex = 0;
           t.setAttribute("aria-label", ToolDock.TOOLS[tid].name);
+          t.dataset.fyHint = `${ToolDock.TOOLS[tid].name}：开面板`;
           t.setAttribute("aria-pressed", String(slot.open && tid === active));
           // 宽栏（≥92px）时图标右侧显示工具名——对标 PS 的可调宽面板栏
           t.createSpan({ cls: "fy-rt-name", text: ToolDock.TOOLS[tid].name });
@@ -452,6 +453,7 @@ export class ToolDock {
         fi.setAttribute("role", "button");
         fi.tabIndex = 0;
         fi.setAttribute("aria-label", ToolDock.TOOLS[active].name);
+        fi.dataset.fyHint = `${ToolDock.TOOLS[active].name}：开关/拖动`;
         fi.setAttribute("aria-pressed", String(slot.open));
         // 位置就是 fx/fy 本身（拖拽时也是这个值）——曾经写 +266，重渲染会让图标
         // 往右跳 266px 和浮窗脱开（浮窗在 fx-264，本应贴图标左缘）
@@ -788,6 +790,7 @@ export class ToolDock {
             cls: "fy-extab" + (tid === active ? " on" : ""),
             text: ToolDock.TOOLS[tid].name,
           });
+          tab.dataset.fyHint = `${ToolDock.TOOLS[tid].name}：切换标签`;
           tab.onclick = () => {
             slot.active = tid;
             this.saveToolDock();
@@ -803,7 +806,9 @@ export class ToolDock {
         bodyEl.style.height = h + "px";
         this.renderToolBody(active, bodyEl);
         // 拖拽上限给 roomFull：拖到底就是铺满整个面板列（下面几块被挤到标题/滚动区外）
-        this.wirePanelResize(panel.createDiv({ cls: "fy-exresize" }), bodyEl, active, h, roomFull, minH);
+        const resize = panel.createDiv({ cls: "fy-exresize" });
+        resize.dataset.fyHint = "拖动调整面板高度";
+        this.wirePanelResize(resize, bodyEl, active, h, roomFull, minH);
         remaining -= HEAD + CHROME + h;
       } else {
         // 收起的面板没有 resize 条，只占标题 + 边框 + 外距

@@ -6,7 +6,7 @@
 
 import { ICON_VIEWBOX } from "./icons";
 import { withAlpha } from "../util/color";
-import { MARKER, markerRadius, HOVER_RING_RATIO } from "./markerSpec";
+import { MARKER, markerGeometry, HOVER_RING_RATIO } from "./markerSpec";
 
 export interface MarkerDraw {
   x: number;
@@ -77,9 +77,15 @@ function traceShape(
 
 /** @returns 是否真的画了（调用方用它统计 drawn） */
 export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolean {
-  const base = markerRadius(m.weight, m.size);
   const state = m.selected || m.dragging ? MARKER.stateGrow : 0;
-  const r = (base + state + (m.hoverGrow ?? 0)) * m.scale;
+  const { r, discR } = markerGeometry(
+    m.weight,
+    m.size,
+    m.scale,
+    state,
+    m.hoverGrow ?? 0,
+    !!m.icon
+  );
   const cy = m.y + m.lift;
   const shape = m.shape ?? "circle";
   const stroked = m.stroke !== false;
@@ -118,7 +124,6 @@ export function drawMarker(ctx: CanvasRenderingContext2D, m: MarkerDraw): boolea
   if (icon) {
     // 白底盘 + 细彩环 + 实心剪影：图标坐在白底上才清晰，也不会被地图吃掉。
     // 低权重点不再被闸掉；盘随 r 自适应，但剪影字号有下限，最小的点也看得见。
-    const discR = Math.max(r * MARKER.discRatio, MARKER.iconMinGlyph / MARKER.glyphRatio);
     ctx.save();
     ctx.shadowColor = MARKER.discShadow;
     ctx.shadowBlur = MARKER.discShadowBlur;

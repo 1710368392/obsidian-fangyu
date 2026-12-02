@@ -68,6 +68,28 @@ export function globeProject(lng: number, lat: number, cam: GlobeCam): GlobePoin
   };
 }
 
+/** 透视投影下，边与地平平面的真实交点；正交时退化为屏幕线性插值。 */
+function horizonIntersection(
+  a: { x: number; y: number; z: number },
+  b: { x: number; y: number; z: number },
+  cam: GlobeCam,
+  basis: GlobeBasis
+): [number, number] {
+  const distance = basis.perspective ?? 0;
+  const horizon = distance > 0.1 ? 1 / distance : 0;
+  const t = (a.z - horizon) / (a.z - b.z);
+  const scaleA = projectionScale(a.z, distance);
+  const scaleB = projectionScale(b.z, distance);
+  const ax = (a.x - basis.cx) / (basis.R * scaleA);
+  const ay = (basis.cy - a.y) / (basis.R * scaleA);
+  const bx = (b.x - basis.cx) / (basis.R * scaleB);
+  const by = (basis.cy - b.y) / (basis.R * scaleB);
+  const ix = ax + (bx - ax) * t;
+  const iy = ay + (by - ay) * t;
+  const scale = projectionScale(horizon, distance);
+  return [basis.cx + basis.R * ix * scale, basis.cy - basis.R * iy * scale];
+}
+
 /** 正交反投影：屏幕点 → 球面经纬度。射线出球（点在圆盘外）返回 null。 */
 export function globeUnproject(
   sx: number,
@@ -140,7 +162,8 @@ export function shouldUseGlobe(
  * 球面折线笔：跨地平线的边切在 limb 上，背面段跳过。
  * 用法：push 每个顶点，收尾时调用方自己 closePath（环）或直接 stroke（线）。
  */
-function limbPen(ctx: CanvasRenderingContext2D) {
+function limbPen(ctx: CanvasRenderingContext2D, cam: GlobeCam) {
+  const basis = globeBasis(cam);
   let open = false;
   let prev: GlobePoint | null = null;
   return {
@@ -153,10 +176,7 @@ function limbPen(ctx: CanvasRenderingContext2D) {
           }
           ctx.lineTo(p.x, p.y);
         } else if (prev.visible !== p.visible) {
-          // 一边正面一边背面：按 z 插值求地平线切点（屏幕坐标线性插值）
-          const t = prev.z / (prev.z - p.z);
-          const hx = prev.x + (p.x - prev.x) * t;
-          const hy = prev.y + (p.y - prev.y) * t;
+          const [hx, hy] = horizonIntersection(prev, p, cam, basis);
           if (prev.visible) {
             if (!open) {
               ctx.moveTo(prev.x, prev.y);
@@ -331,10 +351,7 @@ export function traceGlobeRing(ctx: CanvasRenderingContext2D, ring: number[], ca
       }
       ctx.lineTo(bx, by);
     } else if (aVis !== bVis) {
-      // 一边正面一边背面：按 z 插值求地平线切点（屏幕坐标线性插值）
-      const t = (az - horizon) / (az - bz);
-      const hx = ax + (bx - ax) * t;
-      const hy = ay + (by - ay) * t;
+      const [hx, hy] = horizonIntersection({ x: ax, y: ay, z: az }, { x: bx, y: by, z: bz }, cam, b);
       if (aVis) {
         if (!started) {
           ctx.moveTo(ax, ay);
@@ -382,9 +399,40 @@ export interface GlobeBasis {
   perspective?: number;
 }
 
+interface BasisCacheEntry {
+  lng: number;
+  lat: number;
+  zoom: number;
+  w: number;
+  h: number;
+  perspective: number;
+  qx: number | undefined;
+  qy: number | undefined;
+  qz: number | undefined;
+  qw: number | undefined;
+  basis: GlobeBasis;
+}
+
+const basisCache = new WeakMap<GlobeCam, BasisCacheEntry>();
+
 export function globeBasis(cam: GlobeCam): GlobeBasis {
+  const q = cam.orientation;
+  const hit = basisCache.get(cam);
+  if (
+    hit &&
+    hit.lng === cam.lng &&
+    hit.lat === cam.lat &&
+    hit.zoom === cam.zoom &&
+    hit.w === cam.w &&
+    hit.h === cam.h &&
+    hit.perspective === (cam.perspective ?? 0) &&
+    hit.qx === q?.x &&
+    hit.qy === q?.y &&
+    hit.qz === q?.z &&
+    hit.qw === q?.w
+  ) return hit.basis;
   const basis = basisFromQuaternion(cam.orientation ?? orientationFromGeo(cam.lng, cam.lat));
-  return {
+  const value: GlobeBasis = {
     s0: Math.sin(cam.lng * D2R),
     c0: Math.cos(cam.lng * D2R),
     sp: Math.sin(cam.lat * D2R),
@@ -397,6 +445,39 @@ export function globeBasis(cam: GlobeCam): GlobeBasis {
     forward: basis.forward,
     perspective: cam.perspective ?? 0,
   };
+  basisCache.set(cam, {
+    lng: cam.lng,
+    lat: cam.lat,
+    zoom: cam.zoom,
+    w: cam.w,
+    h: cam.h,
+    perspective: cam.perspective ?? 0,
+    qx: q?.x,
+    qy: q?.y,
+    qz: q?.z,
+    qw: q?.w,
+    basis: value,
+  });
+  return value;
+}
+
+const ringBoxCache = new WeakMap<number[], [number, number, number, number]>();
+
+export function globeRingBox(ring: number[]): [number, number, number, number] {
+  const hit = ringBoxCache.get(ring);
+  if (hit) return hit;
+  let minLng = 180, minLat = 90, maxLng = -180, maxLat = -90;
+  for (let i = 0; i + 1 < ring.length; i += 2) {
+    const lng = ring[i];
+    const lat = ring[i + 1];
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  const box: [number, number, number, number] = [minLng, minLat, maxLng, maxLat];
+  ringBoxCache.set(ring, box);
+  return box;
 }
 
 /** 烘焙后的环：单位球向量 + 度包围盒 + 极点标记 + 原环引用 */
@@ -500,7 +581,7 @@ function strokeGlobeLine(
   at: (t: number) => [number, number],
   samples = 24
 ) {
-  const pen = limbPen(ctx);
+  const pen = limbPen(ctx, cam);
   for (let i = 0; i <= samples; i++) {
     const [lng, lat] = at(i / samples);
     pen.push(globeProject(lng, lat, cam));

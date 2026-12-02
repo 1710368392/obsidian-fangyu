@@ -17,7 +17,7 @@ import {
 } from "pixi.js";
 import { AdvancedBloomFilter } from "pixi-filters";
 import type { FangyuRoute, Place } from "../index/placeIndex";
-import { cssColorToInt, FX_STYLES, lightenHex, type FxEvent, type FxPlan, type FxStyleSpec } from "./fx";
+import { cssColorToInt, FX_STYLES, type FxEvent, type FxPlan, type FxStyleSpec } from "./fx";
 
 const TAU = Math.PI * 2;
 const FONT_SERIF = '"Songti SC","STSong","SimSun","Noto Serif SC",serif';
@@ -168,7 +168,6 @@ export interface FxHost {
   readonly year: number | null;
   readonly playing: boolean;
   readonly stillExport: boolean;
-  readonly dark: boolean;
   project(p: { gLng: number; gLat: number }): Pt;
   routeScreenPoints(r: FangyuRoute): Pt[];
   pointInGlobe(x: number, y: number): boolean;
@@ -235,7 +234,6 @@ export class PixiFx {
   private lastW = 0;
   private lastH = 0;
   private lastRes = 0;
-  private lastDark: boolean | null = null;
   private clock = 0;
   private lastTick = 0;
   private reportedError = false;
@@ -543,34 +541,21 @@ export class PixiFx {
 
     if (!this.root) return;
     this.root.visible = true;
-    this.syncTheme();
 
     const ui = clamp(Math.min(w, h) / 900, 0.58, 1.35);
-    const dark = host.dark;
-    this.render(year, now, ui, dark);
+    this.render(year, now, ui);
   };
 
-  /** 彩色柔光：浅色纸面用 normal 才压得住色相，深色底用 add 才发光。
-   *  全用 add 会让浅色主题的辉光变成一层白雾。 */
   private glowBlend(): "add" | "normal" {
-    return this.host.dark ? "add" : "normal";
+    return "normal";
   }
 
-  private syncTheme(): void {
-    const dark = this.host.dark;
-    if (dark === this.lastDark) return;
-    this.lastDark = dark;
-    const glyphFill = cssColorToInt(dark ? lightenHex(this.style.accent2, 0.28) : this.style.accent2);
-    for (const g of this.glyphs) g.text.style.fill = glyphFill;
-    if (this.vignette) this.vignette.alpha = dark ? 0.34 : 0.46;
-  }
-
-  private render(year: number, now: number, ui: number, dark: boolean): void {
+  private render(year: number, now: number, ui: number): void {
     if (!this.glowG || !this.ringG) return;
     this.glowG.clear();
     this.ringG.clear();
-    this.glowG.blendMode = dark ? "add" : "normal";
-    this.ringG.blendMode = dark ? "add" : "normal";
+    this.glowG.blendMode = "normal";
+    this.ringG.blendMode = "normal";
     this.used = 0;
     if (this.flash) this.flash.alpha = 0;
 
@@ -578,11 +563,11 @@ export class PixiFx {
     for (const g of this.glyphs) g.text.visible = false;
     this.drawRoutes(year, now, ui);
     this.drawPlaces(year, now, ui, visible);
-    this.drawEvents(year, now, ui, dark, visible);
+    this.drawEvents(year, now, ui, visible);
     this.drawMotes(now);
     this.hideUnusedParticles();
     if (this.grain) this.grain.tilePosition.set(now * 13, now * 9);
-    if (this.vignette) this.vignette.alpha = dark ? 0.34 : 0.46;
+    if (this.vignette) this.vignette.alpha = 0.46;
   }
 
   // ---------- 路线 ----------
@@ -642,7 +627,7 @@ export class PixiFx {
       this.emit(textures().soft, head.x, head.y, core * 1.5, accent, 0.6 * base, this.glowBlend());
       this.emit(textures().dot, head.x, head.y, core * 0.72, 0xfff4dc, 0.95 * base, "add");
       if (growing) {
-        const arrowTint = this.host.dark ? 0xfff4dc : mixColor(darkenColor(routeColor, 0.55), accent, 0.25);
+        const arrowTint = mixColor(darkenColor(routeColor, 0.55), accent, 0.25);
         this.emit(textures().arrow, head.x, head.y, (12 + width * 2.4) * ui, arrowTint, 0.9 * base, this.glowBlend(), head.angle + Math.PI / 2);
       }
       this.ringG!.circle(head.x, head.y, core * 0.82).stroke({
@@ -828,18 +813,17 @@ export class PixiFx {
       const breath = 0.88 + 0.12 * Math.sin(now * 1.7 + i * 2.3);
       const isSel = selected === p.id;
       const accent = cssColorToInt(this.style.accent2);
-      const dark = host.dark;
       const alpha =
         (fp.kind === "battle" ? 0.17 : fp.kind === "capital" ? 0.15 : fp.kind === "pass" ? 0.13 : 0.09) *
         opacity *
         this.intensity *
         breath *
         (isSel ? 1.9 : 1) *
-        (dark ? 1.15 : 0.72);
+        0.72;
       view.sprite.visible = true;
       view.sprite.position.set(s.x, s.y);
-      view.sprite.width = base * (dark ? 2.3 : 1.8);
-      view.sprite.height = base * (dark ? 2.3 : 1.8);
+      view.sprite.width = base * 1.8;
+      view.sprite.height = base * 1.8;
       view.sprite.tint = isSel ? accent : mixColor(fp.color, accent, 0.5);
       view.sprite.alpha = clamp(alpha, 0, 0.72);
       view.sprite.blendMode = this.glowBlend();
@@ -854,7 +838,7 @@ export class PixiFx {
         this.ringG!.arc(s.x, s.y, ring, a0, a0 + 1.15).stroke({
           color: accent,
           width: 1.2,
-          alpha: (dark ? 0.3 : 0.22) * opacity * this.intensity,
+          alpha: 0.22 * opacity * this.intensity,
         });
       }
     }
@@ -862,7 +846,7 @@ export class PixiFx {
 
   // ---------- 事件 ----------
 
-  private drawEvents(year: number, now: number, ui: number, dark: boolean, visible: Set<string>): void {
+  private drawEvents(year: number, now: number, ui: number, visible: Set<string>): void {
     const plan = this.plan!;
     const host = this.host;
     for (const ev of plan.events) {
@@ -879,12 +863,12 @@ export class PixiFx {
       const s = host.project({ gLng: ev.gLng, gLat: ev.gLat });
       if (!Number.isFinite(s.x) || !Number.isFinite(s.y) || s.visible === false || !host.pointInGlobe(s.x, s.y)) continue;
       const k = clamp(dt / Math.max(1e-9, win), 0, 1);
-      if (ev.kind === "clash") this.drawClash(ev, s, k, now, seconds, ui, dark);
+      if (ev.kind === "clash") this.drawClash(ev, s, k, now, seconds, ui);
       else this.drawSoftEvent(ev, s, k, seconds, ui);
     }
   }
 
-  private drawClash(ev: FxEvent, s: Pt, k: number, now: number, seconds: number, ui: number, dark: boolean): void {
+  private drawClash(ev: FxEvent, s: Pt, k: number, now: number, seconds: number, ui: number): void {
     const strength = clamp(ev.strength, 0.3, 1.6);
     // 赤壁这类「水战里的火攻」：水色氛围 + 橙红破阵，别让火字也变成青色。
     const fire = ev.glyph === "火";
@@ -893,10 +877,10 @@ export class PixiFx {
     const rayTint = fire ? 0xe08a48 : cssColorToInt(this.style.accent2);
     const fade = Math.pow(1 - k, 1.35);
 
-    const soft = dark ? (170 + k * 110) : (120 + k * 80);
-    this.emit(textures().soft, s.x, s.y, soft * strength * ui, accent, (dark ? 0.34 : 0.24) * fade * this.intensity, this.glowBlend());
-    this.emit(textures().ray, s.x, s.y, soft * 1.25 * strength * ui, rayTint, (dark ? 0.32 : 0.22) * fade * this.intensity, this.glowBlend());
-    this.emit(textures().dot, s.x, s.y, (18 + k * 16) * ui, 0xfff4dd, (dark ? 0.75 : 0.55) * fade * this.intensity, "add");
+    const soft = 120 + k * 80;
+    this.emit(textures().soft, s.x, s.y, soft * strength * ui, accent, 0.24 * fade * this.intensity, this.glowBlend());
+    this.emit(textures().ray, s.x, s.y, soft * 1.25 * strength * ui, rayTint, 0.22 * fade * this.intensity, this.glowBlend());
+    this.emit(textures().dot, s.x, s.y, (18 + k * 16) * ui, 0xfff4dd, 0.55 * fade * this.intensity, "add");
 
     for (let i = 0; i < 2; i++) {
       const q = clamp(k * 1.06 - i * 0.18, 0, 1);
@@ -939,7 +923,7 @@ export class PixiFx {
       gv.text.scale.set(ui * (0.82 + easeOut(k) * 0.26));
       gv.text.alpha = fade * 0.62 * this.intensity;
       const baseFill = fire ? "#c05a2c" : this.style.accent;
-      gv.text.style.fill = cssColorToInt(dark ? lightenHex(baseFill, 0.38) : baseFill);
+      gv.text.style.fill = cssColorToInt(baseFill);
     }
   }
 
@@ -979,7 +963,6 @@ export class PixiFx {
     const style = this.style;
     const w = this.lastW;
     const h = this.lastH;
-    const dark = this.host.dark;
     for (let i = 0; i < this.motes.length; i++) {
       const sp = this.motes[i];
       const seed = this.moteSeeds[i] ?? { x: 0.5, y: 0.5, ph: 0 };
@@ -994,7 +977,7 @@ export class PixiFx {
         sp.width = 1.1;
         sp.height = 13 + (i % 5) * 4;
         sp.tint = cssColorToInt(style.water);
-        sp.alpha = (dark ? 0.16 : 0.16) * this.intensity;
+        sp.alpha = 0.16 * this.intensity;
         sp.blendMode = this.glowBlend();
       } else if (style.key === "goldStone") {
         sp.texture = textures().dot;
@@ -1004,7 +987,7 @@ export class PixiFx {
         sp.width = 1.6 + (i % 4) * 0.6;
         sp.height = sp.width;
         sp.tint = cssColorToInt(style.gold);
-        sp.alpha = (dark ? 0.2 : 0.2) * this.intensity;
+        sp.alpha = 0.2 * this.intensity;
         sp.blendMode = this.glowBlend();
       } else if (style.key === "cavalry") {
         sp.texture = textures().soft;
@@ -1015,7 +998,7 @@ export class PixiFx {
         sp.width = size * 1.8;
         sp.height = size * 0.9;
         sp.tint = cssColorToInt(style.accent2);
-        sp.alpha = (dark ? 0.07 : 0.05) * this.intensity;
+        sp.alpha = 0.05 * this.intensity;
         sp.blendMode = "normal";
       } else {
         sp.texture = textures().dot;
@@ -1025,7 +1008,7 @@ export class PixiFx {
         sp.width = 1.8 + (i % 5) * 0.6;
         sp.height = sp.width;
         sp.tint = i % 3 === 0 ? cssColorToInt(style.gold) : cssColorToInt(style.accent2);
-        sp.alpha = (dark ? 0.2 : 0.22) * this.intensity;
+        sp.alpha = 0.22 * this.intensity;
         sp.blendMode = this.glowBlend();
       }
     }

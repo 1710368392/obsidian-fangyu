@@ -15,6 +15,7 @@ from PIL import Image, ImageFilter
 
 from terrain_alpha import clean_rgba
 from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH
+from terrain_palette import POLAR_STOPS_C, POLAR_STOPS_E
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "terrain"
@@ -108,12 +109,7 @@ def antarctic_shade(elev: np.ndarray, z: int, tile_y: int, norm: tuple[float, fl
     lo, hi = norm if norm else tuple(np.percentile(hs[landm], (2, 98)))
     t = np.clip((hs - lo) / max(1e-6, hi - lo), 0, 1) ** 1.05
     t = np.asarray(Image.fromarray((t * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(0.8)), dtype=np.float32) / 255
-    stops_e = np.array([0, 500, 1500, 3000, 5000], dtype=np.float32)
-    stops_c = np.array(
-        [[250, 250, 243], [248, 244, 233], [240, 230, 210], [228, 208, 178], [205, 180, 145]],
-        dtype=np.float32,
-    )
-    rgb = np.stack([np.interp(land, stops_e, stops_c[:, i]) for i in range(3)], axis=-1)
+    rgb = np.stack([np.interp(np.clip(land, 0, 5000), POLAR_STOPS_E, POLAR_STOPS_C[:, i]) for i in range(3)], axis=-1)
     rgb *= (0.58 + 0.42 * t)[..., None]
     steep = np.clip((slope - math.radians(12)) / math.radians(20), 0, 1)
     rgb = rgb * (1 - 0.18 * steep[..., None]) + ACCENT * (0.18 * steep[..., None])
@@ -139,12 +135,7 @@ def polar_shade(grid: np.ndarray, px_m: float) -> np.ndarray:
     t = np.clip((hs - lo) / max(1e-6, hi - lo), 0, 1) ** 1.05
     t = np.asarray(Image.fromarray((t * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(0.7)), dtype=np.float32) / 255
     e = land * np.clip(slope / math.radians(7), 0, 1)
-    stops_e = np.array([0, 500, 1500, 3000, 5000], dtype=np.float32)
-    stops_c = np.array(
-        [[250, 250, 243], [248, 244, 233], [240, 230, 210], [228, 208, 178], [205, 180, 145]],
-        dtype=np.float32,
-    )
-    rgb = np.stack([np.interp(e, stops_e, stops_c[:, i]) for i in range(3)], axis=-1)
+    rgb = np.stack([np.interp(np.clip(e, 0, 5000), POLAR_STOPS_E, POLAR_STOPS_C[:, i]) for i in range(3)], axis=-1)
     rgb *= (0.82 + 0.18 * t)[..., None]
     steep = np.clip((slope - math.radians(10)) / math.radians(20), 0, 1)
     rgb = rgb * (1 - 0.16 * steep[..., None]) + ACCENT * (0.16 * steep[..., None])

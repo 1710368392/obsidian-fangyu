@@ -34,6 +34,7 @@ from PIL import Image, ImageFilter
 
 from terrain_alpha import clean_rgba
 from terrain_lighting import FIXED_LIGHT_ALTITUDE, FIXED_LIGHT_AZIMUTH
+from terrain_palette import ACCENT, LAND_RGB, POLAR_STOPS_C, POLAR_STOPS_E
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(tempfile.gettempdir()) / "fy-polar"
@@ -44,21 +45,6 @@ URL = (
     "?altitude%5B(-90):2:(-84)%5D%5B(-180):2:(180)%5D"
 )
 
-# 与 build-terrain.py 完全一致
-LAND_RGB = np.array([250, 250, 243], dtype=np.float32)
-ACCENT = np.array([132, 110, 82], dtype=np.float32)
-STOPS_E = np.array([0, 180, 700, 1600, 3000, 5000], dtype=np.float32)
-STOPS_C = np.array(
-    [
-        [250, 250, 243],
-        [247, 241, 228],
-        [240, 230, 211],
-        [230, 214, 188],
-        [215, 195, 165],
-        [198, 176, 144],
-    ],
-    dtype=np.float32,
-)
 NORM = (-0.0166, 0.9433)  # 固定光世界 z7 的全局 2/98 分位
 POLAR_EDGE_BLEND = 0.30
 
@@ -141,7 +127,7 @@ def shade(elev: np.ndarray, px_m: float) -> np.ndarray:
     # 所以让"设色用的海拔"跟着坡度走 —— 平地归零、陡处用真实高程，
     # 观感就和周围一致了。阴影仍来自真实坡度，山形不作假。
     e = land * np.clip(slope / math.radians(8.0), 0, 1)
-    rgb = np.stack([np.interp(e, STOPS_E, STOPS_C[:, i]) for i in range(3)], axis=-1)
+    rgb = np.stack([np.interp(np.clip(e, 0, 5000), POLAR_STOPS_E, POLAR_STOPS_C[:, i]) for i in range(3)], axis=-1)
 
     lo, hi = NORM
     t = np.clip((hs - lo) / max(1e-6, hi - lo), 0, 1) ** 1.15

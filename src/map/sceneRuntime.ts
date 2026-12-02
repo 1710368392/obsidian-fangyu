@@ -57,6 +57,8 @@ export interface SceneRuntimeHost {
   invalidate(): void;
   isViewActive(): boolean;
   updateStatus(force?: boolean): void;
+  /** 游标积木演算：年份一变就跟一次（纯视觉，本体仍是原生滑杆） */
+  syncCursorBlocks(): void;
   /** 幕字幕条：年份一变就亮一下，静置后自己收（ms=0 = 立即收起） */
   pokeActBar(ms?: number): void;
 }
@@ -161,6 +163,9 @@ export class SceneRuntime {
     if (y != null && this.host.player) this.host.player.seek(y, true);
     if (y != null) this.applyCamera(y);
     if (this.host.timeRange && y != null) this.host.timeRange.value = String(y);
+    // 游标积木：年份一变就跟一次。这是所有路径（拖动 / 播放 / 切场）的共同出口，
+    // 放在写 value 之后、syncTimeBar 之前，保证演算读到的滑杆值是新的。
+    this.host.syncCursorBlocks();
     // 分镜：镜头关键帧之后再切幕——幕的取景是“这一幕的机位”，覆盖运镜采样
     this.syncAct(y);
     this.syncTimeBar();

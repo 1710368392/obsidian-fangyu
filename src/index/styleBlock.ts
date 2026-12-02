@@ -139,7 +139,7 @@ function fmRange(lines: string[]): [number, number] | null {
 }
 
 /** 整块重写只认这七个子键（中英双写）；其余行一律当「未知」原样保留 */
-const KNOWN_STYLE_KEY_RE = /^(颜色|color|形状|shape|大小|size|描边|stroke|图标|icon|透明度|opacity|字号|labelSize)[ \t]*[:：]/;
+const KNOWN_STYLE_KEY_RE = /^(颜色|color|形状|shape|大小|size|描边|stroke|图标|icon|透明度|opacity|字号|labelSize|显示名字|showLabel|名字透明度|labelAlpha|名字锚位|labelAnchor)[ \t]*[:：]/;
 
 /** 块体里不认识的子键 / 注释行：整块重写时必须原样保留，否则将来加新子键会被旧路径抹掉 */
 function preservedBodyLines(body: string[]): string[] {
@@ -175,6 +175,12 @@ export function styleBlockLines(style: PlaceStyle): string[] {
   if (style.icon) out.push(`  图标: ${style.icon}`);
   if (style.opacity != null) out.push(`  透明度: ${style.opacity}`);
   if (style.labelSize != null) out.push(`  字号: ${style.labelSize}`);
+  if (style.showLabel != null) out.push(`  显示名字: ${style.showLabel ? "开" : "关"}`);
+  if (style.labelAlpha != null) out.push(`  名字透明度: ${style.labelAlpha}`);
+  if (style.labelAnchor) {
+    const cn: Record<string, string> = { right: "右", left: "左", bottom: "下", top: "上" };
+    out.push(`  名字锚位: ${cn[style.labelAnchor] ?? style.labelAnchor}`);
+  }
   return out;
 }
 
@@ -187,6 +193,9 @@ const STYLE_PATCH_KEYS: { id: string; keys: string[]; fmt: (v: any) => string }[
   { id: "icon", keys: ["图标", "icon"], fmt: (v) => yamlPlain(String(v)) },
   { id: "opacity", keys: ["透明度", "opacity"], fmt: (v) => String(Math.max(0, Math.min(1, Number(v)))) },
   { id: "labelSize", keys: ["字号", "labelSize"], fmt: (v) => String(Math.max(8, Math.min(24, Number(v)))) },
+  { id: "showLabel", keys: ["显示名字", "showLabel"], fmt: (v) => (v === true || v === "开" || v === "true" ? "开" : "关") },
+  { id: "labelAlpha", keys: ["名字透明度", "labelAlpha"], fmt: (v) => String(Math.max(0, Math.min(1, Number(v)))) },
+  { id: "labelAnchor", keys: ["名字锚位", "labelAnchor"], fmt: (v) => String(v) },
 ];
 
 function yamlPlain(s: string): string {
@@ -201,7 +210,7 @@ function yamlPlain(s: string): string {
  */
 export function patchStyleKeys(
   lines: string[],
-  patch: Partial<Record<"color" | "shape" | "size" | "stroke" | "icon" | "opacity" | "labelSize", string | number | boolean | null>>
+  patch: Partial<Record<"color" | "shape" | "size" | "stroke" | "icon" | "opacity" | "labelSize" | "showLabel" | "labelAlpha" | "labelAnchor", string | number | boolean | null>>
 ): string[] | null {
   const range = fmRange(lines);
   if (!range) return null;

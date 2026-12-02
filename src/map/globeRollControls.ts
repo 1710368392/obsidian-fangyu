@@ -98,6 +98,7 @@ export class GlobeRollControls {
   private toothElements: SVGPathElement[] = [];
   private buttons: HTMLButtonElement[] = [];
   private metrics: EdgeGearMetrics | null = null;
+  private appliedKey = "";
   private press: PressState | null = null;
   private key = "";
   private abort = new AbortController();
@@ -120,7 +121,9 @@ export class GlobeRollControls {
     this.edgeTeeth = svgElement("g");
     this.edgeSvg.appendChild(this.edgeArc);
     this.edgeSvg.appendChild(this.edgeTeeth);
-    parent.appendChild(this.edgeSvg);
+    // 球缘齿条与贴边弧线已按用户要求撤掉：几何计算仍保留（run101 覆盖），
+    // 但不再挂到 DOM，避免球体右侧出现一圈锯齿与虚线。
+    // parent.appendChild(this.edgeSvg);
 
     this.element = parent.createDiv({ cls: "fy-globe-roll" });
     this.element.setAttribute("aria-hidden", "true");
@@ -197,6 +200,11 @@ export class GlobeRollControls {
     const radius = globeRadius(state.zoom);
     const metrics = edgeGearMetrics(radius);
     this.metrics = metrics;
+    if (this.toothElements.length === metrics.count) {
+      this.apply();
+      return;
+    }
+    this.appliedKey = "";
     this.edgeTeeth.replaceChildren();
     this.toothElements = [];
     for (let i = 0; i < metrics.count; i++) {
@@ -218,6 +226,9 @@ export class GlobeRollControls {
   }
 
   private apply(): void {
+    const key = `${this.edgePhase.toFixed(4)}|${this.gearAngles[0].toFixed(3)}|${this.gearAngles[1].toFixed(3)}|${this.gearMeshAngles[0].toFixed(3)}|${this.gearMeshAngles[1].toFixed(3)}`;
+    if (key === this.appliedKey) return;
+    this.appliedKey = key;
     const metrics = this.metrics;
     if (metrics) {
       for (let i = 0; i < this.toothElements.length; i++) {

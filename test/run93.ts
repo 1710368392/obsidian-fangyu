@@ -28,17 +28,23 @@ const z35 = zoomTier(3.5);
 ok(z35.labelLevel === "continent", "z3.5 落在「大洲」档", z35.labelLevel);
 ok(z35.continentLabel === 1 && z35.oceanLabel === 0, "z3.5 只显示大洲名");
 
-const z54 = zoomTier(5.4);
-ok(z54.labelLevel === "country", "z5.4 落在「国家」档", z54.labelLevel);
-ok(z54.countryLabel === 1 && z54.admin1Label === 0, "z5.4 只显示国名");
+const z50 = zoomTier(5.0);
+ok(z50.labelLevel === "country", "z5.0 落在「国家」档", z50.labelLevel);
+ok(z50.countryLabel === 1 && z50.admin1Label === 0, "z5.0 只显示国名");
 
-// 交班：旧名在边界前退完、新名在边界后才出，中间有一段空窗，但绝不叠字
+// 交班：边界点旧/新各 50%，不出现空窗。
+const z56 = zoomTier(5.6);
+ok(Math.abs(z56.countryLabel - 0.5) < 1e-9 && Math.abs(z56.admin1Label - 0.5) < 1e-9, "z5.6 国/省名各半透明交叉交接");
+
+const z58 = zoomTier(5.8);
+ok(z58.labelLevel === "admin1", "z5.8 落在「省」档", z58.labelLevel);
+ok(z58.admin1Label === 1 && z58.countryLabel === 0, "z5.8 省名完全接手");
+
 const z59 = zoomTier(5.9);
-ok(z59.countryLabel === 0, "z5.9 国名已退干净", String(z59.countryLabel));
-ok(z59.admin1Label === 0, "z5.9 区名还没登场", String(z59.admin1Label));
+ok(z59.countryLabel === 0 && z59.admin1Label === 1, "z5.9 只显示省名");
 
 const z62 = zoomTier(6.2);
-ok(z62.countryLabel === 0 && z62.admin1Label === 1, "z6.2 区名完全接手");
+ok(z62.countryLabel === 0 && z62.admin1Label === 1, "z6.2 仍只显示省名");
 ok(z62.chinaAdmin1 === 1, "省名不再额外退场（改由档位管）");
 ok(z62.admin2Label === 0, "z6.2 市名未出");
 
@@ -47,16 +53,22 @@ ok(z72.labelLevel === "admin1", "z7.2 落在「省」档", z72.labelLevel);
 ok(z72.admin1Label === 1 && z72.admin2Label === 0, "z7.2 只显示省名");
 
 const z78 = zoomTier(7.8);
-ok(z78.labelLevel === "admin2", "z7.8 落在「市」档", z78.labelLevel);
-ok(z78.admin2Label === 1 && z78.admin1Label === 0, "z7.8 只显示市名");
+ok(Math.abs(z78.admin1Label - 0.5) < 1e-9 && Math.abs(z78.admin2Label - 0.5) < 1e-9, "z7.8 省/市名各半透明交叉交接");
+
+const z82 = zoomTier(8.2);
+ok(z82.labelLevel === "admin2", "z8.2 落在「市」档", z82.labelLevel);
+ok(z82.admin2Label === 1 && z82.admin1Label === 0, "z8.2 只显示市名");
 
 const z9 = zoomTier(9);
 ok(z9.labelLevel === "admin2" && z9.admin2Label === 1, "z9.0 仍是市档");
 ok(z9.admin3Label === 0, "z9.0 区县名还没出");
 
-const z98 = zoomTier(9.8);
-ok(z98.labelLevel === "admin3" && z98.admin3Label === 1, "z9.8 只显示区县名");
-ok(z98.admin2Label === 0, "z9.8 市名已退");
+const z96 = zoomTier(9.6);
+ok(Math.abs(z96.admin2Label - 0.5) < 1e-9 && Math.abs(z96.admin3Label - 0.5) < 1e-9, "z9.6 市/县名各半透明交叉交接");
+
+const z100 = zoomTier(10.0);
+ok(z100.labelLevel === "admin3" && z100.admin3Label === 1, "z10.0 只显示区县名");
+ok(z100.admin2Label === 0, "z10.0 市名已退");
 
 // 任意缩放都只能有一档名字亮着
 for (const z of [1.5, 2.2, 3.5, 5.0, 6.5, 8.0, 10.0, 13.0]) {
@@ -66,8 +78,8 @@ for (const z of [1.5, 2.2, 3.5, 5.0, 6.5, 8.0, 10.0, 13.0]) {
   );
   ok(lit.length <= 1, `z${z} 至多一档名字在显`, String(lit.length));
 }
-const z8 = zoomTier(8);
-ok(z8.countryLabel === 0 && z8.admin1Label === 0 && z8.admin2Label === 1, "z8 只显示市名");
+const z8 = zoomTier(8.2);
+ok(z8.countryLabel === 0 && z8.admin1Label === 0 && z8.admin2Label === 1, "z8.2 只显示市名");
 
 // ② 水系 / 地形同表
 ok(waterRankLimit(2.0) === 2, "水系 z2 → rank 2");

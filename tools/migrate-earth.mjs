@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 
 const { connect } = await import(pathToFileURL("D:/Code/Skills/obsidian-plugin-cdp-ui-verify/scripts/obsidian-cdp.mjs").href);
 
-const VAULT = "D:/Obsidian/one";
+const VAULT = "D:/ObsidianWork/one";
 const DATA_DIR = VAULT + "/方舆";
 const BACKUP_DIR = VAULT + "/.fangyu-data/备份";
 const APPLY = process.argv.includes("--apply");

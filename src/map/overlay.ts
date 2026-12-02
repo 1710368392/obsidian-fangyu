@@ -21,6 +21,7 @@ export interface ViewFrame {
 }
 
 const SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+export const LABEL_SANS = '"Inter","PingFang SC","Microsoft YaHei",system-ui,sans-serif';
 
 /** 直辖市与港澳台：地理上不能没有名字，注记排最前，字号也大一号 */
 const MUNICIPALITY = new Set(["北京", "天津", "上海", "重庆", "香港", "澳门", "台湾"]);
@@ -40,8 +41,9 @@ export function drawCountryLabels(
     markers?: LabelMarker[];
     placed?: Array<[number, number, number, number]>;
     minPx?: number;
-    /** 缩放交接的整体不透明度（G1：国名 5.4→6.2 淡出） */
+    /** 缩放交接的整体不透明度 */
     alpha?: number;
+    maxLabels?: number;
   } = {}
 ): number {
   const dim = opts.dim ?? 1;
@@ -62,6 +64,7 @@ export function drawCountryLabels(
 
   let drawn = 0;
   for (const it of [...items].sort((a, b) => b.wpx - a.wpx)) {
+    if (opts.maxLabels && drawn >= opts.maxLabels) break;
     // 小国兜底不看宽度：它本来就没有「够宽」的时候；点与名字必须成对出现，
     // 单独一个点会被读成用户标点，所以放不下名字时整条跳过。
     if (!it.dot && it.wpx < minPx) continue;
@@ -157,6 +160,8 @@ export function drawForeignLabels(
     alpha?: number;
     /** 文字浓度：国名/一级区名 0.8（默认），大洋/大洲名更淡 */
     tone?: number;
+    family?: string;
+    maxLabels?: number;
     /** 调用方已按面积降序排好（中国市/县包在加载时排一次，省掉每帧 sort） */
     sorted?: boolean;
   } = {}
@@ -190,13 +195,14 @@ export function drawForeignLabels(
   let drawn = 0;
   const sorted = opts.sorted ? areas : [...areas].sort((a, b) => b.weight - a.weight);
   for (const a of sorted) {
+    if (opts.maxLabels && drawn >= opts.maxLabels) break;
     // 屏幕上太小不标：一级区在画面上窄于门槛就只会添乱
     if (Math.sqrt(a.weight) * pxPerDeg < minAreaPx) continue;
     const s = f.project(a.anchor.lng, a.anchor.lat);
     if (s.visible === false) continue; // 球模式背面不标
     if (s.x < 24 || s.x > f.w - 24 || s.y < 20 || s.y > f.h - 20) continue;
 
-    ctx.font = `${fontSize}px ${SERIF}`;
+    ctx.font = `${fontSize}px ${opts.family ?? SERIF}`;
     ctx.fillStyle = labelText(((opts.tone ?? 0.8) * dim).toFixed(3));
     const bw = ctx.measureText(a.zh).width + 8;
     const bh = fontSize + 5;
@@ -264,10 +270,14 @@ export interface LabelMarker {
  *  不许把所有候选都占进 placed——只占最终命中的那个。 */
 const LABEL_NUDGE: Array<[number, number]> = [
   [0, 0],
-  [0, -14],
-  [0, 14],
-  [16, 0],
-  [-16, 0],
+  [0, -16],
+  [0, 16],
+  [18, 0],
+  [-18, 0],
+  [14, -14],
+  [-14, -14],
+  [14, 14],
+  [-14, 14],
 ];
 
 /** 两个矩形是否相交（注记避让用）。标点名字与底图注记共用这一份判据，别另写。 */
@@ -286,8 +296,9 @@ export interface LabelOptions {
   /** 共享占位表：一帧里「国名 → 中国省名 → 外国一级区名」依次占位，
    *  后来的避开先来的（三者各自调用，但占位是同一张表）。 */
   placed?: Array<[number, number, number, number]>;
-  /** 缩放交接的整体不透明度（G1：一级区名 5.4→6.2 淡入） */
+  /** 缩放交接的整体不透明度 */
   alpha?: number;
+  maxLabels?: number;
 }
 
 /** 国名注记条目 */
@@ -357,6 +368,7 @@ export function drawProvinceLabels(
 
   let drawn = 0;
   for (const { p, tier } of sorted) {
+    if (opts.maxLabels && drawn >= opts.maxLabels) break;
     // 分层时小盘省的透明度 = 缩放淡入系数；不分层时一律 1（老行为）
     const base = tier === 0 ? 1 : mix + (1 - mix) * fadeIn;
     const alpha = base * dim;

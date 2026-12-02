@@ -1,4 +1,4 @@
-﻿import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { listEarthBackups, restoreEarthBackup } from "./store/earthWriter";
 import { listNoteBackups } from "./store/noteBackup";
 import { buildLookPreset, applyLookPreset, readLookPreset, writeLookPreset } from "./store/lookPreset";
@@ -7,6 +7,7 @@ import type { GlobeViewMode } from "./map/globe";
 import { setDiagLevel, type DiagLevel } from "./util/diagTrace";
 import { renderBrushLibrary } from "./ui/brushLibrary";
 import { FX_STYLE_OPTIONS } from "./map/fx";
+import { iconRulesAll } from "./map/icons";
 import type { HistoryMaskStroke } from "./history/mask";
 import { isTerrainTileSet } from "./map/render/terrain";
 import {
@@ -27,15 +28,13 @@ export interface WorldDef {
   kind?: "geo" | "image";
 }
 
-/** 简图详细度：点亮的层级才画。
- *  键用中性名（admin1/2/3），界面按中国习惯显示 省/市/县——
- *  将来接外国一级行政区（美国的州、法国的大区）时不用再改结构。 */
+/** 当前缩放档的边界可见度（0–1）。档位由 zoom 自动计算，不持久化。 */
 export interface OutlineLevels {
-  continent: boolean;
-  country: boolean;
-  admin1: boolean;
-  admin2: boolean;
-  admin3: boolean;
+  continent: number;
+  country: number;
+  admin1: number;
+  admin2: number;
+  admin3: number;
 }
 
 export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
@@ -45,42 +44,6 @@ export const LEVEL_LABELS: Array<[keyof OutlineLevels, string, string]> = [
   ["admin2", "市", "二级行政区：中国=地级市；外国=内置最细可用区划"],
   ["admin3", "县", "三级行政区：中国=区县"],
 ];
-
-/** 边界档位的名字，下标 = depth + 1（depth -1 = 关）。顺序就是点击循环的顺序。
- *  2026-11-22 重排：省是第一个显示档（海岸+国界+省界），市/县继续往下细分；
- *  「关」不再等于空白地图，只关界线，陆地与地形照常。 */
-const DEPTH_NAMES = ["关", "省", "市", "县"] as const;
-export const DEPTH_MIN = -1;
-export const DEPTH_MAX = 2;
-
-/** depth → 五个布尔。
- *  `outlineLevels` 是派生值：绘制、导出、图面面板都还在读它，所以层级判断一处都不用改。
- *  「省」档同时打开海岸/国界/省界；关档只关界线，陆地和地形由渲染层单独决定。 */
-export function levelsFromDepth(depth: number): OutlineLevels {
-  const d = Math.max(DEPTH_MIN, Math.min(DEPTH_MAX, Math.round(Number.isFinite(depth) ? depth : -1)));
-  const on = d >= 0;
-  return {
-    continent: on,
-    country: on,
-    admin1: on,
-    admin2: d >= 1,
-    admin3: d >= 2,
-  };
-}
-
-/** 由五个布尔反推 depth（旧档迁移）：取最深的那个 true；全关 = -1 */
-export function depthFromLevels(lv: Partial<OutlineLevels> | undefined): number {
-  const a = lv || {};
-  if (a.admin3) return 2;
-  if (a.admin2) return 1;
-  if (a.admin1 || a.country || a.continent) return 0;
-  return -1;
-}
-
-/** 档位名（越界一律当「省」） */
-export function depthName(depth: number): string {
-  return DEPTH_NAMES[Math.max(0, Math.min(DEPTH_NAMES.length - 1, depth + 1))];
-}
 
 /** 哪些层级有数据可用（中国区级随插件内置；外国二级区按国家导入） */
 export const LEVEL_AVAILABLE: Record<keyof OutlineLevels, boolean> = {
@@ -158,6 +121,13 @@ export interface ViewBookmark {
   at: number;
 }
 
+export type NewPlaceRecentMode = "obsidian" | "fangyu" | "mixed";
+
+export interface NewPlaceRecentRecord {
+  path: string;
+  at: number;
+}
+
 export interface FangyuSettings {
   /** 用户图标库（导入的 SVG）：新建地点/图层面板里可选，渲染走同一个注册表 */
   customIcons?: import("./map/icons").CustomIcon[];
@@ -207,6 +177,10 @@ export interface FangyuSettings {
   newNoteFolder: string;
   /** 新建地点的默认图层 */
   defaultLayer: string;
+  /** 新建标点来源面板的「最近文件」规则 */
+  newPlaceRecentMode: NewPlaceRecentMode;
+  /** 方舆内编辑/使用过的笔记，按时间降序，最多保留 80 条 */
+  newPlaceRecentNotes: NewPlaceRecentRecord[];
   /** 时间轴轨道面板（方案 C）开关 */
   showTracks?: boolean;
   /** 时间差分鬼影：上一年消失的点/路线用朱砂虚线留在图上作对照（只读） */
@@ -215,6 +189,8 @@ export interface FangyuSettings {
   showHeight?: number;
   /** 演出册（左列）宽度（px）；拉到最窄就只剩层号 */
   showPlWidth?: number;
+  /** 属性面板「任务工作台」当前页签；跨类型共用，写盘保留 */
+  propsWorkbenchTab?: "stage" | "look" | "data";
   /** 路线工作台：骨架 / 皮肤 / 动画（按图志隔离，不写路线笔记）
    *  旧字段：全库一份；新数据写 routeStudios，首次读取时自动迁移。 */
   routeStudio?: import("./show/routeStudioModel").RouteStudioData;
@@ -222,6 +198,10 @@ export interface FangyuSettings {
   routeStudios?: Record<string, import("./show/routeStudioModel").RouteStudioData>;
   /** 路线工作台上次停的页签（库 / 当前 / 绘制），跨会话保留 */
   routeStudioTab?: "library" | "current" | "draw";
+  /** 时间条左右控件组的横向位移（px，translateX）。只有用户亲手拖过、松手后才写这里，
+   *  写了就固定在这个位置；没有这个字段 = 跟着画框贴边（按实际宽度现算，窗口变宽变窄都对齐）。
+   *  窗口变窄时由 clampTimeGroups 夹回界内并回写。 */
+  timeGroupX?: { left: number; right: number };
   /** 旧库演出册顺序兜底：故事笔记路径 → 序号。唯一权威是 `方舆/演出/index.json.showOrder`；
    *  这里只在索引缺失时用于读取、以及首次迁移的初始顺序，拖动不再写入。 */
   showOrder?: Record<string, number>;
@@ -237,25 +217,18 @@ export interface FangyuSettings {
   lastUserYear?: number | null;
   /** 自定义世界（手绘图 / 扫描图） */
   worlds: WorldDef[];
-  /** 简图：省名标注 */
+  /** 底图地名总开关；具体显示国/省/市/县由缩放自动决定。 */
   outlineLabels: boolean;
+  /** 边界总开关；具体显示哪一级由缩放自动决定。 */
+  outlineEnabled: boolean;
   /** 简图：经纬网（仅平面模式，球体模式不画） */
   outlineGraticule: boolean;
   /** 球面经纬网：常规网格 + 赤道/本初子午线/180°经线 + 南北极（工具栏按钮切换，带渐强渐弱） */
   globeGraticule: boolean;
-  /** 省名分层显示：大盘省低缩放常显、小盘省随缩放淡入（工具栏按钮切换，带渐强渐弱） */
-  provinceLabelTiers: boolean;
   /** 简图：比例尺 */
   outlineScaleBar: boolean;
   /** 简图：全国尺度下画南海诸岛小图 */
   outlineInset: boolean;
-  /** 简图详细度：哪些层级的边界参与绘制 */
-  outlineLevels: OutlineLevels;
-  /** 边界深度：-1 关 / 0 省 / 1 市 / 2 县。
-   *  这是**唯一真源**；outlineLevels 由它展开（绘制和导出仍读那份，判断一行没改）。 */
-  outlineDepth?: number;
-  /** 档位重排（2026-11-22）的一次性迁移标记：旧档自动落回「关」 */
-  outlineDepthV2?: boolean;
   /**
    * 球体视图：2026-10-28 起固定「始终球体」，不再提供自动/平面。
    * 字段保留给旧档迁移与导出序列化；引擎的 auto/flat 分支仅为兼容旧数据。
@@ -313,19 +286,21 @@ export interface FangyuSettings {
   /** 标点交互反馈档位（悬停/按下）。图版导出态永远关，与本字段无关。
    *  数值表在 `map/markerSpec.FEEDBACK`，这里只存档位名。 */
   markerFeedback: "off" | "subtle" | "medium" | "strong";
+  /** 标点聚合早晚偏移 -2..2：正数更早抱团，负数更晚散开，0 保持原缩放档。
+   *  只影响标点分档，不动底图瓦片层级。 */
+  markerTierBias: number;
   /** 标点名字上图（视图类开关，不是长相）：关掉 = 只有点没有字。
    *  开与关都不改数据，权重档位在 `markerSpec.LABEL`。 */
   placeLabels: boolean;
   /** 点画布空白处时关闭浮窗（Q2 拍板：默认不关——浮窗是工作台，开着方便对照画布） */
   closeFlywinOnCanvasClick: boolean;
-  /** 当前激活的场景笔记路径；空字符串 = 全库一图 */
+  /** 当前激活的演出笔记路径；空字符串 = 不点亮演出，继续浏览当前图志 */
   activeScene: string;
-  /** 只浏览一个图志 / 素材包（不点亮演出）：索引范围锁在这个目录，但不接管画面。
-   *  素材包导入后的「先逛逛」入口；点亮故事时清空。 */
+  /** 当前图志 id；空字符串 = 尚未建立成员表，由旧目录 scope 兼容推断。 */
+  activeAtlasId?: string;
+  /** 旧目录 scope 的兼容浏览范围；新图志成员与默认目录由图志文档决定。 */
   browseScope?: string;
   browseScopeName?: string;
-  /** 首次开图的三国素材包提示是否已经出现过（只提示一次） */
-  presetIntroSeen?: boolean;
   /** 三步上手的教练层是否已经出现/跳过过 */
   firstRunTourSeen?: boolean;
   /** 术语小注的一次性轻提示是否已经出现过 */
@@ -365,23 +340,22 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   screenshotFolder: "工作区",
   newNoteFolder: "地图场景",
   defaultLayer: "场景参考",
+  newPlaceRecentMode: "mixed",
+  newPlaceRecentNotes: [],
   worlds: [],
   outlineLabels: true,
+  outlineEnabled: true,
   outlineGraticule: true,
   globeGraticule: false,
-  provinceLabelTiers: true,
   outlineScaleBar: true,
   outlineInset: true,
-  outlineLevels: { continent: false, country: false, admin1: false, admin2: false, admin3: false },
-  // 默认「关」：只留陆地与地形底图，不带任何界线（2026-11-22 用户定的）
-  outlineDepth: -1,
   globeView: "globe",
   focus: { country: "", admin1: "" },
   toolDock: {
     mode: "collapsed",
     // 默认分组与排序（上→下即栏内顺序）：图层+路线 / 属性 / 历史。
     // 「图面」面板 2026-10-28 删除，能力全部搬到顶栏状态章；老档里的 canvas 槽
-    // 由 dropLegacyTools 清掉。
+    // 由 dropLegacyTools 清掉；球面回正 2026-12-01 起放在时间条「演出台」之后。
     slots: [
       { tools: ["layers", "routes"] },
       { tools: ["props"], open: false },
@@ -400,21 +374,23 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   markerIcons: true,
   placeLabels: true,
   markerFeedback: "subtle",
+  markerTierBias: 0,
   closeFlywinOnCanvasClick: false,
   /** 时间轴轨道面板：默认收起，需要时从时间条上的「轨道」按钮开 */
   showTracks: false,
   timeGhosts: false,
   showHeight: 540,
   showPlWidth: 198,
+  propsWorkbenchTab: "stage",
   routeStudio: { customPresets: [], skeletons: [], skins: {}, anims: {} },
   routeStudios: {},
   showOrder: {},
   schemaV1: true,
   useEarthData: true,
   activeScene: "",
+  activeAtlasId: "",
   browseScope: "",
   browseScopeName: "",
-  presetIntroSeen: false,
   firstRunTourSeen: false,
   termHintSeen: false,
   viewBookmarks: [],
@@ -471,29 +447,15 @@ export class FangyuSettingTab extends PluginSettingTab {
       [
         "terrainRelief",
         "地形晕渲（离线）",
-        "纸色山体阴影，来自公共领域高程数据，不联网。球体与平面都生效；全球覆盖，中国及周边更细；深色主题不显示。",
+        "纸色山体阴影，来自公共领域高程数据，不联网。球体与平面都生效；全球覆盖，中国及周边更细。",
       ],
-      [
-        "waterLayer",
-        "河流 / 湖泊（离线）",
-        "Natural Earth 公有领域水系，矢量绘制、放大不糊。全球覆盖，中国更细；顶栏「水系」章同源。",
-      ],
-      [
-        "waterTexture",
-        "湖面质感（距离场）",
-        "湖心略深、近岸渐浅，深浅贴合湖形；小湖自动回落纯平填。关掉则所有湖都是均匀平色，最省性能。",
-      ],
-      ["outlineLabels", "省名标注", "空间够时显示省名简称，挤不下就跳过。"],
+      ["outlineEnabled", "边界（自动分档）", "按缩放自动显示大陆、国界、州/省界、市界、县界；上一级会逐渐退成淡参照。"],
+      ["outlineLabels", "地名标注", "国名、省名、市名、区县名随边界档自动交接；挤不下时跳过。"],
       ["outlineGraticule", "经纬网（平面）", "每 10° 一条，极淡。球体模式另用工具栏的「经纬」按钮。"],
       [
         "globeGraticule",
         "经纬网（球体）",
         "常规网格 + 赤道、本初子午线、180° 经线与南北极；开关有渐强渐弱，强调线缓慢呼吸。与工具栏「经纬」按钮同源。",
-      ],
-      [
-        "provinceLabelTiers",
-        "省名分层显示",
-        "大盘省（直辖市 + 面积前列）在任何缩放都标，小盘省随缩放 5.2→5.9 渐次淡入：全国图自动清爽，放大后自然填满。与工具栏「省名」按钮同源。",
       ],
       ["outlineScaleBar", "比例尺", "左下角，长度自动取整。"],
       ["outlineInset", "南海诸岛小图", "全国尺度下在右下角补一块南海，主图才框得满。"],
@@ -725,7 +687,7 @@ export class FangyuSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("洲 / 国 / 省")
-      .setDesc("已内置：世界陆地与 176 国（Natural Earth 1:110m）+ 中国省级（DataV），共约 700KB");
+      .setDesc("已内置：世界陆地与 177 国（Natural Earth 1:110m，含中国）+ 中国省级（DataV），共约 700KB");
 
     new Setting(containerEl)
       .setName("外国一级行政区")
@@ -806,6 +768,15 @@ export class FangyuSettingTab extends PluginSettingTab {
         })
       );
 
+    const iconRules = containerEl.createDiv({ cls: "fy-icon-rules" });
+    iconRules.createDiv({
+      cls: "fy-icon-rules-head",
+      text: "图层名按下面顺序推导图标（先命中先用；笔记或图层显式指定的图标优先）",
+    });
+    for (const r of iconRulesAll()) {
+      iconRules.createDiv({ cls: "fy-icon-rules-row", text: `${r.pattern} → ${r.label}` });
+    }
+
     new Setting(containerEl)
       .setName("交互反馈")
       .setDesc("鼠标悬停 / 按下标点时的响应强度。图版导出与成片里永远不带反馈。")
@@ -818,6 +789,20 @@ export class FangyuSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.markerFeedback)
           .onChange(async (val) => {
             this.plugin.settings.markerFeedback = val as "off" | "subtle" | "medium" | "strong";
+            await this.plugin.saveSettings();
+            this.plugin.refreshViews();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("聚合早晚")
+      .setDesc("正数更早抱团、负数更晚散开；0 是原来的缩放档。只动标点聚合，不改底图瓦片层级。")
+      .addSlider((s) =>
+        s.setLimits(-2, 2, 1)
+          .setValue(this.plugin.settings.markerTierBias ?? 0)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            this.plugin.settings.markerTierBias = v;
             await this.plugin.saveSettings();
             this.plugin.refreshViews();
           })
@@ -885,6 +870,21 @@ export class FangyuSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.newNoteFolder)
           .onChange(async (v) => {
             this.plugin.settings.newNoteFolder = v.trim() || "地图场景";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("最近文件规则")
+      .setDesc("新建标点来源面板置顶显示 20 条最近笔记。混合模式默认交替使用 Obsidian 与方舆的最近记录。")
+      .addDropdown((d) =>
+        d
+          .addOption("obsidian", "Obsidian 最近")
+          .addOption("fangyu", "方舆最近")
+          .addOption("mixed", "混合（默认）")
+          .setValue(this.plugin.settings.newPlaceRecentMode ?? "mixed")
+          .onChange(async (v) => {
+            this.plugin.settings.newPlaceRecentMode = v as NewPlaceRecentMode;
             await this.plugin.saveSettings();
           })
       );

@@ -58,6 +58,7 @@ export class Notice {
   constructor(_m?: any) {}
 }
 export function setIcon() {}
+export function addIcon() {}
 export class TFile {}
 export class WorkspaceLeaf {}
 export class Modal {

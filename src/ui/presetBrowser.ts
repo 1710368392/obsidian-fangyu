@@ -1,7 +1,7 @@
 /** 预置素材包浏览器：先在弹窗里翻，再决定要不要复制进库。
  *
- *  浏览阶段读插件目录里的包（不碰库）；点「导入并浏览」才复制成普通笔记，
- *  导完进入只浏览态，并把演出台打开到演出册。 */
+ *  浏览阶段读插件目录里的包（不碰库）；点「导入到当前图志」才复制成普通笔记，
+ *  导入后留在当前图志浏览，不自动点亮演出。 */
 
 import { App, Modal, Notice } from "obsidian";
 import type FangyuPlugin from "../main";
@@ -39,9 +39,6 @@ class PresetBrowserModal extends Modal {
     styleFangyuModal(this);
     this.modalEl.addClass("fy-preset-modal");
     this.titleEl.empty();
-    // 用户已经主动打开过浏览器，就别在下次开图再弹首次提示
-    this.plugin.settings.presetIntroSeen = true;
-    void this.plugin.saveData(this.plugin.settings);
     this.catalog = loadPresetCatalog(this.plugin);
     this.dest = await freePresetDest(this.app);
     this.selected.story = this.catalog?.stories[0]?.key ?? null;
@@ -143,7 +140,7 @@ class PresetBrowserModal extends Modal {
 
     const guide = root.createDiv({ cls: "fy-preset-guide" });
     guide.createSpan({ cls: "k", text: "导览" });
-    guide.createSpan({ cls: "v", text: "导入后默认只浏览整包；点演出册任一场才进入演出态，再点一次当前故事回到整包。" });
+    guide.createSpan({ cls: "v", text: "导入会把标点与路线加入当前图志；演出可在演出册里单独点亮，不会替换当前图志。" });
 
     const foot = root.createDiv({ cls: "fy-preset-foot" });
     const destWrap = foot.createDiv({ cls: "dest" });
@@ -169,7 +166,7 @@ class PresetBrowserModal extends Modal {
     later.onclick = () => this.close();
     const go = actions.createEl("button", {
       cls: "fy-preset-btn is-primary",
-      text: this.busy ? "正在导入…" : "导入并浏览",
+      text: this.busy ? "正在导入…" : "导入到当前图志",
     });
     go.disabled = this.busy;
     go.onclick = () => void this.importNow();
@@ -189,7 +186,7 @@ class PresetBrowserModal extends Modal {
       const view = await this.plugin.ensureView();
       if (view) {
         if (this.plugin.index.places.length) view.fitToPlaces(this.plugin.index.places, false);
-        view.openShowEditor();
+        else view.fitAll(false);
       }
     } catch (e: any) {
       this.error = String(e?.message || e);
@@ -204,40 +201,6 @@ class PresetBrowserModal extends Modal {
 /** 标点按分组加小标题；故事和路线按顺序平铺 */
 function ifGrouped(tab: Tab): boolean {
   return tab === "place";
-}
-
-/** 首次打开地图时的轻提示：只在没有激活演出 / 浏览范围时出现一次。 */
-export class PresetIntroModal extends Modal {
-  constructor(app: App, private plugin: FangyuPlugin) {
-    super(app);
-  }
-
-  onOpen() {
-    styleFangyuModal(this);
-    this.modalEl.addClass("fy-preset-intro");
-    this.titleEl.empty();
-    const c = this.contentEl;
-    c.empty();
-    const kicker = c.createDiv({ cls: "kicker", text: "FANGYU · FIRST LOOK" });
-    c.createEl("h2", { text: "插件自带一份《三国》素材包" });
-    const catalog = loadPresetCatalog(this.plugin);
-    const stats = catalog
-      ? `${catalog.places.length} 个标点 · ${catalog.routes.length} 条路线 · ${catalog.stories.length} 场演出`
-      : "48 个标点 · 10 条路线 · 5 场演出";
-    c.createEl("p", { cls: "desc", text: `${stats}。从 184 年黄巾起事到 280 年三国归晋，全部是普通笔记；可以先浏览，再决定要不要导入自己的库。` });
-    const bar = c.createDiv({ cls: "fy-preset-intro-bar" });
-    const later = bar.createEl("button", { cls: "fy-preset-btn", text: "以后再说" });
-    later.onclick = () => this.close();
-    const go = bar.createEl("button", { cls: "fy-preset-btn is-primary", text: "浏览三国素材包" });
-    go.onclick = () => {
-      this.close();
-      new PresetBrowserModal(this.app, this.plugin).open();
-    };
-  }
-
-  onClose() {
-    this.contentEl.empty();
-  }
 }
 
 export function openPresetBrowser(plugin: FangyuPlugin) {

@@ -129,7 +129,7 @@ const input: AgentIndexInput = {
   ok(doc.activeStory?.name === "赤壁", "记录当前故事");
   const text = JSON.stringify(doc);
   ok(!/"[A-Za-z]:[\\/]/.test(text), "不输出盘符路径");
-  ok(!text.includes("D:\\Obsidian"), "不输出库根");
+  ok(!text.includes("D:\\ObsidianWork"), "不输出库根");
 }
 
 {

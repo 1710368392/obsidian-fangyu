@@ -5,11 +5,13 @@ import { EaseName } from "../core/anim/ease";
 import type { AnimProps } from "../core/anim/track";
 import type { RouteBranchV1 } from "../core/schema/types";
 import { parseYearRange, parseYearToken, parseExistSpans, YearSpan, type ExistSegmentIssue } from "../core/geo/year";
-import { coordIssue, parseCoord, parsePercentPair } from "../core/geo/coord";
+import { datedTableOf, type DatedTextTable } from "./datedText";
+import { coordIssue, looksSwapped, parseCoord, parsePercentPair } from "../core/geo/coord";
 import { toStr } from "../core/util/str";
 import { EARTH_PATH, inspectEarthText, applyEarthPoints } from "../store/earthStore";
 import type { EarthIssue } from "../store/earthValidate";
 import { snapshotOf, type EarthSnapshot } from "../store/earthGuard";
+import { readAtlasDoc, type AtlasEntry } from "../store/atlasStore";
 import {
   CAMERA_KEYS,
   CAMERA_CLIP_KEYS,
@@ -77,6 +79,11 @@ export interface Place {
   /** 顶层 `名称:` 原文（只有单地点才有；空 = 未写，显示回落文件名）。
    *  这是「点的名字」，与文件名无关——2026-11-07 名称与笔记名分开。 */
   name?: string;
+  /** 按年代写死的名字表（`名称沿革:`）。没写 / 没命中 / 年份未定都回退 `label`。
+   *  只执行用户写下的规则，不自动推导任何名字。 */
+  nameChronicle?: DatedTextTable;
+  /** 按年代写死的出处表（`出处沿革:`），沿革卡按同一年份取出处。 */
+  sourceChronicle?: DatedTextTable;
   /** WGS-84 真值 */
   lat: number;
   lng: number;
@@ -85,7 +92,7 @@ export interface Place {
   gLng: number;
   layer: string;
   hierarchy: string;
-  /** 原始坐标的坐标系：wgs84（默认）或 gcj02（直接抄自高德/腾讯地图） */
+  /** 原始坐标的坐标系：wgs84（默认）、gcj02（直接抄自高德/腾讯地图）或 none（图片世界百分比） */
   crs: string;
   /** 存在区间包络（首段起点 / 末段终点；年，可为负=公元前；null 表示未填）。
    *  多段生命时真正的窗口在 `spans`，这里只作路线、时间轴等「要一个总区间」的地方用。 */
@@ -148,8 +155,8 @@ export interface PlaceCoordIssue {
   index: number;
   /** 原始字段值（诊断原文） */
   raw: string;
-  /** 读不出两个数 / 有数但越界 */
-  reason: "unparsable" | "out-of-range";
+  /** 读不出两个数 / 有数但越界 / 疑似经纬颠倒（已自动按经度在前读入） */
+  reason: "unparsable" | "out-of-range" | "swapped";
 }
 
 export const PLACE_COORD_KEYS = ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"];
@@ -239,6 +246,7 @@ export function routeStopSlots(route: { stops: RouteStop[]; stopSlots?: RouteSto
 
 export interface RouteStop {
   name: string;
+  world?: string;
   /** 原始日期写法（展示用） */
   date?: string;
   /** 解析后的世界年（月份会落到月初） */
@@ -413,6 +421,8 @@ export interface FangyuRoute {
   path: string;
   title: string;
   name: string;
+  /** 图片世界 id；空 = 真实地理 */
+  world?: string;
   /** 显式写的颜色；没写时渲染端按「挂靠图层色 → 风格预设色」取 */
   color?: string;
   stops: RouteStop[];
@@ -468,6 +478,9 @@ export interface FangyuRoute {
 
 export interface PlaceEntry {
   name?: string;
+  /** 列表项自己的年代名字表；写了就赢过文件顶层同名字段。 */
+  nameChronicle?: DatedTextTable;
+  sourceChronicle?: DatedTextTable;
   coord: [number, number];
   layer?: string;
   hierarchy?: string;
@@ -502,6 +515,13 @@ export interface PlaceStyle {
   opacity?: number;
   /** 点级名字字号 px；未写 = 沿用权重公式（LABEL.sizeBase + sizePerWeight × 权重） */
   labelSize?: number;
+  /** 点级名字开关：false = 这个点不露名字（选中/悬停仍强制出）。
+   *  没写 = 沿用权重自动分配，旧笔记行为不变。 */
+  showLabel?: boolean;
+  /** 点级名字浓度 0–1：乘在自动浓度之上；没写 = 不额外压淡。 */
+  labelAlpha?: number;
+  /** 点级偏好锚位：先试这里，撞了再按右→左→下→上兜底。 */
+  labelAnchor?: "right" | "left" | "bottom" | "top";
 }
 
 const SHAPE_CN: Record<string, "circle" | "square" | "diamond" | "triangle"> = {
@@ -533,6 +553,18 @@ export function parsePlaceStyle(raw: unknown): PlaceStyle | undefined {
   // 与 LABEL.sizeMin / sizeMaxPoint 同档；解析端先钳，写端也钳一次
   const label = Number(fm["字号"] ?? fm["labelSize"]);
   if (isFinite(label)) out.labelSize = Math.max(8, Math.min(24, label));
+  const show = fm["显示名字"] ?? fm["showLabel"];
+  if (show === true || /^(是|true|开)$/i.test(String(show))) out.showLabel = true;
+  if (show === false || /^(否|false|关)$/i.test(String(show))) out.showLabel = false;
+  const la = Number(fm["名字透明度"] ?? fm["labelAlpha"]);
+  if (isFinite(la)) out.labelAlpha = Math.max(0, Math.min(1, la));
+  const anchorRaw = toStr(fm["名字锚位"] ?? fm["labelAnchor"]).toLowerCase();
+  const ANCHOR_CN: Record<string, "right" | "left" | "bottom" | "top"> = {
+    右: "right", 左: "left", 下: "bottom", 上: "top",
+    right: "right", left: "left", bottom: "bottom", top: "top",
+  };
+  const anchor = ANCHOR_CN[anchorRaw];
+  if (anchor) out.labelAnchor = anchor;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -540,10 +572,10 @@ export function parsePlaceStyle(raw: unknown): PlaceStyle | undefined {
  *  读不出来的项单独记一下（带**原文序号**），体检页才能定位到是哪一条。 */
 function parsePlaceList(v: any): {
   entries: PlaceEntry[];
-  issues: Array<{ index: number; raw: string; reason: "unparsable" | "out-of-range" }>;
+  issues: Array<{ index: number; raw: string; reason: PlaceCoordIssue["reason"] }>;
 } {
   const entries: PlaceEntry[] = [];
-  const issues: Array<{ index: number; raw: string; reason: "unparsable" | "out-of-range" }> = [];
+  const issues: Array<{ index: number; raw: string; reason: PlaceCoordIssue["reason"] }> = [];
   if (!Array.isArray(v)) return { entries, issues };
 
   for (let i = 0; i < v.length; i++) {
@@ -577,6 +609,8 @@ function parsePlaceList(v: any): {
       }
       const c = parseCoord(coordRaw);
       if (c) {
+        // 能读通但第一个数超 ±90：是「经度在前」救回来的，记一条提示，解析结果照用
+        if (looksSwapped(coordRaw)) issues.push({ index: i, raw: coordRaw || s, reason: "swapped" });
         entries.push({ name, coord: c, interval, spans, hierarchy: hierarchy || undefined, rawIndex: i });
       } else {
         issues.push({ index: i, raw: coordRaw || s, reason: coordIssue(coordRaw) ?? "unparsable" });
@@ -595,6 +629,7 @@ function parsePlaceList(v: any): {
         });
         continue;
       }
+      if (looksSwapped(coordRaw)) issues.push({ index: i, raw: String(coordRaw), reason: "swapped" });
       const styleRaw = pick(raw, PLACE_STYLE_KEYS);
       const style = typeof styleRaw === "object" && styleRaw ? parsePlaceStyle(styleRaw) : undefined;
       const weightRaw = Number(pick(raw, PLACE_WEIGHT_KEYS));
@@ -609,6 +644,8 @@ function parsePlaceList(v: any): {
       const ex = parseExistSpans(pick(raw, PLACE_EXIST_KEYS), true);
       entries.push({
         name: toStr(pick(raw, PLACE_NAME_KEYS)),
+        nameChronicle: datedTableOf(pick(raw, ["名称沿革", "nameChronicle"])),
+        sourceChronicle: datedTableOf(pick(raw, ["出处沿革", "sourceChronicle"])),
         coord: c,
         layer: layer ? toStr(layer) : undefined,
         hierarchy: toStr(pick(raw, PLACE_HIERARCHY_KEYS)) || undefined,
@@ -736,6 +773,14 @@ export class PlaceIndex {
   tempoSource = "";
   /** 当前生效的范围（来自激活场景笔记的 `范围:`，缺省用它所在目录）；null = 全库 */
   scope: { folder: string; source: string } | null = null;
+  /** 当前图志成员表；null = 旧目录 scope 兼容模式。 */
+  atlas: AtlasEntry | null = null;
+  /** 当前图志的图片底图世界；null = 真实地理。 */
+  atlasWorld: { id: string; image: string } | null = null;
+  /** 过滤前的全库地点，供范围外笔记显式导入时判断是否已有点。 */
+  allPlaces: Place[] = [];
+  /** 过滤前的全库路线，供图志列表显示真实路线数。 */
+  allRoutes: FangyuRoute[] = [];
   /** 激活场景自带的底图世界（手绘平面图等）；null = 真实地理 */
   sceneWorld: { id: string; image: string | null; source: string } | null = null;
   /** 库里所有 `类型: 场景/故事` 的笔记，供切换用 */
@@ -791,6 +836,7 @@ export class PlaceIndex {
   /** 最近一次 rebuild 的 activeScene；scheduleRebuild 续用它，避免笔记改动把图志范围打回全库 */
   private activeScenePath = "";
   private browseScopePath = "";
+  private atlasIdPath = "";
   /** 场景主控笔记的 `镜头:`，已解析成世界坐标 */
   camera: CameraKey[] = [];
   cameraSource = "";
@@ -801,11 +847,13 @@ export class PlaceIndex {
 
   constructor(private app: App) {}
 
-  async rebuild(opts: { activeScene?: string; browseScope?: string } = {}): Promise<IndexStats> {
+  async rebuild(opts: { activeScene?: string; browseScope?: string; atlasId?: string } = {}): Promise<IndexStats> {
     const activeScene = opts.activeScene ?? "";
     const browseScope = (opts.browseScope ?? "").replace(/\/$/, "");
+    const atlasId = opts.atlasId ?? "";
     this.activeScenePath = activeScene;
     this.browseScopePath = browseScope;
+    this.atlasIdPath = atlasId;
     const t0 = performance.now();
     const files = this.app.vault.getMarkdownFiles();
     const out: Place[] = [];
@@ -830,6 +878,7 @@ export class PlaceIndex {
       title: string;
       name: string;
       stops: any[];
+      world?: string;
       id?: string;
       bookPath?: string;
       legacyPath?: string;
@@ -936,6 +985,9 @@ export class PlaceIndex {
       const baseLayer = toStr(pick(fm, LAYER_KEYS)) || deriveLayer(tags) || FALLBACK_LAYER;
       // 单点显示名：顶层 `名称:`（多地点只在列表项里认名字，这里不掺和）
       const baseName = toStr(pick(fm, NAME_KEYS));
+      // 年代名字表：文件级默认，列表项里写了同名表就覆盖这一条。
+      const nameChronicle = datedTableOf(pick(fm, ["名称沿革", "nameChronicle"]));
+      const sourceChronicle = datedTableOf(pick(fm, ["出处沿革", "sourceChronicle"]));
       const baseExist = parseExistSpans(pick(fm, EXIST_KEYS), true);
       const baseIv = baseExist.envelope;
       const baseSpans: YearSpan[] = baseExist.spans.length
@@ -1136,6 +1188,7 @@ export class PlaceIndex {
             title: file.basename,
             name: routeName,
             stops: rawStops,
+            world: toStr(pick(fm, ["世界", "world"])) || undefined,
             id: file.path,
             legacyPath: file.path,
             segStyles: parseSegStyles(fm["线段样式"] ?? fm["segStyles"]),
@@ -1194,6 +1247,8 @@ export class PlaceIndex {
           label: label || file.basename,
           // 顶层 `名称:` 只给单地点（列表项的 src.field === "list"）
           name: src?.field === "coord" && baseName ? baseName : undefined,
+          nameChronicle: item?.nameChronicle ?? nameChronicle,
+          sourceChronicle: item?.sourceChronicle ?? sourceChronicle,
           lat,
           lng,
           gLat,
@@ -1237,13 +1292,15 @@ export class PlaceIndex {
             title: file.basename,
             label: baseName || file.basename,
             name: baseName || undefined,
+            nameChronicle,
+            sourceChronicle,
             lat: worldYToLat(py * 256, 0),
             lng: worldXToLng(px * 256, 0),
             gLat: worldYToLat(py * 256, 0),
             gLng: worldXToLng(px * 256, 0),
             layer: baseLayer,
             hierarchy: baseHierarchy,
-            crs: "wgs84",
+            crs: "none",
             start: baseIv.start,
             end: baseIv.end,
             spans: baseSpans,
@@ -1282,6 +1339,9 @@ export class PlaceIndex {
       if (coordHit) {
         const coord = parseCoord(coordHit.value);
         if (coord) {
+          if (looksSwapped(coordHit.value)) {
+            coordIssues.push({ path: file.path, index: -1, raw: String(coordHit.value), reason: "swapped" });
+          }
           push(coord, baseName, undefined, undefined, { key: coordHit.key, field: "coord", index: -1 });
           any = true;
         } else {
@@ -1317,13 +1377,34 @@ export class PlaceIndex {
       if (!any) continue;
     }
 
-    // 范围过滤：只留范围内的地点与路线。放在装配前，聚合/时间轴/图层/导出都会跟着变。
-    if (activeScope) {
+    this.allPlaces = [...out];
+    this.allRoutes = resolveRoutes(rawRoutes, out);
+    const atlasDoc = await readAtlasDoc(this.app);
+    const atlas = atlasDoc?.atlases.find((a) => a.id === atlasId && a.membershipReady) ?? null;
+    this.atlas = atlas;
+    this.atlasWorld = atlas?.image ? { id: atlas.image.id, image: atlas.image.path } : null;
+    if (atlas?.source === "library") {
+      // 系统「地球壹号」动态扫描全库，但只呈现真实地理点线。
+      out.splice(0, out.length, ...out.filter((p) => !p.world));
+      rawRoutes.splice(0, rawRoutes.length, ...rawRoutes.filter((r) => !r.world));
+    } else if (atlas) {
+      const placePaths = new Set(atlas.placePaths);
+      const routePaths = new Set(atlas.routePaths);
+      const world = atlas.image?.id ?? "";
+      out.splice(0, out.length, ...out.filter((p) => placePaths.has(p.path) && (p.world || "") === world));
+      rawRoutes.splice(
+        0,
+        rawRoutes.length,
+        ...rawRoutes.filter((r) => routePaths.has(r.bookPath ?? r.path) && (r.world || "") === world)
+      );
+    } else if (activeScope) {
       const prefix = activeScope.folder + "/";
       out.splice(0, out.length, ...out.filter((p) => p.path.startsWith(prefix)));
       rawRoutes.splice(0, rawRoutes.length, ...rawRoutes.filter((r) => r.path.startsWith(prefix)));
     }
-    this.scope = activeScope;
+    this.scope = atlas?.source === "library" ? null : atlas
+      ? { folder: atlas.defaultFolder ?? atlas.legacyScope ?? activeScope?.folder ?? "", source: "atlas" }
+      : activeScope;
     this.sceneWorld = activeWorld;
     this.sceneNotes = sceneNotes;
     const activeStory = activeScene ? sceneNotes.find((x) => x.path === activeScene) ?? null : null;
@@ -1427,7 +1508,11 @@ export class PlaceIndex {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(async () => {
       this.timer = null;
-      await this.rebuild({ activeScene: this.activeScenePath, browseScope: this.browseScopePath });
+      await this.rebuild({
+        activeScene: this.activeScenePath,
+        browseScope: this.browseScopePath,
+        atlasId: this.atlasIdPath,
+      });
       onDone?.();
     }, delay);
   }
@@ -1502,6 +1587,8 @@ export interface ParsedStop {
   ref?: { target: string; sub?: string; alias?: string };
   /** 内联坐标站（`名字 | 30.1, 111.2`）：不查索引，直接落点（地图上点空白处连线用） */
   coord?: [number, number];
+  /** 图片世界内联坐标（`名字 | 31%, 67%`） */
+  percent?: [number, number];
 }
 
 /** 解析 `[[...]]` 引用体：路径/名、#子地点、|别名 */
@@ -1528,6 +1615,8 @@ function parseStop(raw: any): ParsedStop | null {
     // 第二段是「数字, 数字」→ 内联坐标站（不查索引）；否则按日期/备注
     const cm = parts[1]?.match(/^(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
     if (cm) return { name: parts[0], coord: [Number(cm[1]), Number(cm[2])], note: parts[2] || undefined };
+    const pm = parts[1]?.match(/^(-?\d+(?:\.\d+)?)\s*%\s*[,，]\s*(-?\d+(?:\.\d+)?)\s*%$/);
+    if (pm) return { name: parts[0], percent: [Number(pm[1]) / 100, Number(pm[2]) / 100], note: parts[2] || undefined };
     return { name: parts[0], date: parts[1] || undefined, note: parts[2] || undefined };
   };
   if (typeof raw === "string") return parseStr(raw);
@@ -1549,6 +1638,10 @@ function parseStop(raw: any): ParsedStop | null {
     const cm = coordRaw.match(/^(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)$/);
     if (cm) {
       return { name: link, coord: [Number(cm[1]), Number(cm[2])], date: toStr(raw.日期 ?? raw.date) || undefined, note: toStr(raw.备注 ?? raw.note) || undefined };
+    }
+    const pm = coordRaw.match(/^(-?\d+(?:\.\d+)?)\s*%\s*[,，]\s*(-?\d+(?:\.\d+)?)\s*%$/);
+    if (pm) {
+      return { name: link, percent: [Number(pm[1]) / 100, Number(pm[2]) / 100], date: toStr(raw.日期 ?? raw.date) || undefined, note: toStr(raw.备注 ?? raw.note) || undefined };
     }
     return {
       name: link,
@@ -1573,6 +1666,7 @@ export function resolveRoutes(
     title: string;
     name: string;
     stops: any[];
+    world?: string;
     id?: string;
     bookPath?: string;
     legacyPath?: string;
@@ -1651,8 +1745,39 @@ export function resolveRoutes(
         slots.push(missingStopSlot(raw, srcIndex));
         continue;
       }
+      if (st.percent) {
+        if (!r.world) {
+          missing++;
+          slots.push(missingStopSlot(raw, srcIndex));
+          continue;
+        }
+        const [px, py] = st.percent;
+        const lat = worldYToLat(py * 256, 0);
+        const lng = worldXToLng(px * 256, 0);
+        const stop: RouteStop = {
+          name: st.name,
+          world: r.world,
+          date: st.date,
+          year: st.date ? parseYearToken(st.date, false) : null,
+          note: st.note,
+          lat,
+          lng,
+          gLat: lat,
+          gLng: lng,
+          kind: "coord",
+          srcIndex,
+        };
+        stops.push(stop);
+        slots.push({ kind: "coord", srcIndex, name: st.name, raw: rawStopText(raw), date: st.date, note: st.note });
+        continue;
+      }
       // 内联坐标站：没有笔记，直接落点（WGS-84 输入，同 Place 一致转 GCJ）
       if (st.coord) {
+        if (r.world) {
+          missing++;
+          slots.push(missingStopSlot(raw, srcIndex));
+          continue;
+        }
         const [gLng, gLat] = wgs84ToGcj02(st.coord[1], st.coord[0]);
         const stop: RouteStop = {
           name: st.name,
@@ -1841,6 +1966,7 @@ export function resolveRoutes(
         legacyPath: toStr((r as any).legacyPath) || undefined,
         title: r.title,
         name: r.name,
+        world: toStr((r as any).world) || undefined,
         brushId,
         brushOverrides: Object.keys(overrides).length ? overrides : undefined,
         color: explicitColor,

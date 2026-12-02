@@ -1,3 +1,5 @@
+import type { OutlineLevels } from "../settings";
+
 /** 分层渲染（LOD）统一门槛 —— 中国与外国用同一套哲学。
  *
  *  设计原则（2026-10-24 定，对齐中国原有的分层设计）：
@@ -58,22 +60,22 @@ export const MIN_PROVINCE_PX = 90;
  *  一屏最多七八个，宁可少标也不挤） */
 export const MIN_COUNTRY_LABEL_PX = 150;
 
-/** 国名 → 一级区名的交接区间（G1，2026-11-23）。
- *
- *  原来是 z6 一刀切：国名整层消失、省名整层出现，中间没有过渡。
- *  现在两套注记在同一区间交叉淡入淡出：5.4 之前国名全显、一级区名全隐；
- *  5.4–6.2 两者按 smoothstep 互为补集；6.2 之后国名退场、一级区名接手。
- *  交接期间共用同一张占位表，后来的避开先来的，不会叠字。 */
-export const LABEL_HANDOFF_FROM = 5.4;
-export const LABEL_HANDOFF_TO = 6.2;
+/** 自动信息档：远（大陆）→ 国 → 州/省 → 市 → 县。
+ *  边界使用这些切点；地名沿用既有六档互斥规则。 */
+export const TIER_CONTINENT_TO_COUNTRY = 3.0;
+export const TIER_COUNTRY_ENTER = 4.2;
+export const TIER_COUNTRY_TO_ADMIN1 = 5.6;
+export const TIER_ADMIN1_TO_ADMIN2 = 7.8;
+export const TIER_ADMIN2_TO_ADMIN3 = 9.6;
 
-/** 中国区县名交接（G3）：省名 → 市名 → 区县名，逐档淡入淡出。
- *  外国没有区县级数据，仍停在 admin1；所以 `admin1Label` 本身不降，
- *  另给 `chinaAdmin1` 专门管中国省名的退场。 */
-export const ADMIN2_LABEL_FROM = 6.8;
-export const ADMIN2_LABEL_TO = 7.8;
-export const ADMIN3_LABEL_FROM = 8.8;
-export const ADMIN3_LABEL_TO = 9.8;
+/** 边界数据预热门槛：比显示档提前，避免快速缩放时临时 parse。 */
+export const BOUNDARY_PREFETCH_ZOOM = {
+  admin1: 4.8,
+  admin2: 6.9,
+  admin3: 8.7,
+  world10: 3.7,
+  world110: 2.7,
+} as const;
 
 /** 统一缩放层级表：所有「这一档显示什么」的唯一出处（G1）。
  *
@@ -93,35 +95,25 @@ interface LabelBand {
   to: number;
 }
 
-/** 六档：板块（大洋）→ 大洲 → 国家 → 省 → 市 → 区县。
- *
- *  切点按「视野每档大约减半」定，不按行政区面积：
- *    z1–2.8  整球在画面里，只能容纳洋名
- *    z2.8–4.3 一个洲，标大洲名
- *    z4.3–5.9 一国或数国，标国名（中国全境 z4.6 落在这档）
- *    z5.9–7.5 一省，标省名（省视角 z7.2 落在这档）
- *    z7.5–9.2 一市
- *    z9.2+   区县
- */
+/** 六档：大洋 → 大洲 → 国家 → 省 → 市 → 区县。
+ *  注记与边界使用同一组目标节点，避免线条已切档而名称仍停在上一级。 */
 const LABEL_BANDS: LabelBand[] = [
   { level: "ocean", from: 1.0, to: 2.8 },
-  { level: "continent", from: 2.8, to: 4.3 },
-  { level: "country", from: 4.3, to: 5.9 },
-  { level: "admin1", from: 5.9, to: 7.5 },
-  { level: "admin2", from: 7.5, to: 9.2 },
-  { level: "admin3", from: 9.2, to: 14.0 },
+  { level: "continent", from: 2.8, to: TIER_COUNTRY_ENTER },
+  { level: "country", from: TIER_COUNTRY_ENTER, to: TIER_COUNTRY_TO_ADMIN1 },
+  { level: "admin1", from: TIER_COUNTRY_TO_ADMIN1, to: TIER_ADMIN1_TO_ADMIN2 },
+  { level: "admin2", from: TIER_ADMIN1_TO_ADMIN2, to: TIER_ADMIN2_TO_ADMIN3 },
+  { level: "admin3", from: TIER_ADMIN2_TO_ADMIN3, to: 14.0 },
 ];
 
-/** 交班：旧名在边界前 0.15 档退完，新名在边界后 0.13 档才登场。
- *  中间留 0.02 档空窗——宁可短暂没有名字，也不让两级名字叠字。 */
-const BAND_FADE_OUT = 0.15;
-const BAND_FADE_IN = 0.13;
+/** 交班：边界前后各 0.09 档交叉淡化，切点上旧/新各 50%，不出现空窗。 */
+const BAND_FADE_HALF = 0.09;
 
 function bandAlpha(zoom: number, band: LabelBand): number {
   const first = band.from <= 1.001;
   const last = band.to >= 13.999;
-  const inn = first ? 1 : ramp(band.from + 0.02, band.from + 0.02 + BAND_FADE_IN, zoom);
-  const out = last ? 1 : 1 - ramp(band.to - BAND_FADE_OUT, band.to - 0.02, zoom);
+  const inn = first ? 1 : ramp(band.from - BAND_FADE_HALF, band.from + BAND_FADE_HALF, zoom);
+  const out = last ? 1 : 1 - ramp(band.to - BAND_FADE_HALF, band.to + BAND_FADE_HALF, zoom);
   return Math.max(0, Math.min(1, inn * out));
 }
 
@@ -191,6 +183,37 @@ export function zoomTier(zoom: number): ZoomTier {
     waterRank: waterRankLimit(zoom),
     terrainDetail: terrainDetailAlpha(zoom),
   };
+}
+
+/** 当前缩放实际显示的边界浓度。州/省/市/县逐级交接，国界与海岸保持同色参照。 */
+export function boundaryLevelsAt(zoom: number, enabled: boolean): OutlineLevels {
+  if (!enabled) return { continent: 0, country: 0, admin1: 0, admin2: 0, admin3: 0 };
+  const country = 0.70 * ramp(3.8, 4.4, zoom);
+  return {
+    continent: ramp(2.8, 3.2, zoom) * (1 - ramp(4.2, 4.8, zoom)),
+    country,
+    admin1: 0.46 * ramp(5.2, 5.8, zoom) * (1 - ramp(7.4, 8.0, zoom)),
+    admin2: 0.24 * ramp(7.4, 8.0, zoom) * (1 - ramp(9.2, 9.8, zoom)),
+    admin3: 0.18 * ramp(9.2, 9.8, zoom),
+  };
+}
+
+export type BoundaryTier = "关" | "待显示" | "大陆" | "国" | "州省" | "市" | "县";
+
+/** 状态栏只显示目标档，不被大陆常驻透明度误判。 */
+export function boundaryTierAt(zoom: number, enabled: boolean): BoundaryTier {
+  if (!enabled) return "关";
+  if (zoom >= TIER_ADMIN2_TO_ADMIN3) return "县";
+  if (zoom >= TIER_ADMIN1_TO_ADMIN2) return "市";
+  if (zoom >= TIER_COUNTRY_TO_ADMIN1) return "州省";
+  if (zoom >= TIER_COUNTRY_ENTER) return "国";
+  if (zoom >= TIER_CONTINENT_TO_COUNTRY) return "大陆";
+  return "待显示";
+}
+
+/** 地形三档的舒适度系数：远看 1.00，中档 0.85，近档市 0.72，县 0.62。 */
+export function terrainComfortFactor(zoom: number): number {
+  return 1 - 0.15 * ramp(4.9, 5.5, zoom) - 0.13 * ramp(7.3, 8.0, zoom) - 0.10 * ramp(9.1, 9.8, zoom);
 }
 
 /** 世界底图屏幕精度：z≥4.8 换 10m；已经是 10m 时要缩到 4.55 以下才退回

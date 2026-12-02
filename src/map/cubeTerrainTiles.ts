@@ -3,7 +3,6 @@ import {
   isCubeManifest,
   pickCubeFaceMeta,
   selectCubeFaces,
-  visibleCubeFaces,
   type CubeFace,
   type CubeFaceMeta,
   type CubeLayer,
@@ -35,7 +34,8 @@ export class CubeTerrainStore {
     private dir: string,
     private host: CubeTerrainHost,
     private decode: (buf: ArrayBuffer) => Promise<ImageBitmap> = (buf) =>
-      createImageBitmap(new Blob([buf], { type: "image/webp" }))
+      createImageBitmap(new Blob([buf], { type: "image/webp" })),
+    private idPrefix = "cube"
   ) {}
 
   setManifest(manifest: CubeManifest): void {
@@ -64,7 +64,7 @@ export class CubeTerrainStore {
   }
 
   private id(meta: CubeFaceMeta): string {
-    return `cube:${meta.face}:${meta.size}`;
+    return `${this.idPrefix}:${meta.face}:${meta.size}`;
   }
 
   private lowest(face: CubeFace): CubeFaceMeta | null {
@@ -147,7 +147,7 @@ export class CubeTerrainStore {
   loadedLayers(cam: GlobeCam): CubeLayer[] {
     if (!this.manifest) return [];
     const out: CubeLayer[] = [];
-    for (const face of visibleCubeFaces(cam)) {
+    for (const face of CUBE_FACE_ORDER) {
       const selected = pickCubeFaceMeta(this.manifest.faces, face, cam.zoom, this.currentSizes.get(face) ?? 0);
       const loaded = this.manifest.faces
         .filter((candidate) => candidate.face === face && this.images.has(this.id(candidate)))
@@ -156,7 +156,7 @@ export class CubeTerrainStore {
       if (!meta) continue;
       const image = this.images.get(this.id(meta));
       if (!image) continue;
-      out.push({ id: this.id(meta), image, meta, alpha: 0.92, composite: "source-over" });
+      out.push({ id: this.id(meta), image, meta, alpha: 1, composite: "source-over" });
     }
     return out;
   }

@@ -32,6 +32,12 @@ export function tierForZoom(z: number): number {
   return 0;
 }
 
+/** 聚合早晚偏移：正数把等效 zoom 调小 = 更早抱团，负数更晚散开。
+ *  只作用于标点分档，不改底图瓦片的取层逻辑（那里仍用 tierForZoom 原值）。 */
+export function tierForZoomBiased(z: number, bias: number): number {
+  return tierForZoom(z - bias);
+}
+
 export function renderTiles(ctx: CanvasRenderingContext2D, p: TileRenderCtx): void {
   // 高德不提供 512px 高清瓦片，高分屏改为多取一级再缩半画
   const retinaBoost = p.dpr > 1.1 ? 1 : 0;

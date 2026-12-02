@@ -6,9 +6,9 @@
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const VAULT = "D:/Obsidian/one";
+const VAULT = "D:/ObsidianWork/one";
 const SCENE = join(VAULT, "地图场景/三国");
-const PRESET = "D:/Obsidian/fangyu-dev/data/presets/三国.fangyu";
+const PRESET = "D:/ObsidianWork/fangyu-dev/data/presets/三国.fangyu";
 const APPLY = process.argv.includes("--apply");
 
 const walk = (dir) => {

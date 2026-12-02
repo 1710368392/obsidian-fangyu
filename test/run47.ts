@@ -288,6 +288,7 @@ async function main() {
       invalidate: () => {},
       isViewActive: () => true,
       updateStatus: () => {},
+      syncCursorBlocks: () => {},
       pokeActBar: () => {},
     };
 

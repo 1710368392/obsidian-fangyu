@@ -19,7 +19,7 @@ import { copyFileSync, existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
-const VAULT_PLUGIN = "D:/Obsidian/one/.obsidian/plugins/fangyu";
+const VAULT_PLUGIN = "D:/ObsidianWork/one/.obsidian/plugins/fangyu";
 const FILES = ["main.js", "styles.css"];
 
 const log = (s) => console.log(`\n=== ${s} ===`);
