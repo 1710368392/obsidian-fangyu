@@ -2208,7 +2208,7 @@ export class FangyuMapView extends ItemView {
         if (oa !== ob) return oa - ob;
       }
       return a.path.localeCompare(b.path, "zh");
-    });
+    }).map((n) => ({ ...n, type: this.plugin.showTypeOf(n.path) }));
     return {
       activePath: active,
       activeName: meta?.name || fallbackName,
