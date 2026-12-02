@@ -11016,3 +11016,6 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   border-bottom: 2px solid var(--c);
 }
 .fy-show-score .bar.multi-span .lb { z-index: 2; }
+
+/* 镜头条上显示缓动名 */
+.fy-show-score .bar .ease-tag { font-style: normal; font-size: 8px; opacity: .6; margin-left: 3px; letter-spacing: 0; }

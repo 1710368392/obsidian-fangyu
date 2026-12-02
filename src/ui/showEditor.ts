@@ -1723,7 +1723,11 @@ export class ShowEditor {
       const widthPct = Math.max(0.3, right - l);
       const spanTxt = r.spans && r.spans.length > 1 ? formatSpansDisplay(r.spans) : fmtRange(r.start, r.end, r.fuzzyS, r.fuzzyE);
       const mask = this.spanMaskStyle(r, w, span, l, widthPct);
-      const label = (widthPct / 100) * this.laneW > 56 ? `${esc(r.name)} <em>${spanTxt}</em>` : "";
+      const label = (widthPct / 100) * this.laneW > 56
+        ? `${esc(r.name)} <em>${spanTxt}</em>${r.cam?.ease
+            ? ` <i class="ease-tag">${esc(EASES.find(([k]) => k === r.cam!.ease)?.[1] ?? r.cam.ease)}</i>`
+            : ""}`
+        : "";
       const kindCls = r.kind === "sound" ? "sound" : r.kind === "route" || r.kind === "skeleton" ? "route" : r.kind === "text" ? "text" : r.kind === "camera" ? "camclip" : "";
       const off = this.kindFilter !== "all" && r.kind !== this.kindFilter ? " is-off" : "";
       // 多段生命：按 spans 画分段块，中间空档保持透明
