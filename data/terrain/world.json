@@ -20,5 +20,10 @@
     "azimuth": 315.0,
     "altitude": 45.0
   },
+  "palette": "dem-alpine-emerald/4",
+  "oceanBaked": true,
+  "waterBaked": false,
+  "oceanPalette": "ocean-paper/1",
+  "coastTransitionM": 20000.0,
   "wrap": true
 }

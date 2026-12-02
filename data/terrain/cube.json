@@ -4,75 +4,27 @@
   "faces": [
     {
       "face": "px",
-      "file": "cube-px-1024.webp",
-      "size": 1024,
-      "minZoom": 0.0,
-      "maxZoom": 5.6,
-      "bytes": 426276
-    },
-    {
-      "face": "px",
       "file": "cube-px-2048.webp",
       "size": 2048,
-      "minZoom": 5.4,
-      "maxZoom": 6.6,
-      "bytes": 1386362
-    },
-    {
-      "face": "px",
-      "file": "cube-px-4096.webp",
-      "size": 4096,
-      "minZoom": 6.4,
-      "maxZoom": 14.0,
-      "bytes": 3990794
-    },
-    {
-      "face": "nx",
-      "file": "cube-nx-1024.webp",
-      "size": 1024,
       "minZoom": 0.0,
-      "maxZoom": 5.6,
-      "bytes": 99240
+      "maxZoom": 6.6,
+      "bytes": 1326670
     },
     {
       "face": "nx",
       "file": "cube-nx-2048.webp",
       "size": 2048,
-      "minZoom": 5.4,
-      "maxZoom": 6.6,
-      "bytes": 313536
-    },
-    {
-      "face": "nx",
-      "file": "cube-nx-4096.webp",
-      "size": 4096,
-      "minZoom": 6.4,
-      "maxZoom": 14.0,
-      "bytes": 922374
-    },
-    {
-      "face": "py",
-      "file": "cube-py-1024.webp",
-      "size": 1024,
       "minZoom": 0.0,
-      "maxZoom": 5.6,
-      "bytes": 698760
+      "maxZoom": 6.6,
+      "bytes": 281270
     },
     {
       "face": "py",
       "file": "cube-py-2048.webp",
       "size": 2048,
-      "minZoom": 5.4,
+      "minZoom": 0.0,
       "maxZoom": 6.6,
-      "bytes": 2490136
-    },
-    {
-      "face": "py",
-      "file": "cube-py-4096.webp",
-      "size": 4096,
-      "minZoom": 6.4,
-      "maxZoom": 14.0,
-      "bytes": 8333020
+      "bytes": 2064604
     },
     {
       "face": "ny",
@@ -80,7 +32,47 @@
       "size": 2048,
       "minZoom": 0.0,
       "maxZoom": 5.6,
-      "bytes": 368716
+      "bytes": 366516
+    },
+    {
+      "face": "pz",
+      "file": "cube-pz-2048.webp",
+      "size": 2048,
+      "minZoom": 0.0,
+      "maxZoom": 6.6,
+      "bytes": 1489740
+    },
+    {
+      "face": "nz",
+      "file": "cube-nz-2048.webp",
+      "size": 2048,
+      "minZoom": 0.0,
+      "maxZoom": 6.6,
+      "bytes": 1070614
+    },
+    {
+      "face": "px",
+      "file": "cube-px-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
+      "maxZoom": 14.0,
+      "bytes": 5065882
+    },
+    {
+      "face": "nx",
+      "file": "cube-nx-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
+      "maxZoom": 14.0,
+      "bytes": 1002426
+    },
+    {
+      "face": "py",
+      "file": "cube-py-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
+      "maxZoom": 14.0,
+      "bytes": 7810138
     },
     {
       "face": "ny",
@@ -88,23 +80,7 @@
       "size": 4096,
       "minZoom": 5.4,
       "maxZoom": 14.0,
-      "bytes": 902674
-    },
-    {
-      "face": "pz",
-      "file": "cube-pz-1024.webp",
-      "size": 1024,
-      "minZoom": 0.0,
-      "maxZoom": 5.6,
-      "bytes": 461148
-    },
-    {
-      "face": "pz",
-      "file": "cube-pz-2048.webp",
-      "size": 2048,
-      "minZoom": 5.4,
-      "maxZoom": 6.6,
-      "bytes": 1524870
+      "bytes": 1367180
     },
     {
       "face": "pz",
@@ -112,23 +88,7 @@
       "size": 4096,
       "minZoom": 6.4,
       "maxZoom": 14.0,
-      "bytes": 4603210
-    },
-    {
-      "face": "nz",
-      "file": "cube-nz-1024.webp",
-      "size": 1024,
-      "minZoom": 0.0,
-      "maxZoom": 5.6,
-      "bytes": 328084
-    },
-    {
-      "face": "nz",
-      "file": "cube-nz-2048.webp",
-      "size": 2048,
-      "minZoom": 5.4,
-      "maxZoom": 6.6,
-      "bytes": 1071630
+      "bytes": 5538592
     },
     {
       "face": "nz",
@@ -136,10 +96,10 @@
       "size": 4096,
       "minZoom": 6.4,
       "maxZoom": 14.0,
-      "bytes": 3126850
+      "bytes": 4013566
     }
   ],
-  "source": "AWS Terrain Tiles / Joerd legacy z7 + Bedmap3 surface 500 m (Antarctica, EPSG:3031)",
+  "source": "AWS Terrain Tiles DEM + Bedmap3 Antarctica; ocean baked by Fangyu",
   "license": "Mixed: Bedmap3 CC BY 4.0; AWS/Joerd upstream terms retained; modified Fangyu renderings",
   "attribution": "Bedmap3: Pritchard et al. (2025), NERC Environmental Data Service, UK Polar Data Centre, Version 1.0, data DOI 10.5285/2d0e4791-8e20-46a3-80e4-f5f6716025d2, paper DOI 10.1038/s41597-025-04672-y, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Modified by Fangyu: EPSG:3031 reprojection, hillshade, blending and WebP encoding. Legacy terrain: AWS Terrain Tiles and Joerd (https://github.com/tilezen/joerd); upstream attribution retained.",
   "sourceDetails": {
@@ -147,7 +107,7 @@
       "name": "AWS Terrain Tiles / Joerd",
       "input": "data/terrain/tiles.json (world-z7 WebPs)",
       "usage": "RGB and alpha north of -58 degrees plus the -62..-58 blend; no Antarctic polar sector is sampled",
-      "sha256": "4c0ae503904a01d7d746480a3192d86ad1a4ae773c8e29ddc67a168724739c13",
+      "sha256": "40dc6d223ede9f65a021c7e4213b8cdffdca8b7f79e6de4c01c38d3e2aa6f9da",
       "tileCount": 125,
       "urls": [
         "https://registry.opendata.aws/terrain-tiles/",
@@ -166,7 +126,7 @@
       "paperDoi": "https://doi.org/10.1038/s41597-025-04672-y",
       "license": "CC BY 4.0",
       "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
-      "modifications": "Correct EPSG:3031 +Y projection; bilinear resampling to cube directions; DEM-validity alpha; fixed 315/45-degree hillshade with one Antarctic 2/98 normalization; -62 to -58 degree legacy blend; WebP encoding"
+      "modifications": "Correct EPSG:3031 +Y projection; bilinear resampling to cube directions; DEM-validity alpha; fixed 315/45-degree hillshade with one Antarctic 2/98 normalization; -62 to -58 degree legacy blend; WebP encoding; alpine emerald palette; DEM alpine emerald rebuild with baked ocean and selected water; DEM alpine emerald rebuild with baked ocean; DEM alpine emerald rebuild with baked ocean; DEM alpine emerald rebuild with baked ocean; land-only nodata gaps filled from nearest valid Bedmap3 elevation; DEM alpine emerald rebuild with baked ocean; land-only nodata gaps filled from nearest valid Bedmap3 elevation; DEM alpine emerald rebuild with baked ocean; land-only nodata gaps filled from nearest valid Bedmap3 elevation"
     }
   },
   "norm": [
@@ -178,10 +138,10 @@
     "azimuth": 315.0,
     "altitude": 45.0
   },
-  "generatedAt": "2026-11-26T23:56:31Z",
+  "generatedAt": "2026-11-29T05:29:16.977689+00:00",
   "sourceSha256": "9f729c341708c1ad9af53ccc57738f63798202191711d26c7d2cb02eee49cc8a",
   "sourceSha256Algorithm": "SHA-256 of the Bedmap3 bm3_surface.tif bytes",
-  "legacySourceSha256": "4c0ae503904a01d7d746480a3192d86ad1a4ae773c8e29ddc67a168724739c13",
+  "legacySourceSha256": "8daf2fb0896013820a1eec6bb1599e1bacf511cfeab7fc175d287a2428326779",
   "legacySourceSha256Algorithm": "SHA-256 of tiles.json plus every selected world-z7 WebP SHA-256",
   "faceOrder": [
     "px",
@@ -191,5 +151,16 @@
     "pz",
     "nz"
   ],
-  "legacyCutLat": -58.0
+  "legacyCutLat": -58.0,
+  "palette": "dem-alpine-emerald/4",
+  "oceanBaked": true,
+  "waterBaked": false,
+  "oceanPalette": "ocean-paper/1",
+  "waterSelection": {
+    "minLakeAreaKm2": 5000,
+    "chinaLakeWhitelist": true,
+    "maxRiverRank": 3,
+    "minRiverLengthKm": 800
+  },
+  "coastTransitionM": 20000.0
 }

@@ -1,6 +1,6 @@
 # 离线水系（data/water）
 
-`water.json` 是方舆的河流 / 湖泊底图，矢量数据，任何缩放都按屏幕重画，不放大位图。
+`water.json` 是方舆的河流 / 湖泊底图数据。河流运行时使用烘焙 Cube，湖泊保持矢量，保证任意缩放清晰。
 
 ## 来源
 
@@ -44,3 +44,9 @@ python tools/build-water.py \
 ```
 
 `tools/build-water.py` 负责 Douglas-Peucker 抽稀（0.008°）、去 Lake Centerline、MultiPolygon 拆分和 bbox 计算。
+
+## 已停用（2026-11-29）
+
+运行时不再绘制河流或湖泊，地形烘焙也不包含水系。`water.json` 仅保留为历史数据源。
+
+海洋与陆地同底合成，使用纸灰 `#EAEDE1`。

@@ -1,0 +1,157 @@
+{
+  "format": "fangyu-terrain-cube/1",
+  "version": 1,
+  "kind": "water",
+  "faces": [
+    {
+      "face": "px",
+      "file": "water-px-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 42424
+    },
+    {
+      "face": "px",
+      "file": "water-px-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 90192
+    },
+    {
+      "face": "px",
+      "file": "water-px-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
+      "maxZoom": 14.0,
+      "bytes": 144918
+    },
+    {
+      "face": "nx",
+      "file": "water-nx-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 7518
+    },
+    {
+      "face": "nx",
+      "file": "water-nx-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 16380
+    },
+    {
+      "face": "nx",
+      "file": "water-nx-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
+      "maxZoom": 14.0,
+      "bytes": 27456
+    },
+    {
+      "face": "py",
+      "file": "water-py-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 62126
+    },
+    {
+      "face": "py",
+      "file": "water-py-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 195934
+    },
+    {
+      "face": "py",
+      "file": "water-py-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
+      "maxZoom": 14.0,
+      "bytes": 533912
+    },
+    {
+      "face": "ny",
+      "file": "water-ny-2048.webp",
+      "size": 2048,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 6898
+    },
+    {
+      "face": "ny",
+      "file": "water-ny-4096.webp",
+      "size": 4096,
+      "minZoom": 5.4,
+      "maxZoom": 14.0,
+      "bytes": 17954
+    },
+    {
+      "face": "pz",
+      "file": "water-pz-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 40420
+    },
+    {
+      "face": "pz",
+      "file": "water-pz-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 90080
+    },
+    {
+      "face": "pz",
+      "file": "water-pz-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
+      "maxZoom": 14.0,
+      "bytes": 151818
+    },
+    {
+      "face": "nz",
+      "file": "water-nz-1024.webp",
+      "size": 1024,
+      "minZoom": 0.0,
+      "maxZoom": 5.6,
+      "bytes": 53508
+    },
+    {
+      "face": "nz",
+      "file": "water-nz-2048.webp",
+      "size": 2048,
+      "minZoom": 5.4,
+      "maxZoom": 6.6,
+      "bytes": 114612
+    },
+    {
+      "face": "nz",
+      "file": "water-nz-4096.webp",
+      "size": 4096,
+      "minZoom": 6.4,
+      "maxZoom": 14.0,
+      "bytes": 191564
+    }
+  ],
+  "source": "Natural Earth 1:10m rivers / lakes (public domain)",
+  "license": "public domain",
+  "attribution": "Natural Earth 1:10m rivers; baked by Fangyu. Lakes remain vector.",
+  "sourceSha256": "0b9a1902f03f8403b8b52642f486081a69cab1ee842ac860fba8c699aa17bcc9",
+  "palette": "natural-water/1",
+  "generatedAt": "2026-11-28T13:12:17.115498+00:00",
+  "faceOrder": [
+    "px",
+    "nx",
+    "py",
+    "ny",
+    "pz",
+    "nz"
+  ]
+}

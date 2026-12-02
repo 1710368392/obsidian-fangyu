@@ -24,9 +24,19 @@
         "azimuth": 315.0,
         "altitude": 45.0
       },
+      "palette": "dem-alpine-emerald/4",
+      "oceanBaked": true,
+      "waterBaked": false,
+      "oceanPalette": "ocean-paper/1",
+      "coastTransitionM": 20000.0,
       "wrap": true
     }
   ],
   "source": "AWS Terrain Tiles (SRTM / GMTED2010 / ETOPO1, public domain)",
-  "license": "public domain elevation; rendered hillshade generated for Fangyu"
+  "license": "public domain elevation; rendered hillshade generated for Fangyu",
+  "palette": "dem-alpine-emerald/4",
+  "oceanBaked": true,
+  "waterBaked": false,
+  "oceanPalette": "ocean-paper/1",
+  "coastTransitionM": 20000.0
 }
