@@ -3145,6 +3145,10 @@ export default class FangyuPlugin extends Plugin {
     delete mergedLegacy.outlineLevels;
     delete mergedLegacy.provinceLabelTiers;
     if (hadLegacyBoundary) await this.saveData(this.settings);
+    // 开启就补一次镜像：库里已有骨架但还没有笔记时，不等人手动导出
+    if (this.settings.routeStudios && Object.values(this.settings.routeStudios).some((s) => s && s.skeletons.length)) {
+      this.scheduleSkeletonSync();
+    }
     // 旧默认音量 0.55 调低到 0.45（2026-12-02 用户拍板）；显式改过其他值的保留。
     if (this.settings.soundVolume === 0.55) {
       this.settings.soundVolume = 0.45;
@@ -3165,12 +3169,50 @@ export default class FangyuPlugin extends Plugin {
    *  演出切换、拖浮窗、拖动时间轴都会高频写 data.json；并发时先发的旧写后完成，
    *  会把刚改好的 activeScene / showOrder 冲回旧值（真机重载时踩到过）。 */
   async saveData(data: any): Promise<void> {
+    // 骨架自动镜像（只写不读）：骨架变了就防抖写入 方舆/骨架/<图志>.md
+    if (data && typeof data === "object" && (data as { routeStudios?: unknown }).routeStudios) {
+      this.scheduleSkeletonSync();
+    }
     this.saveQueue = this.saveQueue.catch(() => {}).then(async () => {
       await this.syncActiveAtlasVisualToDisk();
       await super.saveData(data);
     });
     return this.saveQueue;
   }
+
+  /** 骨架镜像定时器：编辑后 2 秒写一次，连续拖动只落一次盘。 */
+  private skeletonSyncTimer = 0;
+
+  private scheduleSkeletonSync(): void {
+    if (this.skeletonSyncTimer) window.clearTimeout(this.skeletonSyncTimer);
+    this.skeletonSyncTimer = window.setTimeout(() => {
+      this.skeletonSyncTimer = 0;
+      void this.syncSkeletonNote();
+    }, 2000);
+  }
+
+  /** 只写不读：把当前图志的骨架镜像到笔记，不反向覆盖设置。
+   *  空骨架时写空表（不删文件），避免旧文件把已删的骨架又请回来。 */
+  private async syncSkeletonNote(): Promise<void> {
+    try {
+      const atlasId = this.settings.activeAtlasId || SYSTEM_ATLAS_ID;
+      const studio = routeStudioOf(this.settings);
+      const dir = SKELETON_NOTE_DIR;
+      const path = skeletonNotePath(atlasId);
+      if (!(await this.app.vault.adapter.exists(dir))) {
+        if (!studio.skeletons.length) return;
+        await this.app.vault.adapter.mkdir(dir);
+      }
+      if (!studio.skeletons.length && !(await this.app.vault.adapter.exists(path))) return;
+      await this.app.vault.adapter.write(path, skeletonNoteText(atlasId, studio));
+      this.lastSkeletonSyncAt = Date.now();
+    } catch (e) {
+      console.warn("[fangyu] 骨架自动同步失败", e);
+    }
+  }
+
+  /** 最近一次自动镜像时间（诊断用，不落盘） */
+  lastSkeletonSyncAt = 0;
 
   async saveSettings() {
     // 注册表跟着设置走：任何改 customRouteBrushes 的路径（面板、设置页、直接改 data.json 后重载）
