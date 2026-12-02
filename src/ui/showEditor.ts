@@ -409,6 +409,8 @@ export class ShowEditor {
   private sel: ShowSel = null;
   /** 谱面条上是否显示区间文字（工具栏开关，会话内） */
   private hideSpanLabels = false;
+  /** 吸附分类（剪映式开关）：播放头 / 素材端点 / 刻度 */
+  private snapOn = { playhead: true, edges: true, grid: true };
   /** 谱面多选的条 key（Shift 点选 / 框选）。sel 仍指向主项，检视器只显示主项。 */
   private multiKeys: string[] = [];
   /** 检视器现在住在工具坞「属性」面板里的那块容器（null = 没挂上） */
@@ -1793,6 +1795,9 @@ export class ShowEditor {
       <button class="eb-ico" data-lane-down data-ico="chevrons-down" title="下移一层：更靠后" ${laneIdx >= 0 ? "" : "disabled"}></button>
       <button class="eb-ico" data-remove-track="${esc(rowKey)}" data-ico="trash-2" title="${t ? "删除这条文字素材" : c ? "删除这段运镜" : "从本场谱面移除（素材笔记不动）"}" ${inScore && !locked ? "" : "disabled"}></button>
       <span class="eb-sep"></span>
+      <button class="eb-ico ${this.snapOn.playhead ? "on" : ""}" data-snap="playhead" data-ico="pin" title="吸附播放头"></button>
+      <button class="eb-ico ${this.snapOn.edges ? "on" : ""}" data-snap="edges" data-ico="magnet" title="吸附素材端点"></button>
+      <button class="eb-ico ${this.snapOn.grid ? "on" : ""}" data-snap="grid" data-ico="hash" title="吸附刻度（整月）"></button>
       <button class="eb-ico ${this.hideSpanLabels ? "on" : ""}" data-toggle-labels data-ico="tags" title="显示/隐藏素材条上的区间文字"></button>
     </div>`;
   }
@@ -3236,6 +3241,13 @@ export class ShowEditor {
     if (t.closest("[data-toggle-labels]")) {
       this.hideSpanLabels = !this.hideSpanLabels;
       this.root.toggleClass("hide-span-labels", this.hideSpanLabels);
+      this.renderRail();
+      return;
+    }
+    const snapBtn = t.closest("[data-snap]") as HTMLElement | null;
+    if (snapBtn) {
+      const k = snapBtn.dataset.snap as "playhead" | "edges" | "grid";
+      this.snapOn[k] = !this.snapOn[k];
       this.renderRail();
       return;
     }
@@ -5700,14 +5712,14 @@ export class ShowEditor {
 
   private snapCandidates(ignoreKey: string): number[] {
     const cands: number[] = [];
-    if (this.data) {
+    if (this.data && this.snapOn.edges) {
       for (const r of this.rows()) {
         if (r.key === ignoreKey || r.start == null) continue;
         cands.push(r.start, r.end ?? r.start);
       }
     }
     const y = this.host.getYear();
-    if (y != null) cands.push(y);
+    if (y != null && this.snapOn.playhead) cands.push(y);
     return cands;
   }
 
@@ -5720,7 +5732,7 @@ export class ShowEditor {
       const d = Math.abs(c - raw);
       if (d < bd) { bd = d; best = c; }
     }
-    return best != null ? best : monthSnap(raw);
+    return best != null ? best : this.snapOn.grid ? monthSnap(raw) : raw;
   }
 
   /** 两边一起投票：起止哪个边离吸附点最近就吸哪个，片段长度不变。
