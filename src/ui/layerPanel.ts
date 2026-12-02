@@ -17,6 +17,7 @@ import {
   cloneStudio, replaceStudio, routeStudioOf, studioForSave,
 } from "../show/routeStudioModel";
 import { detachSkeletonsAtPlace, type DetachAnchor } from "../show/routeDetach";
+import { animKey, routeMaterialKeysOf, skeletonKey, skinKey } from "../show/routeMaterials";
 
 /** 城市级缩放：与「视角：市」命令同一档（main.ts L519）。单击行成员至少拉到这一档。 */
 const CITY_ZOOM = 10.4;
@@ -676,11 +677,24 @@ export class LayerPanel {
   private renderLineTree(): void {
     const studio = routeStudioOf(this.host.plugin.settings);
     const el = this.host.layersEl.createDiv({ cls: "fy-line-tree" });
+    const setDrag = (node: HTMLElement, keys: string[]) => {
+      if (!keys.length) return;
+      node.draggable = true;
+      node.ondragstart = (ev) => {
+        try {
+          ev.dataTransfer?.setData("application/x-fangyu-lines", JSON.stringify({ keys }));
+          ev.dataTransfer?.setData("text/plain", keys[0] || "");
+          if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copy";
+        } catch { /* 合成拖拽时没有 dataTransfer */ }
+      };
+    };
     const root = el.createDiv({ cls: "fy-line-root" });
     root.createSpan({ cls: "fy-line-caret", text: this.lineTreeOpen ? "▾" : "▸" });
     root.createSpan({ cls: "fy-line-title", text: "线" });
     root.createSpan({ cls: "fy-line-count", text: `${studio.skeletons.length} 条骨架` });
     root.onclick = () => { this.lineTreeOpen = !this.lineTreeOpen; this.renderLayers(); };
+    // 拖「线」= 整组复制：骨架 + 皮肤 + 动画一起进本场
+    setDrag(root, studio.skeletons.flatMap((s) => routeMaterialKeysOf(studio, s)));
     if (!this.lineTreeOpen) return;
     if (!studio.skeletons.length) {
       el.createDiv({ cls: "fy-muted fy-line-empty", text: "还没有骨架：右侧「路线 → 绘制」里画一条" });
@@ -710,6 +724,8 @@ export class LayerPanel {
       });
       row.createSpan({ cls: "fy-line-meta", text: `${skins.length} 皮肤 · ${anims.length} 动画` });
       row.onclick = () => this.focusSkeleton(sk.id);
+      // 拖骨架行 = 只带骨架本身（不带皮肤/动画）
+      setDrag(row, [skeletonKey(sk.id)]);
       if (!this.openLineIds.has(sk.id)) continue;
 
       for (const layer of skins) {
@@ -719,12 +735,14 @@ export class LayerPanel {
         const dot = child.createSpan({ cls: "fy-line-dot" });
         dot.style.background = layer.color;
         child.createSpan({ text: `皮肤 · ${layer.name}` });
+        setDrag(child, [skinKey(sk.id, layer.id)]);
         this.lineShowButton(child, sk.id, layer.id, "skin");
       }
       for (const a of anims) {
         const child = el.createDiv({ cls: "fy-line-child" });
         child.createSpan({ cls: "fy-line-caret", text: "·" });
         child.createSpan({ text: `动画 · ${a.mode === "travel" ? "点沿线走" : "线生长"} ${a.from}–${a.to}` });
+        setDrag(child, [animKey(sk.id, a.id)]);
         this.lineShowButton(child, sk.id, a.id, "anim");
       }
     }

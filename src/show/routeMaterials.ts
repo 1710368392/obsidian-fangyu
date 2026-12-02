@@ -100,6 +100,27 @@ export function routeMaterialKeysOf(studio: RouteStudioData, sk: RouteSkeleton):
   ];
 }
 
+/** 拖入演出台时用的时间窗：动画取自己的起止年，骨架/皮肤取骨架的年份窗。 */
+export function materialYearWindow(
+  studio: RouteStudioData,
+  key: string,
+  ranges: { fromRange?: YearRange | null; toRange?: YearRange | null; sceneRange?: YearRange | null }
+): { start: number | null; end: number | null } {
+  const parsed = parseRouteMaterialKey(key);
+  if (!parsed) return { start: null, end: null };
+  const sk = studio.skeletons.find((s) => s.id === parsed.skeletonId);
+  if (!sk) return { start: null, end: null };
+  if (parsed.kind === "anim") {
+    const a = (studio.anims[sk.id] ?? []).find((x) => x.id === parsed.childId);
+    return a ? { start: a.from, end: a.to } : { start: null, end: null };
+  }
+  if (parsed.kind === "skin" && !(studio.skins[sk.id] ?? []).some((l) => l.id === parsed.childId)) {
+    return { start: null, end: null };
+  }
+  const info = skeletonRowInfo(sk, studio, ranges);
+  return { start: info.start, end: info.end };
+}
+
 export interface SkeletonRowInfo {
   key: string;
   name: string;

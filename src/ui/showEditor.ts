@@ -18,6 +18,7 @@ import { formatSpansDisplay, formatYearShort, inSpans, isMultiLife, parseYearTok
 import { keyframeBlockLines, KEYFRAME_KEYS, clearPropKeys, extractPropKeys, mergePropKeys, otherKeyYears, shiftPropKeys, spreadPropKeys, stepKeyYear } from "../show/keyframes";
 import { routeStudioOf, type RouteSkeleton } from "../show/routeStudioModel";
 import { skeletonKey, skeletonRowInfo, skinKey, animKey } from "../show/routeMaterials";
+import { materialYearWindow, parseRouteMaterialKey } from "../show/routeMaterials";
 // 16 号批 3b：播放控件与年份框和时间条共用同一套
 import { parseYearText } from "./transport";
 import { bindTermHints, closeTermCard, termHintHTML } from "./termHint";
@@ -4724,18 +4725,22 @@ export class ShowEditor {
       return false;
     }
     const own = d.activePath.split("/").slice(0, -1).join("/");
-    const path = key.startsWith("p:")
-      ? d.places.find((x) => "p:" + x.id === key)?.path ?? ""
-      : key.startsWith("r:")
-      ? key.slice(2)
-      : "";
-    if (!path) {
-      new Notice("找不到这条素材");
-      return false;
-    }
-    if (!path.startsWith(own + "/")) {
-      new Notice("只接受当前演出文件夹里的素材");
-      return false;
+    // 线素材（骨架/皮肤/动画）属于图志，不受「只收当前演出文件夹」限制
+    const isLine = key.startsWith("sk:") || key.startsWith("skin:") || key.startsWith("anim:");
+    if (!isLine) {
+      const path = key.startsWith("p:")
+        ? d.places.find((x) => "p:" + x.id === key)?.path ?? ""
+        : key.startsWith("r:")
+        ? key.slice(2)
+        : "";
+      if (!path) {
+        new Notice("找不到这条素材");
+        return false;
+      }
+      if (!path.startsWith(own + "/")) {
+        new Notice("只接受当前演出文件夹里的素材");
+        return false;
+      }
     }
     if (d.trackKeys.includes(key)) return true;
     const next = this.settleLane(key, from, to);
@@ -5184,6 +5189,28 @@ export class ShowEditor {
     const win = this.viewWin();
     const u = clamp((ev.clientX - rect.left) / rect.width, 0, 1);
     const y = this.snapYear(win.start + u * (win.end - win.start), "");
+
+    // “线”整组拖入：骨架 + 皮肤 + 动画一起（= 复制一整组到本场）
+    const multi = (() => {
+      try {
+        const s = ev.dataTransfer?.getData("application/x-fangyu-lines") || "";
+        return s ? JSON.parse(s) : null;
+      } catch { return null; }
+    })();
+    const multiKeys: string[] = Array.isArray(multi?.keys)
+      ? multi.keys.filter((k: unknown): k is string => typeof k === "string")
+      : [];
+    if (multiKeys.length) {
+      let added = 0;
+      for (const k of multiKeys) {
+        const w = this.materialWindow(k);
+        const s0 = w.start ?? monthSnap(y);
+        const e0 = w.end ?? s0 + 1.5;
+        if (await this.addTrack(k, s0, e0)) added++;
+      }
+      if (added) new Notice(`已加入 ${added} 条线素材（骨架 / 皮肤 / 动画）`);
+      return;
+    }
     const findRow = (key: string): TrackRow | null => {
       if (key.startsWith("p:")) {
         const p = this.data?.places.find((x) => x.id === key.slice(2));
@@ -5196,7 +5223,7 @@ export class ShowEditor {
       const hit = raw ? this.host.resolveMaterial(raw) : null;
       if (hit?.kind === "place") return this.rows().find((r) => r.place?.id === hit.place.id) ?? null;
       if (hit?.kind === "route") return this.rows().find((r) => r.route?.path === hit.route.path) ?? null;
-      return null;
+      return this.rows().find((r) => r.key === key) ?? null;
     };
     let key = raw;
     if (key && !key.startsWith("p:") && !key.startsWith("r:")) {
@@ -5206,8 +5233,9 @@ export class ShowEditor {
     }
     const placeMat = key.startsWith("p:") ? this.data?.places.find((x) => "p:" + x.id === key) ?? null : null;
     const routeMat = key.startsWith("r:") ? this.data?.routes.find((x) => "r:" + x.path === key) ?? null : null;
-    const matStart = placeMat?.start ?? routeMat?.start ?? null;
-    const matEnd = placeMat?.end ?? routeMat?.end ?? null;
+    const lineWin = this.materialWindow(key);
+    const matStart = placeMat?.start ?? routeMat?.start ?? lineWin.start;
+    const matEnd = placeMat?.end ?? routeMat?.end ?? lineWin.end;
     const dur = matStart != null ? Math.max(0.5, (matEnd ?? matStart + 1) - matStart) : 1.5;
     const s = monthSnap(y);
     const e = s + dur;
@@ -5217,12 +5245,30 @@ export class ShowEditor {
       if (!ok) return;
       row = findRow(key);
     }
-    if (!row) { new Notice("把标点或路线拖到谱面上"); return; }
+    if (!row) { new Notice("把标点、路线或线素材拖到谱面上"); return; }
     // 时间轴边界由素材自己撑开：落点在哪就写哪，不再用 allRange 卡住
     if (row.place) this.pickPlace(row.place);
     else if (row.route) this.pickRoute(row.route);
+    else if (row.kind === "skeleton" && row.skeleton) this.sel = { kind: "skeleton", id: row.skeleton.id };
     void this.commitInterval(row, s, e);
     new Notice(`入点 → ${fmtYear(s)}（${row.name}）`);
+  }
+
+  /** 线素材的时间窗：动画用自己的起止年，骨架/皮肤用骨架年份窗。 */
+  private materialWindow(key: string): { start: number | null; end: number | null } {
+    const studio = routeStudioOf(this.host.plugin.settings);
+    const parsed = parseRouteMaterialKey(key);
+    const sk = parsed ? studio.skeletons.find((s) => s.id === parsed.skeletonId) : null;
+    if (!sk) return { start: null, end: null };
+    const rangeOf = (id: string) => {
+      const p = this.data?.places.find((x) => x.id === id);
+      return p && p.start != null && p.end != null ? { start: p.start, end: p.end } : null;
+    };
+    return materialYearWindow(studio, key, {
+      fromRange: rangeOf(sk.fromId),
+      toRange: rangeOf(sk.toId),
+      sceneRange: this.host.plugin.settings.activeScene ? this.host.plugin.index.sceneRange ?? null : null,
+    });
   }
 
   private hideDrag() {
