@@ -13,6 +13,10 @@ import type { SketchStop } from "./newRouteModal";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
 import { NEW_PLACE_ICON } from "./newPlaceIcon";
+import {
+  cloneStudio, replaceStudio, routeStudioOf, studioForSave,
+} from "../show/routeStudioModel";
+import { detachSkeletonsAtPlace, type DetachAnchor } from "../show/routeDetach";
 
 /** 城市级缩放：与「视角：市」命令同一档（main.ts L519）。单击行成员至少拉到这一档。 */
 const CITY_ZOOM = 10.4;
@@ -933,14 +937,42 @@ export class LayerPanel {
       new Notice("方舆：这篇笔记已经没有标点字段了");
       return;
     }
+    // 骨架联动：删点只断与它相连的那一段，且与摘字段同占一条撤销
+    const plugin = this.host.plugin;
+    const studio = routeStudioOf(plugin.settings);
+    const anchors = new Map<string, DetachAnchor>();
+    for (const pl of plugin.index.places) {
+      anchors.set(pl.id, { id: pl.id, lng: pl.lng, lat: pl.lat, name: pl.label || pl.title });
+    }
+    const studioBefore = cloneStudio(studio);
+    const detach = detachSkeletonsAtPlace(studio, p.id, anchors);
+    const studioAfter = detach.changed ? cloneStudio(studio) : null;
+    const restoreStudio = async (snap: typeof studioBefore) => {
+      replaceStudio(routeStudioOf(plugin.settings), snap);
+      await plugin.saveData(studioForSave(plugin.settings));
+    };
     if (this.host.soloItemId === p.id) this.host.soloItemId = null;
     if (this.host.selected?.id === p.id) this.host.select(null);
     this.host.panelSelIds.delete(p.id);
     this.host.pushOp(
       `删除标点「${label}」`,
-      () => this.host.writeRaw(p.path, r.before),
-      () => this.host.writeRaw(p.path, r.after)
+      async () => {
+        await this.host.writeRaw(p.path, r.before);
+        if (studioAfter) await restoreStudio(studioBefore);
+      },
+      async () => {
+        await this.host.writeRaw(p.path, r.after);
+        if (studioAfter) await restoreStudio(studioAfter);
+      }
     );
+    if (studioAfter) {
+      await plugin.saveData(studioForSave(plugin.settings));
+      plugin.refreshViews?.();
+      new Notice(
+        `骨架已随之调整：删除 ${detach.dropped} 条 · 截短 ${detach.trimmed} 条（Ctrl+Z 与标点一起还原）`,
+        6000
+      );
+    }
     new Notice(`「${label}」已从笔记摘除标点字段（文件与正文未动，Ctrl+Z 可撤销）`);
     await this.host.plugin.rebuildIndex();
     this.renderLayers();

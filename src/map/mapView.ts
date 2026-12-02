@@ -45,6 +45,7 @@ import { TextEditOverlay } from "../ui/textEditOverlay";
 import type { TextMaterial } from "../core/scene/types";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 import { sampleClipKeys, toClipKeys } from "../show/clipKeys";
+import { newSkeletonId } from "../show/routeHealth";
 import {
   activeDrawPreset, captureVias, cloneStudio, defaultAnimWindow, defaultSkins, drawPathVisible, emptyRouteStudio,
   enterRouteDraw, exitRouteDraw, inYearWindow, nearestSnapIndex, newRouteSkeleton, presetOf,
@@ -5905,6 +5906,10 @@ export class FangyuMapView extends ItemView {
     { r: FangyuRoute; cam: string; n: number; pts: RoutesScreenPoint[]; stopAt: number[] }
   >();
 
+  /** 骨架投影缓存：同一机位（含画布尺寸与球面姿态）下直接复用。
+   *  键带点数与首尾坐标，骨架被截断/替换会自然失配。 */
+  private routeSkeletonCache = new Map<string, { cam: string; pts: { x: number; y: number }[] }>();
+
   /** 片段关键帧采样缓存：一帧内同一片段可能被文字/路线/命中反复问到。
    *  写盘时插件 keyframeRev 自增，下一帧自动失效。 */
   private clipAnimSig = "";
@@ -7371,7 +7376,8 @@ private gridBreath(): number {
     return skeletonYearWindow({
       fromRange: rangeOf(sk.fromId),
       toRange: rangeOf(sk.toId),
-      sceneRange: this.plugin.index.sceneRange ?? null,
+      // 没有点亮演出时，索引里的本场区间可能是上一场的残留，不能拿来藏骨架
+      sceneRange: this.plugin.settings.activeScene ? this.plugin.index.sceneRange ?? null : null,
     });
   }
 
@@ -7384,6 +7390,131 @@ private gridBreath(): number {
     this.invalidate();
   }
 
+  /** 一层皮肤：衷底 → 主笔（可锥度）→ 箭头；颜色 / 透明度 / 线型都来自层数据。 */
+  private drawRouteSkin(
+    ctx: CanvasRenderingContext2D,
+    pts: { x: number; y: number }[],
+    layer: { on: boolean; color: string; width: number; opacity: number; dash: string; arrow?: string; taper?: number; casing?: number; glow?: number }
+  ): void {
+    if (!layer.on || pts.length < 2) return;
+    const u = this.unit;
+    const w = Math.max(0.5, layer.width) * u;
+    ctx.save();
+    ctx.globalAlpha = layer.opacity;
+    ctx.strokeStyle = layer.color;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const traceAll = (i0: number, i1: number) => {
+      ctx.beginPath();
+      ctx.moveTo(pts[i0].x, pts[i0].y);
+      for (let i = i0 + 1; i <= i1; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    };
+    if (layer.casing && layer.casing > 0) {
+      ctx.save();
+      ctx.globalAlpha = layer.opacity * 0.28;
+      ctx.lineWidth = w + layer.casing * u * 2;
+      ctx.setLineDash([]);
+      traceAll(0, pts.length - 1);
+      ctx.restore();
+    }
+    if (layer.glow && layer.glow > 0) {
+      ctx.shadowColor = layer.color;
+      ctx.shadowBlur = 8 * u * layer.glow;
+    }
+    const dash = layer.dash === "dashed" ? [6 * u, 4 * u]
+      : layer.dash === "dotted" ? [1.5 * u, 3 * u] : [];
+    const taper = layer.taper ?? 0;
+    if (taper > 0) {
+      // 分段变宽：每段单独描边，宽度从 w 线性收到末端；虚线只在段内生效
+      const chunks = Math.min(24, pts.length - 1);
+      const per = (pts.length - 1) / chunks;
+      for (let c = 0; c < chunks; c++) {
+        const i0 = Math.floor(c * per);
+        const i1 = Math.min(pts.length - 1, Math.floor((c + 1) * per));
+        if (i1 <= i0) continue;
+        ctx.lineWidth = w * (1 - 0.8 * taper * ((c + 0.5) / chunks));
+        ctx.setLineDash(dash);
+        traceAll(i0, i1);
+      }
+    } else {
+      ctx.lineWidth = w;
+      ctx.setLineDash(dash);
+      traceAll(0, pts.length - 1);
+    }
+    ctx.setLineDash([]);
+    if (layer.arrow === "end" || layer.arrow === "along") {
+      this.drawRouteArrows(ctx, pts, layer.color, layer.width, layer.arrow);
+    }
+    ctx.restore();
+  }
+
+  /** 箭头：末端一个，或沿线每 64px 一个。 */
+  private drawRouteArrows(
+    ctx: CanvasRenderingContext2D,
+    pts: { x: number; y: number }[],
+    color: string,
+    width: number,
+    mode: "end" | "along"
+  ): void {
+    const u = this.unit;
+    const size = Math.max(5, width * 3.2) * u;
+    const paint = (x: number, y: number, angle: number) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-size, size * 0.5);
+      ctx.lineTo(-size, -size * 0.5);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.restore();
+    };
+    const angleAt = (i: number) => Math.atan2(pts[i].y - pts[i - 1].y, pts[i].x - pts[i - 1].x);
+    if (mode === "end") {
+      paint(pts[pts.length - 1].x, pts[pts.length - 1].y, angleAt(pts.length - 1));
+      return;
+    }
+    let next = 64 * u;
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      if (d <= 0) continue;
+      while (acc + d >= next) {
+        const t = (next - acc) / d;
+        paint(
+          pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
+          pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t,
+          angleAt(i)
+        );
+        next += 64 * u;
+      }
+      acc += d;
+    }
+  }
+
+  /** 骨架采样点 → 屏幕点（带缓存）：同一机位不重投，键含点数与首尾坐标。 */
+  private routeSkeletonScreen(sk: RouteSkeleton): { x: number; y: number }[] {
+    const first = sk.points[0];
+    const last = sk.points[sk.points.length - 1];
+    const cam = `${this.orientationKey()}|${this.zoom}|${this.w}|${this.h}|${this.globeActive ? 1 : 0}`;
+    const key = `${sk.id}:${sk.points.length}:${first?.lng ?? 0},${first?.lat ?? 0}:${last?.lng ?? 0},${last?.lat ?? 0}`;
+    const hit = this.routeSkeletonCache.get(key);
+    if (hit && hit.cam === cam) return hit.pts;
+    const pts = sk.points
+      .map((p) => this.project({ gLng: p.lng, gLat: p.lat }))
+      .filter((s): s is { x: number; y: number } => !!s && s.visible !== false);
+    this.routeSkeletonCache.set(key, { cam, pts });
+    while (this.routeSkeletonCache.size > 64) {
+      const oldest = this.routeSkeletonCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.routeSkeletonCache.delete(oldest);
+    }
+    return pts;
+  }
+
   /** 路线工作台的骨架叠层：多层皮肤 + 两种动画（点沿线走 / 线生长）。
    *  骨架/皮肤属于图面数据，图版导出也画；动画走点是一次性播放态，导出时跳过。 */
   private drawRouteSkeletons(ctx: CanvasRenderingContext2D): void {
@@ -7394,9 +7525,7 @@ private gridBreath(): number {
       // 年份语义：骨架只在两端素材存在区间（没有就看本场区间）内出现
       const win = this.routeYearWindowOf(sk);
       if (!inYearWindow(y, win)) continue;
-      const raw = sk.points
-        .map((p) => this.project({ gLng: p.lng, gLat: p.lat }))
-        .filter((s): s is { x: number; y: number } => !!s && s.visible !== false);
+      const raw = this.routeSkeletonScreen(sk);
       if (raw.length < 2) continue;
       // viaIds 真正参与渲染：途经点按当前投影吸到最近采样点上，线必须穿过标点
       const vias = sk.viaIds
@@ -7413,16 +7542,7 @@ private gridBreath(): number {
         for (let i = 1; i < Math.min(pts.length, until + 1); i++) ctx.lineTo(pts[i].x, pts[i].y);
       };
       for (const layer of studio.skins[sk.id] ?? []) {
-        if (!layer.on) continue;
-        ctx.save();
-        ctx.globalAlpha = layer.opacity;
-        ctx.strokeStyle = layer.color;
-        ctx.lineWidth = Math.max(0.5, layer.width) * this.unit;
-        ctx.setLineDash(layer.dash === "dashed" ? [6 * this.unit, 4 * this.unit]
-          : layer.dash === "dotted" ? [1.5 * this.unit, 3 * this.unit] : []);
-        trace(pts.length - 1);
-        ctx.stroke();
-        ctx.restore();
+        this.drawRouteSkin(ctx, pts, layer);
       }
       if (this.stillExport) continue;
       for (const a of studio.anims[sk.id] ?? []) {
@@ -8170,7 +8290,7 @@ private gridBreath(): number {
     const viaIds = captureVias(screen, cands, presetOf(studio, presetId).snapPx + 6 * this.unit, [from.id, to.id]);
     const now = Date.now();
     const sk: RouteSkeleton = newRouteSkeleton({
-      id: "sk_" + now.toString(36) + Math.random().toString(36).slice(2, 6),
+      id: newSkeletonId(),
       fromId: from.id,
       toId: to.id,
       fromName: from.label || from.title,

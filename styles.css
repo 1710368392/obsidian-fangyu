@@ -10832,3 +10832,17 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 .fangyu-modal .fy-rs-preset-row select { width: 76px; }
 .fangyu-modal .fy-rs-grow { flex: 1; }
 .fangyu-modal .fy-confirm-modal p { margin: 6px 0 16px; line-height: 1.6; }
+
+.fangyu-view .fy-rs-health {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 6px 0 10px;
+  padding: 6px 8px;
+  border-left: 3px solid var(--fy-cinnabar, #b04a35);
+  background: color-mix(in srgb, var(--fy-cinnabar, #b04a35) 7%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.fangyu-view .fy-rs-health button { margin-left: auto; }

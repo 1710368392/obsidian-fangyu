@@ -41,6 +41,14 @@ export interface RouteSkinLayer {
   opacity: number;
   dash: "solid" | "dashed" | "dotted";
   on: boolean;
+  /** 箭头：末端一个 / 沿线重复 / 不画 */
+  arrow?: "none" | "end" | "along";
+  /** 锥度 0–1：0 = 等宽，1 = 末端收成尖 */
+  taper?: number;
+  /** 衬底加宽（px）：>0 时先画一层更宽的淡色底，让线从底图上跳出来 */
+  casing?: number;
+  /** 发光 0–1 */
+  glow?: number;
 }
 
 export type RouteAnimMode = "travel" | "grow";
@@ -145,6 +153,10 @@ export function normalizeRouteStudio(raw: unknown): RouteStudioData {
         opacity: clampNum(finite(l.opacity, 1), 0, 1),
         dash: l.dash === "dashed" || l.dash === "dotted" ? l.dash : "solid",
         on: l.on !== false,
+        arrow: l.arrow === "end" || l.arrow === "along" ? l.arrow : "none",
+        taper: clampNum(finite(l.taper, 0), 0, 1),
+        casing: clampNum(finite(l.casing, 0), 0, 8),
+        glow: clampNum(finite(l.glow, 0), 0, 1),
       });
     }
     skins[sk.id] = list.length ? list : defaultSkins();
@@ -470,4 +482,47 @@ export function snapVias<T extends StudioScreenPoint>(pts: T[], vias: T[], snapP
     from = best;
   }
   return out;
+}
+
+/* ── 皮肤风格预设：一键把“线”变成不同类型的图面元素 ── */
+
+export interface RouteSkinPreset {
+  id: string;
+  name: string;
+  hint: string;
+  layers: Array<Omit<RouteSkinLayer, "id" | "on">>;
+}
+
+export const SKIN_PRESETS: RouteSkinPreset[] = [
+  {
+    id: "march", name: "行军·实线", hint: "深靖蓝实线 + 末端箭头",
+    layers: [{ name: "行军", color: "#1b3fa0", width: 2.2, opacity: 1, dash: "solid", arrow: "end" }],
+  },
+  {
+    id: "canal", name: "漬运·虚线", hint: "青灰虚线 + 沿线箭头",
+    layers: [{ name: "漬运", color: "#2f6f8f", width: 2, opacity: 0.95, dash: "dashed", arrow: "along" }],
+  },
+  {
+    id: "post", name: "驿道·点线", hint: "騙马褐点线，最轻",
+    layers: [{ name: "驿道", color: "#6b5a3e", width: 1.8, opacity: 0.9, dash: "dotted" }],
+  },
+  {
+    id: "border", name: "疆界·衷底", hint: "衷煽红粗线 + 淡色衷底",
+    layers: [{ name: "疆界", color: "#7a2f2a", width: 2.4, opacity: 1, dash: "solid", casing: 3 }],
+  },
+  {
+    id: "beacon", name: "烽火·发光", hint: "朱砂发光，适合交战 / 紧急",
+    layers: [{ name: "烽火", color: "#b04a35", width: 2, opacity: 1, dash: "solid", glow: 0.8 }],
+  },
+  {
+    id: "ink", name: "墨线·细", hint: "极细墨线，不抢底图",
+    layers: [{ name: "墨线", color: "#2b2b2b", width: 1.2, opacity: 0.75, dash: "solid", taper: 0.5 }],
+  },
+];
+
+/** 套用风格预设：每条预设生成一套新 id 的皮肤层，不覆盖其他骨架。 */
+export function skinLayersFromPreset(presetId: string): RouteSkinLayer[] {
+  const p = SKIN_PRESETS.find((x) => x.id === presetId) ?? SKIN_PRESETS[0];
+  const stamp = Date.now().toString(36);
+  return p.layers.map((l, i) => ({ ...l, id: `skin_${p.id}_${stamp}_${i}`, on: true }));
 }

@@ -9,11 +9,12 @@ import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { mountWorkbench } from "./propsWorkbench";
 import {
   activeDrawPreset, allPresets, BUILTIN_PRESETS, cloneStudio, defaultAnimWindow, defaultSkins,
-  emptyRouteStudio, replaceStudio, routeStudioOf, studioForSave, stripStaleDrawPreset,
-  type RouteAnimClip, type RouteSkinLayer, type RouteStudioData, type RouteBrushPreset,
+  emptyRouteStudio, replaceStudio, routeStudioOf, skinLayersFromPreset, SKIN_PRESETS, studioForSave,
+  stripStaleDrawPreset, type RouteAnimClip, type RouteSkinLayer, type RouteStudioData, type RouteBrushPreset,
 } from "../show/routeStudioModel";
 import { RoutePresetModal } from "./routePresetModal";
 import { ConfirmModal } from "./confirmModal";
+import { cleanRouteHealth, routeHealthOf } from "../show/routeHealth";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
@@ -355,6 +356,34 @@ export class PropsPanel {
     const sec = (title: string) => body.createDiv({ cls: "fy-rsg", text: title });
     const row = (parent: HTMLElement) => parent.createDiv({ cls: "fy-rsr" });
 
+    // 引用体检：只有坏引用时才出现（没坏不添乱）
+    const health = routeHealthOf(studio, this.placeIdSet());
+    if (!health.clean) {
+      const bar = body.createDiv({ cls: "fy-rs-health" });
+      const viaCount = health.missing.filter((m) => m.kind === "via").length;
+      bar.createSpan({
+        text: `引用体检：${health.brokenSkeletons.length} 条骨架端点失效` +
+          ` · ${viaCount} 个途经失效 · ${health.orphanSkins.length + health.orphanAnims.length} 份孤儿皮肤/动画`,
+      });
+      const fix = bar.createEl("button", { cls: "fy-btn fy-btn-mini", text: "清理" });
+      fix.onclick = () => new ConfirmModal(this.host.app, {
+        title: "清理骨架坏引用",
+        body: `会删除 ${health.brokenSkeletons.length} 条端点失效的骨架、摘掉 ${viaCount} 个失效途经点，` +
+          `并清掉 ${health.orphanSkins.length + health.orphanAnims.length} 份孤儿皮肤/动画。可用 Ctrl+Z 撤销。`,
+        confirmText: "清理",
+        danger: true,
+        onConfirm: () => {
+          let r = { droppedSkeletons: 0, droppedVias: 0, droppedOrphans: 0 };
+          this.editStudio("清理骨架坏引用", () => {
+            r = cleanRouteHealth(studio, this.placeIdSet());
+          });
+          new Notice(
+            `已清理：骨架 ${r.droppedSkeletons} · 途经 ${r.droppedVias} · 孤儿皮肤/动画 ${r.droppedOrphans}`
+          );
+        },
+      }).open();
+    }
+
     const presetHead = sec("画笔预设 · 内置只读，自定义可编");
     presetHead.addClass("fy-rsg-h");
     const presetName = drawing ? allPresets(studio).find((p) => p.id === drawing)?.name ?? drawing : "";
@@ -425,6 +454,15 @@ export class PropsPanel {
     if (!active) return;
 
     sec(`皮肤层 · ${(studio.skins[active.id] ?? []).length}`).addClass("fy-rsg-h");
+    const presetSkinRow = body.createDiv({ cls: "fy-rsr" });
+    presetSkinRow.createSpan({ cls: "fy-rs-meta", text: "风格预设" });
+    for (const p of SKIN_PRESETS) {
+      const b = presetSkinRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: p.name });
+      b.title = p.hint;
+      b.onclick = () => this.editStudio(`套用皮肤预设「${p.name}」`, () => {
+        studio.skins[active.id] = skinLayersFromPreset(p.id);
+      });
+    }
     const skins = studio.skins[active.id] ?? [];
     for (const layer of skins) {
       const r = row(body);
@@ -452,6 +490,15 @@ export class PropsPanel {
       op.onpointerdown = () => this.beginGesture();
       op.oninput = () => { layer.opacity = Number(op.value); this.commitStudio({ liveDraw: true, debounceMs: 200 }); };
       op.onchange = () => this.endGesture(`改皮肤层透明度「${layer.name}」`);
+      const arrow = r.createEl("select");
+      arrow.title = "箭头";
+      for (const [v, label] of [["none", "无箭头"], ["end", "末端箭头"], ["along", "沿线箭头"]] as const) {
+        arrow.createEl("option", { text: label, value: v });
+      }
+      arrow.value = layer.arrow ?? "none";
+      arrow.onchange = () => this.editStudio(`改箭头「${layer.name}」`, () => {
+        layer.arrow = arrow.value === "end" || arrow.value === "along" ? arrow.value : "none";
+      });
       r.createSpan({ cls: "fy-rs-meta", text: layer.name });
       const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
       del.onclick = () => this.editStudio(`删除皮肤层「${layer.name}」`, () => {
@@ -520,6 +567,11 @@ export class PropsPanel {
     }
   }
 
+  /** 当前图志全部标点 id（引用体检用） */
+  private placeIdSet(): Set<string> {
+    return new Set(this.host.plugin.index.places.map((p) => p.id));
+  }
+
   /** 动画段默认时间窗：素材存在区间 → 本场区间 → 当前年份 +30 年。 */
   private animWindowOf(sk: { fromId: string; toId: string }): { start: number; end: number } {
     const rangeOf = (id: string) => {
@@ -531,7 +583,8 @@ export class PropsPanel {
     return defaultAnimWindow({
       fromRange: rangeOf(sk.fromId),
       toRange: rangeOf(sk.toId),
-      sceneRange: n?.range ?? null,
+      // 未点亮演出时不要把上一场的区间当默认值
+      sceneRange: this.host.plugin.settings.activeScene ? n?.range ?? null : null,
       currentYear: this.host.plugin.settings.lastUserYear ?? null,
     });
   }
