@@ -198,6 +198,8 @@ export interface FangyuSettings {
   routeStudios?: Record<string, import("./show/routeStudioModel").RouteStudioData>;
   /** 路线工作台上次停的页签（库 / 当前 / 绘制），跨会话保留 */
   routeStudioTab?: "library" | "current" | "draw";
+  /** 标号：在图上与图层面板「线」子项上显示骨架序号 */
+  lineNumbering?: boolean;
   /** 时间条左右控件组的横向位移（px，translateX）。只有用户亲手拖过、松手后才写这里，
    *  写了就固定在这个位置；没有这个字段 = 跟着画框贴边（按实际宽度现算，窗口变宽变窄都对齐）。
    *  窗口变窄时由 clampTimeGroups 夹回界内并回写。 */
@@ -384,6 +386,7 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   propsWorkbenchTab: "stage",
   routeStudio: { customPresets: [], skeletons: [], skins: {}, anims: {} },
   routeStudios: {},
+  lineNumbering: false,
   showOrder: {},
   schemaV1: true,
   useEarthData: true,

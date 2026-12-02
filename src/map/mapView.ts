@@ -7525,7 +7525,7 @@ private gridBreath(): number {
     // 演出接管：谱面里出现过 sk: 才隔离；没加过骨架的老演出不受影响
     const gates = showGatesSkeletons(this.storyLanes);
     const hold = gates ? this.showHold() : null;
-    for (const sk of studio.skeletons) {
+    for (const [skIndex, sk] of studio.skeletons.entries()) {
       // 骨架 / 皮肤 / 动画都是独立素材：各画各自加进本场的那部分
       const vis = routeMaterialVisibility(studio, sk, hold);
       if (!vis.draw) continue;
@@ -7550,6 +7550,28 @@ private gridBreath(): number {
       };
       for (const layer of vis.skins) {
         this.drawRouteSkin(ctx, pts, layer);
+      }
+      // 标号：图上每条骨架的序号（与图层面板「线」一致）
+      if (this.plugin.settings.lineNumbering === true && pts.length) {
+        const no = String(skIndex + 1);
+        const p0 = pts[0];
+        const u = this.unit;
+        ctx.save();
+        ctx.font = `${11 * u}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const w = Math.max(16 * u, ctx.measureText(no).width + 10 * u);
+        const boxH = 15 * u;
+        ctx.fillStyle = "rgba(246,241,231,0.92)";
+        ctx.strokeStyle = "rgba(27,63,160,0.85)";
+        ctx.lineWidth = Math.max(0.8, 1 * u);
+        ctx.beginPath();
+        ctx.rect(p0.x - w / 2, p0.y - boxH / 2, w, boxH);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#1b3fa0";
+        ctx.fillText(no, p0.x, p0.y);
+        ctx.restore();
       }
       if (this.stillExport) continue;
       for (const a of vis.anims) {

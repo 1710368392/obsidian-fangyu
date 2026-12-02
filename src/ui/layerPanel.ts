@@ -651,6 +651,8 @@ export class LayerPanel {
 
     // 底部图标条（PS 式）：动作作用于选中层
     this.renderLayersBar();
+    // 线（骨架 / 皮肤 / 动画）作为一组子元素挂在图层列表末尾
+    this.renderLineTree();
 
     // 从地图/路线面板选过来的：把这一行滚进视野，别让人自己找。
     // 必须放在 decorateRows / renderLayersBar 之后——底部条一变高，列表视口会缩，
@@ -665,6 +667,129 @@ export class LayerPanel {
         sel?.scrollIntoView({ block: "nearest" });
       }
     }
+  }
+
+  /** “线”父级：骨架 → 皮肤层 / 动画。展开与显隐都不改图层结构。 */
+  private lineTreeOpen = false;
+  private openLineIds = new Set<string>();
+
+  private renderLineTree(): void {
+    const studio = routeStudioOf(this.host.plugin.settings);
+    const el = this.host.layersEl.createDiv({ cls: "fy-line-tree" });
+    const root = el.createDiv({ cls: "fy-line-root" });
+    root.createSpan({ cls: "fy-line-caret", text: this.lineTreeOpen ? "▾" : "▸" });
+    root.createSpan({ cls: "fy-line-title", text: "线" });
+    root.createSpan({ cls: "fy-line-count", text: `${studio.skeletons.length} 条骨架` });
+    root.onclick = () => { this.lineTreeOpen = !this.lineTreeOpen; this.renderLayers(); };
+    if (!this.lineTreeOpen) return;
+    if (!studio.skeletons.length) {
+      el.createDiv({ cls: "fy-muted fy-line-empty", text: "还没有骨架：右侧「路线 → 绘制」里画一条" });
+      return;
+    }
+    for (const [skIndex, sk] of studio.skeletons.entries()) {
+      const skins = studio.skins[sk.id] ?? [];
+      const anims = studio.anims[sk.id] ?? [];
+      const row = el.createDiv({ cls: "fy-line-node" });
+      row.toggleClass("is-on", studio.activeSkeleton === sk.id);
+      const eye = row.createEl("button", {
+        cls: "fy-line-eye",
+        text: skins.some((l) => l.on) ? "◉" : "○",
+        attr: { "aria-label": "显示或隐藏这条线" },
+      });
+      eye.onclick = (ev) => { ev.stopPropagation(); this.toggleLineVisible(sk.id); };
+      const caret = row.createSpan({ cls: "fy-line-caret", text: this.openLineIds.has(sk.id) ? "▾" : "▸" });
+      caret.onclick = (ev) => {
+        ev.stopPropagation();
+        if (this.openLineIds.has(sk.id)) this.openLineIds.delete(sk.id);
+        else this.openLineIds.add(sk.id);
+        this.renderLayers();
+      };
+      row.createSpan({
+        cls: "fy-line-name",
+        text: this.host.plugin.settings.lineNumbering === true ? `${skIndex + 1}. ${sk.name}` : sk.name,
+      });
+      row.createSpan({ cls: "fy-line-meta", text: `${skins.length} 皮肤 · ${anims.length} 动画` });
+      row.onclick = () => this.focusSkeleton(sk.id);
+      if (!this.openLineIds.has(sk.id)) continue;
+
+      for (const layer of skins) {
+        const child = el.createDiv({ cls: "fy-line-child" });
+        const le = child.createEl("button", { cls: "fy-line-eye", text: layer.on ? "◉" : "○" });
+        le.onclick = (ev) => { ev.stopPropagation(); this.toggleSkinVisible(sk.id, layer.id); };
+        const dot = child.createSpan({ cls: "fy-line-dot" });
+        dot.style.background = layer.color;
+        child.createSpan({ text: `皮肤 · ${layer.name}` });
+        this.lineShowButton(child, sk.id, layer.id, "skin");
+      }
+      for (const a of anims) {
+        const child = el.createDiv({ cls: "fy-line-child" });
+        child.createSpan({ cls: "fy-line-caret", text: "·" });
+        child.createSpan({ text: `动画 · ${a.mode === "travel" ? "点沿线走" : "线生长"} ${a.from}–${a.to}` });
+        this.lineShowButton(child, sk.id, a.id, "anim");
+      }
+    }
+  }
+
+  /** 子项右侧的「入/出」：只把这一层/这一段加入或移出当前演出。 */
+  private lineShowButton(parent: HTMLElement, skId: string, childId: string, kind: "skin" | "anim"): void {
+    const show = this.host.plugin.settings.activeScene;
+    const lanes = show ? this.host.plugin.showLanesOf(show) : null;
+    const keys = new Set((lanes ?? []).flat());
+    const key = kind === "skin" ? `skin:${skId}:${childId}` : `anim:${skId}:${childId}`;
+    const on = keys.has(key);
+    const b = parent.createEl("button", { cls: "fy-btn fy-btn-mini" + (on ? " is-primary" : ""), text: on ? "出" : "入" });
+    b.title = "加入/移出当前演出（只这一条素材）";
+    b.disabled = !show;
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      void this.host.plugin.toggleShowMaterial(key, !on).then((ok) => { if (ok) this.renderLayers(); });
+    };
+  }
+
+  private toggleLineVisible(skId: string): void {
+    this.commitLineStudio("显示/隐藏这条线", () => {
+      const studio = routeStudioOf(this.host.plugin.settings);
+      const layers = studio.skins[skId] ?? [];
+      const on = layers.some((l) => l.on);
+      for (const l of layers) l.on = !on;
+    });
+  }
+
+  private toggleSkinVisible(skId: string, layerId: string): void {
+    this.commitLineStudio("显示/隐藏皮肤层", () => {
+      const studio = routeStudioOf(this.host.plugin.settings);
+      const layer = (studio.skins[skId] ?? []).find((l) => l.id === layerId);
+      if (layer) layer.on = !layer.on;
+    });
+  }
+
+  private commitLineStudio(label: string, mutate: () => void): void {
+    const studio = routeStudioOf(this.host.plugin.settings);
+    const before = cloneStudio(studio);
+    mutate();
+    const after = cloneStudio(studio);
+    void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
+    this.host.pushOp(label, () => this.restoreLineStudio(before), () => this.restoreLineStudio(after));
+    this.host.invalidate();
+    this.renderLayers();
+  }
+
+  private restoreLineStudio(snap: ReturnType<typeof cloneStudio>): void {
+    const studio = routeStudioOf(this.host.plugin.settings);
+    replaceStudio(studio, snap);
+    void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
+    this.host.invalidate();
+    this.renderLayers();
+  }
+
+  private focusSkeleton(id: string): void {
+    const s = this.host.plugin.settings;
+    const studio = routeStudioOf(s);
+    studio.activeSkeleton = id;
+    s.routeStudioTab = "draw";
+    this.host.dock?.revealTool?.("routes");
+    this.host.dock?.refreshToolBody?.("routes");
+    this.host.invalidate();
   }
 
   /** 图层行的图纸化装饰：`01` 式序号 + 一条细程度条（该层点数 / 最大层）。
@@ -1687,6 +1812,14 @@ export class LayerPanel {
     };
     mk("plus", "新建图层", () => this.host.addLayer());
     mk("route", "连线模式：在地图上点两个标记建线（Esc 退出）；弹窗建线见原「路线」面板", () => this.host.enterConnectMode());
+    const numbering = this.host.plugin.settings.lineNumbering === true;
+    const numBtn = mk("hash", numbering ? "关闭标号：不在图上与「线」上显示序号" : "开启标号：在图上与「线」子项上显示骨架序号", () => {
+      this.host.plugin.settings.lineNumbering = !numbering;
+      void this.host.plugin.saveData(this.host.plugin.settings);
+      this.renderLayers();
+      this.host.invalidate();
+    });
+    numBtn.toggleClass("is-active", numbering);
     mk("map-pin", "引入标点：把库里已有的标点笔记收进这层", () => this.host.importPlacesToLayer(this.host.selectedLayerId!), true);
     mk(NEW_PLACE_ICON, "在此层新建标点：点地图定位 → 起名，写一篇普通地点笔记", () => this.host.createPlaceInLayer(this.host.selectedLayerId!), true);
     bar.createSpan({ cls: "fy-layer-bar-sp" });
