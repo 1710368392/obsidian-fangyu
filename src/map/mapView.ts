@@ -46,9 +46,10 @@ import type { TextMaterial } from "../core/scene/types";
 import { keyframeBlockLines, KEYFRAME_KEYS } from "../show/keyframes";
 import { sampleClipKeys, toClipKeys } from "../show/clipKeys";
 import {
-  activeDrawPreset, defaultSkins, drawPathVisible, emptyRouteStudio, enterRouteDraw, exitRouteDraw,
-  nearestSnapIndex, newRouteSkeleton, presetOf, sampledByCurve, shapedByCurve, studioForSave,
-  stripStaleDrawPreset, withSketchEndpoints, type RoutePoint, type RouteSkeleton,
+  activeDrawPreset, captureVias, cloneStudio, defaultAnimWindow, defaultSkins, drawPathVisible, emptyRouteStudio,
+  enterRouteDraw, exitRouteDraw, inYearWindow, nearestSnapIndex, newRouteSkeleton, presetOf,
+  replaceStudio, routeStudioOf, sampledByCurve, shapedByCurve, skeletonYearWindow, snapVias, studioForSave,
+  stripStaleDrawPreset, withSketchEndpoints, type RoutePoint, type RouteSkeleton, type RouteStudioData,
 } from "../show/routeStudioModel";
 import { layoutText, textPaintOf } from "../show/textLayout";
 import { parseLanes } from "../core/scene/lanes";
@@ -723,9 +724,9 @@ export class FangyuMapView extends ItemView {
   }
 
   async onOpen() {
-    // 旧 data.json 里若残留 activePreset，打开视图就剥掉——它不该跨会话劫持 Alt
-    const legacyStudio = this.plugin.settings.routeStudio;
-    if (legacyStudio) stripStaleDrawPreset(legacyStudio);
+    // 旧 data.json 里若残留 activePreset，打开视图就剥掉——它不该跨会话劫持 Alt。
+    // 同时完成「全局一份」到「按图志一份」的首次迁移。
+    stripStaleDrawPreset(routeStudioOf(this.plugin.settings));
     const root = this.contentEl;
     root.empty();
     root.addClass("fangyu-view");
@@ -7354,17 +7355,51 @@ private gridBreath(): number {
   }
 
   /** 连线草稿的橡皮筋：从起点到当前鼠标的虚线 + 端点高亮 */
-  /** 路线工作台的骨架叠层：多层皮肤 + 两种动画（点沿线走 / 线生长）。 */
+  /** 骨架的有效年份窗：两端素材存在区间优先，其次本场区间；都没有 = 常显。 */
+  private routeYearWindowOf(sk: RouteSkeleton) {
+    const rangeOf = (id: string) => {
+      const p = this.plugin.index.places.find((x) => x.id === id);
+      return p && p.start != null && p.end != null ? { start: p.start, end: p.end } : null;
+    };
+    return skeletonYearWindow({
+      fromRange: rangeOf(sk.fromId),
+      toRange: rangeOf(sk.toId),
+      sceneRange: this.plugin.index.sceneRange ?? null,
+    });
+  }
+
+  /** 撤销/重做回填：按当前图志找同一份对象，原地替换后落盘重画。 */
+  private restoreRouteStudio(snap: RouteStudioData): void {
+    replaceStudio(routeStudioOf(this.plugin.settings), snap);
+    void this.plugin.saveData(studioForSave(this.plugin.settings));
+    this.dock?.refreshToolBody("routes");
+    this.dock?.refreshToolBody("props");
+    this.invalidate();
+  }
+
+  /** 路线工作台的骨架叠层：多层皮肤 + 两种动画（点沿线走 / 线生长）。
+   *  骨架/皮肤属于图面数据，图版导出也画；动画走点是一次性播放态，导出时跳过。 */
   private drawRouteSkeletons(ctx: CanvasRenderingContext2D): void {
-    const studio = this.plugin.settings.routeStudio;
-    if (!studio?.skeletons.length || this.stillExport) return;
+    const studio = routeStudioOf(this.plugin.settings);
+    if (!studio.skeletons.length) return;
+    const y = this.year;
     for (const sk of studio.skeletons) {
+      // 年份语义：骨架只在两端素材存在区间（没有就看本场区间）内出现
+      const win = this.routeYearWindowOf(sk);
+      if (!inYearWindow(y, win)) continue;
       const raw = sk.points
         .map((p) => this.project({ gLng: p.lng, gLat: p.lat }))
         .filter((s): s is { x: number; y: number } => !!s && s.visible !== false);
       if (raw.length < 2) continue;
+      // viaIds 真正参与渲染：途经点按当前投影吸到最近采样点上，线必须穿过标点
+      const vias = sk.viaIds
+        .map((id) => this.plugin.index.places.find((p) => p.id === id))
+        .filter((p): p is NonNullable<typeof p> => !!p)
+        .map((p) => this.project(p))
+        .filter((s): s is { x: number; y: number } => !!s && s.visible !== false);
+      const traced = snapVias(raw, vias, 28 * this.unit);
       // 预设 curve 真正参与渲染：平滑预设走一次切角，直线/折线原样画。
-      const pts = shapedByCurve(raw, presetOf(studio, sk.presetId).curve);
+      const pts = shapedByCurve(traced, presetOf(studio, sk.presetId).curve);
       const trace = (until: number) => {
         ctx.beginPath();
         ctx.moveTo(pts[0].x, pts[0].y);
@@ -7382,7 +7417,7 @@ private gridBreath(): number {
         ctx.stroke();
         ctx.restore();
       }
-      const y = this.year;
+      if (this.stillExport) continue;
       for (const a of studio.anims[sk.id] ?? []) {
         if (y == null || y < a.from || y > a.to) continue;
         const u = clamp((y - a.from) / Math.max(1e-6, a.to - a.from), 0, 1);
@@ -7441,7 +7476,7 @@ private gridBreath(): number {
     ctx.setLineDash([6, 5]);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
-    const curve = presetOf(this.plugin.settings.routeStudio, this.routeSketch.presetId).curve;
+    const curve = presetOf(routeStudioOf(this.plugin.settings), this.routeSketch.presetId).curve;
     const pts = shapedByCurve(this.routeSketch.points ?? [], curve);
     for (const p of pts) ctx.lineTo(p.x, p.y);
     ctx.lineTo(m.x, m.y);
@@ -8100,8 +8135,8 @@ private gridBreath(): number {
     from: Place, to: Place, points: { x: number; y: number }[], presetId: string
   ): boolean {
     const s = this.plugin.settings;
-    const studio = s.routeStudio ?? (s.routeStudio = emptyRouteStudio());
-    stripStaleDrawPreset(studio);
+    const studio = routeStudioOf(s);
+    const before = cloneStudio(studio);
     const a = this.project(from);
     const b = this.project(to);
     if (a.visible === false || b.visible === false) {
@@ -8121,6 +8156,11 @@ private gridBreath(): number {
       flags.push(true);
     }
     if (!drawPathVisible(flags)) { new Notice("骨架采样点不足，未生成骨架"); return false; }
+    // 途经点：沿线抓取附近标点（两端除外），按沿线顺序去重
+    const cands = this.visiblePlaces()
+      .map((p) => ({ id: p.id, ...this.project(p) }))
+      .filter((c) => c.visible !== false);
+    const viaIds = captureVias(screen, cands, presetOf(studio, presetId).snapPx + 6 * this.unit, [from.id, to.id]);
     const now = Date.now();
     const sk: RouteSkeleton = newRouteSkeleton({
       id: "sk_" + now.toString(36) + Math.random().toString(36).slice(2, 6),
@@ -8131,23 +8171,26 @@ private gridBreath(): number {
       presetId,
       points: geo,
       createdAt: now,
+      viaIds,
     });
     studio.skeletons.push(sk);
     studio.skins[sk.id] = defaultSkins();
     studio.anims[sk.id] = [];
     studio.activeSkeleton = sk.id;
+    const after = cloneStudio(studio);
     // activePreset 是会话态：走同一个 saveData 串行队列，但不落到 data.json。
     void this.plugin.saveData(studioForSave(s));
+    this.pushOp(`绘制骨架「${sk.name}」`, () => this.restoreRouteStudio(before), () => this.restoreRouteStudio(after));
     this.dock?.refreshToolBody("routes");
     this.dock?.refreshToolBody("props");
     this.invalidate();
-    new Notice(`已生成骨架「${sk.name}」· ${geo.length} 个采样点`);
+    new Notice(`已生成骨架「${sk.name}」· ${geo.length} 个采样点${viaIds.length ? ` · 途经 ${viaIds.length} 站` : ""}`);
     return true;
   }
 
   /** 从绘制页选画笔：只进内存态，绝不写盘——下次打开地图还是原来的 Alt 连线语义。 */
   private enterRouteDrawMode(presetId: string): void {
-    const studio = this.plugin.settings.routeStudio ?? (this.plugin.settings.routeStudio = emptyRouteStudio());
+    const studio = routeStudioOf(this.plugin.settings);
     stripStaleDrawPreset(studio);
     enterRouteDraw(presetId);
     this.connectBarKey = "";
@@ -8240,7 +8283,7 @@ private gridBreath(): number {
         msg = "拖到第二个标记上松手 · Esc 取消";
       }
     } else if (presetId) {
-      const preset = presetOf(this.plugin.settings.routeStudio, presetId);
+      const preset = presetOf(routeStudioOf(this.plugin.settings), presetId);
       key = "draw";
       msg = `绘制态「${preset.name}」· 按住标点起笔 · Esc 退出绘制`;
     } else {

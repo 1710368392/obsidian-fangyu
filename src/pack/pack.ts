@@ -15,6 +15,7 @@
 import { App, DataAdapter, TFile } from "obsidian";
 import { safeFileName } from "../export/plate";
 import { frontmatterField, setField, stripScope } from "./frontmatter";
+import type { LookPreset } from "../store/lookPreset";
 
 const PACK_FORMAT = "fangyu-pack/1";
 export const PACK_SCHEMA = 1;
@@ -45,6 +46,10 @@ export interface PackManifest {
   linkedOutside?: Array<{ from: string; target: string }>;
   /** 打包时被跳过的文件（目前只有非 md） */
   skipped: number;
+  /** 随包带走的外观（图层 style / icon / alpha）。旧包没有这个字段，导入时安静跳过。 */
+  look?: LookPreset;
+  /** 随包带走的路线工作台数据（骨架/皮肤/动画）。旧包没有这个字段。 */
+  routeStudio?: import("../show/routeStudioModel").RouteStudioData;
 }
 
 export interface PackResult {
@@ -94,6 +99,10 @@ export async function exportPack(
     /** 片段区间覆盖：素材笔记 → 有效的 `存在:` 写法（只写进包内副本，原笔记不动）。
      *  包格式没有片段区间字段，覆盖只能折算成副本笔记上的区间。 */
     overrideOf?: (notePath: string) => string | null;
+    /** 随包带走的外观；不传就导出纯内容包，兼容旧行为。 */
+    look?: LookPreset;
+    /** 随包带走的路线工作台数据；不传 = 包里没有骨架。 */
+    routeStudio?: import("../show/routeStudioModel").RouteStudioData;
   }
 ): Promise<PackResult> {
   const scope = opts.folder.replace(/\/$/, "");
@@ -214,6 +223,8 @@ export async function exportPack(
     world: world ? { id: world.id, image: worldName } : undefined,
     linkedOutside: linkedOutside.length ? linkedOutside : undefined,
     skipped,
+    look: opts.look,
+    routeStudio: opts.routeStudio,
   };
   await app.vault.adapter.write(
     joinPath(dir, "manifest.json"),

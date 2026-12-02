@@ -75,6 +75,162 @@ export function emptyRouteStudio(): RouteStudioData {
   return { customPresets: [], skeletons: [], skins: {}, anims: {} };
 }
 
+/** 每个图志一份工作台数据：换图志不串台，删图志不影响别家。 */
+export type RouteStudioMap = Record<string, RouteStudioData>;
+
+/** 与 atlasStore.SYSTEM_ATLAS_ID 同值；模型层不 import 存储层，避免把 js-yaml 带进测试。 */
+export const DEFAULT_ATLAS_ID = "atlas_system_earth";
+
+const finite = (v: unknown, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
+const clampNum = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const strOr = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+const rec = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+/** 读盘/换版本的单一消毒入口：坏字段丢掉、数字夹进有意义范围、id 必填。
+ *  缺 skins/anims 的骨架补默认皮肤，避免「画得出来但改不了」。 */
+export function normalizeRouteStudio(raw: unknown): RouteStudioData {
+  const src = rec(raw);
+  const presets: RouteBrushPreset[] = [];
+  for (const item of Array.isArray(src.customPresets) ? src.customPresets : []) {
+    const p = rec(item);
+    const id = strOr(p.id);
+    if (!id || id.startsWith("preset_builtin")) continue;
+    const curve = p.curve === "line" || p.curve === "poly" || p.curve === "smooth" ? p.curve : "smooth";
+    presets.push({
+      id,
+      name: strOr(p.name, "自定义笔刷"),
+      curve,
+      spacing: clampNum(finite(p.spacing, 14), 4, 120),
+      snapPx: clampNum(finite(p.snapPx, 18), 0, 80),
+    });
+  }
+  const skeletons: RouteSkeleton[] = [];
+  for (const item of Array.isArray(src.skeletons) ? src.skeletons : []) {
+    const s = rec(item);
+    const id = strOr(s.id);
+    const points: RoutePoint[] = [];
+    for (const p of Array.isArray(s.points) ? s.points : []) {
+      const q = rec(p);
+      if (typeof q.lng === "number" && Number.isFinite(q.lng) && typeof q.lat === "number" && Number.isFinite(q.lat)) {
+        points.push({ lng: q.lng, lat: q.lat });
+      }
+    }
+    if (!id || points.length < 2) continue;
+    skeletons.push({
+      id,
+      name: strOr(s.name, "未命名骨架"),
+      presetId: strOr(s.presetId, "smooth"),
+      fromId: strOr(s.fromId),
+      toId: strOr(s.toId),
+      viaIds: (Array.isArray(s.viaIds) ? s.viaIds : []).filter((v): v is string => typeof v === "string" && !!v),
+      points,
+      createdAt: finite(s.createdAt, 0),
+    });
+  }
+  const skins: Record<string, RouteSkinLayer[]> = {};
+  const rawSkins = rec(src.skins);
+  for (const sk of skeletons) {
+    const list: RouteSkinLayer[] = [];
+    for (const item of Array.isArray(rawSkins[sk.id]) ? (rawSkins[sk.id] as unknown[]) : []) {
+      const l = rec(item);
+      const id = strOr(l.id);
+      if (!id) continue;
+      list.push({
+        id,
+        name: strOr(l.name, "皮肤层"),
+        color: /^#[0-9a-f]{6}$/i.test(strOr(l.color)) ? strOr(l.color) : "#1b3fa0",
+        width: clampNum(finite(l.width, 2.4), 0.5, 16),
+        opacity: clampNum(finite(l.opacity, 1), 0, 1),
+        dash: l.dash === "dashed" || l.dash === "dotted" ? l.dash : "solid",
+        on: l.on !== false,
+      });
+    }
+    skins[sk.id] = list.length ? list : defaultSkins();
+  }
+  const anims: Record<string, RouteAnimClip[]> = {};
+  const rawAnims = rec(src.anims);
+  for (const sk of skeletons) {
+    const list: RouteAnimClip[] = [];
+    for (const item of Array.isArray(rawAnims[sk.id]) ? (rawAnims[sk.id] as unknown[]) : []) {
+      const a = rec(item);
+      const id = strOr(a.id);
+      if (!id) continue;
+      const from = finite(a.from, 0);
+      const to = finite(a.to, from + 1);
+      list.push({
+        id,
+        mode: a.mode === "grow" ? "grow" : "travel",
+        from: Math.min(from, to),
+        to: Math.max(from, to),
+      });
+    }
+    anims[sk.id] = list;
+  }
+  const activeSkeleton = strOr(src.activeSkeleton);
+  return {
+    customPresets: presets,
+    skeletons,
+    skins,
+    anims,
+    activeSkeleton: skeletons.some((s) => s.id === activeSkeleton) ? activeSkeleton : skeletons[0]?.id,
+  };
+}
+
+/** 当前图志的工作台数据（唯一的取用入口）。
+ *  旧数据只有一份全局 `routeStudio`：第一次被读时迁到当时的图志，随后各图志互不可见。 */
+export function routeStudioOf(settings: {
+  activeAtlasId?: string;
+  routeStudio?: RouteStudioData;
+  routeStudios?: RouteStudioMap;
+}): RouteStudioData {
+  const map = settings.routeStudios ?? (settings.routeStudios = {});
+  const id = settings.activeAtlasId || DEFAULT_ATLAS_ID;
+  const existing = map[id];
+  if (existing) {
+    stripStaleDrawPreset(existing);
+    return existing;
+  }
+  const migrated = normalizeRouteStudio(settings.routeStudio);
+  delete settings.routeStudio;
+  map[id] = migrated;
+  return migrated;
+}
+
+/** 插件启动时把已落盘的所有图志数据过一遍消毒器（幂等；没变化就不写盘）。 */
+export function normalizeRouteStudios(settings: {
+  routeStudio?: RouteStudioData;
+  routeStudios?: RouteStudioMap;
+}): boolean {
+  let changed = false;
+  if (settings.routeStudios) {
+    const next: RouteStudioMap = {};
+    for (const [id, value] of Object.entries(settings.routeStudios)) {
+      const norm = normalizeRouteStudio(value);
+      next[id] = norm;
+      if (JSON.stringify(norm) !== JSON.stringify(value)) changed = true;
+    }
+    if (changed) settings.routeStudios = next;
+  }
+  if (settings.routeStudio) {
+    const norm = normalizeRouteStudio(settings.routeStudio);
+    if (JSON.stringify(norm) !== JSON.stringify(settings.routeStudio)) changed = true;
+    settings.routeStudio = norm;
+  }
+  return changed;
+}
+
+/** 撤销快照：深拷贝 + 原地回填（保留外部持有的对象引用）。 */
+export function cloneStudio(d: RouteStudioData): RouteStudioData {
+  return JSON.parse(JSON.stringify(d)) as RouteStudioData;
+}
+
+export function replaceStudio(target: RouteStudioData, snapshot: RouteStudioData): void {
+  for (const k of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[k];
+  Object.assign(target, cloneStudio(snapshot));
+}
+
 export function allPresets(d: RouteStudioData | undefined): RouteBrushPreset[] {
   return [...BUILTIN_PRESETS, ...(d?.customPresets ?? [])];
 }
@@ -161,20 +317,38 @@ export function activeDrawPreset(): string | undefined { return sessionDrawPrese
 /** 旧数据里可能已经有 activePreset：读到就剥掉，后续写盘也会被 studioForSave 清掉。 */
 export function stripStaleDrawPreset(studio: RouteStudioData): void { delete studio.activePreset; }
 
-/** 所有 settings 写盘都要过这里：抄一份干净的 routeStudio，去掉仅内存态的 activePreset；
- *  其余字段、其余设置原样保留，仍交给 plugin.saveData 的串行队列。 */
+/** 所有 settings 写盘都要过这里：抄一份干净的 routeStudio / routeStudios，去掉仅内存态的
+ *  activePreset；其余字段、其余设置原样保留，仍交给 plugin.saveData 的串行队列。 */
 export function studioForSave<T extends object>(settings: T): T {
-  const st = (settings as { routeStudio?: RouteStudioData }).routeStudio;
-  if (!st || !("activePreset" in st)) return settings;
-  const copy: RouteStudioData = { ...st };
-  delete copy.activePreset;
-  return { ...settings, routeStudio: copy } as T;
+  const src = settings as { routeStudio?: RouteStudioData; routeStudios?: RouteStudioMap };
+  const legacy = src.routeStudio;
+  const map = src.routeStudios;
+  const legacyDirty = !!legacy && "activePreset" in legacy;
+  const mapDirty = !!map && Object.values(map).some((s) => !!s && "activePreset" in s);
+  if (!legacyDirty && !mapDirty) return settings;
+  const copy = { ...settings } as { routeStudio?: RouteStudioData; routeStudios?: RouteStudioMap };
+  if (legacyDirty && legacy) {
+    const clean: RouteStudioData = { ...legacy };
+    delete clean.activePreset;
+    copy.routeStudio = clean;
+  }
+  if (mapDirty && map) {
+    const clean: RouteStudioMap = {};
+    for (const [id, studio] of Object.entries(map)) {
+      if (!studio) continue;
+      const item: RouteStudioData = { ...studio };
+      delete item.activePreset;
+      clean[id] = item;
+    }
+    copy.routeStudios = clean;
+  }
+  return copy as T;
 }
 
 /** 骨架字段组装（提交字段单一入口，便于锁定 id / 引用 / 采样字段）。 */
 export function newRouteSkeleton(o: {
   id: string; fromId: string; toId: string; fromName: string; toName: string;
-  presetId: string; points: RoutePoint[]; createdAt: number;
+  presetId: string; points: RoutePoint[]; createdAt: number; viaIds?: string[];
 }): RouteSkeleton {
   return {
     id: o.id,
@@ -182,8 +356,109 @@ export function newRouteSkeleton(o: {
     presetId: o.presetId,
     fromId: o.fromId,
     toId: o.toId,
-    viaIds: [],
+    viaIds: o.viaIds ? [...o.viaIds] : [],
     points: o.points,
     createdAt: o.createdAt,
   };
+}
+
+/* ── 年份语义：骨架与动画由素材存在区间 / 本场年份驱动 ──
+ * 旧默认 0–10 在真实年代（如 200 年）下永远不触发，等于没有动画。 */
+
+export interface YearRange { start: number; end: number; }
+
+const validRange = (r?: YearRange | null): YearRange | null => {
+  if (!r || !Number.isFinite(r.start) || !Number.isFinite(r.end)) return null;
+  return r.start <= r.end ? { start: r.start, end: r.end } : { start: r.end, end: r.start };
+};
+
+/** 骨架的有效年份窗：先取两端素材存在区间的交集（没有交集就取并集），
+ *  再看本场区间；三者都没有就返回 null = 不按年份裁剪（常显）。 */
+export function skeletonYearWindow(o: {
+  fromRange?: YearRange | null;
+  toRange?: YearRange | null;
+  sceneRange?: YearRange | null;
+}): YearRange | null {
+  const a = validRange(o.fromRange);
+  const b = validRange(o.toRange);
+  if (a && b) {
+    const s = Math.max(a.start, b.start);
+    const e = Math.min(a.end, b.end);
+    return s <= e
+      ? { start: s, end: e }
+      : { start: Math.min(a.start, b.start), end: Math.max(a.end, b.end) };
+  }
+  return a ?? b ?? validRange(o.sceneRange);
+}
+
+/** 新建动画段的默认时间窗：素材区间 → 本场区间 → 当前年份（+30 年），不再回落到 0–10。 */
+export function defaultAnimWindow(o: {
+  fromRange?: YearRange | null;
+  toRange?: YearRange | null;
+  sceneRange?: YearRange | null;
+  currentYear?: number | null;
+}): YearRange {
+  const win = skeletonYearWindow(o);
+  if (win) return win;
+  const y = typeof o.currentYear === "number" && Number.isFinite(o.currentYear) ? o.currentYear : 1;
+  return { start: y, end: y + 30 };
+}
+
+/** 年份落在窗内才画（窗为 null = 常显；年份为 null = 未选年代，也常显）。 */
+export function inYearWindow(year: number | null | undefined, win: YearRange | null): boolean {
+  if (year == null || !win) return true;
+  return year >= win.start && year <= win.end;
+}
+
+/* ── 途经点（viaIds）：采样时抓取、渲染时吸附，保证线真的穿过标点 ── */
+
+export interface ViaCandidate extends StudioScreenPoint { id: string; }
+
+/** 提交时从轨迹附近抓取途经标点（按沿线顺序去重，两端点不算途经）。 */
+export function captureVias<T extends StudioScreenPoint>(
+  pts: T[], cands: ViaCandidate[], snapPx: number, exclude: string[] = []
+): string[] {
+  if (!pts.length || !cands.length) return [];
+  const r = Number.isFinite(snapPx) && snapPx > 0 ? snapPx : 12;
+  const skip = new Set(exclude);
+  const hits: Array<{ id: string; at: number; d: number }> = [];
+  for (const c of cands) {
+    if (skip.has(c.id)) continue;
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const d = Math.hypot(pts[i].x - c.x, pts[i].y - c.y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0 && bestD <= r) hits.push({ id: c.id, at: best, d: bestD });
+  }
+  hits.sort((a, b) => a.at - b.at || a.d - b.d);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const h of hits) {
+    if (seen.has(h.id)) continue;
+    seen.add(h.id);
+    out.push(h.id);
+  }
+  return out;
+}
+
+/** 渲染/导出前把轨迹吸到途经点上：按顺序找最近的采样点替换。
+ *  途经点离路径超过 snapPx 就不动它（留给「重吸附」，不凭空扭曲几何）。 */
+export function snapVias<T extends StudioScreenPoint>(pts: T[], vias: T[], snapPx = 24): T[] {
+  if (!pts.length || !vias.length) return pts.slice();
+  const out = pts.slice();
+  let from = 0;
+  for (const v of vias) {
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = from; i < out.length; i++) {
+      const d = Math.hypot(out[i].x - v.x, out[i].y - v.y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best < 0 || bestD > snapPx) continue;
+    out[best] = { ...out[best], x: v.x, y: v.y };
+    from = best;
+  }
+  return out;
 }

@@ -8,9 +8,12 @@ import { IconPickerModal } from "./iconPickerModal";
 import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { mountWorkbench } from "./propsWorkbench";
 import {
-  activeDrawPreset, allPresets, BUILTIN_PRESETS, defaultSkins, emptyRouteStudio,
-  studioForSave, stripStaleDrawPreset, type RouteAnimClip, type RouteSkinLayer,
+  activeDrawPreset, allPresets, BUILTIN_PRESETS, cloneStudio, defaultAnimWindow, defaultSkins,
+  emptyRouteStudio, replaceStudio, routeStudioOf, studioForSave, stripStaleDrawPreset,
+  type RouteAnimClip, type RouteSkinLayer, type RouteStudioData, type RouteBrushPreset,
 } from "../show/routeStudioModel";
+import { RoutePresetModal } from "./routePresetModal";
+import { ConfirmModal } from "./confirmModal";
 import { NewRouteModal, SketchStop } from "./newRouteModal";
 import { appendStopItem, removeStopItem, updateInlineStopCoord } from "../index/routeStops";
 import { createNote, ensureFolder, patchNote, uniqueNotePath } from "../write/noteWrite";
@@ -227,11 +230,17 @@ export class PropsPanel {
 
   private routeStudioEl: HTMLElement | null = null;
   private routeStudioScroll = 0;
+  private tabRestored = false;
 
   renderRouteStudio(container: HTMLElement) {
     container.empty();
     container.addClass("fy-route-studio");
     this.routeStudioEl = container;
+    if (!this.tabRestored) {
+      this.tabRestored = true;
+      const saved = this.host.plugin.settings.routeStudioTab;
+      if (saved) this.routeStudioTab = saved;
+    }
     const route = this.routeByPath(this.host.selectedRoutePath);
     if ((route?.path ?? null) !== this.routeStudioPath) {
       this.routeStudioPath = route?.path ?? null;
@@ -259,6 +268,9 @@ export class PropsPanel {
       b.onclick = () => {
         this.routeStudioTab = id;
         this.routeStudioScroll = 0;
+        // 页签是用户偏好：写盘，下次打开停在原地
+        this.host.plugin.settings.routeStudioTab = id;
+        void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
         if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
       };
     }
@@ -272,10 +284,41 @@ export class PropsPanel {
   }
 
   private getRouteStudio() {
-    const s = this.host.plugin.settings;
-    const studio = s.routeStudio ?? (s.routeStudio = emptyRouteStudio());
+    const studio = routeStudioOf(this.host.plugin.settings);
     stripStaleDrawPreset(studio);
     return studio;
+  }
+
+  /** 编辑事务：快照 → 改 → 落盘 → 一条撤销。所有结构性改动都走这里。 */
+  private editStudio(label: string, mutate: () => void, opts: { refresh?: boolean } = {}) {
+    const studio = this.getRouteStudio();
+    const before = cloneStudio(studio);
+    mutate();
+    const after = cloneStudio(studio);
+    this.commitStudio({ refresh: opts.refresh !== false });
+    this.host.pushOp(label, () => this.restoreStudio(before), () => this.restoreStudio(after));
+  }
+
+  /** 撤销/重做回填：原地替换当前图志那一份，落盘后重画并刷新面板。 */
+  private restoreStudio(snap: RouteStudioData) {
+    replaceStudio(this.getRouteStudio(), snap);
+    void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
+    this.host.invalidate();
+    if (this.routeStudioEl) this.host.dock.refreshToolBody("routes");
+  }
+
+  /** 滑杆手势：按下记一次快照，松手补一条撤销（拖一整下只占一步）。 */
+  private gestureSnap: RouteStudioData | null = null;
+  private beginGesture() {
+    this.gestureSnap = cloneStudio(this.getRouteStudio());
+  }
+  private endGesture(label: string) {
+    const before = this.gestureSnap;
+    this.gestureSnap = null;
+    if (!before) return;
+    const after = cloneStudio(this.getRouteStudio());
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.host.pushOp(label, () => this.restoreStudio(before), () => this.restoreStudio(after));
   }
 
   /** 工作台唯一的写盘出口：走 plugin.saveData 串行队列 + 重画 + 需要时刷新路线面板。
@@ -302,17 +345,17 @@ export class PropsPanel {
     }
   }
 
-  /** 绘制页：预设 → 骨架 → 皮肤层 → 动画段（方案 B 三层） */
+  /** 绘制页：预设 → 骨架 → 皮肤层 → 动画段 → 途经（方案 B 三层） */
   private renderRouteDraw(body: HTMLElement): void {
     const studio = this.getRouteStudio();
     const drawing = activeDrawPreset();
-    // 结构性改动都走同一个提交口：保存 + 重画 + 需要时刷新路线面板
+    // 仅 UI 状态（选中哪条骨架）用这个：不产生撤销项
     const redraw = () => this.commitStudio({ refresh: true });
 
     const sec = (title: string) => body.createDiv({ cls: "fy-rsg", text: title });
     const row = (parent: HTMLElement) => parent.createDiv({ cls: "fy-rsr" });
 
-    const presetHead = sec("画笔预设 · 内置可改，＋ 自定义");
+    const presetHead = sec("画笔预设 · 内置只读，自定义可编");
     presetHead.addClass("fy-rsg-h");
     const presetName = drawing ? allPresets(studio).find((p) => p.id === drawing)?.name ?? drawing : "";
     presetHead.createSpan({
@@ -337,15 +380,16 @@ export class PropsPanel {
         new Notice(on ? "已退出绘制模式" : `绘制预设「${p.name}」：按住标点起笔，拖到另一个标点松手`);
       };
     }
-    const addPreset = presetRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 自定义" });
-    addPreset.onclick = () => {
-      const name = window.prompt("预设名（曲线样式用平滑，采样 14px）", "我的笔刷");
-      if (!name?.trim()) return;
-      studio.customPresets.push({
-        id: "preset_" + Date.now().toString(36), name: name.trim(), curve: "smooth",
-        spacing: 14, snapPx: 18,
-      });
-      redraw();
+    const editPresets = presetRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "编辑预设…" });
+    editPresets.onclick = () => {
+      new RoutePresetModal(this.host.app, {
+        presets: studio.customPresets,
+        onSave: (next: RouteBrushPreset[]) => {
+          this.editStudio("编辑画笔预设", () => {
+            studio.customPresets = next.map((p) => ({ ...p }));
+          });
+        },
+      }).open();
     };
 
     sec(`骨架 · ${studio.skeletons.length}`).addClass("fy-rsg-h");
@@ -357,16 +401,23 @@ export class PropsPanel {
       const r = row(list);
       r.toggleClass("is-on", studio.activeSkeleton === sk.id);
       r.createSpan({ text: sk.name });
-      r.createSpan({ cls: "fy-rs-meta", text: `${sk.points.length} 点` });
+      r.createSpan({ cls: "fy-rs-meta", text: `${sk.points.length} 点${sk.viaIds.length ? ` · 途经 ${sk.viaIds.length}` : ""}` });
       r.onclick = () => { studio.activeSkeleton = sk.id; redraw(); };
       const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
       del.onclick = (ev) => {
         ev.stopPropagation();
-        studio.skeletons = studio.skeletons.filter((x) => x.id !== sk.id);
-        delete studio.skins[sk.id];
-        delete studio.anims[sk.id];
-        if (studio.activeSkeleton === sk.id) studio.activeSkeleton = studio.skeletons[0]?.id;
-        redraw();
+        new ConfirmModal(this.host.app, {
+          title: "删除骨架",
+          body: `「${sk.name}」及其皮肤层、动画段会一起删除。删除后可用 Ctrl+Z 撤销。`,
+          confirmText: "删除",
+          danger: true,
+          onConfirm: () => this.editStudio(`删除骨架「${sk.name}」`, () => {
+            studio.skeletons = studio.skeletons.filter((x) => x.id !== sk.id);
+            delete studio.skins[sk.id];
+            delete studio.anims[sk.id];
+            if (studio.activeSkeleton === sk.id) studio.activeSkeleton = studio.skeletons[0]?.id;
+          }),
+        }).open();
       };
     }
 
@@ -374,75 +425,115 @@ export class PropsPanel {
     if (!active) return;
 
     sec(`皮肤层 · ${(studio.skins[active.id] ?? []).length}`).addClass("fy-rsg-h");
-    const skins = studio.skins[active.id] ?? (studio.skins[active.id] = defaultSkins());
+    const skins = studio.skins[active.id] ?? [];
     for (const layer of skins) {
       const r = row(body);
       const on = r.createEl("button", { cls: "fy-btn fy-btn-mini" + (layer.on ? " is-primary" : ""), text: layer.on ? "开" : "关" });
-      on.onclick = () => { layer.on = !layer.on; redraw(); };
+      on.onclick = () => this.editStudio(`切换皮肤层「${layer.name}」`, () => { layer.on = !layer.on; });
       const color = r.createEl("input", { type: "color" });
       color.value = layer.color;
+      color.onfocus = () => this.beginGesture();
       color.oninput = () => {
         layer.color = color.value;
-        // 颜色滑动是高频输入：先重画，防抖落盘
+        // 颜色拖动是高频输入：先重画，防抖落盘；一次手势只记一条撤销
         this.commitStudio({ liveDraw: true, debounceMs: 200 });
       };
+      color.onchange = () => this.endGesture(`改皮肤层颜色「${layer.name}」`);
       const w = r.createEl("input", { type: "number" });
       w.value = String(layer.width); w.min = "0.5"; w.max = "16"; w.step = "0.5"; w.title = "线宽";
-      w.onchange = () => { layer.width = Number(w.value); this.commitStudio({ liveDraw: true }); };
+      w.onfocus = () => this.beginGesture();
+      w.onchange = () => {
+        layer.width = Number(w.value);
+        this.commitStudio({ liveDraw: true });
+        this.endGesture(`改皮肤层线宽「${layer.name}」`);
+      };
       const op = r.createEl("input", { type: "range" });
       op.min = "0"; op.max = "1"; op.step = "0.05"; op.value = String(layer.opacity); op.title = "透明度";
+      op.onpointerdown = () => this.beginGesture();
       op.oninput = () => { layer.opacity = Number(op.value); this.commitStudio({ liveDraw: true, debounceMs: 200 }); };
+      op.onchange = () => this.endGesture(`改皮肤层透明度「${layer.name}」`);
       r.createSpan({ cls: "fy-rs-meta", text: layer.name });
       const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
-      del.onclick = () => {
+      del.onclick = () => this.editStudio(`删除皮肤层「${layer.name}」`, () => {
         studio.skins[active.id] = skins.filter((x) => x.id !== layer.id);
-        redraw();
-      };
+      });
     }
     const addSkin = body.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 皮肤层" });
-    addSkin.onclick = () => {
+    addSkin.onclick = () => this.editStudio("新增皮肤层", () => {
       const l: RouteSkinLayer = {
-        id: "skin_" + Date.now().toString(36), name: `层 ${skins.length + 1}`,
+        id: "skin_" + Date.now().toString(36),
+        name: `层 ${(studio.skins[active.id]?.length ?? 0) + 1}`,
         color: "#b04a35", width: 1.6, opacity: 0.6, dash: "dashed", on: true,
       };
-      skins.push(l);
-      redraw();
-    };
+      (studio.skins[active.id] ??= []).push(l);
+    });
 
     sec(`动画 · ${(studio.anims[active.id] ?? []).length}`).addClass("fy-rsg-h");
-    const anims = studio.anims[active.id] ?? (studio.anims[active.id] = []);
+    const anims = studio.anims[active.id] ?? [];
+    if (!anims.length) {
+      body.createDiv({ cls: "fy-rs-hint", text: "未设动画：骨架按素材年代常显。加一段后，年份落进区间才播放。" });
+    }
     for (const a of anims) {
       const r = row(body);
       r.createSpan({ text: a.mode === "travel" ? "点沿线走" : "线生长" });
       const from = r.createEl("input", { type: "number" });
       from.value = String(a.from); from.title = "起年";
-      from.onchange = () => { a.from = Number(from.value); this.commitStudio({ liveDraw: true }); };
+      from.onchange = () => {
+        const v = Number(from.value);
+        if (!Number.isFinite(v)) { from.value = String(a.from); return; }
+        this.editStudio(`改动画起年「${active.name}」`, () => { a.from = Math.min(v, a.to); });
+      };
       const to = r.createEl("input", { type: "number" });
       to.value = String(a.to); to.title = "止年";
-      to.onchange = () => { a.to = Number(to.value); this.commitStudio({ liveDraw: true }); };
-      const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
-      del.onclick = () => {
-        studio.anims[active.id] = anims.filter((x) => x.id !== a.id);
-        redraw();
+      to.onchange = () => {
+        const v = Number(to.value);
+        if (!Number.isFinite(v)) { to.value = String(a.to); return; }
+        this.editStudio(`改动画止年「${active.name}」`, () => { a.to = Math.max(v, a.from); });
       };
+      const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
+      del.onclick = () => this.editStudio("删除动画段", () => {
+        studio.anims[active.id] = anims.filter((x) => x.id !== a.id);
+      });
     }
     const animRow = body.createDiv({ cls: "fy-rsr" });
     for (const [mode, label] of [["travel", "＋ 点沿线走"], ["grow", "＋ 线生长"]] as const) {
       const b = animRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: label });
-      b.onclick = () => {
-        const w = this.sceneWinOfActive();
+      b.onclick = () => this.editStudio(`新增${mode === "travel" ? "点沿线走" : "线生长"}动画`, () => {
+        const w = this.animWindowOf(active);
         const clip: RouteAnimClip = { id: "anim_" + Date.now().toString(36), mode, from: w.start, to: w.end };
-        anims.push(clip);
-        redraw();
-      };
+        (studio.anims[active.id] ??= []).push(clip);
+      });
+    }
+
+    sec(`途经 · ${active.viaIds.length}`).addClass("fy-rsg-h");
+    if (!active.viaIds.length) {
+      body.createDiv({ cls: "fy-rs-hint", text: "绘制时，线附近（吸附半径内）的标点会自动记为途经，之后骨架始终穿过它们。" });
+    }
+    const viaRow = body.createDiv({ cls: "fy-rs-chips" });
+    for (const id of active.viaIds) {
+      const p = this.host.plugin.index.places.find((x) => x.id === id);
+      const chip = viaRow.createEl("button", { cls: "fy-rs-chip is-on", text: `${p?.label || p?.title || "已失效"} ×` });
+      chip.title = "从途经点里移除（不改骨架形状）";
+      chip.onclick = () => this.editStudio(`移除途经「${p?.title ?? id}」`, () => {
+        active.viaIds = active.viaIds.filter((x) => x !== id);
+      });
     }
   }
 
-  /** 当前场的年份范围（没有场就退回全库），给动画段一个合理默认值 */
-  private sceneWinOfActive(): { start: number; end: number } {
+  /** 动画段默认时间窗：素材存在区间 → 本场区间 → 当前年份 +30 年。 */
+  private animWindowOf(sk: { fromId: string; toId: string }): { start: number; end: number } {
+    const rangeOf = (id: string) => {
+      const p = this.host.plugin.index.places.find((x) => x.id === id);
+      return p && p.start != null && p.end != null ? { start: p.start, end: p.end } : null;
+    };
     const path = this.host.plugin.settings.activeScene;
     const n = this.host.plugin.index.sceneNotes.find((x) => x.path === path);
-    return n?.range ?? { start: 0, end: 10 };
+    return defaultAnimWindow({
+      fromRange: rangeOf(sk.fromId),
+      toRange: rangeOf(sk.toId),
+      sceneRange: n?.range ?? null,
+      currentYear: this.host.plugin.settings.lastUserYear ?? null,
+    });
   }
 
   private renderRouteLibrary(body: HTMLElement, route: FangyuRoute | null) {

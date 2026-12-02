@@ -93,6 +93,8 @@ import {
   FangyuSettingTab,
 } from "./settings";
 import { pruneRecentRecords, touchRecentRecord } from "./ui/sourceTree";
+import { normalizeRouteStudios } from "./show/routeStudioModel";
+import { routeStudioOf } from "./show/routeStudioModel";
 import { ensureNewPlaceIcon } from "./ui/newPlaceIcon";
 
 export default class FangyuPlugin extends Plugin {
@@ -1051,6 +1053,8 @@ export default class FangyuPlugin extends Plugin {
             lanesOf: (p) => this.showLanesOf(p),
             overrideOf: (p) => this.activeOverrideField(p),
             look: buildLookPreset(this.settings.layers),
+            // 骨架/皮肤/动画随包走：解包到别处也能看到同样的路线绘制
+            routeStudio: routeStudioOf(this.settings),
           });
           new Notice(`方舆：已打包 ${r.files} 篇 → ${r.dir}`);
         } catch (e: any) {
@@ -2939,6 +2943,9 @@ export default class FangyuPlugin extends Plugin {
     delete mergedLegacy.outlineLevels;
     delete mergedLegacy.provinceLabelTiers;
     if (hadLegacyBoundary) await this.saveData(this.settings);
+    // 路线工作台：每个图志一份骨架/皮肤/动画。旧档只有全局 routeStudio，
+    // 这里只做消毒；迁移在第一次按图志取用时发生（routeStudioOf）。
+    if (normalizeRouteStudios(this.settings)) await this.saveData(this.settings);
     // 球体视图固定「始终球体」（2026-10-28）：旧档的 auto / flat 一次性迁过来
     if (this.settings.globeView !== "globe") {
       this.settings.globeView = "globe";

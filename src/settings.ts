@@ -1,4 +1,4 @@
-import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+﻿import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { listEarthBackups, restoreEarthBackup } from "./store/earthWriter";
 import { listNoteBackups } from "./store/noteBackup";
 import { buildLookPreset, applyLookPreset, readLookPreset, writeLookPreset } from "./store/lookPreset";
@@ -215,6 +215,13 @@ export interface FangyuSettings {
   showHeight?: number;
   /** 演出册（左列）宽度（px）；拉到最窄就只剩层号 */
   showPlWidth?: number;
+  /** 路线工作台：骨架 / 皮肤 / 动画（按图志隔离，不写路线笔记）
+   *  旧字段：全库一份；新数据写 routeStudios，首次读取时自动迁移。 */
+  routeStudio?: import("./show/routeStudioModel").RouteStudioData;
+  /** 路线工作台数据：图志 id → 数据。切图志不串台。 */
+  routeStudios?: Record<string, import("./show/routeStudioModel").RouteStudioData>;
+  /** 路线工作台上次停的页签（库 / 当前 / 绘制），跨会话保留 */
+  routeStudioTab?: "library" | "current" | "draw";
   /** 旧库演出册顺序兜底：故事笔记路径 → 序号。唯一权威是 `方舆/演出/index.json.showOrder`；
    *  这里只在索引缺失时用于读取、以及首次迁移的初始顺序，拖动不再写入。 */
   showOrder?: Record<string, number>;
@@ -399,6 +406,8 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   timeGhosts: false,
   showHeight: 540,
   showPlWidth: 198,
+  routeStudio: { customPresets: [], skeletons: [], skins: {}, anims: {} },
+  routeStudios: {},
   showOrder: {},
   schemaV1: true,
   useEarthData: true,

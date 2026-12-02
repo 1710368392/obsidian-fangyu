@@ -11,7 +11,7 @@ import { formatSpan } from "../core/geo/year";
 import { textAtYear } from "../index/datedText";
 import type { SketchStop } from "../ui/newRouteModal";
 import {
-  activeDrawPreset, canCommitSketch, presetOf, stripStaleDrawPreset,
+  activeDrawPreset, canCommitSketch, presetOf, routeStudioOf, stripStaleDrawPreset,
 } from "../show/routeStudioModel";
 import type { LayerPanel } from "../ui/layerPanel";
 import type { PropsPanel } from "../ui/propsPanel";
@@ -245,8 +245,8 @@ export class Interaction {
         ev.stopPropagation();
         this.host.connectMode = false;
         this.host.updateStatus(true);
-        const studio = this.host.plugin.settings.routeStudio;
-        if (studio) stripStaleDrawPreset(studio);
+        const studio = routeStudioOf(this.host.plugin.settings);
+        stripStaleDrawPreset(studio);
         // 只有本次会话显式选过画笔才进绘制态；旧数据里残留的 activePreset 不劫持 Alt。
         const presetId = activeDrawPreset();
         const drawMode = !!presetId;
@@ -310,7 +310,7 @@ export class Interaction {
         const surf = g ? this.host.project({ gLng: g.lng, gLat: g.lat }) : null;
         sk.mouse = surf && surf.visible !== false ? { x: surf.x, y: surf.y } : null;
         if (sk.drawMode && sk.points && sk.mouse) {
-          const preset = presetOf(this.host.plugin.settings.routeStudio, sk.presetId);
+          const preset = presetOf(routeStudioOf(this.host.plugin.settings), sk.presetId);
           const last = sk.points[sk.points.length - 1];
           if (Math.hypot(sk.mouse.x - last.x, sk.mouse.y - last.y) >= preset.spacing) sk.points.push(sk.mouse);
         }
@@ -459,7 +459,7 @@ export class Interaction {
         const sk = this.host.routeSketch;
         const from = sk.from;
         const presetId = sk.presetId ?? "smooth";
-        const preset = presetOf(this.host.plugin.settings.routeStudio, presetId);
+        const preset = presetOf(routeStudioOf(this.host.plugin.settings), presetId);
         // 绘制态按预设 snapPx 吸附终点；普通 Alt 连线仍用原来的命中半径，语义不变。
         const to = sk.drawMode ? this.host.snapRouteTargetAt(mx, my, preset.snapPx) : this.hitTest(mx, my);
         const cancelled = ev.type === "pointercancel";
