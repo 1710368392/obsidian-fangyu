@@ -7,7 +7,7 @@
  *  播放、时间域、文字调度、镜头都继续复用 anim/TimeMap + Player + scene/*。
  *  美术语言：B1 总谱（暖纸 / 朱印 / 等宽注记）。
  */
-import { App, Menu, Notice, TFile, setIcon } from "obsidian";
+import { App, Menu, Notice, TFile, parseYaml, setIcon } from "obsidian";
 import type { Place, FangyuRoute } from "../index/placeIndex";
 import type FangyuPlugin from "../main";
 import type { CameraClip, PlaceKeyframe, StoryLook, StorySchedule, StorySound, TextMaterial } from "../core/scene/types";
@@ -3545,8 +3545,24 @@ export class ShowEditor {
         const res = await this.host.createShow({ name: v.name, folder: v.folder, start: v.start, end: v.end });
         if (!res) return false;
         if (v.copyFrom) {
-          // 复制现有演出：轨道 / 区间 / 关键帧一并搬过来，不动源演出
+          // 复制现有演出：先搬 方舆/演出/ 那一半（轨道/区间/关键帧/章节），再补笔记里的文字/运镜/时基/画面/声场
           await this.host.plugin.duplicateShowData(v.copyFrom, res.path, v.name);
+          const src = this.host.app.vault.getAbstractFileByPath(v.copyFrom);
+          if (src instanceof TFile) {
+            const raw = await this.host.app.vault.read(src);
+            const fmText = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw)?.[1] ?? "";
+            let fm: Record<string, unknown> = {};
+            try { fm = (parseYaml(fmText) ?? {}) as Record<string, unknown>; } catch { fm = {}; }
+            const texts = Array.isArray(fm["文字"]) ? (fm["文字"] as never[]) : [];
+            const cameras = Array.isArray(fm["运镜"]) ? (fm["运镜"] as never[]) : [];
+            if (texts.length || cameras.length) {
+              await setSceneStoryFields(this.host.app, res.path, { texts: texts as never, cameras: cameras as never });
+            }
+            const tb = Number(fm["时基"]);
+            if (Number.isFinite(tb) && tb > 0) await setStoryTimebase(this.host.app, res.path, tb);
+            if (typeof fm["画面"] === "string") await setStoryLook(this.host.app, res.path, fm["画面"] as never);
+            if (typeof fm["声场"] === "string") await setStorySound(this.host.app, res.path, fm["声场"] as never);
+          }
         } else if (v.template !== "blank") {
           const tpl = buildShowTemplate({
             id: v.template,
