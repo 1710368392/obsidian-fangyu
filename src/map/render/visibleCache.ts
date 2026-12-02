@@ -26,6 +26,8 @@ export interface VisibleKey {
   holdKeys: string;
   /** 演出接管：调度要求上场的层 id 排序串；调度没说话为 "" */
   holdLayers: string;
+  /** 演出接管：本场片段自己隐藏的素材键排序串（不读图层面板眼睛） */
+  holdHidden: string;
   /** 出场淡出窗口：窗口内为 "at|层id…"，窗口外为 "" */
   exit: string;
   layersRef: readonly unknown[];
@@ -48,6 +50,7 @@ export function sameVisibleKey(a: VisibleKey, b: VisibleKey): boolean {
     a.scene === b.scene &&
     a.holdKeys === b.holdKeys &&
     a.holdLayers === b.holdLayers &&
+    a.holdHidden === b.holdHidden &&
     a.exit === b.exit &&
     a.layersRef === b.layersRef &&
     a.layerHidden === b.layerHidden &&

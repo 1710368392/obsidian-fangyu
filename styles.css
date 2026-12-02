@@ -51,9 +51,6 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint, var(--interactive-accent)) 42%, transparent) !important;
   color: color-mix(in srgb, var(--tint, var(--interactive-accent)) 62%, var(--text-normal)) !important;
 }
-body.theme-dark .fy-chip-tint {
-  color: color-mix(in srgb, var(--tint, var(--interactive-accent)) 78%, #fff) !important;
-}
 
 /* 当前幕 chip（分镜引擎）：主题色，一眼看到「导演切到第几幕」 */
 .fy-chip-act {
@@ -406,7 +403,7 @@ body.theme-dark .fy-chip-tint {
 /* ---------- 收起模式：内容浮窗（顶部 = 同组工具标签） ----------
  * 图幅卡（2026-10-26 用户在预览器四方案里选定）：浮窗当成一张小图幅——
  * 直角墨线外框 + 左上/右下裁切标记 + 硬偏移投影（贴纸感，不是弥散阴影）。
- * 颜色全吃 --fy-* 令牌，浅色=蓝图墨、深色=纸墨夜，与图面同一套。 */
+ * 颜色全吃 --fy-* 令牌，与图面同一套。 */
 .fy-flywin {
   position: absolute;
   z-index: 30;
@@ -1227,13 +1224,6 @@ body.theme-dark .fy-chip-tint {
   --fy-roll-halo: hsl(45 33% 95% / 0.72);
 }
 
-body.theme-dark .fy-map-wrap {
-  --fy-roll-line: hsl(183 20% 66%);
-  --fy-roll-line-strong: hsl(183 24% 78%);
-  --fy-roll-mark: hsl(36 38% 65%);
-  --fy-roll-halo: hsl(210 15% 12% / 0.72);
-}
-
 .fy-canvas {
   /* 绝对定位：画布不参与布局，容器多大由 flex 决定。
      但**不能用 100% 拉伸**——画布的比例必须等于它自己画出来的比例，
@@ -1352,11 +1342,6 @@ body.theme-dark .fy-map-wrap {
   stroke-linejoin: round;
 }
 
-body.theme-dark .fy-globe-roll-body,
-body.theme-dark .fy-globe-roll-tooth {
-  stroke: color-mix(in srgb, var(--fy-roll-line-strong) 82%, transparent);
-}
-
 .fy-globe-roll-hub {
   position: absolute;
   left: 50%;
@@ -1371,10 +1356,6 @@ body.theme-dark .fy-globe-roll-tooth {
   background: transparent !important;
   backdrop-filter: none !important;
   color: color-mix(in srgb, var(--fy-roll-line-strong) 74%, transparent);
-}
-
-body.theme-dark .fy-globe-roll-hub {
-  color: color-mix(in srgb, var(--fy-roll-line-strong) 82%, transparent);
 }
 
 .fy-globe-roll-direction {
@@ -2035,7 +2016,7 @@ body.theme-dark .fy-globe-roll-hub {
 }
 
 .fy-nps-list {
-  max-height: 240px;
+  max-height: 360px;
   overflow-y: auto;
   border: 1px solid var(--background-modifier-border);
   border-radius: 8px;
@@ -2043,10 +2024,64 @@ body.theme-dark .fy-globe-roll-hub {
   background: var(--background-primary);
 }
 
+.fy-nps-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  text-align: left;
+  cursor: pointer;
+}
+.fy-nps-folder:hover,
+.fy-nps-folder:focus {
+  background: var(--background-modifier-hover);
+}
+.fy-nps-folder-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.fy-nps-chevron {
+  width: 10px;
+  flex: 0 0 10px;
+  color: var(--text-faint);
+}
+.fy-nps-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  color: var(--text-faint);
+}
+.fy-nps-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.fy-nps-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.fy-nps-section {
+  padding: 7px 10px 5px;
+  font-size: 11px;
+  color: var(--text-faint);
+  border-top: 1px solid var(--background-modifier-border);
+}
+
 .fy-nps-item {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   padding: 5px 10px;
   border: none;
@@ -2061,6 +2096,16 @@ body.theme-dark .fy-globe-roll-hub {
 .fy-nps-item:hover,
 .fy-nps-item:focus {
   background: var(--background-modifier-hover);
+}
+.fy-nps-item.is-out-of-scope,
+.fy-nps-folder.is-out-of-scope {
+  color: var(--text-error);
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+.fy-nps-item.is-out-of-scope:hover,
+.fy-nps-folder.is-out-of-scope:hover {
+  background: transparent;
 }
 
 .fy-nps-name {
@@ -2165,36 +2210,12 @@ body.theme-dark .fy-globe-roll-hub {
 .fy-period-band.is-empty {
   opacity: 0.38;
 }
-body.theme-dark .fy-period-band {
-  color: rgba(232, 226, 214, 0.68);
-  border-right-color: rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.04);
-}
-body.theme-dark .fy-period-band:nth-child(even) {
-  background: rgba(255, 255, 255, 0.07);
-}
-body.theme-dark .fy-period-band.is-current {
-  color: #f0b9a8;
-  background: rgba(176, 74, 53, 0.26);
-}
-
-.fy-time-all {
-  flex: 0 0 auto;
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  background: #fff;
-  color: #444;
-  font-size: 11px;
-  cursor: pointer;
-}
 
 /* 播放头控件 */
 .fy-time-play,
 .fy-time-step,
 .fy-time-speed,
-.fy-time-ghost,
-.fy-time-history {
+.fy-time-loop {
   flex: 0 0 auto;
   padding: 3px 7px;
   border: 1px solid rgba(0, 0, 0, 0.12);
@@ -2218,40 +2239,45 @@ body.theme-dark .fy-period-band.is-current {
   color: #fff;
 }
 
-/* 历史政区：按关键帧播放；与故事播放分开 */
-.fy-time-history {
-  min-width: 40px;
-  text-align: center;
-  color: #8c3a2b;
-  border-color: rgba(176, 74, 53, 0.35);
-}
-.fy-time-history.is-on {
-  background: #b04a35;
-  border-color: #b04a35;
-  color: #fff;
-}
-
 .fy-time-step {
   padding: 3px 6px;
   color: #666;
 }
+/* 步进键：双尖角并排（« / »）——前进方向那尖蓝、另一尖黑，不做重影 */
+.fangyu-view .fy-time-step-ico {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  width: 22px;
+}
+.fangyu-view .fy-time-step-ico svg {
+  width: 16px;
+  height: 16px;
+  overflow: visible;
+}
+.fangyu-view .fy-time-step-ico svg path {
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fangyu-view .fy-step-arrow path.under { stroke: #000; }
+.fangyu-view .fy-step-arrow path.over { stroke: var(--fy-accent); }
 
 .fy-time-speed {
   min-width: 34px;
   text-align: center;
 }
 
-/* 时间差分：开 = 朱砂底，和「轨道」的强调色区分开 */
-.fy-time-ghost {
-  min-width: 28px;
+/* 循环：与倍速同尺寸；开着时走 `.fy-btn.is-active`（设计系统里的反白） */
+.fy-time-loop {
+  min-width: 38px;
   text-align: center;
-  color: #8c3a2b;
-  border-color: rgba(176, 74, 53, 0.35);
-}
-.fy-time-ghost.is-active {
-  background: #b04a35;
-  border-color: #b04a35;
-  color: #fff;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: #6b6358;
 }
 
 .fy-range {
@@ -3070,14 +3096,28 @@ body.theme-dark .fy-period-band.is-current {
 .fy-layers.is-taken .fy-layer-row { cursor: default; }
 
 .fy-layers-taken {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   font-size: 10px;
   letter-spacing: 0.02em;
   color: var(--text-muted);
   background: color-mix(in srgb, var(--interactive-accent) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--interactive-accent) 24%, transparent);
   border-radius: 3px;
-  padding: 4px 7px;
+  padding: 3px 5px 3px 7px;
   margin-bottom: 6px;
+}
+.fy-layers-taken-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-layers-taken .fy-btn-mini {
+  flex: 0 0 auto;
+  color: var(--interactive-accent);
 }
 
 .fy-layers-nomatch {
@@ -3409,6 +3449,65 @@ body.theme-dark .fy-period-band.is-current {
 .fy-almanac-v.is-ref:hover,
 .fy-almanac-v.is-ref:focus-visible {
   text-decoration: underline;
+}
+/* 名称沿革规则表：只显示用户写下的行，当前年份命中行用丹朱左边线标出 */
+.fy-almanac-sub {
+  margin-top: 3px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+}
+.fy-almanac-rule {
+  display: flex;
+  gap: 6px;
+  padding: 1px 0 1px 4px;
+  border-left: 2px solid transparent;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.fy-almanac-rule.is-current {
+  border-left-color: var(--fy-vermillion);
+  background: var(--background-secondary-alt);
+  color: var(--text-normal);
+}
+.fy-almanac-rule-year {
+  flex: 0 0 78px;
+  color: var(--text-faint);
+}
+.fy-almanac-rule-name {
+  flex: 0 0 auto;
+  min-width: 48px;
+}
+.fy-almanac-rule-src {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+.fy-almanac-warn {
+  padding: 1px 0;
+  font-size: 10.5px;
+  color: var(--text-warning);
+}
+/* 设置页：图层名 → 图标的推导规则（只读，帮用户看懂当前图标从哪来） */
+.fy-icon-rules {
+  margin: 2px 0 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--fy-line);
+  max-height: 150px;
+  overflow-y: auto;
+}
+.fy-icon-rules-head {
+  margin-bottom: 3px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+.fy-icon-rules-row {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
 }
 
 /* 引用清单弹窗：路线 / 演出分组，逐条可点跳转 */
@@ -3861,6 +3960,16 @@ body.theme-dark .fy-period-band.is-current {
   font-size: 10.5px;
   color: var(--text-faint);
 }
+.fy-mcard-layer {
+  color: var(--text-accent);
+}
+.fy-mcard-src {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
 
 /* 封面图：引用笔记里嵌的图（2026-10-27 用户报「只出字不出图」） */
 .fy-mcard-img {
@@ -3910,6 +4019,223 @@ body.theme-dark .fy-period-band.is-current {
   font-size: 11px;
   line-height: 1.5;
   color: var(--text-faint);
+}
+
+/* ---------- 图志切换 / 新建 ---------- */
+.fy-atlas-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.fy-atlas-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.fy-atlas-empty {
+  padding: 14px;
+  border: 1px dashed var(--background-modifier-border);
+  color: var(--text-faint);
+  font-size: 12px;
+  text-align: center;
+}
+.fy-atlas-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-normal);
+  text-align: left;
+}
+.fy-atlas-row:hover,
+.fy-atlas-row.is-active {
+  border-color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 8%, transparent);
+}
+.fy-atlas-switch {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fy-atlas-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+.fy-atlas-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.fy-atlas-action:hover {
+  border-color: var(--background-modifier-border);
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.fy-atlas-action.is-danger:hover {
+  color: var(--text-error);
+}
+.fy-atlas-action svg {
+  width: 13px;
+  height: 13px;
+}
+.fy-atlas-row-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.fy-atlas-row-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-atlas-row-sub {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-atlas-row-count {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.fy-atlas-create {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.fy-atlas-create h3 {
+  margin: 0;
+  font-size: 12px;
+}
+.fy-atlas-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fy-atlas-field label {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.modal.fangyu-modal .fy-atlas-field input[type="text"] {
+  width: 100%;
+  height: 28px;
+  font-size: 12.5px;
+  border: 1px solid var(--fy-line);
+  background: var(--fy-paper-3);
+  color: var(--text-normal);
+  cursor: text;
+  pointer-events: auto;
+  user-select: text;
+}
+.modal.fangyu-modal .fy-atlas-field input[type="text"]::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+.modal.fangyu-modal .fy-atlas-field input[type="text"]:focus {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+  outline: none;
+}
+.modal.fangyu-modal .fy-atlas-field input[type="text"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.fy-atlas-error {
+  min-height: 14px;
+  color: var(--text-error);
+  font-size: 10.5px;
+}
+.fy-atlas-new {
+  margin-top: 4px;
+}
+.fy-atlas-editor,
+.fy-atlas-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fy-atlas-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fy-atlas-pick-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fy-atlas-pick-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-atlas-scope-list {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+}
+.fy-atlas-scope-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 3px 8px;
+  color: var(--text-normal);
+  font-size: 12px;
+}
+.fy-atlas-scope-row:hover {
+  background: var(--background-modifier-hover);
+}
+.fy-atlas-scope-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .fy-form-select,
@@ -4330,6 +4656,32 @@ body.theme-dark .fy-period-band.is-current {
 }
 
 /* 站点清单：拖动改顺序 */
+/* 属性面板 · 任务工作台（方案 B）：身份条 + 三页签 + 编号任务卡。
+   只重排已有节点，不改字段渲染；所以这里全是壳样式。 */
+.fy-wb { display: flex; flex-direction: column; min-width: 0; }
+.fy-wb-tabs { display: flex; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--line-strong); }
+.fy-wb-tab {
+  border: 0; border-bottom: 2px solid transparent; background: transparent;
+  color: var(--muted); font: 9px var(--font-monospace, monospace); padding: 5px 8px; cursor: pointer;
+}
+.fy-wb-tab:hover { color: var(--ink); }
+.fy-wb-tab.is-on { color: var(--accent); border-bottom-color: var(--accent); }
+.fy-wb-panel { display: none; }
+.fy-wb-panel.is-on { display: block; }
+.fy-wb-card { border: 1px solid var(--line); margin: 7px 8px; background: var(--paper); }
+.fy-wb-q {
+  display: flex; gap: 6px; align-items: baseline; padding: 5px 7px;
+  background: var(--panel); font-size: 9.5px; color: var(--ink);
+}
+.fy-wb-q i { font: 8px var(--font-monospace, monospace); color: var(--accent); font-style: normal; }
+.fy-wb-cardbody > :first-child { margin-top: 0; }
+.fy-wb-kind {
+  background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent);
+  font: 8px var(--font-monospace, monospace); padding: 1px 4px; margin-right: 2px;
+}
+.fy-wb-status { margin-left: auto; font: 8px var(--font-monospace, monospace); color: var(--faint); }
+.fy-wb-headless { font: 9px var(--font-monospace, monospace); color: var(--muted); padding: 6px 8px; }
+
 .fy-props-sec {
   margin-top: 8px;
   padding-top: 6px;
@@ -4643,17 +4995,16 @@ body.theme-dark .fy-period-band.is-current {
 }
 
 /* ============================================================================
- * 方舆主题 · 2026-10-26 UI/UX 大整改
+ * 方舆图面 · 2026-10-26 UI/UX 大整改
  *
- * 浅色主题 → 蓝图（纸白 + 一个蓝）
- * 深色主题 → 红黑（近黑 + 绯红）
+ * 单一常驻配色：纸白 + 图纸蓝 + 青绿边界。
  *
  * 做法：把颜色收进 --fy-* 令牌，再覆盖 Obsidian 语义变量 —— 现有 3000 行样式
  * 全都吃 var(--background-primary) 这套，换令牌等于整体换肤。
  * 图面色板在 src/map/palette.ts，两者用同一组色值。
  * ========================================================================== */
 
-/* ---------- 令牌：浅色（蓝图） ---------- */
+/* ---------- 令牌：图纸 ---------- */
 /* 2026-11-05 色值审计 A：本块原有 84 条声明，其中 50 条已被后文（同选择器的卷宗块）逐条接管，已删除；剩下的 --fy-accent / --fy-ink / --fy-dim / --fy-faint / --fy-vermillion / --fy-brass / --fy-sage 等是本套色板的**唯一来源**，不要在这里改档——改档请连同卷宗块一起核，否则两处会漂。 */
 .fangyu-view,
 .fy-dock-overlay,
@@ -4665,60 +5016,19 @@ body.theme-dark .fy-period-band.is-current {
   --fy-dim: #5a6478;
   --fy-faint: #8a93a6;
   --fy-vermillion: #b04a35;
+  /* 宫墙红：时间轴时期带当前段底色与当前段名专用（变量名不绑具体色号，换色只改这里） */
+  --fy-period-current-red: #9d2933;
   --fy-brass: #94744a;
   --fy-sage: #5b7d78;
 }
 .fangyu-view,
 .fy-dock-overlay {
   /* 实心强调蓝（激活页签、当前工具、选中行这类「成块的」强调）：
-     浅版与 --fy-accent 同档；夜版偏紫一档才在炭黑上立得住（2026-11-05 拍板具名）。
-     洗底与描边继续走 --fy-accent 的 alpha 形式，两档各有出处。 */
+     与 --fy-accent 同档；洗底与描边继续走 --fy-accent 的 alpha 形式。 */
   /* 内容区「槽」：比页签条（--fy-panel-2 #e9edf6）再往靛蓝里混 8%。
      今天内容区与页签条同色，所以看着是平的——凹陷感全靠这一档 + 口沿内阴影。
      预览器实测：ΔL −4.9，正文对比度 13.7:1（AAA）。 */
 
-}
-
-/* ---------- 令牌：深色（纸墨·夜） ----------
- * 2026-10-26 对标路线工作室原型 [data-theme="night"]：
- * 中性炭黑底 + 蓝灰强调，红只留给路线与会战，不再整屏红黑反相。 */
-body.theme-dark .fangyu-view,
-body.theme-dark .fy-dock-overlay,
-body.theme-dark .fangyu-modal {
-  --fy-accent: #8db1c8;
-  --fy-accent-solid: #8fa9cc;
-  --fy-accent-2: #b8d2e2;
-  --fy-ink: #e9e5da;
-  --fy-dim: #a7adb4;
-  --fy-faint: #858c94;
-  --fy-vermillion: #d07a64;
-  --fy-brass: #c2a26d;
-  --fy-sage: #86a9a2;
-}
-body.theme-dark .fangyu-view,
-body.theme-dark .fy-dock-overlay,
-body.theme-dark .fangyu-modal {
-  /* 暗色区的 L* 全挤在 13 附近：混黑 8% 只有 −1.2 ΔL，浅图那档等于没做。
-     32% 才拿到 −5.4 ΔL ≈ 浅图 8% 的观感。 */
-
-  --background-modifier-border: var(--fy-line);
-  --background-modifier-border-hover: var(--fy-line-strong);
-  --background-modifier-border-focus: var(--fy-line-strong);
-  --background-modifier-hover: var(--fy-hover);
-  --background-modifier-active-hover: var(--fy-sel);
-  --text-normal: var(--fy-ink);
-  --text-muted: var(--fy-dim);
-  --text-faint: var(--fy-faint);
-  --text-selection: rgba(141, 177, 200, 0.22);
-  --text-accent: var(--fy-accent-2);
-  --text-accent-hover: var(--fy-accent-2);
-  --interactive-accent: var(--fy-accent);
-  --interactive-accent-hover: var(--fy-accent-2);
-  --interactive-accent-rgb: 141, 177, 200;
-  --interactive-normal: var(--fy-panel);
-  --interactive-hover: var(--fy-panel-2);
-  --divider-color: var(--fy-line-weak);
-  --tab-outline-color: var(--fy-line);
 }
 
 /* ---------- 动效语言：时长与缓动 ----------
@@ -5075,9 +5385,6 @@ body.theme-dark .fangyu-modal {
     linear-gradient(112deg, rgba(27, 63, 160, 0.022) 0%, transparent 30%, rgba(27, 63, 160, 0.014) 58%, transparent 82%);
   background-color: var(--fy-paper);
 }
-body.theme-dark .fangyu-view {
-  --fy-fold: rgba(141, 177, 200, 0.045);
-}
 .fangyu-view { --fy-fold: rgba(27, 63, 160, 0.055); }
 
 /* 装饰层容器 */
@@ -5104,7 +5411,6 @@ body.theme-dark .fangyu-view {
   line-height: 1;
 }
 .fangyu-view { --fy-watermark: rgba(27, 63, 160, 0.028); }
-body.theme-dark .fangyu-view { --fy-watermark: rgba(141, 177, 200, 0.05); }
 
 /* 图框：外框 + 内框 */
 .fy-decor-frame {
@@ -5149,7 +5455,6 @@ body.theme-dark .fangyu-view { --fy-watermark: rgba(141, 177, 200, 0.05); }
     radial-gradient(circle at 13px 50%, var(--fy-hole) 3.7px, transparent 4.3px) 0 0 / 26px 68px repeat-y;
 }
 .fangyu-view { --fy-hole: rgba(27, 63, 160, 0.28); }
-body.theme-dark .fangyu-view { --fy-hole: rgba(141, 177, 200, 0.22); }
 
 /* 修订章：淡红印章，旋转 −7°，噪声遮罩做磨损 */
 .fy-decor-stamp {
@@ -5168,7 +5473,6 @@ body.theme-dark .fangyu-view { --fy-hole: rgba(141, 177, 200, 0.22); }
   mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><filter id='m2'><feTurbulence baseFrequency='0.9' numOctaves='3'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='linear' slope='0.88'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23m2)' opacity='0.85'/></svg>");
 }
 .fangyu-view { --fy-stamp: rgba(172, 38, 30, 0.62); }
-body.theme-dark .fangyu-view { --fy-stamp: rgba(208, 122, 100, 0.6); }
 
 /* 铅笔批注：楷体 + 手绘波浪下划线 */
 .fy-decor-pencil {
@@ -5190,9 +5494,6 @@ body.theme-dark .fangyu-view { --fy-stamp: rgba(208, 122, 100, 0.6); }
   background-repeat: repeat-x;
 }
 .fangyu-view { --fy-pencil: rgba(58, 64, 78, 0.5); }
-body.theme-dark .fangyu-view {
-  --fy-pencil: rgba(167, 173, 180, 0.45);
-}
 
 /* 让出页边：内容（地图/面板/时间条）内缩，装饰画在页边上 */
 .fangyu-view .fy-body {
@@ -5275,17 +5576,6 @@ body.theme-dark .fangyu-view {
 .fy-md.tr .v {
   color: var(--fy-accent);
   font-variant-numeric: tabular-nums;
-}
-
-/* 左中：竖排图名 */
-.fy-md.vtitle {
-  left: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  writing-mode: vertical-rl;
-  font-size: 9px;
-  letter-spacing: 0.34em;
-  color: var(--fy-line-strong);
 }
 
 /* 右下：迷你图签 */
@@ -5615,26 +5905,121 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
  * 原生 range 不动（拖动/键盘全保留），只换外观：
  * 底边一排刻线当尺子，滑块收成游标，轨道压成 1px。
  * ========================================================================== */
+/* 时间轴单独一层：滑杆 + 时期色带，落在状态栏与按钮行之间的页边缝里。
+   高度与 .fy-range-wrap 一致（19px），top 抵消 .fy-body 的 16px 顶部页边。 */
+.fangyu-view .fy-timebar-axis {
+  position: absolute;
+  left: 42px;
+  right: 18px;
+  /* 相对 .fy-body 盒顶（状态栏下沿）：0 正好落在 16px 顶部页边里，
+     再往上会被状态栏盖住。挂在 mapWrap 上时这里写 -16，会被 overflow:hidden 裁掉。 */
+  top: 0;
+  height: 19px;
+  /* 低于游标层（5）：色带在游标之下。时期名另走浮层（6）盖过游标。 */
+  z-index: 4;
+  /* 灰槽底色撤掉（否则会盖住游标）；刻度线仍保留 */
+  background-color: transparent;
+  background-image:
+    repeating-linear-gradient(90deg, var(--fy-line-strong) 0 0.5px, transparent 0.5px 72px),
+    repeating-linear-gradient(90deg, var(--fy-line) 0 0.5px, transparent 0.5px 24px),
+    repeating-linear-gradient(90deg, rgba(120, 110, 94, 0.4) 0 0.5px, transparent 0.5px 8px);
+  background-size: auto 10px, auto 6px, auto 3px;
+  background-repeat: repeat-x, repeat-x, repeat-x;
+  background-position: left top, left top, left top;
+}
+.fangyu-view .fy-timebar-axis .fy-range-wrap {
+  width: 100%;
+  height: 100%;
+}
+
 .fangyu-view .fy-timebar {
   position: relative;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 8px;
-  border-top: 0.9px solid var(--fy-line-strong);
-  /* 尺子：底边一列刻线（长 12px 一格，短 4px 一格叠在上面） */
-  background-image:
-    repeating-linear-gradient(90deg, var(--fy-line-strong) 0 0.5px, transparent 0.5px 72px),
-    repeating-linear-gradient(90deg, var(--fy-line) 0 0.5px, transparent 0.5px 12px);
-  background-size: auto 8px, auto 4px;
-  background-repeat: repeat-x, repeat-x;
-  background-position: left bottom, left bottom;
+  /* 容器不再画底/边框——那是贯通整条的元凶。改由两个控件组各自画。 */
+  padding: 6px 5px 8px 20px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  backdrop-filter: none;
 }
+/* 两控件组各自是一块磨砂玻璃：半透明纸色 + 8px 模糊 + 饱和度微调，
+   参数沿用加载窗那套（见 .fy-load-win），保持项目质感一致。
+   中间那段彻底空出来；右组靠 auto 推到最右，两组之间不加任何连接元素。 */
+/* 两控件组：斜切形状的描边用「双层法」——外层是描边色，内层 ::before
+   缩进 1px 填磨砂底。这样斜边上也有 1px 描边，不会像 mask 方案那样被裁断。 */
+.fangyu-view .fy-time-left,
+.fangyu-view .fy-time-right {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  /* 两组等高：容器 32px = 上下 5px 内边距 + 22px 内容区 */
+  height: 32px;
+  box-sizing: border-box;
+  padding: 5px 6px;
+  background: color-mix(in srgb, var(--fy-line) 76%, transparent);
+}
+.fangyu-view .fy-time-left::before,
+.fangyu-view .fy-time-right::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--fy-paper) 84%, transparent);
+  backdrop-filter: blur(8px) saturate(1.12);
+  -webkit-backdrop-filter: blur(8px) saturate(1.12);
+}
+/* 左组：左上圆、右上圆、左下直角、右下斜切；右组镜像。
+   内层缩进 1px 后，用同样的形状（圆角 -1px、切角 9px）让描边均匀。 */
+.fangyu-view .fy-time-left {
+  border-radius: 6px 6px 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+}
+.fangyu-view .fy-time-left::before {
+  border-radius: 5px 5px 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+}
+.fangyu-view .fy-time-right {
+  margin-left: auto;
+  border-radius: 6px 6px 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+}
+.fangyu-view .fy-time-right::before {
+  border-radius: 5px 5px 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+}
+/* 组内内容盖在磨砂底 ::before 之上 */
+.fangyu-view .fy-time-left > *,
+.fangyu-view .fy-time-right > * {
+  position: relative;
+  z-index: 1;
+}
+/* 组内控件统一 22px：按钮 / 年份框 / 状态文字同高，容器才真正等高 */
+.fangyu-view .fy-time-left :is(button, input),
+.fangyu-view .fy-time-right :is(button, input) {
+  height: 22px;
+  box-sizing: border-box;
+}
+.fangyu-view .fy-time-right .fy-alive {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  white-space: nowrap;
+}
+/* 拖动中：禁用按钮命中，避免拖到一半点到按钮 */
+.fangyu-view .fy-time-left.is-dragging,
+.fangyu-view .fy-time-right.is-dragging { cursor: grabbing; user-select: none; }
+.fangyu-view .fy-time-left.is-dragging *,
+.fangyu-view .fy-time-right.is-dragging * { pointer-events: none; }
 
 /* 轨道压成一根线 */
 .fangyu-view .fy-timebar .fy-range {
   position: relative;
   z-index: 1;
-  height: 20px;
+  height: 100%;
   margin: 0;
   padding: 0;
   border: 0;
@@ -5669,6 +6054,49 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   padding: 0 5px;
   font-size: 10px;
   border-radius: 0;
+}
+/* 播放键 / 区间键各切一刀，呼应所在容器的切角：播放切右下、区间切左下。
+   双层法保住斜边描边，同时不遮文字：按钮 isolation 建层叠上下文，
+   ::before 设 z-index:-1 → 位于按钮背景之上、文字之下（曾漏了这两条才把字盖掉）。 */
+.fangyu-view .fy-timebar .fy-time-play,
+.fangyu-view .fy-timebar .fy-time-rangebtn {
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  background: var(--fy-line);
+  --fy-btn-fill: #fff;
+}
+.fangyu-view .fy-timebar .fy-time-play::before,
+.fangyu-view .fy-timebar .fy-time-rangebtn::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  background: var(--fy-btn-fill);
+}
+.fangyu-view .fy-timebar .fy-time-play {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+}
+.fangyu-view .fy-timebar .fy-time-play::before {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+}
+.fangyu-view .fy-timebar .fy-time-rangebtn {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 5px 100%, 0 calc(100% - 5px));
+}
+.fangyu-view .fy-timebar .fy-time-rangebtn::before {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 5px 100%, 0 calc(100% - 5px));
+}
+/* 激活态 / 悬停：底色跟着变，斜边描边与文字都在。
+   必须同步改 --fy-btn-fill，否则 .fy-btn:hover 把字设成白、底层还是白 → 图标消失。 */
+.fangyu-view .fy-timebar .fy-time-play.is-on { --fy-btn-fill: var(--fy-accent); background: var(--fy-accent); }
+.fangyu-view .fy-timebar .fy-time-rangebtn.is-on { --fy-btn-fill: var(--interactive-accent); background: var(--interactive-accent); }
+.fangyu-view .fy-timebar .fy-time-play:hover { --fy-btn-fill: var(--fy-accent); }
+.fangyu-view .fy-timebar .fy-time-rangebtn:hover { --fy-btn-fill: var(--interactive-accent); }
+/* 演出中：区间由本场起止年份锁定，按钮常亮但不接受手动开关 */
+.fangyu-view .fy-timebar .fy-time-rangebtn.is-locked { cursor: default; }
+.fangyu-view .fy-timebar .fy-time-rangebtn.is-locked::after {
+  content: "锁"; position: absolute; right: 2px; top: 1px;
+  font: 6px/1 var(--font-monospace, monospace); opacity: 0.7;
 }
 /* 年份读数：等宽 + 强调色 */
 .fangyu-view .fy-timebar .fy-year {
@@ -5844,10 +6272,6 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 .fangyu-view {
   --fy-load-sheen: rgba(255, 255, 255, 0.55);
   --fy-load-shade: rgba(20, 40, 60, 0.15);
-}
-body.theme-dark .fangyu-view {
-  --fy-load-sheen: rgba(214, 232, 240, 0.2);
-  --fy-load-shade: rgba(0, 0, 0, 0.38);
 }
 
 .fangyu-view .fy-load {
@@ -6528,6 +6952,24 @@ body.theme-dark .fangyu-view {
 .fy-rs-scope.is-on { border-color: var(--interactive-accent); color: var(--interactive-accent); background: var(--background-modifier-hover); }
 
 .fy-rs-group { margin-top: 8px; padding-top: 3px; border-top: 1px solid var(--background-modifier-border); }
+/* 路线工作台 · 绘制页（骨架 / 皮肤 / 动画） */
+.fy-route-studio .fy-rsg-h {
+  margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line);
+  font-size: 10px; color: var(--muted);
+}
+.fy-route-studio .fy-rsr {
+  display: flex; gap: 5px; align-items: center; padding: 4px 2px;
+  border-bottom: 1px solid var(--line-weak); min-width: 0;
+}
+.fy-route-studio .fy-rsr.is-on { background: var(--panel); }
+.fy-route-studio .fy-rsr > span:first-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fy-route-studio .fy-rsr .fy-rs-meta { margin-left: auto; color: var(--faint); font-size: 9px; }
+.fy-route-studio .fy-rsr input[type="number"] { width: 52px; }
+.fy-route-studio .fy-rsr input[type="range"] { width: 62px; }
+.fy-route-studio .fy-rslist .fy-rsr { cursor: pointer; }
+
 .fy-rs-group-h {
   margin: 2px 0 2px;
   color: var(--text-faint);
@@ -6729,57 +7171,6 @@ body.theme-dark .fangyu-view {
 .fy-rs-ctl .fy-props-seg { flex-wrap: wrap; }
 .fy-rs-ctl .fy-props-seg { width: 100%; min-width: 0; }
 
-/* ============================================================================
- * 夜模式对齐（2026-10-26）
- * 图纸令牌之前有一批写死亮色的老规则（白药片按钮、#185fa5、#eeece7 底、
- * 米色遮罩）。夜模式炭黑底上它们会变成白斑与亮蓝，只在这里按令牌重声明，
- * 全部前缀 body.theme-dark —— 亮色一套保持原样。
- * ========================================================================== */
-
-body.theme-dark .fangyu-view .fy-map-wrap { background: var(--fy-paper); }
-
-body.theme-dark .fangyu-view .fy-empty {
-  background: color-mix(in srgb, var(--fy-paper) 88%, transparent);
-  color: var(--fy-ink);
-}
-body.theme-dark .fangyu-view .fy-empty-title { color: var(--fy-ink); }
-body.theme-dark .fangyu-view .fy-empty-code { background: var(--fy-panel-2); color: var(--fy-dim); }
-body.theme-dark .fangyu-view .fy-empty-tip { color: var(--fy-faint); }
-
-body.theme-dark .fangyu-view .fy-chip-sel {
-  background: var(--fy-accent) !important;
-  color: var(--text-on-accent) !important;
-}
-
-body.theme-dark .fangyu-view .fy-time-all,
-body.theme-dark .fangyu-view .fy-time-play,
-body.theme-dark .fangyu-view .fy-time-step,
-body.theme-dark .fangyu-view .fy-time-speed {
-  border: 0.5px solid var(--fy-line-strong);
-  background: transparent;
-  color: var(--fy-accent);
-}
-body.theme-dark .fangyu-view .fy-time-all:hover,
-body.theme-dark .fangyu-view .fy-time-play:hover,
-body.theme-dark .fangyu-view .fy-time-step:hover,
-body.theme-dark .fangyu-view .fy-time-speed:hover { background: var(--fy-hover); }
-body.theme-dark .fangyu-view .fy-time-play.is-on {
-  background: var(--fy-accent);
-  border-color: var(--fy-accent);
-  color: var(--text-on-accent);
-}
-body.theme-dark .fangyu-view .fy-time-step { color: var(--fy-dim); }
-
-body.theme-dark .fangyu-view .fy-range { accent-color: var(--fy-accent); }
-body.theme-dark .fangyu-view .fy-year { color: var(--fy-ink); }
-body.theme-dark .fangyu-view .fy-alive { color: var(--fy-dim); }
-
-body.theme-dark .fangyu-view .fy-chip-ok {
-  background: rgba(134, 169, 162, 0.16);
-  color: #86a9a2;
-}
-body.theme-dark .fangyu-view .fy-chip-dim { color: var(--fy-dim); }
-
 /* =====================================================================
    演出台（ShowEditor）· B1 总谱
    替换旧 .fy-tracks：场景播放列表 / 年谱 / 素材架 / 检视。
@@ -6819,7 +7210,6 @@ body.theme-dark .fangyu-view .fy-chip-dim { color: var(--fy-dim); }
   font-size: 12px;
   box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.08);
 }
-body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5); }
 .fy-show.is-hidden { display: none; }
 .fy-show button { cursor: pointer; height: auto; min-height: 0; }
 .fy-show-resize {
@@ -6834,11 +7224,13 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-resize:hover::after { background: var(--accent); opacity: 1; }
 .fy-show-resize:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 
-/* ---------- 头 ---------- */
+/* ---------- 头：身份 + 传输控制同处一条 ---------- */
 .fy-show-head {
-  /* 高度自适应：窄窗时图标组整组折到第二行，而不是滚进看不见的横向滚动区 */
-  flex: 0 0 auto; min-height: 54px; display: flex; flex-wrap: wrap; align-items: center;
-  gap: 12px; row-gap: 5px; padding: 6px 12px; border-bottom: 1px solid var(--line-strong); position: relative;
+  /* 身份窄而高（三行），播放宽而矮，同排互补；不为播放单占一行，省下一条纵向空间。
+     窄窗时折行，不滚进看不见的横向区 */
+  flex: 0 0 auto; min-height: 0; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 12px; row-gap: 4px; padding: 6px 12px 7px;
+  border-bottom: 1px solid var(--line-strong); position: relative;
 }
 .fy-show-head:after {
   content: ""; position: absolute; left: 12px; right: 12px; bottom: 3px; height: 1px; background: var(--line-weak);
@@ -6859,26 +7251,37 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
 }
-.fy-show-transport { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
-.fy-show-transport .tbtn {
-  border: 1px solid var(--line); background: var(--paper); color: var(--muted);
-  font: 9px var(--font-monospace, monospace); height: 22px; min-width: 22px; padding: 0 5px;
+.fy-show-transport { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-start; gap: 4px; }
+.fy-show-transport .tb-k { font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; }
+.fy-show-transport .tb-inline {
+  width: 44px; height: 18px; padding: 0 3px; border: 1px solid var(--line); border-radius: 3px;
+  background: var(--paper); color: var(--ink); font: 8px var(--font-monospace, monospace);
 }
-.fy-show-transport .tbtn:hover { border-color: var(--line-strong); color: var(--ink); }
-.fy-show-transport .tbtn.play {
-  width: 30px; height: 30px; border-color: var(--accent); color: var(--accent); font-size: 11px;
+.fy-show-transport .tb-inline:focus { outline: none; border-color: var(--accent); }
+/* 演出册筛选：住在头部空档里（紧邻右侧动作组），只过滤左栏的行。
+   窄窗可缩到 76px，再窄就整块折行——不压扁输入框。 */
+.fy-show-filter {
+  position: relative; display: flex; align-items: center;
+  flex: 0 1 190px; min-width: 76px; margin-left: auto;
 }
-.fy-show-transport .tbtn.play:hover { background: var(--accent); color: var(--paper); }
-.fy-show-transport .tbtn.small { font-size: 8px; height: 20px; }
-.fy-show-transport .tbtn.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.fy-show-transport .clock { display: flex; flex-direction: column; gap: 0; margin: 0 7px; min-width: 112px; }
-.fy-show-transport .clock .c { font: 600 11px var(--font-monospace, monospace); }
-.fy-show-transport .clock .c small { font-weight: 400; color: var(--muted); font-size: 9px; }
-.fy-show-transport .clock .y { font: 8px var(--font-monospace, monospace); color: var(--muted); white-space: nowrap; }
-.fy-show-transport .clock .y .tb-inline { width: 44px; height: 17px; padding: 0 3px; border: 1px solid var(--line); border-radius: 3px; background: var(--paper); color: var(--ink); font: 8px var(--font-monospace, monospace); }
-.fy-show-transport .clock .y .tb-inline:focus { outline: none; border-color: var(--accent); }
-.fy-show-transport .clock .y b { color: var(--hot); font-weight: 600; }
-.fy-show-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; }
+.fy-show-filter .fin {
+  width: 100%; height: 22px; padding: 0 18px 0 7px;
+  border: 1px solid var(--line); border-radius: 3px;
+  background: var(--paper); color: var(--ink);
+  font: 9px var(--font-monospace, monospace);
+}
+.fy-show-filter .fin:focus { outline: none; border-color: var(--accent); }
+.fy-show-filter .fin::placeholder { color: var(--faint); }
+.fy-show-filter .fx {
+  position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 14px; padding: 0; border: 0; background: transparent;
+  color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer;
+}
+.fy-show-filter .fx:hover { color: var(--ink); }
+.fy-show-filter.is-empty .fx { display: none; }
+.fy-show-pl .row.is-filtered { display: none; }
+.fy-pl-nohit { padding: 10px 10px 0; font-size: 9px; color: var(--muted); }
+.fy-show-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; margin-left: 10px; }
 .fy-show-actions .abtn {
   border: 1px solid transparent; background: transparent; color: var(--muted);
   font: 9px var(--font-monospace, monospace); height: 22px; padding: 0 5px;
@@ -6895,7 +7298,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   background-image: radial-gradient(color-mix(in srgb, var(--accent) 7%, transparent) 0.5px, transparent 0.5px);
   background-size: 3px 3px;
 }
-.fy-show-score { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--paper); overflow: hidden; }
+.fy-show-score { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; background: var(--paper); overflow: hidden; }
 .fy-show-rail { flex: 0 0 266px; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-strong); }
 /* 演出册 ↔ 谱面 的分界线：左右拖调宽度，拉到最窄只剩层号 */
 .fy-show-split { flex: 0 0 6px; margin: 0 -3px; cursor: col-resize; position: relative; z-index: 4; }
@@ -7010,6 +7413,9 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .chip:after { content: ""; position: absolute; left: 50%; bottom: -3px; transform: translateX(-50%); border: 3px solid transparent; border-top-color: var(--hot); }
 .fy-show-score .rail-empty { font: 7.5px var(--font-monospace, monospace); color: var(--faint); padding: 4px 6px; }
 .fy-show-score .rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+/* 未选演出：谱面只剩一张空态卡，居中放，不画标尺 */
+.fy-show-score.is-idle .inner { display: flex; align-items: center; justify-content: center; min-height: 100%; }
+.fy-show-score.is-idle .empty.is-card { padding: 0 18px; }
 .fy-show-score .rows::-webkit-scrollbar { width: 7px; }
 .fy-show-score .rows::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--paper); }
 .fy-show-score .inner { position: relative; min-height: 100%; }
@@ -7147,6 +7553,12 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 }
 .fy-show-score .bar:hover { background: color-mix(in srgb, var(--c) 16%, var(--paper)); z-index: 3; }
 .fy-show-score .bar.sel { outline: 1.5px solid var(--hot); outline-offset: 1px; background: color-mix(in srgb, var(--c) 17%, var(--paper)); z-index: 4; }
+/* Shift 多选：虚线描边区别于单选实线 */
+.fy-show-score .bar.is-multisel { outline: 1.5px dashed var(--accent); outline-offset: 1px; z-index: 4; }
+.fy-show-score .fy-marquee {
+  position: absolute; z-index: 20; pointer-events: none;
+  border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
 .fy-show-score .bar.live { background: color-mix(in srgb, var(--c) 19%, var(--paper)); }
 .fy-show-score .bar.live:after { content: ""; position: absolute; right: 3px; top: 3px; width: 3px; height: 3px; border-radius: 50%; background: var(--c); }
 .fy-show-score .bar.dim { opacity: 0.32; }
@@ -7154,6 +7566,12 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .drag-layer { position: absolute; inset: 0; pointer-events: none; z-index: 9; overflow: visible; }
 .fy-show-score .drag-layer .bar { position: absolute; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
 .fy-show-score .bar.dragging { cursor: grabbing; }
+/* 换轨撞到已有条：红色禁落位，松手弹回 */
+.fy-show-score .bar.dragging.is-collide {
+  outline: 2px solid var(--red, #a32d2d); outline-offset: 1px;
+  background: color-mix(in srgb, var(--red, #a32d2d) 20%, var(--paper));
+}
+.fy-show-score .bar.dragging.is-collide .lb { color: var(--red, #a32d2d); }
 /* 落位框：只说「松手会落到哪一层、哪段时间」 */
 .fy-show-score .bar.ghost {
   border: 1.5px dashed var(--c); background: color-mix(in srgb, var(--c) 8%, transparent);
@@ -7177,12 +7595,12 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .bar.route { border-top-style: dashed; border-right-style: dashed; border-bottom-style: dashed; }
 .fy-show-score .bar.text { border-top-style: dotted; border-bottom-style: dotted; background: color-mix(in srgb, var(--c) 7%, var(--paper)); }
 .fy-show-score .bar .lb {
-  position: absolute; left: 46px; top: 50%; transform: translateY(-50%); right: 6px; font-size: 9px; line-height: 1.2;
+  position: absolute; left: 58px; top: 50%; transform: translateY(-50%); right: 6px; font-size: 9px; line-height: 1.2;
   color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
 }
 .fy-show-score .bar .lb em { font: 7px var(--font-monospace, monospace); font-style: normal; color: var(--muted); margin-left: 4px; }
 .fy-show-score .bar.sel .lb { color: var(--accent); }
-.fy-show-score .bar .hd { position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize; opacity: 0; background: color-mix(in srgb, var(--c) 22%, transparent); }
+.fy-show-score .bar .hd { position: absolute; top: 0; bottom: 0; width: 10px; cursor: ew-resize; opacity: 0; background: color-mix(in srgb, var(--c) 22%, transparent); z-index: 3; }
 .fy-show-score .bar .hd.l { left: 0; } .fy-show-score .bar .hd.r { right: 0; }
 .fy-show-score .bar:hover .hd, .fy-show-score .bar.sel .hd { opacity: 1; }
 
@@ -7303,6 +7721,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-rail .curve .garea { fill: color-mix(in srgb, var(--accent) 8%, transparent); }
 .fy-show-rail .curve .gpath { fill: none; stroke: var(--accent); stroke-width: 1.3; vector-effect: non-scaling-stroke; }
 .fy-show-rail .curve .gplay { stroke: var(--hot); stroke-width: 1; stroke-dasharray: 2 2; }
+.fy-show-rail .curve .gother { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 1 3; opacity: 0.55; }
 .fy-show-rail .curve .gk { fill: var(--paper); stroke: var(--hot); stroke-width: 1.2; }
 .fy-show-rail .curve .gk.on { fill: var(--hot); }
 .fy-show-rail .curve .gkh { fill: transparent; cursor: ns-resize; }
@@ -7326,6 +7745,10 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-rail .b.pri { color: var(--accent); border-color: var(--line-strong); }
 .fy-show-rail .b.pri:hover { background: var(--accent); color: var(--paper); }
 .fy-show-rail .b:disabled { opacity: 0.35; }
+.fy-show-rail .kfbatch { align-items: center; }
+.fy-show-rail .kfshift { display: inline-flex; align-items: center; gap: 2px; font: 7.5px var(--font-monospace, monospace); color: var(--faint); }
+.fy-show-rail .kfshift input { width: 34px; height: 16px; padding: 0 2px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font: 7.5px var(--font-monospace, monospace); }
+.fy-show-rail .kfshift input:focus { outline: none; border-color: var(--accent); }
 .fy-show-rail .camlist { display: flex; flex-direction: column; gap: 1px; }
 .fy-show-rail .camrow { display: grid; grid-template-columns: 52px 42px minmax(0, 1fr); gap: 4px; padding: 2px 3px; font: 7.5px var(--font-monospace, monospace); color: var(--muted); border-bottom: 1px dotted var(--line); cursor: pointer; }
 .fy-show-rail .camrow:hover { background: var(--paper); }
@@ -7349,13 +7772,12 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-pl :is(.head span, .head .n, .row .no, .row .meta, .row-play, .row-more, .colophon span, .new),
 .fy-show-rail :is(.tabs button, .tabs button span, .cats button, .search, .search input, .ins-head .code, .ins-head .kind, .ins-sec .k, .ins-sec .k .r, .tiny, .warn, .warn b, .mat .sub, .hint, .ease span, .tstrip, .tstrip .dur, .tstrip input, .vrow, .vrow .u, .vrow .selinfo, .camrow, .cempty, .kv, .kv b, .tips, .tips code, .src, .b, .b.pri, .prop, .slider span, .grip, .rail-empty),
 .fy-show-id :is(.kicker, .kicker em, .tag, .note),
-.fy-show-transport :is(.clock .y, .clock .c small, .tbtn.small),
+.fy-show-transport .tb-k,
 .fy-show-foot { font-size: var(--fs-info); }
 
 .fy-show-score :is(.trkgrp .gnm, .bar .lb, .cell b, .cell .live, .corner .span, .corner .fit, .chip),
 .fy-show-pl :is(.head b, .row .time),
 .fy-show-rail :is(.mat .nm),
-.fy-show-transport :is(.tbtn),
 .fy-show-actions :is(.abtn) { font-size: var(--fs-label); }
 
 .fy-show-score .trk .nm { font-size: var(--fs-name); line-height: 1.2; }
@@ -7383,7 +7805,6 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
   .fy-show { --trkw: 136px; }
   .fy-show-pl { flex-basis: 170px; }
   .fy-show-rail { flex-basis: 232px; }
-  .fy-show-transport .clock { min-width: 96px; margin: 0 3px; }
   .fy-show-actions .abtn.text { display: none; }
 }
 @media (max-width: 880px) {
@@ -7408,6 +7829,11 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-year-input:focus {
   border-color: var(--interactive-accent);
   outline: none;
+}
+/* 时间条里的年份框：沿用基础样式，仅字居中 + 染强调蓝 */
+.fangyu-view .fy-timebar .fy-year-input {
+  text-align: center;
+  color: var(--fy-accent);
 }
 .fy-year-input::placeholder {
   color: var(--text-faint);
@@ -7552,40 +7978,6 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 }
 .fy-show-id .tag:hover { background: color-mix(in srgb, var(--hot) 10%, transparent); }
 .fy-show-id .tag:disabled { opacity: 0.35; cursor: default; }
-
-.fy-show-transport .tgrp {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex: 0 0 auto;
-}
-.fy-show-transport .tgrp.playgrp {
-  padding: 1px 2px;
-  border: 1px solid var(--line);
-  background: var(--paper);
-}
-.fy-show-transport .tgrp.playgrp .tbtn {
-  border-color: transparent;
-  background: transparent;
-}
-.fy-show-transport .tgrp.playgrp .tbtn:hover {
-  border-color: var(--line);
-  background: var(--panel);
-}
-.fy-show-transport .tgrp.playgrp .tbtn.play {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-}
-.fy-show-transport .tbtn.step {
-  font-size: 14px;
-  line-height: 1;
-  padding: 0 3px;
-}
-.fy-show-transport .tgrp.optgrp {
-  margin-left: 5px;
-  padding-left: 7px;
-  border-left: 1px solid var(--line-strong);
-}
 
 .fy-show-editleft,
 .fy-show-editright {
@@ -7754,7 +8146,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .trk.locked .bar,
 .fy-show-score .trk.locked .kf { cursor: default; }
 .fy-show-score .bar .clip-eye {
-  position: absolute; left: 2px; top: 50%; transform: translateY(-50%); z-index: 2;
+  position: absolute; left: 11px; top: 50%; transform: translateY(-50%); z-index: 2;
   width: 15px; height: 15px; padding: 0; border: 0; background: transparent;
   color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center;
 }
@@ -7762,7 +8154,7 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-show-score .bar .clip-eye svg { width: 12px; height: 12px; }
 .fy-show-score .bar .clip-thumb {
   position: absolute;
-  left: 18px;
+  left: 27px;
   top: 0;
   width: 28px;
   height: 38px;
@@ -7827,15 +8219,8 @@ body.theme-dark .fangyu-view .fy-show { box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.
 .fy-tx-edit .th.e { right: -5px; top: 50%; margin-top: -11px; width: 7px; height: 22px; cursor: ew-resize; }
 
 /* ---------- 预置素材包浏览器 ---------- */
-.modal.fy-preset-modal,
-.modal.fy-preset-intro {
-  --fy-preset-accent: #8c6d4f;
-}
-body.theme-dark .modal.fy-preset-modal,
-body.theme-dark .modal.fy-preset-intro {
-  --fy-preset-accent: #c9a97a;
-}
 .modal.fy-preset-modal {
+  --fy-preset-accent: #8c6d4f;
   width: min(940px, 94vw);
 }
 .fy-preset-modal .modal-content {
@@ -8035,7 +8420,6 @@ body.theme-dark .modal.fy-preset-intro {
   color: #fff;
   font-weight: 600;
 }
-body.theme-dark .fy-preset-btn.is-primary { color: #1f1a14; }
 .fy-preset-btn.is-primary:hover { filter: brightness(1.06); }
 .fy-preset-btn:disabled { opacity: 0.55; cursor: default; }
 .fy-preset-empty {
@@ -8046,16 +8430,6 @@ body.theme-dark .fy-preset-btn.is-primary { color: #1f1a14; }
   border: 1px dashed var(--background-modifier-border);
   border-radius: 6px;
 }
-.modal.fy-preset-intro { width: min(460px, 92vw); }
-.fy-preset-intro .modal-content { padding: 20px; }
-.fy-preset-intro .kicker {
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: var(--text-muted);
-}
-.fy-preset-intro h2 { margin: 6px 0 8px; font-size: 20px; }
-.fy-preset-intro .desc { margin: 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.7; }
-.fy-preset-intro-bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 @media (max-width: 780px) {
   .fy-preset-bodygrid { grid-template-columns: 1fr; }
   .fy-preset-list { max-height: 180px; }
@@ -8179,50 +8553,6 @@ body.theme-dark .fy-preset-btn.is-primary { color: #1f1a14; }
   color: var(--text-faint);
 }
 
-/* 全库且没有任何地点时的起步卡 */
-.fy-empty-cta {
-  position: absolute;
-  left: 50%;
-  top: 43%;
-  transform: translate(-50%, -50%);
-  width: min(390px, calc(100% - 40px));
-  padding: 18px 20px 16px;
-  z-index: 8;
-  background: var(--fy-paper);
-  border: 1px solid var(--fy-line-strong);
-  box-shadow: 5px 7px 0 color-mix(in srgb, var(--fy-ink) 14%, transparent);
-  pointer-events: auto;
-}
-.fy-empty-cta.is-hidden { display: none; }
-.fy-empty-cta .k {
-  font: 8px var(--font-monospace, monospace);
-  letter-spacing: .15em;
-  color: var(--fy-accent);
-}
-.fy-empty-cta .t {
-  margin-top: 8px;
-  font: 600 20px/1.3 var(--serif, "Songti SC", "Noto Serif SC", serif);
-  color: var(--fy-ink);
-}
-.fy-empty-cta .b {
-  margin-top: 7px;
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--fy-dim);
-}
-.fy-empty-cta .a { display: flex; gap: 8px; margin-top: 14px; }
-.fy-empty-cta .a .eb {
-  font: 10px var(--font-monospace, monospace);
-  padding: 6px 10px;
-  border: 1px solid var(--fy-line-strong);
-  background: transparent;
-  color: var(--fy-dim);
-  cursor: pointer;
-}
-.fy-empty-cta .a .eb:hover { border-color: var(--fy-accent); color: var(--fy-accent); }
-.fy-empty-cta .a .eb.pri { border-color: var(--fy-accent); color: var(--fy-accent); }
-.fy-empty-cta .a .eb.pri:hover { background: color-mix(in srgb, var(--fy-accent) 7%, transparent); }
-
 /* ---------- 术语小注（? 即点即释） ---------- */
 .fy-term {
   width: 14px;
@@ -8318,217 +8648,6 @@ body.theme-dark .fy-preset-btn.is-primary { color: #1f1a14; }
   color: var(--fy-faint, var(--text-faint));
 }
 .fy-show .fy-term { height: 14px; min-height: 14px; }
-
-/* ---------- 故事板（演出台第二视图） ---------- */
-.fy-viewseg {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  border: 1px solid var(--fy-line);
-  background: var(--fy-paper);
-}
-.fy-viewseg .vseg {
-  height: 22px;
-  min-height: 22px;
-  padding: 0 7px;
-  border: 0;
-  background: transparent;
-  color: var(--fy-dim);
-  font: 8.5px var(--font-monospace, monospace);
-  letter-spacing: 0.04em;
-}
-.fy-viewseg .vseg + .vseg { border-left: 1px solid var(--fy-line); }
-.fy-viewseg .vseg:hover:not(.on) { color: var(--fy-ink); background: var(--fy-panel); }
-.fy-viewseg .vseg.on { background: var(--fy-accent); color: var(--fy-paper); }
-
-.fy-show-board {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--paper);
-  overflow: hidden;
-}
-.fy-show-board .board-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  font: 8px var(--font-monospace, monospace);
-  color: var(--muted);
-}
-.fy-show-board .board-head .k { color: var(--accent); letter-spacing: 0.14em; }
-.fy-show-board .board-head .n { color: var(--ink); }
-.fy-show-board .board-head .hint { color: var(--faint); }
-.fy-show-board .board-step { flex: 0 0 auto; display: inline-flex; gap: 4px; }
-.fy-show-board .board-step button {
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  background: transparent;
-  color: var(--muted);
-  font: 8px var(--font-monospace, monospace);
-  cursor: pointer;
-}
-.fy-show-board .board-step button:hover { border-color: var(--accent); color: var(--accent); }
-.fy-show-board .board-head .yr { margin-left: auto; color: var(--hot); font-weight: 600; }
-.fy-show-board .board-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 12px 14px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  scrollbar-width: thin;
-}
-.fy-show-board .board-list::-webkit-scrollbar { width: 7px; }
-.fy-show-board .board-list::-webkit-scrollbar-thumb { background: var(--line-strong); border: 2px solid var(--paper); }
-.fy-show.is-board-dragging .fy-show-board .board-list { cursor: grabbing; }
-.fy-board-card {
-  position: relative;
-  display: flex;
-  gap: 10px;
-  padding: 9px 11px 8px 9px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--paper) 92%, var(--panel));
-  color: var(--ink);
-  cursor: grab;
-  user-select: none;
-}
-.fy-board-card:hover { border-color: var(--line-strong); background: var(--panel); }
-.fy-board-card.is-on {
-  border-color: var(--accent);
-  box-shadow: inset 3px 0 0 var(--accent);
-  background: color-mix(in srgb, var(--accent) 4%, var(--paper));
-}
-.fy-board-card.is-live { border-right-color: var(--hot); }
-.fy-board-card.is-live .idx { color: var(--hot); }
-.fy-board-card.is-drag-src { opacity: 0.28; }
-.fy-board-card.is-drop {
-  outline: 1px dashed var(--accent);
-  outline-offset: 2px;
-  border-color: var(--accent);
-}
-.fy-board-card .idx {
-  flex: 0 0 22px;
-  padding-top: 2px;
-  color: var(--accent);
-  font: 9px var(--font-monospace, monospace);
-  letter-spacing: 0.04em;
-}
-.fy-board-card .body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.fy-board-card .row1 { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.fy-board-card .txt {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-family: var(--serif);
-  font-size: 15px;
-  line-height: 1.35;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fy-board-card .dur { flex: 0 0 auto; font: 8px var(--font-monospace, monospace); color: var(--faint); }
-.fy-board-card .meta { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font: 7.5px var(--font-monospace, monospace); color: var(--muted); }
-.fy-board-card .meta .time { color: var(--hot); }
-.fy-board-card .meta .ly { color: var(--faint); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fy-board-card .meta .tags { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: 2px; }
-.fy-board-card .meta .tags .tag {
-  font: 7.5px var(--font-monospace, monospace);
-  padding: 0 5px;
-  line-height: 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
-  color: var(--accent);
-  white-space: nowrap;
-}
-.fy-board-card .meta .tags .tag.route { color: var(--route); border-color: color-mix(in srgb, var(--route) 34%, var(--line)); }
-.fy-board-card .meta .tags .none, .fy-board-card .meta .tags .more { font: 7.5px var(--font-monospace, monospace); color: var(--faint); }
-.fy-board-card .spanbar {
-  position: relative;
-  height: 16px;
-  margin-top: 1px;
-  cursor: ew-resize;
-}
-.fy-board-card .spanbar:before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 7px;
-  height: 1px;
-  background: var(--line-weak);
-}
-.fy-board-card .spanbar .fill {
-  position: absolute;
-  top: 5px;
-  height: 5px;
-  background: color-mix(in srgb, var(--accent) 52%, transparent);
-}
-.fy-board-card .spanbar .h {
-  position: absolute;
-  top: 3px;
-  width: 7px;
-  height: 11px;
-  margin-left: -3.5px;
-  background: var(--paper);
-  border: 1px solid var(--accent);
-  cursor: ew-resize;
-}
-.fy-board-card .spanbar .h:hover, .fy-board-card .spanbar .h:active { background: var(--accent); }
-.fy-board-card .grip { flex: 0 0 auto; align-self: center; color: var(--faint); font-size: 13px; cursor: grab; }
-.fy-board-ghost {
-  position: fixed;
-  z-index: 9990;
-  pointer-events: none;
-  opacity: 0.94;
-  background: var(--paper);
-  border: 1px solid var(--accent);
-  box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.18);
-}
-body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); }
-.fy-show-board .board-empty {
-  margin: auto;
-  width: min(420px, calc(100% - 40px));
-  padding: 6px 4px 40px;
-  color: var(--ink);
-}
-.fy-show-board .board-empty .k { font: 8px var(--font-monospace, monospace); letter-spacing: 0.15em; color: var(--accent); }
-.fy-show-board .board-empty .t {
-  margin-top: 8px;
-  font: 600 20px/1.3 var(--serif);
-  color: var(--ink);
-}
-.fy-show-board .board-empty .b { margin-top: 7px; font-size: 12px; line-height: 1.65; color: var(--muted); }
-.fy-show-board .board-empty .a { display: flex; gap: 8px; margin-top: 14px; }
-.fy-show-board .board-empty .a .eb {
-  font: 10px var(--font-monospace, monospace);
-  padding: 6px 10px;
-  border: 1px solid var(--line-strong);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.fy-show-board .board-empty .a .eb:hover { border-color: var(--accent); color: var(--accent); }
-.fy-show-board .board-empty .a .eb.pri { border-color: var(--accent); color: var(--accent); }
-.fy-show-board .board-empty .a .eb.pri:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.fy-show-board .board-tail {
-  padding: 6px 0 2px;
-  text-align: center;
-  font: 8px var(--font-monospace, monospace);
-  letter-spacing: 0.12em;
-  color: var(--faint);
-}
-.fy-show-board .board-head .warn { color: var(--hot); border: 1px solid color-mix(in srgb, var(--hot) 45%, var(--line)); padding: 1px 5px; }
-.fy-board-card.is-outside { border-style: dashed; }
-.fy-board-card .meta .out { color: var(--hot); border: 1px solid color-mix(in srgb, var(--hot) 45%, var(--line)); padding: 0 4px; line-height: 12px; }
 
 /* ---------- 新建故事向导 ---------- */
 .fy-wz-modal {
@@ -8801,10 +8920,11 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
 .fy-timebar.is-ranging .fy-range { pointer-events: none; }
 .fy-timebar.is-ranging .fy-range::-webkit-slider-thumb { opacity: 0; }
 .fy-timebar.is-ranging .fy-range::-moz-range-thumb { opacity: 0; }
+/* 区间激活：跟旁边的演出台一致——实心蓝底 + 反白字，不加符号 */
 .fy-timebar .fy-time-rangebtn.is-on {
-  color: var(--fy-accent);
-  border-color: var(--fy-accent);
-  background: color-mix(in srgb, var(--fy-accent) 8%, var(--fy-paper));
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  border-color: var(--interactive-accent);
 }
 
 /* ---------- 视图书签弹窗 ---------- */
@@ -8895,7 +9015,6 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
 }
 .fy-present-hud .ph-exit:hover { border-color: var(--hot); color: var(--hot); }
 .fy-present-hud .ph-vol input { margin: 0; }
-.fangyu-view.is-showmode .fy-timebar .fy-time-all,
 .fangyu-view.is-showmode .fy-timebar .fy-time-rangebtn,
 .fangyu-view.is-showmode .fy-timebar .fy-time-tracks { display: none; }
 .fangyu-view.is-showmode .fy-actbar { display: none !important; }
@@ -8945,9 +9064,6 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
 @media (prefers-contrast: more) {
   .fangyu-view {
     --fy-faint: #656e80;
-  }
-  body.theme-dark .fangyu-view {
-    --fy-faint: #aab1b8;
   }
 }
 @media (forced-colors: active) {
@@ -9031,54 +9147,11 @@ body.theme-dark .fy-board-ghost { box-shadow: 5px 8px 22px rgba(0, 0, 0, 0.55); 
 
 }
 
-body.theme-dark .fangyu-view,
-body.theme-dark .fy-dock-overlay,
-body.theme-dark .fangyu-modal {
-  --fy-paper-0: #15181d;
-  --fy-paper-1: #1a1e24;
-  --fy-paper-2: #20252b;
-  --fy-paper-3: #252b32;
-  --fy-well: #0f1217;
-  --fy-line: #343b44;
-  --fy-line-strong: rgba(141, 177, 200, 0.42);
-  --fy-line-weak: #262c33;
-  --fy-hover: rgba(141, 177, 200, 0.09);
-  --fy-sel: rgba(141, 177, 200, 0.15);
-  --fy-paper: var(--fy-paper-0);
-  --fy-panel: var(--fy-paper-1);
-  --fy-panel-2: var(--fy-paper-2);
-  --fy-slot: var(--fy-well);
-  --fy-slot-inset: rgba(0, 0, 0, 0.5);
-  --fy-sh-dock: -7px 18px 40px rgba(0, 0, 0, 0.36), -3px 3px 7px rgba(0, 0, 0, 0.44);
-  --fy-sh-fly: -10px 28px 60px rgba(0, 0, 0, 0.42), -5px 4px 9px rgba(0, 0, 0, 0.5);
-  --fy-edge-hi: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset -1px 0 0 rgba(255, 255, 255, 0.045);
-  --fy-edge-lo: inset 0 -1px 0 rgba(0, 0, 0, 0.34), inset 1px 0 0 rgba(0, 0, 0, 0.24);
-  --fy-fold: rgba(141, 177, 200, 0.045);
-  --fy-watermark: rgba(141, 177, 200, 0.05);
-}
-body.theme-dark .fangyu-view,
-body.theme-dark .fy-dock-overlay,
-body.theme-dark .fangyu-modal {
-
-
-
-
-  --background-primary: var(--fy-paper-0);
-  --background-primary-alt: var(--fy-paper-2);
-  --background-secondary: var(--fy-paper-1);
-  --background-secondary-alt: var(--fy-paper-2);
-  --background-modifier-form-field: #20242a;
-  --text-on-accent: #12181c;
-}
-
 /* ---- 表面 1：顶栏（纸 1，平放，不投影） ---- */
 .fangyu-view .fy-statusbar {
   background: var(--fy-paper-1);
   border-bottom: 1px solid var(--fy-line-strong);
   box-shadow: inset 0 1px 0 var(--fy-load-sheen);
-}
-body.theme-dark .fangyu-view .fy-statusbar {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .fangyu-view .fy-statusbar .fy-chip {
   font-size: 11px;
@@ -9097,9 +9170,6 @@ body.theme-dark .fangyu-view .fy-statusbar {
 .fangyu-view .fy-toolrail {
   background: var(--fy-paper-1);
   box-shadow: inset 1px 0 0 var(--fy-line), inset 0 1px 0 rgba(255, 255, 255, 0.5);
-}
-body.theme-dark .fangyu-view .fy-toolrail {
-  box-shadow: inset 1px 0 0 var(--fy-line), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .fangyu-view .fy-toolrail .fy-rt {
   border-radius: 2px;
@@ -9183,17 +9253,13 @@ body.theme-dark .fangyu-view .fy-toolrail {
   border-top: 1px solid var(--fy-line-strong);
   box-shadow: inset 0 4px 9px var(--fy-slot-inset), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
 }
-body.theme-dark .fangyu-view .fy-show {
-  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
-}
 
 
 /* =====================================================================
    纸墨 × 档案 · 光影纵深（2026-11-04 定稿）
-   已验证浅色 / 夜版；只作用于 .fangyu-view 与 .fy-dock-overlay。
+   只作用于 .fangyu-view 与 .fy-dock-overlay。
    ===================================================================== */
-/* 纸墨 × 档案 · 纵深（定稿）· 浅色 + 夜版 */
-/* ---- 浅色 ---- */
+/* 纸墨 × 档案 · 纵深（定稿） */
 .fangyu-view .fy-flywin,
 .fy-dock-overlay .fy-flywin {
   background: var(--fy-paper-2);
@@ -9291,64 +9357,6 @@ body.theme-dark .fangyu-view .fy-show {
   box-shadow: inset 0 4px 9px var(--fy-slot-inset), inset 0 -1px 0 rgba(255, 255, 255, 0.45);
 }
 
-/* ---- 夜版 ---- */
-body.theme-dark .fangyu-view .fy-flywin,
-body.theme-dark .fy-dock-overlay .fy-flywin {
-  background: #20252b;
-  border-color: rgba(141, 177, 200, 0.42);
-  box-shadow: -10px 28px 60px rgba(0, 0, 0, 0.42), -5px 4px 9px rgba(0, 0, 0, 0.5);
-}
-body.theme-dark .fangyu-view .fy-flywin .fy-flybody,
-body.theme-dark .fy-dock-overlay .fy-flywin .fy-flybody {
-  background: #0f1217;
-  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.5);
-}
-body.theme-dark .fangyu-view .fy-layer-row,
-body.theme-dark .fy-dock-overlay .fy-layer-row {
-  background: rgba(21, 24, 29, 0.72);
-  border-color: rgba(141, 177, 200, 0.42);
-}
-body.theme-dark .fangyu-view .fy-layer-row.is-sel,
-body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel {
-  background: color-mix(in srgb, var(--fy-accent-solid) 10%, #15181d);
-  border-color: rgba(141, 177, 200, 0.42);
-}
-body.theme-dark .fangyu-view .fy-flywin .fy-flytab.on,
-body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytab.on,
-body.theme-dark .fangyu-view .fy-flywin .fy-flytabs.is-single .fy-flytab.on,
-body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs.is-single .fy-flytab.on {
-  background: var(--fy-accent-solid);
-  color: #12181c;
-}
-body.theme-dark .fangyu-view .fy-statusbar {
-  background: #1a1e24;
-  border-bottom-color: rgba(141, 177, 200, 0.42);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-body.theme-dark .fangyu-view .fy-statusbar .fy-chip {
-  background: #20252b;
-  border-color: #343b44;
-  color: #a7adb4;
-}
-body.theme-dark .fangyu-view .fy-statusbar .fy-sb-zone {
-  border-left-color: rgba(141, 177, 200, 0.28);
-  color: var(--fy-accent-solid);
-}
-body.theme-dark .fangyu-view .fy-toolrail {
-  background: #1a1e24;
-  box-shadow: inset 1px 0 0 #343b44, inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-body.theme-dark .fangyu-view .fy-toolrail .fy-rt.is-cur {
-  background: rgba(141, 177, 200, 0.12);
-  color: var(--fy-accent-solid);
-  box-shadow: inset 2px 0 0 var(--fy-accent-solid);
-}
-body.theme-dark .fangyu-view .fy-dockpanel {
-  background: #1a1e24;
-  border-left-color: rgba(141, 177, 200, 0.42);
-  box-shadow: -7px 18px 40px rgba(0, 0, 0, 0.36), -3px 3px 7px rgba(0, 0, 0, 0.44);
-}
-
 /* 展开坞的图签条 / 页签 / 面板卡：同一套卷宗语言 */
 .fangyu-view .fy-exhead {
   background: var(--fy-paper-1);
@@ -9377,27 +9385,6 @@ body.theme-dark .fangyu-view .fy-dockpanel {
 .fangyu-view .fy-expanel .fy-toolbody {
   background: var(--fy-paper-2);
 }
-body.theme-dark .fangyu-view .fy-exhead {
-  background: #1a1e24;
-  border-bottom-color: rgba(141, 177, 200, 0.42);
-}
-body.theme-dark .fangyu-view .fy-exhead-title {
-  color: #a7adb4;
-}
-body.theme-dark .fangyu-view .fy-extab {
-  color: #a7adb4;
-}
-body.theme-dark .fangyu-view .fy-extab.on {
-  background: var(--fy-accent-solid);
-  color: #12181c;
-}
-body.theme-dark .fangyu-view .fy-expanel {
-  background: #20252b;
-  border-color: rgba(141, 177, 200, 0.42);
-}
-body.theme-dark .fangyu-view .fy-expanel .fy-toolbody {
-  background: #20252b;
-}
 
 /* ---- 卷宗结构 02：右坞书脊 ---- */
 /* 展开态 Dock 的左侧装订条：13px，三孔。只给展开坞，不贴到浮窗上 */
@@ -9424,69 +9411,11 @@ body.theme-dark .fangyu-view .fy-expanel .fy-toolbody {
   border-right: 1px solid var(--fy-line);
   pointer-events: none;
 }
-body.theme-dark .fangyu-view .fy-dockpanel {
-  --fy-spine-dot: rgba(141, 177, 200, 0.35);
-}
-body.theme-dark .fangyu-view .fy-dockpanel::before {
-  background-color: #1a1e24;
-  border-right-color: rgba(141, 177, 200, 0.42);
-}
-body.theme-dark .fangyu-view .fy-dockhead {
-  background: #1a1e24;
-}
-body.theme-dark .fangyu-view .fy-dockbody {
-  background: #0f1217;
-  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.5);
-}
-body.theme-dark .fangyu-view .fy-show {
-  background: #0f1217;
-  border-top-color: rgba(141, 177, 200, 0.42);
-  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
-}
 
 /* ---- 演出台内部 ----
-   2026-11-05 色值审计 B：这一段原先把 9 个短名全部硬写（浅 9 条 + 夜 9 条），
-   而 L6207 的 `.fy-show` 别名块本来就是从 --fy-* 派生的 —— 字面量只是把派生盖住。
-   实测：夜版 9 条与全局令牌一字不差、浅色 8 条也是同值，所以整块删除 = 零观感变化，
-   并且 --muted 顺带并到 --fy-dim（#5b6472 → #5a6478，ΔL* +0.14，肉眼不可辨）。
-   唯一留下的是浅色的 --panel：它当时取的是凹槽档 #eceee7(=--fy-well)，
-   而夜版那条取的是外壳档 #1a1e24(=--fy-panel) —— 同一属性两主题差一档。
-   ⚠ 这条差档必须**分主题写**：只给浅色留 var(--fy-well) 而不补夜版，
-   夜版的演出册/时间尺/panbar/册底会一起掉到 #0f1217（真机普查抓到过这个回归）。
-   要「内部比外壳深一档」就把夜版也改成 var(--fy-well)（观感会变深，需重拍对比）；
-   要「与外壳同档」就删掉浅色那行（#eceee7 → #f7f7f2，ΔL* 3.33 看得出）。待用户定。 */
+   短名统一从 --fy-* 派生，避免硬编码颜色盖住令牌。 */
 .fangyu-view .fy-show {
   --panel: var(--fy-well);
-}
-body.theme-dark .fangyu-view .fy-show {
-  /* 夜版维持外壳档，与删除字面量块之前的观感一致 */
-  --panel: var(--fy-panel);
-}
-
-/* ---- 起步卡：从硬偏移换成软纸层 ---- */
-.fangyu-view .fy-empty-cta {
-  background: var(--fy-paper-2);
-  border-color: var(--fy-line-strong);
-  box-shadow: -10px 24px 50px var(--fy-slot-inset), -4px 4px 8px rgba(30, 26, 18, 0.12);
-}
-.fangyu-view .fy-empty-cta .k { color: var(--fy-accent); }
-.fangyu-view .fy-empty-cta .t { color: var(--fy-ink); }
-.fangyu-view .fy-empty-cta .b { color: #5b6472; }
-.fangyu-view .fy-empty-cta .a .eb {
-  color: #5b6472;
-  border-color: var(--fy-line-strong);
-}
-body.theme-dark .fangyu-view .fy-empty-cta {
-  background: #20252b;
-  border-color: rgba(141, 177, 200, 0.42);
-  box-shadow: -10px 24px 50px rgba(0, 0, 0, 0.42), -4px 4px 8px rgba(0, 0, 0, 0.5);
-}
-body.theme-dark .fangyu-view .fy-empty-cta .k { color: var(--fy-accent-solid); }
-body.theme-dark .fangyu-view .fy-empty-cta .t { color: #e9e5da; }
-body.theme-dark .fangyu-view .fy-empty-cta .b { color: #a7adb4; }
-body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
-  color: #a7adb4;
-  border-color: rgba(141, 177, 200, 0.42);
 }
 
 /* ---- 卷宗结构 01：页签斜切 / 账页行 / 朱砂楔 ---- */
@@ -9580,60 +9509,6 @@ body.theme-dark .fangyu-view .fy-empty-cta .a .eb {
   border-color: var(--fy-vermillion);
 }
 
-/* ---- 卷宗结构 · 夜版 ---- */
-body.theme-dark .fangyu-view .fy-flywin .fy-flytabs,
-body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs {
-  background: #1a1e24;
-  border-bottom-color: rgba(141, 177, 200, 0.42);
-}
-body.theme-dark .fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab,
-body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab {
-  background: transparent;
-  color: #a7adb4;
-}
-body.theme-dark .fangyu-view .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on,
-body.theme-dark .fy-dock-overlay .fy-flywin .fy-flytabs:not(.is-single) .fy-flytab.on {
-  background: var(--fy-accent-solid);
-  color: #12181c;
-}
-body.theme-dark .fangyu-view .fy-layer-row,
-body.theme-dark .fy-dock-overlay .fy-layer-row {
-  border-bottom-color: rgba(141, 177, 200, 0.22);
-  background: transparent;
-}
-body.theme-dark .fangyu-view .fy-layer-row:hover,
-body.theme-dark .fy-dock-overlay .fy-layer-row:hover {
-  background: rgba(141, 177, 200, 0.07);
-}
-body.theme-dark .fangyu-view .fy-layer-row.is-sel:hover,
-body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel:hover {
-  background: #20252b;
-}
-body.theme-dark .fangyu-view .fy-layer-row .fy-layer-scale,
-body.theme-dark .fy-dock-overlay .fy-layer-row .fy-layer-scale {
-  background: repeating-linear-gradient(90deg, rgba(141, 177, 200, 0.20) 0 1px, transparent 1px 6px);
-}
-body.theme-dark .fangyu-view .fy-layer-row .fy-layer-scale > i,
-body.theme-dark .fy-dock-overlay .fy-layer-row .fy-layer-scale > i {
-  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--fy-accent-solid) 65%, transparent) 0 1px, transparent 1px 6px);
-}
-body.theme-dark .fangyu-view .fy-layer-row.is-sel,
-body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel {
-  background: #20252b;
-  border-top-color: rgba(141, 177, 200, 0.42);
-  border-bottom-color: rgba(141, 177, 200, 0.42);
-}
-body.theme-dark .fangyu-view .fy-layer-row.is-sel::before,
-body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel::before {
-  background: #c96a52;
-}
-body.theme-dark .fangyu-view .fy-layer-row.is-sel .fy-layer-count,
-body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
-  background: #c96a52;
-  border-color: #c96a52;
-  color: #fffef9;
-}
-
 /* =====================================================================
    字体系统（2026-11-04 · 宋黑档案 / 标准密度）
    3 个声音：Serif 标题 · Sans 操作 · Mono 数据。
@@ -9672,16 +9547,14 @@ body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
    ⚠ Obsidian 把 --modal-background 直接定在 .modal 上（实测 #ffffff），
    不是从 --background-primary 派生 —— 只铺那一串对弹窗外壳无效，必须显式覆盖这一个。
    ⚠ 外壳文字同理：.modal 自己没有 color 规则（实测 matched styles 里只有 background-color），
-   于是从 body 继承应用的 --text-normal（浅 #0e0e0e），和卷宗块的 #10151f 是两个入口；
-   夜版继承到的是第三方主题的值，跟我们的 --fy-ink 不同档。显式写死成令牌才只有一套。
-   ⚠ --prompt-background 是 Blue Topaz 里的字面量 #ffffff，两个主题都取到它（实测夜版
-   快速跳转 = 白底 + 我们的浅墨 = 1.26:1，等于看不见）—— 搜索类弹窗的壳也必须在覆盖。
+   于是从 body 继承应用的 --text-normal，和卷宗块的 #10151f 是两个入口；
+   显式写死成令牌才只有一套。
+   ⚠ --prompt-background 是 Blue Topaz 里的字面量 #ffffff，必须显式覆盖，
+   否则搜索类弹窗会出现白底配图纸墨色。
    ⚠ A2 的连带项：弹窗里的「框内表面」必须让位到凹槽。实测 .health-list / .health-filter /
    .health-btn 都吃 --background-primary，输入框吃 --background-modifier-form-field，
    两档原本都等于 paper3 —— 外壳升到 paper3 后不挪就是同色看不见。
-   ⚠ D1：图标灰原本吃主题的 --icon-color #7f7f7f，浅夜同值、不跟主题走（实测视图内
-   取到 #7f7f7f 的元素 0 处，所以只铺弹窗这一档）。并到 faint 后实测浅版关闭键 3.06:1
-   （预览器按 paper0 底估的是 2.79:1，外壳升到 paper3 后抬上来的），刚过 UI 组件 3:1 下限。
+   ⚠ D1：图标灰并入 faint，保证关闭键对比度。
    ⚠ 选择器必须双类（.modal.fangyu-modal / .prompt.fangyu-modal）：单类 0,1,0 会被
    核心 `.modal{box-shadow:var(--shadow-l)}` 和 Blue Topaz `.prompt{border:none;
    box-shadow:0 0 10px 1px …}` 按源序顶掉（实测第一轮就是这样丢的）。弹窗根只有这两种，
@@ -9716,15 +9589,6 @@ body.theme-dark .fy-dock-overlay .fy-layer-row.is-sel .fy-layer-count {
 .modal-container.mod-dim .modal.fangyu-modal,
 .modal-container .prompt.fangyu-modal {
   box-shadow: var(--fy-sh-fly);
-}
-
-/* 夜版配对：上面两条 --background-primary / --form-field 单类权重 0,1,0，
-   赢不过卷宗夜块（body.theme-dark … 的 0,2,1，实测夜版列表框还停在 paper0）。
-   同选择器补一档夜版，写在夜块之后才压得住 —— 值仍是同一个 --fy-well，不新开出处。 */
-body.theme-dark .modal.fangyu-modal,
-body.theme-dark .prompt.fangyu-modal {
-  --background-primary: var(--fy-well);
-  --background-modifier-form-field: var(--fy-well);
 }
 
 /* 弹窗里的裸输入框：Blue Topaz 给 input[type=text] 铺的是字面量 rgba(255,255,255,.824)，
@@ -10033,11 +9897,7 @@ body.theme-dark .prompt.fangyu-modal {
   /* 同上：字号归 6768 的 :is() 组规则（(0,3,1)），本条 (0,3,0) 永远赢不了 */
   font-family: var(--fy-font-mono);
 }
-.fangyu-view .fy-show-transport .clock .c {
-  font-family: var(--fy-font-mono);
-  font-weight: 600;
-}
-.fangyu-view .fy-show-transport .clock .y {
+.fangyu-view .fy-show-transport .tb-k {
   font-family: var(--fy-font-mono);
   font-size: var(--fy-size-meta);
 }
@@ -10079,17 +9939,15 @@ body.theme-dark .prompt.fangyu-modal {
 .fangyu-view .fy-show-pl .colophon {
   font-size: var(--fy-size-meta);
 }
-.fangyu-view .fy-show-transport .clock .c {
-  font-size: var(--fy-size-ui);
+.fangyu-view .fy-show-transport .tb-inline {
+  font-family: var(--fy-font-mono);
+  font-size: var(--fy-size-meta);
 }
 .fangyu-view .fy-show-score .who {
   font-size: var(--fy-size-meta);
 }
 .fangyu-view .fy-show-rail .vseg {
   font-size: var(--fy-size-meta);
-}
-.fangyu-view .fy-empty-cta .a .eb {
-  font-size: var(--fy-size-plate);
 }
 .fangyu-view .fy-scale-label {
   font-size: var(--fy-size-meta);
@@ -10098,13 +9956,10 @@ body.theme-dark .prompt.fangyu-modal {
   font-size: var(--fy-size-plate);
   letter-spacing: var(--fy-track-caps);
 }
-/* 最后几处半档：地图 HUD / 演出台开关 / 空态小签 */
+/* 最后几处半档：地图 HUD / 演出台开关 */
 .fangyu-view .fy-hud-zoom,
 .fangyu-view .fy-alive {
   font-size: var(--fy-size-meta);
-}
-.fangyu-view .fy-empty-cta .eb-k {
-  font-size: var(--fy-size-plate);
 }
 .fangyu-view .fy-show .who {
   font-size: var(--fy-size-meta);
@@ -10112,7 +9967,6 @@ body.theme-dark .prompt.fangyu-modal {
 .fangyu-view .fy-show .vseg {
   font-size: var(--fy-size-meta);
 }
-.fangyu-view .fy-show-transport .tbtn,
 .fangyu-view .fy-show-actions .abtn {
   font-size: var(--fy-size-ui);
 }
@@ -10205,51 +10059,6 @@ body.theme-dark .prompt.fangyu-modal {
   margin: 0 0 12px;
   color: var(--fy-dim);
 }
-.fangyu-view .fy-show-score .empty.is-card .picks {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-bottom: 12px;
-}
-.fangyu-view .fy-show-score .empty.is-card .pick {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
-  font: 500 var(--fy-size-ui)/1.4 var(--fy-font-sans);
-  border: 1px solid var(--fy-line);
-  background: var(--fy-paper);
-  color: var(--fy-ink);
-  padding: 7px 9px;
-  cursor: pointer;
-}
-.fangyu-view .fy-show-score .empty.is-card .pick em {
-  font-style: normal;
-  font: 400 var(--fy-size-meta)/1.4 var(--fy-font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--fy-dim);
-}
-.fangyu-view .fy-show-score .empty.is-card .pri {
-  font: 500 var(--fy-size-ui)/1.4 var(--fy-font-sans);
-  background: var(--fy-accent);
-  color: var(--text-on-accent);
-  border: 1px solid var(--fy-accent);
-  padding: 8px 14px;
-  cursor: pointer;
-}
-.fangyu-view .fy-show-score .empty.is-card .ghost {
-  width: min(420px, 100%);
-  margin-top: 14px;
-  opacity: 0.6;
-}
-.fangyu-view .fy-show-score .empty.is-card .ghost i {
-  display: block;
-  height: 9px;
-  margin-top: 5px;
-  border: 1px dashed var(--fy-line);
-  background: var(--fy-paper);
-}
-
 /* 片段区间覆盖素材笔记：条目右下角一颗「覆」，克制到不抢条形内容 */
 .fy-show-score .bar .cov {
   position: absolute;
@@ -10262,16 +10071,6 @@ body.theme-dark .prompt.fangyu-modal {
   border: 1px solid color-mix(in srgb, var(--fy-accent, var(--accent)) 40%, transparent);
   background: color-mix(in srgb, var(--fy-paper-2, var(--background-secondary)) 85%, transparent);
   pointer-events: none;
-}
-
-/* 分镜板卡片：同一场片段覆盖了文字笔记时的「覆」（与谱面条目同一套表达） */
-.fy-show-board .fy-board-card .row1 .cov {
-  margin-left: 6px;
-  padding: 0 3px;
-  font: 500 9px/1.5 var(--font-monospace, monospace);
-  color: var(--fy-accent, var(--accent));
-  border: 1px solid color-mix(in srgb, var(--fy-accent, var(--accent)) 40%, transparent);
-  border-radius: 2px;
 }
 
 /* 一键补齐预览卡：只在 Obsidian 模态壳内用，不依赖画布主题变量 */
@@ -10543,3 +10342,429 @@ body.theme-dark .prompt.fangyu-modal {
 .fy-set-hidden {
   display: none !important;
 }
+
+/* 时间轴拆分必需：滑杆移出 .fy-timebar 后，原来的 .fy-timebar .fy-range 选择器失效，
+   这里按原值重写一份；不改颜色、不改尺寸，只保证滑杆还能正常画。 */
+.fangyu-view .fy-timebar-axis .fy-range {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.fangyu-view .fy-timebar-axis .fy-range::-webkit-slider-runnable-track {
+  height: 1px;
+  background: var(--fy-line-strong);
+}
+.fangyu-view .fy-timebar-axis .fy-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 5px;
+  height: 18px;
+  border-radius: 0;
+  border: none;
+  background: var(--fy-accent);
+  margin-top: -8.5px;
+  box-shadow: none;
+  cursor: ew-resize;
+}
+.fangyu-view .fy-timebar-axis .fy-range::-webkit-slider-thumb:hover {
+  background: var(--fy-accent-2);
+}
+/* 纯布局补偿：滑杆移走后，靠它把右侧按钮组留在右边 */
+/* .fy-alive 的 margin-left:auto 已撤：整体右推交给 .fy-time-right 容器 */
+
+/* 时间轴 A 方案（2026-12-01）：刻度贴上边缘并加长；时期带压到 5px 沉底。
+   游标、按钮、年份框、时间条容器一律不动。 */
+.fangyu-view .fy-timebar-axis {
+  /* 三档刻度：长 10px / 中 6px / 短 3px，全部从上沿往下画 */
+  background-size: auto 10px, auto 6px, auto 3px;
+  background-position: left top, left top, left top;
+  /* 两端上下双向阶梯：上下各 6 阶，向中间收窄，腰部收口高 1.17px、无额外内收。
+     阶高 2.96 / 2.29 / 1.68 / 1.12 / 0.63 / 0.24；阶宽 4.00 / 3.52 / 3.01 / 2.45 / 1.86 / 1.14。
+     右端用 calc(100% - Npx) 随轴条宽度自适应。 */
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 2.96px,
+    calc(100% - 4px) 2.96px,
+    calc(100% - 4px) 5.25px,
+    calc(100% - 7.52px) 5.25px,
+    calc(100% - 7.52px) 6.93px,
+    calc(100% - 10.53px) 6.93px,
+    calc(100% - 10.53px) 8.05px,
+    calc(100% - 12.98px) 8.05px,
+    calc(100% - 12.98px) 8.68px,
+    calc(100% - 14.84px) 8.68px,
+    calc(100% - 14.84px) 8.92px,
+    calc(100% - 15.98px) 8.92px,
+    calc(100% - 15.98px) 10.08px,
+    calc(100% - 14.84px) 10.08px,
+    calc(100% - 14.84px) 10.32px,
+    calc(100% - 12.98px) 10.32px,
+    calc(100% - 12.98px) 10.95px,
+    calc(100% - 10.53px) 10.95px,
+    calc(100% - 10.53px) 12.07px,
+    calc(100% - 7.52px) 12.07px,
+    calc(100% - 7.52px) 13.75px,
+    calc(100% - 4px) 13.75px,
+    calc(100% - 4px) 16.04px,
+    100% 16.04px,
+    100% 19px,
+    0 19px,
+    0 16.04px,
+    4px 16.04px,
+    4px 13.75px,
+    7.52px 13.75px,
+    7.52px 12.07px,
+    10.53px 12.07px,
+    10.53px 10.95px,
+    12.98px 10.95px,
+    12.98px 10.32px,
+    14.84px 10.32px,
+    14.84px 10.08px,
+    15.98px 10.08px,
+    15.98px 8.92px,
+    14.84px 8.92px,
+    14.84px 8.68px,
+    12.98px 8.68px,
+    12.98px 8.05px,
+    10.53px 8.05px,
+    10.53px 6.93px,
+    7.52px 6.93px,
+    7.52px 5.25px,
+    4px 5.25px,
+    4px 2.96px,
+    0 2.96px,
+    0 0
+  );
+}
+
+/* 时期带：只占底部 5px，段间 2px 纸色空隙代替分割线 */
+.fangyu-view .fy-period-underlay {
+  top: auto;
+  bottom: 0;
+  height: 5px;
+  overflow: hidden;
+  /* 不建层叠上下文：子段名才能越过游标升到最上层 */
+  z-index: auto;
+}
+.fangyu-view .fy-period-band {
+  top: 0;
+  bottom: 0;
+  height: 5px;
+  padding: 0;
+  border-right: 2px solid var(--fy-paper);
+  background: rgba(120, 110, 94, 0.16);
+  box-shadow: none;
+  /* 全时期都写段名：字号 11px，名字由 .fy-period-name 垂直居中在 19px 缝隙里 */
+  font-size: 11px;
+  color: #fff;
+}
+.fangyu-view .fy-period-band:nth-child(even) {
+  background: rgba(120, 110, 94, 0.22);
+}
+.fangyu-view .fy-period-band.is-empty {
+  /* 不能降 opacity：它会建层叠上下文，把段名压回色带层。改为只淡底色 */
+  opacity: 1;
+  background: rgba(120, 110, 94, 0.07);
+}
+.fangyu-view .fy-period-band.is-empty:nth-child(even) {
+  background: rgba(120, 110, 94, 0.11);
+}
+.fangyu-view .fy-period-band.is-current,
+.fangyu-view .fy-period-band.is-current.is-empty {
+  background: color-mix(in srgb, var(--fy-period-current-red) 85%, transparent);
+  box-shadow: none;
+}
+
+/* 时期名：全时期常驻，水平对齐段中心，在 19px 缝隙里略偏上（上 3px / 下 5px）。
+   层序最上，压得住刻度、色带与游标。 */
+.fangyu-view .fy-timebar-axis .fy-range::-webkit-slider-runnable-track {
+  background: transparent;
+}
+/* 时期名浮层：与 axis 同几何、z-index 高于游标（5）；色带留在 axis（4）在游标之下。
+   名字带与 underlay/band 同定位，保证位置零偏移。 */
+.fangyu-view .fy-period-names {
+  position: absolute;
+  left: 42px;
+  right: 18px;
+  top: 0;
+  height: 19px;
+  z-index: 6;
+  pointer-events: none;
+  overflow: visible;
+}
+.fangyu-view .fy-period-names.is-hidden { display: none; }
+.fangyu-view .fy-period-names .fy-period-name-band {
+  position: absolute;
+  top: auto;
+  bottom: 0;
+  height: 5px;
+}
+.fangyu-view .fy-period-names .fy-period-name {
+  position: absolute;
+  left: 50%;
+  top: -11px;
+  transform: translateX(-50%);
+}
+.fangyu-view .fy-period-name {
+  position: absolute;
+  left: 50%;
+  top: -11px;
+  transform: translateX(-50%);
+  z-index: 6;
+  font-family: var(--font-interface, system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 11px;
+  color: var(--fy-dim);
+  /* 纸面上用中性灰，不加描边 */
+  text-shadow: none;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.fangyu-view .fy-period-band.is-current .fy-period-name,
+.fangyu-view .fy-period-names .fy-period-name.is-current {
+  color: var(--fy-period-current-red);
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9), 0 0 1px rgba(255, 255, 255, 0.8);
+}
+
+/* 名字要浮到 5px 色带上方，两层都不能裁：underlay 与 band 原本都是 overflow:hidden */
+.fangyu-view .fy-period-underlay,
+.fangyu-view .fy-period-band {
+  overflow: visible;
+}
+
+/* 右侧工具坞：上边缘累计下移 3px（上轮 2px，本轮再 1px）。
+   flex 子项用 margin-top 收高度，不碰 JS 写在内联样式里的 width / flex。 */
+.fangyu-view .fy-toolrail {
+  margin-top: 3px;
+}
+
+/* 游标积木层：axis 的兄弟，挂在裁切层外，逐行演算卡位。纯视觉、不抢鼠标。
+   每块的颜色/宽度与原生 thumb 同源（--fy-accent / 5px），不另起配色。 */
+.fangyu-view .fy-cursor-blocks {
+  position: absolute;
+  left: 42px;
+  right: 18px;
+  top: 0;
+  height: 19px;
+  z-index: 5;
+  pointer-events: none;
+}
+.fangyu-view .fy-cursor-blocks.is-hidden { display: none; }
+.fangyu-view .fy-cursor-blk {
+  position: absolute;
+  left: 0;
+  width: 5px;
+  background: var(--fy-accent);
+  opacity: 1;
+  transform: translateX(0);
+  /* 过渡由 JS 只在卡住/松开的那一帧动态开启；跟手移动必须零延迟 */
+  transition: none;
+  will-change: transform;
+}
+/* 积木层本身即整根游标，原生 thumb 全程隐去，避免同屏出现两套游标 */
+.fangyu-view .fy-timebar-axis.is-splitting .fy-range::-webkit-slider-thumb { opacity: 0; }
+.fangyu-view .fy-timebar-axis.is-splitting .fy-range::-moz-range-thumb { opacity: 0; }
+
+/* ---------- 顶栏：情境读数 + 亮灭开关（2026-12-01） ----------
+   开关不再写「开/关」：亮蓝=开，灰淡=关；语义放在 title，读数章会顺手念出来。 */
+.fangyu-view .fy-statusbar .fy-sb-readout {
+  max-width: 270px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--fy-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--fy-accent);
+  border-color: color-mix(in srgb, var(--fy-accent) 32%, var(--fy-line));
+  background: color-mix(in srgb, var(--fy-accent) 6%, transparent);
+}
+.fangyu-view .fy-statusbar button.fy-sb-toggle,
+.fangyu-view .fy-statusbar button.fy-sb-depth {
+  transition: background 120ms, border-color 120ms, color 120ms;
+}
+.fangyu-view .fy-statusbar button.fy-sb-toggle.is-on,
+.fangyu-view .fy-statusbar button.fy-sb-depth.is-on {
+  color: var(--fy-accent);
+  border-color: color-mix(in srgb, var(--fy-accent) 44%, var(--fy-line));
+  background: color-mix(in srgb, var(--fy-accent) 12%, transparent);
+}
+.fangyu-view .fy-statusbar button.fy-sb-toggle.off,
+.fangyu-view .fy-statusbar button.fy-sb-depth.off {
+  color: var(--fy-dim);
+  opacity: 0.55;
+}
+
+/* ---------- 球面回正放到时间条「演出台」之后（2026-12-01） ----------
+   画布上的悬浮齿轮退场；边缘齿条仍挂在 mapWrap 上，随同一条 rotate 链路动。 */
+.fangyu-view .fy-globe-roll { display: none !important; }
+.fangyu-view .fy-timebar .fy-time-roll {
+  min-width: 22px;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ---------- 时间轴与角落铭牌（2026-12-01） ---------- */
+/* 当前年游标加粗一档；时期名放大一号，仍然靠白描边压在色带上。 */
+.fangyu-view .fy-cursor-blk { width: 6px; }
+.fangyu-view .fy-period-name {
+  font-size: 12px;
+  line-height: 12px;
+  top: -12px;
+}
+/* 四角小字收成同一套铭牌：字号/字距/颜色对齐，只留内容差异。 */
+.fangyu-view .fy-md {
+  color: var(--fy-dim);
+  letter-spacing: 0.14em;
+  line-height: 1.6;
+}
+.fangyu-view .fy-md.tl .l1,
+.fangyu-view .fy-md.br .l1 {
+  font-size: 8px;
+  color: var(--fy-accent);
+  letter-spacing: 0.20em;
+}
+.fangyu-view .fy-md.tl .l2,
+.fangyu-view .fy-md.br .l2 {
+  font-size: 7px;
+  color: var(--fy-dim);
+  letter-spacing: 0.14em;
+}
+.fangyu-view .fy-md.tr .row {
+  font-size: 7px;
+  letter-spacing: 0.10em;
+}
+/* ---------- 顶栏收紧 + 读数章定宽跑马灯（2026-12-01 二轮） ---------- */
+.fangyu-view .fy-statusbar {
+  min-height: 30px;
+  --fy-sb-ctl-h: 18px;
+  gap: 8px;
+}
+.fangyu-view .fy-statusbar .fy-chip,
+.fangyu-view .fy-statusbar .fy-style-chip {
+  height: var(--fy-sb-ctl-h);
+  font-size: 10px;
+  padding: 0 6px;
+}
+.fangyu-view .fy-statusbar .fy-sb-zone {
+  font-size: 6px;
+  padding: 0 3px;
+}
+.fangyu-view .fy-sb-brand {
+  padding-right: 8px;
+  margin-right: 1px;
+}
+.fangyu-view .fy-sb-brand .l1 { font-size: 6px; }
+.fangyu-view .fy-sb-brand .l2 { font-size: 11px; }
+
+/* 读数章自己一块定宽框：文本超长才跑马灯，悬停暂停；宽度固定不挤压别的章。 */
+.fangyu-view .fy-statusbar .fy-sb-readout {
+  --fy-readout-iw: 206px;
+  flex: 0 0 220px;
+  box-sizing: border-box;
+  width: 220px;
+  padding: 0 6px;
+  overflow: hidden;
+  position: relative;
+}
+.fangyu-view .fy-statusbar .fy-sb-readout-txt {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.fangyu-view .fy-statusbar .fy-sb-readout.is-long .fy-sb-readout-txt {
+  animation: fy-sb-readout-marquee 12s linear infinite;
+}
+.fangyu-view .fy-statusbar .fy-sb-readout:hover .fy-sb-readout-txt {
+  animation-play-state: paused;
+}
+@keyframes fy-sb-readout-marquee {
+  0%, 8% { transform: translateX(0); }
+  92%, 100% { transform: translateX(calc(var(--fy-readout-iw) - 100%)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fangyu-view .fy-statusbar .fy-sb-readout.is-long .fy-sb-readout-txt { animation: none; }
+  .fangyu-view .fy-statusbar .fy-sb-readout-txt {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* ---------- 顶栏统一皮肤：未激活白底黑字 / 激活蓝底白字（2026-12-01） ----------
+   蓝取自用户截图取样 RGB(27,63,160) = --fy-accent；不再用旧的淡蓝底+蓝字。 */
+.fangyu-view .fy-statusbar .fy-chip {
+  background: #fff !important;
+  color: #0b0b0b !important;
+  border-color: color-mix(in srgb, var(--fy-accent) 30%, var(--fy-line)) !important;
+  opacity: 1 !important;
+}
+.fangyu-view .fy-statusbar .fy-chip:hover {
+  background: color-mix(in srgb, var(--fy-accent) 8%, #fff) !important;
+}
+.fangyu-view .fy-statusbar .fy-chip:is(
+  .is-on, .is-active, .fy-chip-sel, .fy-chip-act, .fy-chip-tint,
+  .fy-sb-mode.show, .fy-sb-mode.present
+) {
+  background: var(--fy-accent) !important;
+  border-color: var(--fy-accent) !important;
+  color: #fff !important;
+  opacity: 1 !important;
+}
+.fangyu-view .fy-statusbar .fy-chip:is(.is-on, .is-active, .fy-chip-sel, .fy-chip-act, .fy-chip-tint):hover {
+  background: color-mix(in srgb, var(--fy-accent) 88%, #fff) !important;
+}
+/* 读数章是信息牌，永远按未激活态显示；焦点清除 × 同理，悬停才反蓝。 */
+.fangyu-view .fy-statusbar .fy-sb-readout,
+.fangyu-view .fy-statusbar .fy-sb-focus-clear {
+  background: #fff !important;
+  border-color: color-mix(in srgb, var(--fy-accent) 30%, var(--fy-line)) !important;
+  color: #0b0b0b !important;
+  opacity: 1 !important;
+}
+.fangyu-view .fy-statusbar .fy-sb-focus-clear:hover {
+  background: var(--fy-accent) !important;
+  border-color: var(--fy-accent) !important;
+  color: #fff !important;
+}
+
+/* 时间条年份框：灰底再压一档，字仍保持蓝色以便读出年份。 */
+.fangyu-view .fy-timebar .fy-year-input {
+  background: #d8d8d4;
+  border-color: var(--fy-line-strong);
+}
+
+/* 演出台 A · 档案秩序（2026-12-02）：编号 / 选中 / 眼睛 / 区间各只剩一种读法。
+ * 只改呈现，不动事件与数据结构；全部走图纸令牌，无圆角、无阴影。 */
+.fy-show-head .kicker em { letter-spacing: .06em; }
+.fy-show-pl .colophon { justify-content: flex-start; }
+.fy-show-pl .row.is-on .no { color: var(--accent); font-weight: 600; }
+.fy-show-score .ruler::after {
+  content: "上：世界年 · 下：本场播放秒";
+  position: absolute; right: 6px; bottom: 1px;
+  font: 7px var(--font-monospace, monospace); color: var(--faint);
+}
+.fy-show-score .tick span { top: 2px; line-height: 1.18; }
+.fy-show-score .tick span em { color: var(--muted); }
+/* 演出台的「本场眼睛」与图层面板的眼睛不同义，用方框压边区分，不再同形。 */
+.fy-show-score .clip-eye { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.fy-show-score .clip-eye[data-ico="eye-off"] { box-shadow: inset 0 0 0 1px var(--hot); color: var(--hot); }
+.fy-show-score .bar.dim { border-left: 2px dashed var(--faint); }
+.fy-show-score .bar.dim::after {
+  content: "隐"; position: absolute; right: 3px; top: 1px;
+  font: 7px var(--font-monospace, monospace); color: var(--faint);
+}
+.fy-show-score .drop-hint {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+  color: var(--muted);
+}
+.fy-show-head .fy-show-actions .abtn { border-color: transparent; }
+.fy-show-head .fy-show-actions .abtn:hover { border-color: var(--line-strong); }
+.fy-show-foot span:last-child { color: var(--muted); }

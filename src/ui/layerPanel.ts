@@ -12,6 +12,7 @@ import { ensureScrollRail, syncScrollRail } from "./scrollRail";
 import type { SketchStop } from "./newRouteModal";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
+import { NEW_PLACE_ICON } from "./newPlaceIcon";
 
 /** 城市级缩放：与「视角：市」命令同一档（main.ts L519）。单击行成员至少拉到这一档。 */
 const CITY_ZOOM = 10.4;
@@ -26,6 +27,8 @@ export interface LayerPanelHost {
   app: App;
   colorOfPlace(p: Place): string;
   createPlaceInLayer(id: string): void;
+  /** 熄灭当前演出：与状态栏「退出演出」同一条路径，图层面板横幅按钮用 */
+  exitShow(): void;
   dock: ToolDock;
   enterConnectMode(): void;
   fitToPlaces(places: Place[], animate?: boolean): void;
@@ -130,7 +133,19 @@ export class LayerPanel {
     if (this.taken) {
       const nm = this.host.plugin.index.sceneNotes.find((n) => n.path === s.activeScene)?.name
         || String(s.activeScene).split("/").pop()?.replace(/\.md$/i, "") || "";
-      this.host.layersEl.createDiv({ cls: "fy-layers-taken", text: `画面由《${nm}》接管 · 熄灭演出即还原` });
+      const takenBar = this.host.layersEl.createDiv({ cls: "fy-layers-taken" });
+      takenBar.createSpan({ cls: "fy-layers-taken-label", text: `画面由《${nm}》接管` });
+      const offBtn = takenBar.createEl("button", {
+        cls: "fy-btn fy-btn-mini",
+        text: "熄灭",
+        title: "熄灭演出，回到图层面板自己的显示状态",
+        attr: { "aria-label": "熄灭演出，回到图层面板自己的显示状态" },
+      });
+      offBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.host.exitShow();
+      });
     }
     const layers = [...s.layers].sort((a, b) => b.order - a.order);
     // 每层点数
@@ -434,7 +449,7 @@ export class LayerPanel {
             mi.setTitle("引入标点…").setIcon("list-plus").onClick(() => this.host.importPlacesToLayer(l.id))
           )
           .addItem((mi) =>
-            mi.setTitle("在此层创建标点").setIcon("map-pin").onClick(() => this.host.createPlaceInLayer(l.id))
+            mi.setTitle("在此层创建标点").setIcon(NEW_PLACE_ICON).onClick(() => this.host.createPlaceInLayer(l.id))
           )
           .addSeparator()
           .addItem((mi) =>
@@ -1641,7 +1656,7 @@ export class LayerPanel {
     mk("plus", "新建图层", () => this.host.addLayer());
     mk("route", "连线模式：在地图上点两个标记建线（Esc 退出）；弹窗建线见原「路线」面板", () => this.host.enterConnectMode());
     mk("map-pin", "引入标点：把库里已有的标点笔记收进这层", () => this.host.importPlacesToLayer(this.host.selectedLayerId!), true);
-    mk("file-plus", "在此层新建标点：点地图定位 → 起名，写一篇普通地点笔记", () => this.host.createPlaceInLayer(this.host.selectedLayerId!), true);
+    mk(NEW_PLACE_ICON, "在此层新建标点：点地图定位 → 起名，写一篇普通地点笔记", () => this.host.createPlaceInLayer(this.host.selectedLayerId!), true);
     bar.createSpan({ cls: "fy-layer-bar-sp" });
     // 聚焦：选中了标点/路线才亮；规则与行双击共用 focusSelected()
     this.focusBtn = mk("crosshair", "聚焦", () => this.focusSelected());

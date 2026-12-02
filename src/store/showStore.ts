@@ -14,6 +14,7 @@ import {
   SHOW_DATA_DIR,
   SHOW_INDEX_PATH,
   showFileRelPath,
+  type ClipKeyframeV1,
   type ClipV1,
   type LaneV1,
   type RangeV1,
@@ -282,11 +283,36 @@ export function showClipRanges(show: ShowV1): Map<string, RangeV1> {
   return out;
 }
 
+/** 本场开了时间差分虚影的片段 key（`extensions.ghost === true`）。
+ *  没开的 / 没演出的都不在里面；渲染端只对这里的素材画朱砂残影。 */
+export function showClipGhosts(show: ShowV1): Set<string> {
+  const out = new Set<string>();
+  for (const lane of show.lanes) {
+    for (const clip of lane.clips) {
+      if (clip.extensions?.ghost === true) out.add(String(clip.key));
+    }
+  }
+  return out;
+}
+
+/** 本场片段自己的显隐（`ClipV1.hidden === true`）。
+ *  演出接管期间素材显隐只认这一份，不读图层面板的 hidden / rowHidden。 */
+export function showClipHidden(show: ShowV1): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const lane of show.lanes) {
+    for (const clip of lane.clips) {
+      if (clip.hidden === true) out[String(clip.key)] = true;
+    }
+  }
+  return out;
+}
+
 /** 旧版二维 key 矩阵 → v1 轨道。能对上的旧片段沿用原 id，新增的用确定性 id，
  *  重复执行同一份矩阵得到同样的结果（幂等）。
  *
  *  区间：默认沿用上一版同一 key 的 `range`（这样拖轨/排序不会把手动覆盖弄丢）；
- *  `ranges` 里显式给出的 key 以它为准，`null` = 恢复跟随素材笔记。 */
+ *  `ranges` 里显式给出的 key 以它为准，`null` = 恢复跟随素材笔记。
+ *  扩展字段与本场显隐也按同一片段带走。 */
 export function keysToShowLanes(
   keys: string[][],
   prev: LaneV1[] = [],
@@ -294,6 +320,8 @@ export function keysToShowLanes(
 ): LaneV1[] {
   const pool = new Map<string, string[]>();
   const rangePool = new Map<string, Array<RangeV1 | null>>();
+  const extPool = new Map<string, Array<ClipV1["extensions"] | undefined>>();
+  const hiddenPool = new Map<string, Array<boolean | undefined>>();
   for (const lane of prev) {
     for (const clip of lane.clips) {
       const key = String(clip.key);
@@ -303,6 +331,12 @@ export function keysToShowLanes(
       const rl = rangePool.get(key) ?? [];
       rl.push(clip.range ?? null);
       rangePool.set(key, rl);
+      const el = extPool.get(key) ?? [];
+      el.push(clip.extensions);
+      extPool.set(key, el);
+      const hl = hiddenPool.get(key) ?? [];
+      hl.push(clip.hidden);
+      hiddenPool.set(key, hl);
     }
   }
   const occurrence = new Map<string, number>();
@@ -314,12 +348,18 @@ export function keysToShowLanes(
       occurrence.set(key, n + 1);
       const reused = pool.get(key)?.[n];
       const carried = rangePool.get(key)?.[n] ?? null;
+      const carriedExt = extPool.get(key)?.[n];
+      const carriedHidden = hiddenPool.get(key)?.[n];
       const explicit = !!ranges && Object.prototype.hasOwnProperty.call(ranges, key);
-      return {
+      const out: ClipV1 = {
         id: reused || `cl:${key}#${n}`,
         key: key as ClipV1["key"],
         range: explicit ? (ranges![key] ?? null) : carried,
       };
+      // 扩展字段（含差分开关）与本场显隐跟着原片段走，拖轨/改区间不丢
+      if (carriedExt && Object.keys(carriedExt).length) out.extensions = { ...carriedExt };
+      if (carriedHidden) out.hidden = true;
+      return out;
     });
     return { id, clips };
   });
@@ -507,6 +547,190 @@ export async function writeShowClipRanges(
   }
 }
 
+/** 只改本场片段的时间差分开关（`extensions.ghost`），不动 range / 轨序 / 其他扩展字段。
+ *  `on=false` 时删掉 ghost 键而不是写 false，让未设置的片段保持干净。 */
+export async function writeShowClipGhost(
+  app: App,
+  index: ShowIndexV1,
+  storyPath: string,
+  key: string,
+  on: boolean
+): Promise<{ ok: boolean; show?: ShowV1; issue?: IndexIssue }> {
+  const from = normalizeStoryPath(storyPath);
+  const id = (index.storyMap ?? {})[from];
+  if (!id) {
+    return {
+      ok: false,
+      issue: {
+        code: "mapping-missing",
+        severity: "warning",
+        message: `${from} 没有演出 id 映射，差分开关没有写入`,
+        storyPath: from,
+      },
+    };
+  }
+  const path = showFileRelPath(id);
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) {
+    return {
+      ok: false,
+      issue: {
+        code: "orphan-story-map",
+        severity: "warning",
+        message: `演出 ${id} 的单场文件不存在，差分开关没有写入`,
+        showId: id,
+      },
+    };
+  }
+  try {
+    const raw = await readJson(app, path);
+    const show = parseShowV1(raw);
+    const lanes = show.lanes.map((lane) => ({
+      ...lane,
+      clips: lane.clips.map((clip) => {
+        if (String(clip.key) !== key) return clip;
+        const extensions = { ...(clip.extensions ?? {}) };
+        if (on) extensions.ghost = true;
+        else delete extensions.ghost;
+        const next: ClipV1 = { ...clip };
+        if (Object.keys(extensions).length) next.extensions = extensions;
+        else delete next.extensions;
+        return next;
+      }),
+    }));
+    const next: ShowV1 = { ...show, lanes };
+    await writeJson(app, path, next);
+    return { ok: true, show: next };
+  } catch (e) {
+    return {
+      ok: false,
+      issue: {
+        code: "invalid-show",
+        severity: "error",
+        message: `${path} 写入失败：${e instanceof Error ? e.message : String(e)}`,
+      },
+    };
+  }
+}
+
+/** 只改本场片段的显隐（`ClipV1.hidden`），不动轨序 / 区间 / 其他字段。
+ *  `on=false` 时删掉字段，让未隐藏的片段保持干净。 */
+export async function writeShowClipHidden(
+  app: App,
+  index: ShowIndexV1,
+  storyPath: string,
+  key: string,
+  on: boolean
+): Promise<{ ok: boolean; show?: ShowV1; issue?: IndexIssue }> {
+  const from = normalizeStoryPath(storyPath);
+  const id = (index.storyMap ?? {})[from];
+  if (!id) {
+    return {
+      ok: false,
+      issue: { code: "mapping-missing", severity: "warning", message: `${from} 没有演出 id 映射，显隐没有写入`, storyPath: from },
+    };
+  }
+  const path = showFileRelPath(id);
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) {
+    return {
+      ok: false,
+      issue: { code: "orphan-story-map", severity: "warning", message: `演出 ${id} 的单场文件不存在，显隐没有写入`, showId: id },
+    };
+  }
+  try {
+    const raw = await readJson(app, path);
+    const show = parseShowV1(raw);
+    const lanes = show.lanes.map((lane) => ({
+      ...lane,
+      clips: lane.clips.map((clip) => {
+        if (String(clip.key) !== key) return clip;
+        const next: ClipV1 = { ...clip };
+        if (on) next.hidden = true;
+        else delete next.hidden;
+        return next;
+      }),
+    }));
+    const next: ShowV1 = { ...show, lanes };
+    await writeJson(app, path, next);
+    return { ok: true, show: next };
+  } catch (e) {
+    return {
+      ok: false,
+      issue: {
+        code: "invalid-show",
+        severity: "error",
+        message: `${path} 写入失败：${e instanceof Error ? e.message : String(e)}`,
+      },
+    };
+  }
+}
+
+/** 本场所有片段的关键帧，按素材 key 索引；没有帧的片段不进表。 */
+export function showClipKeyframes(show: ShowV1): Record<string, ClipKeyframeV1[]> {
+  const out: Record<string, ClipKeyframeV1[]> = {};
+  for (const lane of show.lanes) {
+    for (const clip of lane.clips) {
+      if (clip.keyframes?.length) out[String(clip.key)] = clip.keyframes;
+    }
+  }
+  return out;
+}
+
+/** 只改本场片段的关键帧（`ClipV1.keyframes`），不动轨序 / 区间 / 其他扩展字段。
+ *  `frames=[]` 时删掉字段，让未设置的片段保持干净。 */
+export async function writeShowClipKeyframes(
+  app: App,
+  index: ShowIndexV1,
+  storyPath: string,
+  key: string,
+  frames: ClipKeyframeV1[]
+): Promise<{ ok: boolean; show?: ShowV1; issue?: IndexIssue }> {
+  const from = normalizeStoryPath(storyPath);
+  const id = (index.storyMap ?? {})[from];
+  if (!id) {
+    return {
+      ok: false,
+      issue: { code: "mapping-missing", severity: "warning", message: `${from} 没有演出 id 映射，关键帧没有写入`, storyPath: from },
+    };
+  }
+  const path = showFileRelPath(id);
+  const f = app.vault.getAbstractFileByPath(path);
+  if (!(f instanceof TFile)) {
+    return {
+      ok: false,
+      issue: { code: "orphan-story-map", severity: "warning", message: `演出 ${id} 的单场文件不存在，关键帧没有写入`, showId: id },
+    };
+  }
+  try {
+    const raw = await readJson(app, path);
+    const show = parseShowV1(raw);
+    const lanes = show.lanes.map((lane) => ({
+      ...lane,
+      clips: lane.clips.map((clip) => {
+        if (String(clip.key) !== key) return clip;
+        const next: ClipV1 = { ...clip };
+        if (frames.length) next.keyframes = frames;
+        else delete next.keyframes;
+        return next;
+      }),
+    }));
+    const next: ShowV1 = { ...show, lanes };
+    await writeJson(app, path, next);
+    return { ok: true, show: next };
+  } catch (e) {
+    return {
+      ok: false,
+      issue: {
+        code: "invalid-show",
+        severity: "error",
+        message: `${path} 写入失败：${e instanceof Error ? e.message : String(e)}`,
+        storyPath: from,
+      },
+    };
+  }
+}
+
 /** 按故事路径顺序写索引顺序；未在列表里的已有序演出接在末尾，不静默丢条目。 */
 export async function writeShowOrder(
   app: App,
@@ -627,4 +851,86 @@ export function summarizeIssues(issues: IndexIssue[]): string {
   if (!issues.length) return "";
   const head = issues[0]?.message ?? "";
   return `方舆：演出索引 ${errors} 冲突 / ${warns} 告警 · ${head}`;
+}
+
+/** 浅复制一场演出：只复制演出数据（轨道 / 区间 / 关键帧 / 章节），素材仍是引用。
+ *  新 id 由新故事路径派生（与 adoptStory 同规则），插到原场后面，不改变其他场。 */
+export async function duplicateShow(
+  app: App,
+  index: ShowIndexV1,
+  input: { fromId: string; storyPath: string; name: string }
+): Promise<{ ok: boolean; id?: string; index?: ShowIndexV1; issue?: IndexIssue }> {
+  const storyPath = normalizeStoryPath(input.storyPath);
+  const raw = await readJson(app, showFileRelPath(input.fromId));
+  if (raw == null) {
+    return {
+      ok: false,
+      issue: { code: "invalid-show", severity: "error", message: `找不到原场数据：${input.fromId}`, storyPath },
+    };
+  }
+  let src: ShowV1;
+  try {
+    src = parseShowV1(raw);
+  } catch (e) {
+    return {
+      ok: false,
+      issue: { code: "invalid-show", severity: "error", message: `原场数据无法解析：${e instanceof Error ? e.message : String(e)}`, storyPath },
+    };
+  }
+  const id = showIdForStoryPath(storyPath);
+  if (index.showOrder.includes(id) || (index.storyMap ?? {})[storyPath]) {
+    return { ok: false, issue: { code: "story-id-shared", severity: "error", message: `目标演出已存在：${storyPath}`, storyPath } };
+  }
+  const show: ShowV1 = { ...src, id, storyPath, name: input.name || src.name };
+  const order = [...index.showOrder];
+  const at = order.indexOf(input.fromId);
+  if (at >= 0) order.splice(at + 1, 0, id);
+  else order.push(id);
+  const next: ShowIndexV1 = {
+    ...index,
+    showOrder: order,
+    storyMap: { ...(index.storyMap ?? {}), [storyPath]: id },
+    revision: (index.revision ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await ensureFolder(app, "方舆");
+    await ensureFolder(app, SHOW_DATA_DIR);
+    await writeJson(app, showFileRelPath(id), show);
+    await writeJson(app, SHOW_INDEX_PATH, next);
+    return { ok: true, id, index: next };
+  } catch (e) {
+    const f = app.vault.getAbstractFileByPath(showFileRelPath(id));
+    if (f instanceof TFile) await app.vault.delete(f).catch(() => {});
+    return {
+      ok: false,
+      issue: { code: "invalid-index", severity: "error", message: `复制演出失败：${e instanceof Error ? e.message : String(e)}`, storyPath },
+    };
+  }
+}
+
+/** 撤掉一场演出的数据（撤销复制用）：删单场文件 + 摘掉索引里的顺序与映射。笔记由调用方处理。 */
+export async function dropShow(
+  app: App,
+  index: ShowIndexV1,
+  id: string
+): Promise<{ ok: boolean; index?: ShowIndexV1 }> {
+  const rel = showFileRelPath(id);
+  const f = app.vault.getAbstractFileByPath(rel);
+  if (f instanceof TFile) await app.vault.delete(f).catch(() => {});
+  const storyMap: Record<string, string> = {};
+  for (const [k, v] of Object.entries(index.storyMap ?? {})) if (v !== id) storyMap[k] = v;
+  const next: ShowIndexV1 = {
+    ...index,
+    showOrder: index.showOrder.filter((x) => x !== id),
+    storyMap,
+    revision: (index.revision ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await writeJson(app, SHOW_INDEX_PATH, next);
+    return { ok: true, index: next };
+  } catch {
+    return { ok: false };
+  }
 }

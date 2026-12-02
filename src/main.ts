@@ -18,8 +18,8 @@ import { migrateStoryTimebase } from "./scene/migrateTimebase";
 import { clearLegacyCamera, setSceneLanes } from "./write/storyWrite";
 import { lanesEqual } from "./core/scene/lanes";
 import { PACK_SCHEMA, exportPack } from "./pack/pack";
-import { presetAvailable } from "./pack/preset";
-import { openPresetBrowser, PresetIntroModal } from "./ui/presetBrowser";
+import { buildLookPreset } from "./store/lookPreset";
+import { openPresetBrowser } from "./ui/presetBrowser";
 import { sanitizeMasks } from "./history/mask";
 import { EARTH_PATH, earthPointForNote, earthPointFromPlace } from "./store/earthStore";
 import {
@@ -29,6 +29,30 @@ import {
   readEarthSnapshot,
 } from "./store/earthWriter";
 import { createNoteBackup, listNoteBackups, restoreNoteBackup } from "./store/noteBackup";
+import {
+  ATLAS_PATH,
+  SYSTEM_ATLAS_ID,
+  SYSTEM_ATLAS_NAME,
+  addAtlasMember as addAtlasMemberToDoc,
+  atlasAllowsPath,
+  atlasIdForScope,
+  copyAtlasImage,
+  createAtlasEntry,
+  cloneAtlasVisual,
+  emptyAtlasVisual,
+  ensureSystemAtlas,
+  isLegacySanguoAtlas,
+  mergeLegacySanguoAtlas,
+  newAtlasId,
+  readAtlasDoc,
+  remapAtlasDocPaths,
+  seedAtlas,
+  writeAtlasDoc,
+  type AtlasDoc,
+  type AtlasEntry,
+  type AtlasMemberKind,
+  type AtlasVisualConfig,
+} from "./store/atlasStore";
 import { openQuickJump } from "./ui/quickJump";
 import { buildDeepLink, parseDeepLinkParams } from "./core/deepLink";
 import { setCustomIcons } from "./map/icons";
@@ -36,12 +60,20 @@ import { setCustomRouteBrushes } from "./index/routeBrushes";
 import {
   adoptStory,
   applyStoryRename,
+  dropShow,
+  duplicateShow,
   ensureShowData,
   loadShowIndex,
   loadShowRuntime,
   showClipRanges,
+  showClipGhosts,
+  showClipHidden,
+  showClipKeyframes,
   showLaneKeys,
   summarizeIssues,
+  writeShowClipGhost,
+  writeShowClipHidden,
+  writeShowClipKeyframes,
   writeShowClipRanges,
   writeShowLanes,
   writeShowOrder,
@@ -50,7 +82,8 @@ import {
 import { offModeStatusText, shouldLockShowEdits, writeBackRows, type WriteBackRow } from "./store/showGuard";
 import type { IndexIssue } from "./core/schema/indexFile";
 import { normalizeStoryPath } from "./core/schema/id";
-import { showFileRelPath, type RangeV1, type ShowIndexV1, type ShowV1 } from "./core/schema/types";
+import { showFileRelPath, type ClipKeyframeV1, type RangeV1, type ShowIndexV1, type ShowV1 } from "./core/schema/types";
+import { fromClipKeys } from "./show/clipKeys";
 import { clipRangeOf, effectiveSpans } from "./show/effectiveRange";
 import { formatSpansField, isMultiLife, spansOf } from "./core/geo/year";
 import { fmtInterval } from "./ui/timeTracks";
@@ -58,8 +91,9 @@ import {
   DEFAULT_SETTINGS,
   FangyuSettings,
   FangyuSettingTab,
-  levelsFromDepth,
 } from "./settings";
+import { pruneRecentRecords, touchRecentRecord } from "./ui/sourceTree";
+import { ensureNewPlaceIcon } from "./ui/newPlaceIcon";
 
 export default class FangyuPlugin extends Plugin {
   settings!: FangyuSettings;
@@ -70,6 +104,10 @@ export default class FangyuPlugin extends Plugin {
   private actFocus: { country: string; admin1: string } | null = null;
   /** 设置写盘串行链：并发 saveData 的完成顺序不确定，旧调后完成会把新状态覆盖回去。 */
   private saveQueue: Promise<void> = Promise.resolve();
+  /** 图志成员表写队列：导入动作串行，避免读改写互相覆盖。 */
+  private atlasQueue: Promise<void> = Promise.resolve();
+  /** 当前已装载到 settings 的图志视觉配置指纹，用于避免重复写盘。 */
+  private atlasVisualSig = "";
   /** 演出数据（`方舆/演出/`）的内存视图：索引 + 最近一次体检告警。 */
   private showIndex: ShowIndexV1 | null = null;
   private showIssues: IndexIssue[] = [];
@@ -90,13 +128,113 @@ export default class FangyuPlugin extends Plugin {
   };
   /** 上次同步的轨道/顺序指纹：只有真的变了才重绘视图，避免每次元数据变更都多刷一遍。 */
   private showRuntimeSig = "";
+  /** 片段关键帧每次写盘自增；视图端用它失效采样缓存 */
+  private keyframeRevNum = 0;
+  get keyframeRev(): number { return this.keyframeRevNum; }
 
   /** 图数据真正可用：开关开 + 文件读到且校验通过。缺文件/坏文件时读写两侧都回退笔记。 */
   get earthMode(): boolean {
     return this.settings.useEarthData === true && this.index?.earthSnapshot != null;
   }
 
+  private visualFromSettings(): AtlasVisualConfig {
+    return cloneAtlasVisual({
+      layers: this.settings.layers,
+      layerGroups: this.settings.layerGroups,
+      defaultLayer: this.settings.defaultLayer,
+      routeOrder: this.settings.routeOrder ?? {},
+      stackOrder: this.settings.stackOrder ?? {},
+      rowHidden: this.settings.rowHidden ?? {},
+      basemapMode: this.settings.basemapMode,
+      terrainRelief: this.settings.terrainRelief !== false,
+      terrainTiles: this.settings.terrainTiles !== false,
+      terrainStrength: this.settings.terrainStrength ?? "strong",
+      waterLayer: this.settings.waterLayer === true,
+      waterTexture: this.settings.waterTexture !== false,
+      historyLayer: this.settings.historyLayer === true,
+      historyGhost: this.settings.historyGhost !== false,
+      historyScope: this.settings.historyScope ?? "auto",
+      historyFollowYear: this.settings.historyFollowYear !== false,
+      historyColors: this.settings.historyColors ?? {},
+      historyMasks: this.settings.historyMasks ?? {},
+      outlineLabels: this.settings.outlineLabels,
+      outlineEnabled: this.settings.outlineEnabled,
+      outlineGraticule: this.settings.outlineGraticule,
+      globeGraticule: this.settings.globeGraticule,
+      outlineScaleBar: this.settings.outlineScaleBar,
+      outlineInset: this.settings.outlineInset,
+      tileStyle: this.settings.tileStyle,
+    });
+  }
+
+  private applyAtlasVisual(atlas: AtlasEntry | null): void {
+    if (!atlas?.visual) return;
+    const v = cloneAtlasVisual(atlas.visual);
+    this.settings.layers = v.layers;
+    this.settings.layerGroups = v.layerGroups;
+    this.settings.defaultLayer = v.defaultLayer;
+    this.settings.routeOrder = v.routeOrder;
+    this.settings.stackOrder = v.stackOrder;
+    this.settings.rowHidden = v.rowHidden;
+    this.settings.basemapMode = v.basemapMode;
+    this.settings.terrainRelief = v.terrainRelief;
+    this.settings.terrainTiles = v.terrainTiles;
+    this.settings.terrainStrength = v.terrainStrength;
+    this.settings.waterLayer = v.waterLayer;
+    this.settings.waterTexture = v.waterTexture;
+    this.settings.historyLayer = v.historyLayer;
+    this.settings.historyGhost = v.historyGhost;
+    this.settings.historyScope = v.historyScope;
+    this.settings.historyFollowYear = v.historyFollowYear;
+    this.settings.historyColors = v.historyColors;
+    this.settings.historyMasks = sanitizeMasks(v.historyMasks);
+    this.settings.outlineLabels = v.outlineLabels;
+    this.settings.outlineEnabled = v.outlineEnabled;
+    this.settings.outlineGraticule = v.outlineGraticule;
+    this.settings.globeGraticule = v.globeGraticule;
+    this.settings.outlineScaleBar = v.outlineScaleBar;
+    this.settings.outlineInset = v.outlineInset;
+    this.settings.tileStyle = v.tileStyle;
+    this.atlasVisualSig = JSON.stringify(v);
+  }
+
+  applyActiveAtlasVisual(): void {
+    this.applyAtlasVisual(this.index?.atlas ?? null);
+  }
+
+  private async syncActiveAtlasVisualToDisk(): Promise<void> {
+    const atlas = this.index?.atlas;
+    if (!this.atlasVisualSig || !atlas?.visual || atlas.id !== this.settings.activeAtlasId) return;
+    const visual = this.visualFromSettings();
+    const sig = JSON.stringify(visual);
+    if (sig === this.atlasVisualSig) return;
+    await this.enqueueAtlas(async () => {
+      const doc = await readAtlasDoc(this.app);
+      const target = doc?.atlases.find((a) => a.id === atlas.id);
+      if (!doc || !target) return;
+      target.visual = visual;
+      if (await writeAtlasDoc(this.app, doc)) {
+        atlas.visual = cloneAtlasVisual(visual);
+        this.atlasVisualSig = sig;
+      }
+    });
+  }
+
+  private async backupAtlasFile(): Promise<boolean> {
+    try {
+      const text = await this.app.vault.adapter.read(ATLAS_PATH);
+      const dir = ".fangyu-data/备份";
+      if (!(await this.app.vault.adapter.exists(dir))) await this.app.vault.adapter.mkdir(dir);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      await this.app.vault.adapter.write(`${dir}/atlas-before-sanguo-merge-${stamp}.yaml`, text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async onload() {
+    ensureNewPlaceIcon();
     await this.loadSettings();
     // 档位来自设置，所以必须排在 loadSettings 之后
     initDiagTrace(this.app, `${this.app.vault.configDir}/plugins/fangyu`, this.settings.diagTrace ?? "lean");
@@ -263,15 +401,7 @@ export default class FangyuPlugin extends Plugin {
                 range: [Math.round(rr.left), Math.round(rr.top), Math.round(rr.width), Math.round(rr.height)],
               };
             })(),
-            historyPlay: (() => {
-              const el = document.querySelector(".fy-time-history") as HTMLElement | null;
-              if (!el) return null;
-              return {
-                display: el.style.display || getComputedStyle(el).display,
-                text: (el.textContent || "").trim(),
-                title: el.title,
-              };
-            })(),
+            // historyPlay 探针已撤：按钮从时间条移除（功能仍在命令面板）
             railIcons: document.querySelectorAll(".fy-rt").length,
             layerRows: document.querySelectorAll(".fy-layer-row").length,
             layerItems: document.querySelectorAll(".fy-layer-item").length,
@@ -321,7 +451,7 @@ export default class FangyuPlugin extends Plugin {
     });
 
     // 诊断命令：文字调度回归——seek 每条文字中点年，记录「是否激活 + 聚焦 + 相机」。
-    // 用法：库里有带 `文字:` 的故事笔记时，REST 触发本命令后读 diag.json 的 actTest 段。
+    // 用法：库里有带 `文字:` 的演出笔记时，REST 触发本命令后读 diag.json 的 actTest 段。
     this.addCommand({
       id: "diag-act-test",
       name: "诊断：文字调度回归（seek 每条文字中点年）",
@@ -516,14 +646,6 @@ export default class FangyuPlugin extends Plugin {
       callback: async () => {
         const view = await this.mapView();
         await view?.toggleTerrainRelief();
-      },
-    });
-    this.addCommand({
-      id: "toggle-water",
-      name: "河流 / 湖泊：开/关（离线）",
-      callback: async () => {
-        const view = await this.mapView();
-        await view?.toggleWater();
       },
     });
     this.addCommand({
@@ -728,8 +850,14 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "writeback-shows",
-      name: "迁移：把演出数据写回故事笔记（会写笔记，一次性）",
+      name: "迁移：把演出数据写回演出笔记（会写笔记，一次性）",
       callback: () => void this.writeBackShowsToNotes(),
+    });
+
+    this.addCommand({
+      id: "migrate-place-keyframes-to-clips",
+      name: "迁移：把标点关键帧写进本场片段（一次性）",
+      callback: () => void this.migratePlaceKeysToClips(),
     });
 
     const levels: Array<[string, string, number]> = [
@@ -803,17 +931,6 @@ export default class FangyuPlugin extends Plugin {
       id: "roll-globe-cw",
       name: "球体顺时针旋转 5°",
       callback: () => void this.mapView().then((v) => v?.rollGlobe(-1)),
-    });
-
-    this.addCommand({
-      id: "toggle-province-labels",
-      name: "切换省名分层显示（大盘省常显 / 小盘省随缩放淡入）",
-      callback: async () => {
-        this.settings.provinceLabelTiers = !this.settings.provinceLabelTiers;
-        await this.saveSettings();
-        this.refreshViews();
-        new Notice(`方舆：省名分层显示 → ${this.settings.provinceLabelTiers ? "开" : "关"}`);
-      },
     });
 
     this.addCommand({
@@ -914,11 +1031,11 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "export-pack",
-      name: "导出地图包（当前故事 → <故事>.fangyu）",
+      name: "导出地图包（当前演出 → <演出>.fangyu）",
       callback: async () => {
         const scope = this.index.scope;
         if (!this.settings.activeScene || !scope) {
-          new Notice("方舆：先切到一个故事再打包（命令「切换图志范围」）");
+          new Notice("方舆：先点亮一场演出再打包（命令「切换演出」）");
           return;
         }
         try {
@@ -933,6 +1050,7 @@ export default class FangyuPlugin extends Plugin {
             world: this.index.sceneWorld,
             lanesOf: (p) => this.showLanesOf(p),
             overrideOf: (p) => this.activeOverrideField(p),
+            look: buildLookPreset(this.settings.layers),
           });
           new Notice(`方舆：已打包 ${r.files} 篇 → ${r.dir}`);
         } catch (e: any) {
@@ -960,9 +1078,22 @@ export default class FangyuPlugin extends Plugin {
       },
     });
 
+    // 时间条控件组：拖开之后想回到贴边，用这条清掉锁定的位移
+    this.addCommand({
+      id: "time-group-reset-edge",
+      name: "时间条：控件组恢复贴边",
+      callback: async () => {
+        delete this.settings.timeGroupX;
+        await this.saveSettings();
+        const v = await this.mapView();
+        v?.resetTimeGroupPosition();
+        new Notice("方舆：时间条控件组已恢复贴边");
+      },
+    });
+
     this.addCommand({
       id: "migrate-timebase",
-      name: "维护：旧故事升级到固定时基（保总时长）",
+      name: "维护：旧演出升级到固定时基（保总时长）",
       callback: async () => {
         const scenes = this.index.sceneNotes.slice();
         let changed = 0;
@@ -1008,9 +1139,9 @@ export default class FangyuPlugin extends Plugin {
 
     this.addCommand({
       id: "switch-scene",
-      name: "切换图志范围（全库 / 某个故事）",
+      name: "切换演出（不点亮 / 某一场）",
       callback: () => {
-        const items: SceneChoice[] = [{ path: "", name: "全库一图", folder: "" }];
+        const items: SceneChoice[] = [{ path: "", name: "不点亮演出", folder: "" }];
         for (const s of this.index.sceneNotes) {
           items.push({ path: s.path, name: s.name, folder: s.folder });
         }
@@ -1032,13 +1163,29 @@ export default class FangyuPlugin extends Plugin {
       })
     );
     this.registerEvent(
-      this.app.vault.on("delete", () => this.index.scheduleRebuild(() => this.afterIndexChange()))
+      this.app.vault.on("delete", () => {
+        this.pruneRecentNotes();
+        this.index.scheduleRebuild(() => this.afterIndexChange());
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("modify", (file) => {
+        if (!(file instanceof TFile) || !file.path.toLowerCase().endsWith(".md")) return;
+        // 只有方舆地图处于活动状态时，才把这次写入视为「方舆内编辑」。
+        if (this.app.workspace.activeLeaf?.view?.getViewType?.() === VIEW_TYPE_FANGYU_MAP) {
+          this.touchRecentNote(file.path);
+        }
+      })
     );
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
         // 插件不改文件名，只是跟着 Obsidian 的 rename 走：成员表存的是路径，
         // 不重映射的话，笔记一改名就立刻跳出原图层、变成「未收纳」。
         this.remapLayerMembers(oldPath, file.path);
+        this.remapRecentNotes(oldPath, file.path);
+        void this.remapAtlasPaths(oldPath, file.path).finally(() => {
+          this.index.scheduleRebuild(() => this.afterIndexChange());
+        });
         // 演出 id 不重算：rename/move 显式走索引映射（只认 markdown，且开关开启）。
         if (
           this.settings.schemaV1 !== false &&
@@ -1047,7 +1194,6 @@ export default class FangyuPlugin extends Plugin {
         ) {
           this.enqueueShowTask(() => this.handleStoryRename(oldPath, file.path));
         }
-        this.index.scheduleRebuild(() => this.afterIndexChange());
       })
     );
 
@@ -1098,14 +1244,298 @@ export default class FangyuPlugin extends Plugin {
     this.refreshViews();
   }
 
+  private enqueueAtlas<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.atlasQueue.catch(() => undefined).then(task);
+    this.atlasQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private atlasSettingsSig(): string {
+    return JSON.stringify([
+      this.settings.activeAtlasId,
+      this.settings.activeScene,
+      this.settings.browseScope,
+      this.settings.browseScopeName,
+    ]);
+  }
+
   async rebuildIndex() {
     this.index.setEarthDataEnabled(this.settings.useEarthData === true);
-    const stats = await this.index.rebuild({
+    let stats = await this.index.rebuild({
       activeScene: this.settings.activeScene,
       browseScope: this.settings.browseScope,
+      atlasId: this.settings.activeAtlasId,
     });
+    if (await this.ensureAtlasForCurrentContext()) {
+      stats = await this.index.rebuild({
+        activeScene: this.settings.activeScene,
+        browseScope: this.settings.browseScope,
+        atlasId: this.settings.activeAtlasId,
+      });
+    }
+    this.applyActiveAtlasVisual();
     this.afterIndexChange();
     return stats;
+  }
+
+  /** 浅复制一场演出的数据（轨道 / 区间 / 关键帧 / 章节）：素材仍引用原笔记。
+   *  笔记由调用方创建——这里只负责 `方舆/演出/` 那一半。 */
+  async duplicateShowData(fromPath: string, toPath: string, name: string): Promise<boolean> {
+    const index = await loadShowIndex(this.app);
+    if (!index) return false;
+    const fromId = index.storyMap?.[normalizeStoryPath(fromPath)];
+    if (!fromId) return false;
+    const r = await duplicateShow(this.app, index, { fromId, storyPath: toPath, name });
+    if (!r.ok && r.issue) console.warn("[fangyu] 复制演出失败：", r.issue.message);
+    return r.ok;
+  }
+
+  /** 撤掉一场演出的数据（撤销复制用）；笔记由调用方移入回收站。 */
+  async dropShowData(notePath: string): Promise<void> {
+    const index = await loadShowIndex(this.app);
+    if (!index) return;
+    const id = index.storyMap?.[normalizeStoryPath(notePath)];
+    if (!id) return;
+    await dropShow(this.app, index, id);
+  }
+
+  /** 旧目录 scope 的懒迁移：首次可见集就是默认成员；系统地球壹号始终存在。 */
+  async ensureAtlasForCurrentContext(): Promise<boolean> {
+    const before = this.atlasSettingsSig();
+    const changed = await this.enqueueAtlas(() => this.ensureAtlasForCurrentContextUnlocked());
+    if (this.atlasSettingsSig() !== before) await this.saveData(this.settings);
+    return changed;
+  }
+
+  private async ensureAtlasForCurrentContextUnlocked(): Promise<boolean> {
+    const doc = await readAtlasDoc(this.app);
+    const scope = this.index.scope?.folder ?? this.settings.browseScope ?? "";
+    const legacyVisual = this.visualFromSettings();
+
+    if (!doc) {
+      if (await this.app.vault.adapter.exists(ATLAS_PATH).catch(() => false)) return false;
+      const next: AtlasDoc = {
+        format: "fangyu-atlas/1",
+        schema: 1,
+        atlases: [],
+      };
+      ensureSystemAtlas(next, legacyVisual);
+      let activeId = SYSTEM_ATLAS_ID;
+      if (scope) {
+        const legacy = seedAtlas(
+          atlasIdForScope(scope),
+          this.settings.browseScopeName || scope.split("/").pop() || "图志",
+          scope,
+          this.index.places.map((p) => p.path),
+          this.index.routes.map((r) => r.bookPath ?? r.path),
+          emptyAtlasVisual()
+        );
+        next.atlases.push(legacy);
+        activeId = legacy.id;
+      } else {
+        this.settings.browseScope = "";
+        this.settings.browseScopeName = SYSTEM_ATLAS_NAME;
+      }
+      if (!(await writeAtlasDoc(this.app, next))) return false;
+      this.settings.activeAtlasId = activeId;
+      return true;
+    }
+
+    let changed = ensureSystemAtlas(doc, legacyVisual);
+    const legacySanguo = doc.atlases.find(isLegacySanguoAtlas);
+    if (legacySanguo) {
+      if (!(await this.backupAtlasFile())) return false;
+      const merged = mergeLegacySanguoAtlas(doc);
+      if (merged) {
+        changed = true;
+        if (this.settings.activeAtlasId === merged.legacyId) {
+          this.settings.activeAtlasId = SYSTEM_ATLAS_ID;
+          this.settings.activeScene = "";
+          this.settings.browseScope = "";
+          this.settings.browseScopeName = SYSTEM_ATLAS_NAME;
+        }
+      }
+    }
+
+    const current = doc.atlases.find((a) => a.id === this.settings.activeAtlasId) ?? null;
+    if (current && !current.visual) {
+      current.visual = current.id === SYSTEM_ATLAS_ID ? legacyVisual : emptyAtlasVisual();
+      changed = true;
+    }
+    if (current?.membershipReady) {
+      if (changed && !(await writeAtlasDoc(this.app, doc))) return false;
+      return changed;
+    }
+
+    if (!current && !scope) {
+      this.settings.activeAtlasId = SYSTEM_ATLAS_ID;
+      this.settings.browseScope = "";
+      this.settings.browseScopeName = SYSTEM_ATLAS_NAME;
+      if (changed && !(await writeAtlasDoc(this.app, doc))) return false;
+      return true;
+    }
+
+    const matched = doc.atlases.find((a) => (a.legacyScope ?? "") === scope) ?? null;
+    if (matched && !matched.visual) {
+      matched.visual = matched.id === SYSTEM_ATLAS_ID ? legacyVisual : emptyAtlasVisual();
+      changed = true;
+    }
+    if (matched?.membershipReady) {
+      this.settings.activeAtlasId = matched.id;
+      if (changed && !(await writeAtlasDoc(this.app, doc))) return false;
+      return true;
+    }
+
+    const atlas = matched ?? seedAtlas(
+      atlasIdForScope(scope),
+      this.settings.browseScopeName || scope.split("/").pop() || "图志",
+      scope,
+      [],
+      [],
+      emptyAtlasVisual()
+    );
+    atlas.placePaths = [...new Set([...atlas.placePaths, ...this.index.places.map((p) => p.path)])].sort();
+    atlas.routePaths = [...new Set([...atlas.routePaths, ...this.index.routes.map((r) => r.bookPath ?? r.path)])].sort();
+    atlas.membershipReady = true;
+    atlas.defaultFolder = scope;
+    atlas.legacyScope = scope;
+    if (!matched) doc.atlases.push(atlas);
+    if (!(await writeAtlasDoc(this.app, doc))) return false;
+    this.settings.activeAtlasId = atlas.id;
+    return true;
+  }
+
+  async addAtlasMember(kind: AtlasMemberKind, path: string): Promise<boolean> {
+    const before = this.atlasSettingsSig();
+    const result = await this.enqueueAtlas(async () => {
+      await this.ensureAtlasForCurrentContextUnlocked();
+      return addAtlasMemberToDoc(this.app, this.settings.activeAtlasId ?? "", kind, path);
+    });
+    if (this.atlasSettingsSig() !== before) await this.saveData(this.settings);
+    return result;
+  }
+
+  async listAtlases(): Promise<AtlasEntry[]> {
+    await this.atlasQueue.catch(() => undefined);
+    return (await readAtlasDoc(this.app))?.atlases ?? [];
+  }
+
+  async createAtlas(name: string, imagePath: string, scopePaths: string[], folder: string): Promise<boolean> {
+    const cleanName = name.trim();
+    if (!cleanName || !imagePath.trim()) return false;
+    const scope = folder.trim().replace(/^\/+|\/+$/g, "");
+    const id = newAtlasId();
+    const image = await copyAtlasImage(this.app, id, imagePath);
+    if (!image) return false;
+    const ok = await this.enqueueAtlas(async () => {
+      const doc = await readAtlasDoc(this.app);
+      if (!doc && (await this.app.vault.adapter.exists(ATLAS_PATH).catch(() => false))) return false;
+      const next = doc ?? { format: "fangyu-atlas/1" as const, schema: 1 as const, atlases: [] };
+      ensureSystemAtlas(next, this.visualFromSettings());
+      if (next.atlases.some((a) => a.name === cleanName)) return false;
+      const atlas = createAtlasEntry(cleanName, scope, id, emptyAtlasVisual(), scopePaths, image);
+      next.atlases.push(atlas);
+      return writeAtlasDoc(this.app, next);
+    });
+    if (!ok) return false;
+    this.settings.activeAtlasId = id;
+    this.settings.activeScene = "";
+    this.settings.browseScope = scope;
+    this.settings.browseScopeName = cleanName;
+    this.setActFocus(null);
+    await this.saveData(this.settings);
+    await this.rebuildIndex();
+    this.refreshViews();
+    return true;
+  }
+
+  async updateAtlas(
+    id: string,
+    name: string,
+    imagePath: string,
+    scopePaths: string[] | undefined,
+    folder: string
+  ): Promise<boolean> {
+    if (id === SYSTEM_ATLAS_ID) return false;
+    const cleanName = name.trim();
+    if (!cleanName) return false;
+    const ok = await this.enqueueAtlas(async () => {
+      const doc = await readAtlasDoc(this.app);
+      const atlas = doc?.atlases.find((a) => a.id === id);
+      if (!doc || !atlas) return false;
+      if (doc.atlases.some((a) => a.id !== id && a.name === cleanName)) return false;
+      let image: import("./store/atlasStore").AtlasImage | undefined = atlas.image;
+      if (imagePath.trim() && imagePath !== image?.path) {
+        const copied = await copyAtlasImage(this.app, id, imagePath);
+        if (!copied) return false;
+        image = copied;
+      }
+      if (!image) return false;
+      atlas.name = cleanName;
+      if (scopePaths !== undefined) {
+        atlas.scopePaths = [...new Set(scopePaths.map((p) => p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")).filter(Boolean))].sort();
+      }
+      atlas.defaultFolder = folder.trim().replace(/^\/+|\/+$/g, "");
+      atlas.legacyScope = atlas.defaultFolder;
+      atlas.image = image;
+      return writeAtlasDoc(this.app, doc);
+    });
+    if (!ok) return false;
+    if (this.settings.activeAtlasId === id) {
+      this.settings.browseScope = folder.trim().replace(/^\/+|\/+$/g, "");
+      this.settings.browseScopeName = cleanName;
+      await this.saveData(this.settings);
+      await this.rebuildIndex();
+      this.refreshViews();
+    }
+    return true;
+  }
+
+  async deleteAtlas(id: string): Promise<boolean> {
+    if (id === SYSTEM_ATLAS_ID) return false;
+    const ok = await this.enqueueAtlas(async () => {
+      const doc = await readAtlasDoc(this.app);
+      const atlas = doc?.atlases.find((a) => a.id === id);
+      if (!doc || !atlas) return false;
+      if (!(await this.backupAtlasFile())) return false;
+      doc.atlases = doc.atlases.filter((a) => a.id !== id);
+      return writeAtlasDoc(this.app, doc);
+    });
+    if (!ok) return false;
+    if (this.settings.activeAtlasId === id) {
+      this.settings.activeAtlasId = SYSTEM_ATLAS_ID;
+      this.settings.activeScene = "";
+      this.settings.browseScope = "";
+      this.settings.browseScopeName = SYSTEM_ATLAS_NAME;
+      this.setActFocus(null);
+      await this.saveData(this.settings);
+      await this.rebuildIndex();
+      this.refreshViews();
+    }
+    return true;
+  }
+
+  async switchAtlas(id: string): Promise<boolean> {
+    await this.atlasQueue.catch(() => undefined);
+    const atlas = (await readAtlasDoc(this.app))?.atlases.find((a) => a.id === id);
+    if (!atlas) return false;
+    this.settings.activeAtlasId = atlas.id;
+    this.settings.activeScene = "";
+    this.settings.browseScope = atlas.defaultFolder ?? atlas.legacyScope ?? "";
+    this.settings.browseScopeName = atlas.name;
+    this.setActFocus(null);
+    await this.saveData(this.settings);
+    await this.rebuildIndex();
+    this.refreshViews();
+    return true;
+  }
+
+  private async remapAtlasPaths(oldPath: string, newPath: string): Promise<void> {
+    await this.enqueueAtlas(async () => {
+      const doc = await readAtlasDoc(this.app);
+      if (!doc || !remapAtlasDocPaths(doc, oldPath, newPath)) return;
+      await writeAtlasDoc(this.app, doc);
+    });
   }
 
   /** 一键恢复最近一次批量写入留底；恢复前当前内容也会留底。 */
@@ -1216,6 +1646,7 @@ export default class FangyuPlugin extends Plugin {
 
   /** 每次索引重建后：刷新视图 + 体检演出数据（首次迁移也在这里发生）。 */
   private afterIndexChange(): void {
+    this.applyActiveAtlasVisual();
     this.refreshViews();
     this.syncExistNotice();
     this.announceEarthIssues();
@@ -1318,7 +1749,7 @@ export default class FangyuPlugin extends Plugin {
     }
   }
 
-  /** 同步读 v1 轨道；null = 没有 v1 记录，调用方回退读故事笔记 `轨道:`。 */
+  /** 同步读 v1 轨道；null = 没有 v1 记录，调用方回退读演出笔记 `轨道:`。 */
   showLanesOf(storyPath: string): string[][] | null {
     if (this.settings.schemaV1 === false || !storyPath) return null;
     const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
@@ -1332,7 +1763,7 @@ export default class FangyuPlugin extends Plugin {
     return i < 0 ? null : i;
   }
 
-  /** 轨道读取落点：该故事已有 v1 演出文件 → "v1"；否则 "legacy"（故事笔记 `轨道:` 只读回退）。
+  /** 轨道读取落点：该故事已有 v1 演出文件 → "v1"；否则 "legacy"（演出笔记 `轨道:` 只读回退）。
    *  写入不再看这个返回值：`writeStoryLanes` 在 v1 开启时会显式登记缺失的演出，再写 `方舆/演出/`。 */
   showLaneTarget(storyPath: string): "v1" | "legacy" {
     if (this.settings.schemaV1 === false || !storyPath) return "legacy";
@@ -1410,6 +1841,72 @@ export default class FangyuPlugin extends Plugin {
     return show ? showClipRanges(show) : new Map();
   }
 
+  /** 本场开了时间差分虚影的片段 key（`extensions.ghost`）。 */
+  showClipGhostsOf(storyPath: string): Set<string> {
+    if (this.settings.schemaV1 === false || !storyPath) return new Set();
+    const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
+    return show ? showClipGhosts(show) : new Set();
+  }
+
+  /** 本场片段自己的显隐；不读图层面板的 hidden / rowHidden。 */
+  showClipHiddenOf(storyPath: string): Record<string, boolean> {
+    if (this.settings.schemaV1 === false || !storyPath) return {};
+    const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
+    return show ? showClipHidden(show) : {};
+  }
+
+  showClipKeyframesOf(storyPath: string): Record<string, ClipKeyframeV1[]> {
+    if (this.settings.schemaV1 === false || !storyPath) return {};
+    const show = this.showRuntime.byPath.get(normalizeStoryPath(storyPath));
+    return show ? showClipKeyframes(show) : {};
+  }
+
+  /** 只写某片段的时间差分开关；不动 range / 轨序。 */
+  async writeStoryClipGhost(storyPath: string, key: string, on: boolean): Promise<boolean> {
+    if (this.showLaneTarget(storyPath) !== "v1") return false;
+    const index = this.showRuntime.index ?? this.showIndex;
+    if (!index) return false;
+    const r = await this.enqueueShowTask(() => writeShowClipGhost(this.app, index, storyPath, key, on));
+    if (!r.ok || !r.show) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return false;
+    }
+    this.showRuntime = {
+      ...this.showRuntime,
+      index,
+      byPath: new Map(this.showRuntime.byPath).set(normalizeStoryPath(storyPath), r.show),
+    };
+    this.showRuntimeSig = "";
+    this.refreshViews();
+    return true;
+  }
+
+  /** 只写本场片段的显隐；不动轨序 / 区间 / 其他扩展字段。 */
+  async writeStoryClipHidden(storyPath: string, key: string, on: boolean): Promise<boolean> {
+    if (this.showLaneTarget(storyPath) !== "v1") return false;
+    const index = this.showRuntime.index ?? this.showIndex;
+    if (!index) return false;
+    const r = await this.enqueueShowTask(() => writeShowClipHidden(this.app, index, storyPath, key, on));
+    if (!r.ok || !r.show) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return false;
+    }
+    this.showRuntime = {
+      ...this.showRuntime,
+      index,
+      byPath: new Map(this.showRuntime.byPath).set(normalizeStoryPath(storyPath), r.show),
+    };
+    this.showRuntimeSig = "";
+    this.refreshViews();
+    return true;
+  }
+
   /** 只写片段区间，不动轨序；`null` = 恢复跟随素材笔记。 */
   async writeStoryClipRange(storyPath: string, key: string, range: RangeV1 | null): Promise<boolean> {
     if (this.showLaneTarget(storyPath) !== "v1") return false;
@@ -1460,6 +1957,79 @@ export default class FangyuPlugin extends Plugin {
       undo: () => this.restoreStoryClipRange(path, key, before),
       redo: () => this.restoreStoryClipRange(path, key, after),
     });
+  }
+
+  /** 只写本场某片段的关键帧（`ClipV1.keyframes`）；v1 未开时返回 false。 */
+  async writeStoryClipKeyframes(storyPath: string, key: string, frames: ClipKeyframeV1[]): Promise<boolean> {
+    const before = this.showClipKeyframesOf(storyPath)[key] ?? [];
+    const same = JSON.stringify(before.map((f) => f.at)) === JSON.stringify(frames.map((f) => f.at));
+    const ok = await this.applyStoryClipKeyframes(storyPath, key, frames);
+    if (ok && !same) {
+      this.history.pushGeneric({
+        kind: "generic",
+        label: "改片段关键帧",
+        at: Date.now(),
+        undo: async () => { await this.applyStoryClipKeyframes(storyPath, key, before); },
+        redo: async () => { await this.applyStoryClipKeyframes(storyPath, key, frames); },
+      });
+    }
+    return ok;
+  }
+
+  /** 真写盘；不记撤销，供上面的包装与 undo/redo 复用。 */
+  private async applyStoryClipKeyframes(storyPath: string, key: string, frames: ClipKeyframeV1[]): Promise<boolean> {
+    if (this.showLaneTarget(storyPath) !== "v1") return false;
+    const index = this.showRuntime.index ?? this.showIndex;
+    if (!index) return false;
+    const r = await this.enqueueShowTask(() => writeShowClipKeyframes(this.app, index, storyPath, key, frames));
+    if (!r.ok || !r.show) {
+      if (r.issue) {
+        this.showIssues = [...this.showIssues, r.issue];
+        this.renderShowStatus();
+      }
+      return false;
+    }
+    this.showRuntime = {
+      ...this.showRuntime,
+      index,
+      byPath: new Map(this.showRuntime.byPath).set(normalizeStoryPath(storyPath), r.show),
+    };
+    this.showRuntimeSig = "";
+    this.keyframeRevNum++;
+    this.refreshViews();
+    return true;
+  }
+
+  /** 一次性迁移：把本场各标点笔记里的 `关键帧:` 写进对应片段。
+   *  只处理还没有片段帧的片段；素材笔记本身不改。 */
+  async migratePlaceKeysToClips(): Promise<void> {
+    const story = this.settings.activeScene;
+    if (!story || this.showLaneTarget(story) !== "v1") {
+      new Notice("先点亮一场启用了演出数据的演出");
+      return;
+    }
+    const show = this.showRuntime.byPath.get(normalizeStoryPath(story));
+    if (!show) { new Notice("找不到本场演出数据"); return; }
+    let moved = 0;
+    let skipped = 0;
+    for (const lane of show.lanes) {
+      for (const clip of lane.clips) {
+        const key = String(clip.key);
+        if (!key.startsWith("p:")) continue;
+        if (clip.keyframes?.length) { skipped++; continue; }
+        const place = this.index.places.find((p) => "p:" + p.id === key);
+        if (!place?.keys?.length) continue;
+        const s = clip.range?.start ?? place.start ?? 0;
+        const e = clip.range?.end ?? place.end ?? s + 1;
+        const frames = fromClipKeys(
+          place.keys.map((k) => ({ t: k.t, ease: k.ease, props: { ...(k.props ?? {}) } as Record<string, number> })),
+          s,
+          e
+        );
+        if (await this.writeStoryClipKeyframes(story, key, frames)) moved++;
+      }
+    }
+    new Notice(`已迁移 ${moved} 个标点的关键帧到本场片段${skipped ? `，跳过 ${skipped} 个已有片段帧` : ""}`);
   }
 
   /** 打包用：当前故事里被片段覆盖的素材笔记 → 有效 `存在:` 写法（只改包内副本）。 */
@@ -1576,7 +2146,7 @@ export default class FangyuPlugin extends Plugin {
     return [...this.showRuntime.orderPaths];
   }
 
-  /** 关闭 v1 = 轨道/顺序一律只读；故事笔记 `轨道:` 仅作只读回退。
+  /** 关闭 v1 = 轨道/顺序一律只读；演出笔记 `轨道:` 仅作只读回退。
    *  不传路径时判断整库（拖动顺序用）。 */
   showEditLocked(storyPath?: string): boolean {
     if (storyPath) {
@@ -1585,7 +2155,7 @@ export default class FangyuPlugin extends Plugin {
     return shouldLockShowEdits(this.settings.schemaV1, this.showRuntime.byPath.size > 0);
   }
 
-  /** 演出文件比故事笔记新的场次数（关闭状态下的提示用）。 */
+  /** 演出文件比演出笔记新的场次数（关闭状态下的提示用）。 */
   private newerShowCount(): number {
     let n = 0;
     for (const [storyPath, show] of this.showRuntime.byPath) {
@@ -1596,7 +2166,7 @@ export default class FangyuPlugin extends Plugin {
     return n;
   }
 
-  /** 一次性反向写回：把 `方舆/演出/` 的轨道写进故事笔记 `轨道:`。先预览、再确认，不自动同步。 */
+  /** 一次性反向写回：把 `方舆/演出/` 的轨道写进演出笔记 `轨道:`。先预览、再确认，不自动同步。 */
   async writeBackShowsToNotes(): Promise<void> {
     const runtime = await this.enqueueShowTask(() => loadShowRuntime(this.app));
     const rows = writeBackRows(
@@ -1662,7 +2232,7 @@ export default class FangyuPlugin extends Plugin {
       redo: () => restore(after),
     });
     await this.rebuildIndex();
-    new Notice(`方舆：已把 ${done} 场演出轨道写回故事笔记（一次性，之后不会再自动同步）`, 6000);
+    new Notice(`方舆：已把 ${done} 场演出轨道写回演出笔记（一次性，之后不会再自动同步）`, 6000);
   }
 
   private orderPathsOf(index: ShowIndexV1): string[] {
@@ -1728,7 +2298,7 @@ export default class FangyuPlugin extends Plugin {
     // 还没迁移过：留给紧随其后的 syncShowData 按新路径首次落盘。
     if (!index) return;
 
-    // 只处理「演出」的改名：有 id 映射的旧路径，或刚才还在演出册里的故事笔记。
+    // 只处理「演出」的改名：有 id 映射的旧路径，或刚才还在演出册里的演出笔记。
     // 普通笔记改名不产生演唱出告警，否则状态栏会被无关告警塞满。
     const from = fromPath.replace(/\\/g, "/");
     const mapped = (index.storyMap ?? {})[from];
@@ -1812,7 +2382,7 @@ export default class FangyuPlugin extends Plugin {
       new Notice(
         `方舆：演出数据落盘已关闭，另有 ${n} 场 v1 演出记录不在旧读法里（${newer} 场比笔记新）。\n` +
           `为避免改动写进笔记后又被 v1 覆盖，这些故事的改轨与演出册排序已置为只读。\n` +
-          `要回到旧读法：命令面板执行「方舆：把演出数据写回故事笔记」，先预览、确认后一次性写回。`,
+          `要回到旧读法：命令面板执行「方舆：把演出数据写回演出笔记」，先预览、确认后一次性写回。`,
         12000
       );
       return;
@@ -1865,14 +2435,25 @@ export default class FangyuPlugin extends Plugin {
     }
   }
 
-  /** 切换图志范围：写设置 → 重建索引 → 打开的视图重新取景 */
+  /** 切换演出：只换故事引用，不改变当前图志及其素材成员。 */
   async switchScope(path: string, name: string) {
     this.settings.activeScene = path;
-    // 点亮故事 / 回全库都结束「只浏览」态；包范围由故事自己的目录接管
-    this.settings.browseScope = "";
-    this.settings.browseScopeName = "";
+    const atlasId = this.settings.activeAtlasId || SYSTEM_ATLAS_ID;
+    this.settings.activeAtlasId = atlasId;
     await this.saveSettings();
-    const st = await this.index.rebuild({ activeScene: path, browseScope: "" });
+    let st = await this.index.rebuild({
+      activeScene: path,
+      browseScope: this.settings.browseScope,
+      atlasId,
+    });
+    if (await this.ensureAtlasForCurrentContext()) {
+      st = await this.index.rebuild({
+        activeScene: path,
+        browseScope: this.settings.browseScope,
+        atlasId: this.settings.activeAtlasId,
+      });
+    }
+    this.applyActiveAtlasVisual();
     this.refreshViews();
 
     // 包里带 schema 版本：比插件新就明确提示，不做静默降级
@@ -1901,30 +2482,10 @@ export default class FangyuPlugin extends Plugin {
       if (!(v instanceof FangyuMapView)) continue;
       v.setYear(null);
       if (path && this.index.places.length) v.fitToPlaces(this.index.places, false);
+      else if (this.index.atlasWorld) v.fitWorld();
       else v.fitAll(false);
     }
-    new Notice(path ? `方舆：范围 → ${name}（${st.total} 点）${credit}` : `方舆：范围 → 全库（${st.total} 点）`);
-  }
-
-  /** 只浏览一个图志 / 素材包：锁范围、上全部标点路线，但不点亮演出、不接管画面。
-   *  素材包导入后的默认落点；用户点演出册里任一场才进入演出态。 */
-  async browsePackScope(folder: string, name: string) {
-    const f = (folder || "").replace(/\/$/, "");
-    this.settings.activeScene = "";
-    this.settings.browseScope = f;
-    this.settings.browseScopeName = name;
-    // 只落盘，不先刷视图：旧索引刷一遍再重建只会闪一次
-    await this.saveData(this.settings);
-    const st = await this.index.rebuild({ activeScene: "", browseScope: f });
-    this.refreshViews();
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
-      const v = leaf.view;
-      if (!(v instanceof FangyuMapView)) continue;
-      v.setYear(null);
-      if (this.index.places.length) v.fitToPlaces(this.index.places, false);
-      else v.fitAll(false);
-    }
-    new Notice(`方舆：浏览「${name}」· ${st.total} 点（未点亮演出）`);
+    new Notice(path ? `方舆：演出 → ${name}（${st.total} 点）${credit}` : `方舆：未点亮演出 · 浏览当前图志（${st.total} 点）`);
   }
 
   /**
@@ -2024,6 +2585,31 @@ export default class FangyuPlugin extends Plugin {
     this.refreshViews();
   }
 
+  /** 方舆内编辑/使用过的笔记：只存路径与时间，供新建标点来源面板的「最近文件」使用。 */
+  touchRecentNote(path: string, at = Date.now()) {
+    if (!path || !path.toLowerCase().endsWith(".md")) return;
+    const first = this.settings.newPlaceRecentNotes?.[0];
+    if (first?.path === path && at - first.at < 1000) return;
+    const next = touchRecentRecord(this.settings.newPlaceRecentNotes ?? [], path, at);
+    this.settings.newPlaceRecentNotes = next;
+    void this.saveSettings();
+  }
+
+  pruneRecentNotes() {
+    const valid = new Set(this.app.vault.getMarkdownFiles().map((f) => f.path));
+    const next = pruneRecentRecords(this.settings.newPlaceRecentNotes ?? [], valid);
+    if (next.length === (this.settings.newPlaceRecentNotes ?? []).length) return;
+    this.settings.newPlaceRecentNotes = next;
+    void this.saveSettings();
+  }
+
+  remapRecentNotes(oldPath: string, newPath: string) {
+    const records = this.settings.newPlaceRecentNotes ?? [];
+    if (!records.some((r) => r.path === oldPath)) return;
+    this.settings.newPlaceRecentNotes = records.map((r) => r.path === oldPath ? { ...r, path: newPath } : r);
+    void this.saveSettings();
+  }
+
 
   /** 扫描全库，用离线地名库找候选，交给用户确认后再写 */
   async runBatchGeocode() {
@@ -2042,6 +2628,7 @@ export default class FangyuPlugin extends Plugin {
 
     for (const f of files) {
       if (withCoord.has(f.path)) continue;
+      if (!atlasAllowsPath(this.index.atlas, f.path)) continue;
       if (f.path.startsWith(this.app.vault.configDir + "/")) continue;
       try {
         const raw = await this.app.vault.cachedRead(f);
@@ -2096,12 +2683,14 @@ export default class FangyuPlugin extends Plugin {
       }
       let n = 0;
       let earthN = 0;
+      const writtenPaths: string[] = [];
       for (const r of chosen) {
         const c = r.candidates[r.chosen];
         try {
           const raw = await this.app.vault.read(r.file);
           await this.app.vault.modify(r.file, insertCoordField(raw, c.lat, c.lng));
           n++;
+          writtenPaths.push(r.file.path);
           // 图数据模式：坐标是截图源，同时把缺失的点补进 earth.yaml；
           // 图数据缺失 / 写失败时笔记坐标仍在，读侧会回退笔记，不会丢点。
           if (this.earthMode) {
@@ -2131,8 +2720,15 @@ export default class FangyuPlugin extends Plugin {
           console.error("[fangyu] 写坐标失败", r.file.path, e);
         }
       }
+      let memberFailed = 0;
+      for (const path of writtenPaths) {
+        if (!(await this.addAtlasMember("place", path))) memberFailed++;
+      }
       await this.rebuildIndex();
-      new Notice(`方舆：已写入 ${n} 条坐标${earthN ? `，图数据补 ${earthN} 个点` : ""}`);
+      new Notice(
+        `方舆：已写入 ${n} 条坐标${earthN ? `，图数据补 ${earthN} 个点` : ""}` +
+          (memberFailed ? `；${memberFailed} 条未写入图志成员` : "")
+      );
     }).open();
   }
 
@@ -2298,19 +2894,9 @@ export default class FangyuPlugin extends Plugin {
     workspace.revealLeaf(leaf);
   }
 
-  /** 预置素材包浏览器（命令 / 设置页 / 地图 ⋯ 菜单共用） */
+  /** 预置素材包浏览器（命令 / 设置页 / 图志弹窗共用） */
   openPresetBrowser() {
     openPresetBrowser(this);
-  }
-
-  /** 首次开图只提示一次；已经有激活故事 / 浏览范围的老用户不打扰。 */
-  maybeShowPresetIntro() {
-    if (this.settings.presetIntroSeen) return;
-    if (!presetAvailable(this)) return;
-    this.settings.presetIntroSeen = true;
-    void this.saveData(this.settings);
-    if (this.settings.activeScene || this.settings.browseScope) return;
-    new PresetIntroModal(this.app, this).open();
   }
 
   /** 整理旧路线到路线册；传入 candidates 可只整理指定目录（测试/脚本用）。 */
@@ -2319,7 +2905,8 @@ export default class FangyuPlugin extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const raw = (await this.loadData()) as Record<string, unknown> | null;
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, raw ?? {});
     // 图数据扶正（2026-11-22）：旧 data.json 里明确写着 false 的也一次性切到 true。
     // 之后用户手动关掉不再覆盖；earth.yaml 缺失/损坏时读写两侧都会回退笔记。
     let earthPrimaryMigrated = false;
@@ -2333,34 +2920,25 @@ export default class FangyuPlugin extends Plugin {
     // 自定义图标进渲染注册表（Path2D 缓存按它清）
     setCustomIcons(this.settings.customIcons);
     setCustomRouteBrushes(this.settings.customRouteBrushes);
-    // 旧版本的层级键名（province/city/county）迁移到中性名（admin1/2/3）
-    const lv: any = this.settings.outlineLevels || {};
-    if ("province" in lv || "city" in lv || "county" in lv) {
-      this.settings.outlineLevels = {
-        continent: !!lv.continent,
-        country: lv.country !== false,
-        admin1: lv.province !== false,
-        admin2: !!lv.city,
-        admin3: !!lv.county,
-      };
-      await this.saveData(this.settings);
+    // 旧档只迁移一次：手动边界档 → 边界总开关；层级改由缩放自动计算。
+    const legacy = raw ?? {};
+    const hadLegacyBoundary = legacy.outlineDepth !== undefined || legacy.outlineLevels !== undefined;
+    if (typeof legacy.outlineEnabled !== "boolean") {
+      if (typeof legacy.outlineDepth === "number") this.settings.outlineEnabled = legacy.outlineDepth >= 0;
+      else if (legacy.outlineLevels && typeof legacy.outlineLevels === "object") {
+        this.settings.outlineEnabled = Object.values(legacy.outlineLevels as Record<string, unknown>).some(Boolean);
+      } else this.settings.outlineEnabled = DEFAULT_SETTINGS.outlineEnabled;
     }
-    // 层级开关改成单档位（2026-10-28）：旧档没 outlineDepth 就从五个布尔反推一次。
-    // 之后 depth 是真源，outlineLevels 只是它的展开——两边必须一致，否则按钮和画面会打架。
-    // 2026-11-22 档位重排（关/省/市/县）：旧档一次性落到「关」，避免旧的「国」被当成「市」。
-    const before = this.settings.outlineDepth;
-    let migratedDepth = false;
-    if (this.settings.outlineDepthV2 !== true) {
-      this.settings.outlineDepth = -1;
-      this.settings.outlineDepthV2 = true;
-      migratedDepth = true;
-    } else {
-      this.settings.outlineDepth = this.settings.outlineDepth == null
-        ? -1
-        : Math.max(-1, Math.min(2, Math.round(this.settings.outlineDepth)));
-    }
-    this.settings.outlineLevels = levelsFromDepth(this.settings.outlineDepth);
-    if (migratedDepth || before !== this.settings.outlineDepth) await this.saveData(this.settings);
+    delete legacy.outlineDepth;
+    delete legacy.outlineDepthV2;
+    delete legacy.outlineLevels;
+    delete legacy.provinceLabelTiers;
+    const mergedLegacy = this.settings as unknown as Record<string, unknown>;
+    delete mergedLegacy.outlineDepth;
+    delete mergedLegacy.outlineDepthV2;
+    delete mergedLegacy.outlineLevels;
+    delete mergedLegacy.provinceLabelTiers;
+    if (hadLegacyBoundary) await this.saveData(this.settings);
     // 球体视图固定「始终球体」（2026-10-28）：旧档的 auto / flat 一次性迁过来
     if (this.settings.globeView !== "globe") {
       this.settings.globeView = "globe";
@@ -2373,7 +2951,10 @@ export default class FangyuPlugin extends Plugin {
    *  演出切换、拖浮窗、拖动时间轴都会高频写 data.json；并发时先发的旧写后完成，
    *  会把刚改好的 activeScene / showOrder 冲回旧值（真机重载时踩到过）。 */
   async saveData(data: any): Promise<void> {
-    this.saveQueue = this.saveQueue.catch(() => {}).then(() => super.saveData(data));
+    this.saveQueue = this.saveQueue.catch(() => {}).then(async () => {
+      await this.syncActiveAtlasVisualToDisk();
+      await super.saveData(data);
+    });
     return this.saveQueue;
   }
 
@@ -2398,10 +2979,10 @@ class PlateBatchSourceModal extends Modal {
     contentEl.createEl("p", {
       text:
         "「本场章节」只读当前演出的文字素材起年（去重升序），不改任何笔记；" +
-        "没有章节文字时回退到故事笔记里的 `图版:` 年份。",
+        "没有章节文字时回退到演出笔记里的 `图版:` 年份。",
     });
     const bar = contentEl.createDiv({ cls: "modal-button-container" });
-    bar.createEl("button", { text: "故事笔记手填（图版:）" }).onclick = () => {
+    bar.createEl("button", { text: "演出笔记手填（图版:）" }).onclick = () => {
       this.close();
       this.onPick("manual");
     };
@@ -2429,7 +3010,7 @@ class ShowWriteBackModal extends Modal {
 
   onOpen() {
     const { contentEl, titleEl } = this;
-    titleEl.setText("把演出数据写回故事笔记（一次性）");
+    titleEl.setText("把演出数据写回演出笔记（一次性）");
     contentEl.createEl("p", {
       text:
         `将把 ${this.rows.length} 场演出当前轨道写进各自笔记的「轨道:」字段。` +
