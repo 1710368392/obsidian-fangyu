@@ -224,7 +224,7 @@ type ShowSel =
   | { kind: "text"; id: string }
   | { kind: "schedule" }
   | { kind: "camera"; id: string }
-  | { kind: "skeleton"; id: string }
+  | { kind: "skeleton"; id: string; key: string }
   | null;
 
 interface TrackRow {
@@ -1755,8 +1755,9 @@ export class ShowEditor {
     const r = sel?.kind === "route" ? this.selectedRoute() : null;
     const t = sel?.kind === "text" ? this.selectedText() : null;
     const c = sel?.kind === "camera" ? this.selectedCamera() : null;
-    const has = !!(p || r || t || c);
-    const rowKey = p ? `p:${p.id}` : r ? `r:${r.path}` : t ? `t:${t.id}` : c ? `c:${c.id}` : "";
+    const skRow = sel?.kind === "skeleton" ? this.rowOf(sel.key) : null;
+    const has = !!(p || r || t || c || skRow);
+    const rowKey = p ? `p:${p.id}` : r ? `r:${r.path}` : t ? `t:${t.id}` : c ? `c:${c.id}` : skRow ? skRow.key : "";
     const locked = has && this.isLocked(rowKey);
     const laneIdx = has ? this.laneIndexOf(rowKey) : -1;
     const canKf = !!p && !locked;
@@ -1793,11 +1794,12 @@ export class ShowEditor {
       ? `标点 · ${place.label || place.title}`
       : route
       ? `路线 · ${route.name}`
+      : sel?.kind === "skeleton"
+      ? `${this.rowOf(sel.key)?.materialKindName || "骨架"} · ${this.rowOf(sel.key)?.name || ""}`
       : sel?.kind === "schedule"
       ? `调度 · ${d.schedule ? "演出默认" : "未设"}`
       : "未选";
-    const any = !!(text || cam || place || route || sel);
-    return `<div class="fy-show-editright">
+    const any = !!(text || cam || place || route || sel);    return `<div class="fy-show-editright">
       <span class="eb-k">选中</span>
       <span class="who ${any ? "" : "is-off"}" title="${esc(readout)}">${text ? `<i class="tx"></i>` : cam ? `<i class="cam"></i>` : ""}${esc(readout)}</span>
       <button class="eb-ico ${sel?.kind === "schedule" ? "on" : ""}" data-open-mode="schedule" data-ico="clapperboard" title="演出级设置：调度 / 画面 / 声场" ${d.activePath ? "" : "disabled"}></button>
@@ -1910,6 +1912,7 @@ export class ShowEditor {
       if (t) return this.textInspector(d, t);
     }
     if (this.sel?.kind === "schedule") return this.scheduleInspector(d);
+    if (this.sel?.kind === "skeleton") return this.lineInspector(d);
     if (this.sel?.kind === "camera") {
       const c = this.selectedCamera();
       if (c) return this.cameraInspector(d, c);
@@ -1929,8 +1932,48 @@ export class ShowEditor {
     </div>`;
   }
 
-  private sceneInspector(d: ShowData): string {
-    const w = this.sceneWin();
+  /** 谱面上的线素材：骨架 / 皮肤 / 动画三种行共用一块检视器。 */
+  private lineInspector(d: ShowData): string {
+    const sel = this.sel as { kind: "skeleton"; id: string; key: string };
+    const studio = routeStudioOf(this.host.plugin.settings);
+    const parsed = parseRouteMaterialKey(sel.key);
+    const sk = studio.skeletons.find((s) => s.id === (parsed?.skeletonId ?? sel.id));
+    if (!sk) return this.sceneInspector(d);
+    const row = this.rowOf(sel.key);
+    const win = this.materialWindow(sel.key);
+    const layer = parsed?.kind === "skin" ? (studio.skins[sk.id] ?? []).find((l) => l.id === parsed.childId) ?? null : null;
+    const anim = parsed?.kind === "anim" ? (studio.anims[sk.id] ?? []).find((a) => a.id === parsed.childId) ?? null : null;
+    const kindName = parsed?.kind === "skin" ? "皮肤" : parsed?.kind === "anim" ? "动画" : "骨架";
+    const show = this.host.plugin.settings.activeScene;
+    const lanes = show ? this.host.plugin.showLanesOf(show) : null;
+    const inShow = new Set((lanes ?? []).flat()).has(sel.key);
+    const detail = layer
+      ? `<div class="kv"><span>颜色</span><b><i class="sw" style="background:${esc(layer.color)}"></i>${esc(layer.color)}</b></div>
+         <div class="kv"><span>线宽 / 透明度</span><b>${layer.width}px / ${Math.round(layer.opacity * 100)}%</b></div>
+         <div class="kv"><span>线型 / 箭头</span><b>${layer.dash} / ${layer.arrow ?? "none"}</b></div>`
+      : anim
+      ? `<div class="kv"><span>模式</span><b>${anim.mode === "travel" ? "点沿线走" : "线生长"}</b></div>
+         <div class="kv"><span>起止</span><b>${fmtRange(anim.from, anim.to, false, false)}</b></div>`
+      : `<div class="kv"><span>采样点 / 途经</span><b>${sk.points.length} / ${sk.viaIds.length}</b></div>
+         <div class="kv"><span>皮肤 / 动画</span><b>${(studio.skins[sk.id] ?? []).length} / ${(studio.anims[sk.id] ?? []).length}</b></div>`;
+    return `<div class="insp">
+      <div class="ins-head"><span class="code">LINE</span><div class="title">
+        <div class="nm">${esc(row?.name || sk.name)}</div>
+        <div class="kind">${kindName} · ${fmtRange(win.start, win.end, false, false)}</div></div></div>
+      <div class="ins-sec"><div class="k">${kindName} · ${esc(sk.name)}</div>
+        ${detail}
+        <div class="kv"><span>本场</span><b>${inShow ? "已加入" : "未加入"}</b></div>
+        <div class="btns">
+          <button class="b" data-line-show="${esc(sel.key)}" data-on="${inShow}">${inShow ? "移出本场" : "加入本场"}</button>
+          <button class="b" data-line-draw="${esc(sk.id)}">在绘制页打开</button>
+        </div>
+        <div class="tiny">骨架是独立的线素材；皮肤与动画也可以单独入台。拖动谱面条可改本场区间。</div>
+      </div>
+      ${row ? this.clipRangeHTML(d, row.key) : ""}
+    </div>`;
+  }
+
+  private sceneInspector(d: ShowData): string {    const w = this.sceneWin();
     const texts = d.texts?.length ?? 0;
     return `<div class="insp">
       <div class="ins-head"><span class="code">SHOW</span><div class="title"><div class="nm">${esc(d.activeName || "未选演出")}</div><div class="kind">${d.activePath ? esc(d.activeFolder || "根目录") : "未选演出 · 点演出册底部「+ 新演出」"} · ${fmtSpan(w.start, w.end)}</div></div></div>
@@ -2854,6 +2897,8 @@ export class ShowEditor {
     } else if (row.route) {
       this.pickRoute(row.route);
       if (row.route.start != null && this.host.getYear() == null) this.host.setYear(row.route.start);
+    } else if (row.kind === "skeleton" && row.skeleton) {
+      this.sel = { kind: "skeleton", id: row.skeleton.id, key: row.key };
     }
     this.sync();
     this.host.syncStatus();
@@ -2965,6 +3010,27 @@ export class ShowEditor {
     const t = ev.target as HTMLElement;
     if (t.closest("input,textarea,select")) return;
     if (this.clickGuard.consume(ev)) return;
+    const lineShow = t.closest("[data-line-show]") as HTMLElement | null;
+    if (lineShow) {
+      const on = lineShow.dataset.on === "true";
+      void this.host.plugin.toggleShowMaterial(lineShow.dataset.lineShow!, !on).then((ok) => {
+        if (!ok) return;
+        this.repaintProps();
+        this.rerenderScore();
+      });
+      return;
+    }
+    const lineDraw = t.closest("[data-line-draw]") as HTMLElement | null;
+    if (lineDraw) {
+      const studio = routeStudioOf(this.host.plugin.settings);
+      studio.activeSkeleton = lineDraw.dataset.lineDraw!;
+      this.host.plugin.settings.routeStudioTab = "draw";
+      const appWithCommands = this.host.plugin.app as unknown as {
+        commands?: { executeCommandById: (id: string) => unknown };
+      };
+      appWithCommands.commands?.executeCommandById("fangyu:open-route-studio");
+      return;
+    }
     const clr = t.closest("[data-pl-filter-clear]") as HTMLElement | null;
     if (clr) {
       this.plFilter = "";
@@ -5249,7 +5315,7 @@ export class ShowEditor {
     // 时间轴边界由素材自己撑开：落点在哪就写哪，不再用 allRange 卡住
     if (row.place) this.pickPlace(row.place);
     else if (row.route) this.pickRoute(row.route);
-    else if (row.kind === "skeleton" && row.skeleton) this.sel = { kind: "skeleton", id: row.skeleton.id };
+    else if (row.kind === "skeleton" && row.skeleton) this.sel = { kind: "skeleton", id: row.skeleton.id, key: row.key };
     void this.commitInterval(row, s, e);
     new Notice(`入点 → ${fmtYear(s)}（${row.name}）`);
   }
