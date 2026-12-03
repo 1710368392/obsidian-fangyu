@@ -3060,9 +3060,16 @@ export class FangyuMapView extends ItemView {
     }
     const prev = this.lastShowSoundYear;
     this.lastShowSoundYear = year;
-    if (prev == null || year <= prev) return;
+    if (prev == null) return;
+    let from = prev;
+    if (year < prev) {
+      // 循环回到开头：重放起点附近的音效；手动跳年不补播
+      if (!this.player?.loop) return;
+      from = year - 1e-6;
+    }
+    if (year <= from) return;
     for (const c of this.plugin.showSoundsOf(path)) {
-      if (c.at > prev && c.at <= year) void this.plugin.soundLibrary.play(c.soundId, c.gain ?? 1);
+      if (c.at > from && c.at <= year) void this.plugin.soundLibrary.play(c.soundId, c.gain ?? 1);
     }
   }
 
@@ -5576,6 +5583,11 @@ export class FangyuMapView extends ItemView {
       }));
     console.table(rows);
     return rows;
+  }
+
+  /** 历史栈变化时由插件调用：重画右侧历史面板。 */
+  refreshHistory() {
+    this.renderHistory();
   }
 
   private renderHistory() {

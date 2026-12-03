@@ -257,6 +257,13 @@ export default class FangyuPlugin extends Plugin {
     this.index = new PlaceIndex(this.app);
     this.index.setEarthDataEnabled(this.settings.useEarthData === true);
     this.history = new EditHistory(this.app);
+    // 栈一变就让右侧历史面板重画（入栈 / 撤销 / 重做都算）
+    this.history.onChange = () => {
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_FANGYU_MAP)) {
+        const v = leaf.view;
+        if (v instanceof FangyuMapView) v.refreshHistory();
+      }
+    };
 
     // 演出索引体检的可见入口：有「索引冲突 / 疑似孤儿」才显示，点开看详情。
     this.showStatus = this.addStatusBarItem();

@@ -61,13 +61,18 @@ export class EditHistory {
   private redoStack: HistoryOp[] = [];
   /** 上限对所有类型一致：60 步。演出改动体积小（只存 key 矩阵），不单独调低。 */
   private limit = 60;
+  /** 栈变化回调：右侧历史面板靠它实时重画（入栈 / 撤销 / 重做 / 清空）。 */
+  onChange?: () => void;
 
   constructor(private app: App) {}
+
+  private notify() { this.onChange?.(); }
 
   push(op: CoordEdit) {
     this.undoStack.push(op);
     while (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack.length = 0;
+    this.notify();
   }
 
   get canUndo() {
@@ -100,6 +105,7 @@ export class EditHistory {
     const op = this.undoStack.pop();
     if (!op) return null;
     this.redoStack.push(op);
+    this.notify();
     return op;
   }
 
@@ -107,6 +113,7 @@ export class EditHistory {
     const op = this.redoStack.pop();
     if (!op) return null;
     this.undoStack.push(op);
+    this.notify();
     return op;
   }
 
@@ -115,6 +122,7 @@ export class EditHistory {
     this.undoStack.push(op);
     while (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack.length = 0;
+    this.notify();
   }
 
   /** 演出改动入栈：栈上限、清空重做与其它类型完全一致。 */
@@ -122,6 +130,7 @@ export class EditHistory {
     this.undoStack.push(op);
     while (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack.length = 0;
+    this.notify();
   }
 
   /** 给最近一步补上附加回滚：同一次手势里「区间 + 轨道结构」两处写入只占一条撤销。
@@ -140,11 +149,13 @@ export class EditHistory {
       await prevRedo();
       await redo();
     };
+    this.notify();
     return true;
   }
 
   clear() {
     this.undoStack.length = 0;
     this.redoStack.length = 0;
+    this.notify();
   }
 }
