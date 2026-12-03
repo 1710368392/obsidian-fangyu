@@ -11025,3 +11025,16 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 .fy-show-rail .cam-thumbs figure { margin: 0; flex: 1 1 0; }
 .fy-show-rail .cam-thumbs img { display: block; width: 100%; height: 58px; object-fit: cover; background: var(--line-weak); border: 1px solid var(--line); }
 .fy-show-rail .cam-thumbs figcaption { font-size: 9px; opacity: .6; text-align: center; margin-top: 2px; }
+
+/* 取景预览：无 src 时用文字占位，生成后用背景图 */
+.fy-show-rail .cam-thumbs .cam-thumb {
+  height: 58px;
+  border: 1px solid var(--line);
+  background: var(--line-weak) center/cover no-repeat;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: var(--faint);
+}
+.fy-show-rail .cam-thumbs .cam-thumb.has-img { color: transparent; }

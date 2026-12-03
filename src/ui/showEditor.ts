@@ -2418,16 +2418,51 @@ export class ShowEditor {
 
   private async fillCamThumbs(c: CameraClip): Promise<void> {
     const scope = this.inspScope() as ParentNode;
-    const imgStart = scope.querySelector("[data-cam-thumb='start']") as HTMLImageElement | null;
-    const imgEnd = scope.querySelector("[data-cam-thumb='end']") as HTMLImageElement | null;
-    const [a, b] = await Promise.all([
-      this.host.renderCameraThumb({ lng: c.start.lng, lat: c.start.lat }, c.start.zoom),
-      this.host.renderCameraThumb({ lng: c.end.lng, lat: c.end.lat }, c.end.zoom),
-    ]);
-    if (a && imgStart) imgStart.src = a;
-    if (b && imgEnd) imgEnd.src = b;
-    if (!a || !b) new Notice("取景预览生成失败（可稍后重试）");
+    const box = (which: "start" | "end") => scope.querySelector(`[data-cam-thumb='${which}']`) as HTMLElement | null;
+    const btn = scope.querySelector("[data-cam-preview]") as HTMLButtonElement | null;
+    const cacheKey = (which: "start" | "end") => {
+      const v = which === "start" ? c.start : c.end;
+      return `${c.id}:${which}:${v.lng.toFixed(4)},${v.lat.toFixed(4)},${v.zoom.toFixed(2)}`;
+    };
+    const paint = (which: "start" | "end", url: string | null) => {
+      const el = box(which);
+      if (!el) return;
+      if (url) {
+        el.setText("");
+        el.style.backgroundImage = `url(${url})`;
+        el.addClass("has-img");
+      } else {
+        el.setText("生成失败，点按钮重试");
+        el.removeClass("has-img");
+        el.style.backgroundImage = "";
+      }
+    };
+    const cachedA = this.camThumbCache.get(cacheKey("start"));
+    const cachedB = this.camThumbCache.get(cacheKey("end"));
+    if (cachedA) paint("start", cachedA);
+    if (cachedB) paint("end", cachedB);
+    if (cachedA && cachedB) return;
+
+    if (btn) { btn.disabled = true; btn.setText("正在生成…"); }
+    try {
+      const [a, b] = await Promise.all([
+        cachedA ?? this.host.renderCameraThumb({ lng: c.start.lng, lat: c.start.lat }, c.start.zoom),
+        cachedB ?? this.host.renderCameraThumb({ lng: c.end.lng, lat: c.end.lat }, c.end.zoom),
+      ]);
+      if (a) { this.camThumbCache.set(cacheKey("start"), a); paint("start", a); }
+      else paint("start", null);
+      if (b) { this.camThumbCache.set(cacheKey("end"), b); paint("end", b); }
+      else paint("end", null);
+      if (!a || !b) {
+        console.warn("[fangyu] 取景预览生成失败", { start: !!a, end: !!b });
+        new Notice("取景预览生成失败：可看控制台，或稍后重试", 6000);
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.setText("生成取景预览"); }
+    }
   }
+
+  private camThumbCache = new Map<string, string>();
 
   private cameraInspector(d: ShowData, c: CameraClip): string {
     const idx = this.rows().findIndex((r) => r.cam?.id === c.id) + 1;
@@ -2456,11 +2491,11 @@ export class ShowEditor {
       </div>
       <div class="ins-sec"><div class="k">取景预览</div>
         <div class="cam-thumbs">
-          <figure><img data-cam-thumb="start" alt="起景" /><figcaption>起</figcaption></figure>
-          <figure><img data-cam-thumb="end" alt="止景" /><figcaption>止</figcaption></figure>
+          <figure><div class="cam-thumb" data-cam-thumb="start">未生成</div><figcaption>起</figcaption></figure>
+          <figure><div class="cam-thumb" data-cam-thumb="end">未生成</div><figcaption>止</figcaption></figure>
         </div>
         <div class="btns"><button class="b" data-cam-preview>生成取景预览</button></div>
-        <div class="tiny">按需渲染两张小图，不参与逐帧绘制。</div>
+        <div class="tiny">按需渲染两张小图，不参与逐帧绘制。首次生成会加载高清底图，稍等。</div>
       </div>
       <div class="ins-sec"><div class="k">缓动</div>
         <select class="fin" data-cam-ease>${easeOpts}</select>

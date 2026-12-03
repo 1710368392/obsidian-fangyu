@@ -414,7 +414,8 @@ export class Exporters {
         palette: "classic",
       });
       return frame.canvas.toDataURL("image/jpeg", 0.72);
-    } catch {
+    } catch (e) {
+      console.warn("[fangyu] renderThumb 失败", e);
       return null;
     }
   }
