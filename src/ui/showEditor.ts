@@ -2132,16 +2132,17 @@ export class ShowEditor {
     const win = this.materialWindow(key);
     const cur = y != null && win.start != null && win.end != null
       ? this.sampleSkFrames(frames, y, { start: win.start, end: win.end })
-      : { opacity: 1, scale: 1 };
+      : { opacity: 1, scale: 1, grow: 1 };
     return `<div class="ins-sec"><div class="k">本场关键帧 <span class="r">${frames.length} 帧</span></div>
       <div class="kv"><span>透明度</span><b><input class="fin" data-skf-op type="number" min="0" max="1" step="0.05" value="${cur.opacity}" style="width:64px" /></b></div>
       <div class="kv"><span>线宽×</span><b><input class="fin" data-skf-width type="number" min="0.2" max="4" step="0.1" value="${cur.scale}" style="width:64px" /></b></div>
+      <div class="kv"><span>生长</span><b><input class="fin" data-skf-grow type="number" min="0" max="1" step="0.05" value="${cur.grow}" style="width:64px" /></b></div>
       <div class="btns">
         <button class="b" data-skf-write="${esc(key)}" ${y == null ? "disabled" : ""}>写入播放头</button>
         <button class="b" data-skf-del="${esc(key)}">删当前帧</button>
         <button class="b" data-skf-clear="${esc(key)}">清空</button>
       </div>
-      <div class="tiny">只作用于这条骨架的本场；生长动画暂未支持。</div>
+      <div class="tiny">只作用于这条骨架的本场；生长 0–1 = 沿线画到哪里。</div>
     </div>`;
   }
 
@@ -2151,8 +2152,12 @@ export class ShowEditor {
     return (this.host.plugin.showClipKeyframesOf(active)[key] ?? []).slice().sort((a, b) => a.at - b.at);
   }
 
-  private sampleSkFrames(frames: ClipKeyframeV1[], y: number, win: { start: number; end: number }): { opacity: number; scale: number } {
-    if (!frames.length) return { opacity: 1, scale: 1 };
+  private sampleSkFrames(frames: ClipKeyframeV1[], y: number, win: { start: number; end: number }): { opacity: number; scale: number; grow: number } {
+    const readGrow = (f?: ClipKeyframeV1 | null) => {
+      const g = f?.extensions?.grow;
+      return typeof g === "number" && Number.isFinite(g) ? Math.max(0, Math.min(1, g)) : 1;
+    };
+    if (!frames.length) return { opacity: 1, scale: 1, grow: 1 };
     const at = clamp((y - win.start) / Math.max(1e-6, win.end - win.start), 0, 1);
     let prev: ClipKeyframeV1 | null = null;
     let next: ClipKeyframeV1 | null = null;
@@ -2160,12 +2165,13 @@ export class ShowEditor {
       if (f.at <= at) prev = f;
       if (f.at >= at) { next = f; break; }
     }
-    if (!prev) return { opacity: next?.opacity ?? 1, scale: next?.scale ?? 1 };
-    if (!next) return { opacity: prev.opacity ?? 1, scale: prev.scale ?? 1 };
+    if (!prev) return { opacity: next?.opacity ?? 1, scale: next?.scale ?? 1, grow: readGrow(next) };
+    if (!next) return { opacity: prev.opacity ?? 1, scale: prev.scale ?? 1, grow: readGrow(prev) };
     const t = next.at > prev.at ? (at - prev.at) / (next.at - prev.at) : 0;
     return {
       opacity: (prev.opacity ?? 1) + ((next.opacity ?? 1) - (prev.opacity ?? 1)) * t,
       scale: (prev.scale ?? 1) + ((next.scale ?? 1) - (prev.scale ?? 1)) * t,
+      grow: readGrow(prev) + (readGrow(next) - readGrow(prev)) * t,
     };
   }
 
@@ -2177,9 +2183,16 @@ export class ShowEditor {
     const scope = this.inspScope() as ParentNode;
     const op = Number((scope.querySelector("[data-skf-op]") as HTMLInputElement | null)?.value ?? 1);
     const sc = Number((scope.querySelector("[data-skf-width]") as HTMLInputElement | null)?.value ?? 1);
+    const grow = Number((scope.querySelector("[data-skf-grow]") as HTMLInputElement | null)?.value ?? 1);
     const at = clamp((y - win.start) / Math.max(1e-6, win.end - win.start), 0, 1);
     const frames = this.skFrames(key).filter((f) => Math.abs(f.at - at) > 1e-4);
-    frames.push({ at, opacity: Number.isFinite(op) ? op : 1, scale: Number.isFinite(sc) ? sc : 1, easing: "linear" });
+    frames.push({
+      at,
+      opacity: Number.isFinite(op) ? op : 1,
+      scale: Number.isFinite(sc) ? sc : 1,
+      easing: "linear",
+      extensions: { grow: Number.isFinite(grow) ? Math.max(0, Math.min(1, grow)) : 1 },
+    });
     frames.sort((a, b) => a.at - b.at);
     void this.host.writeClipKeyframes(key, frames).then((ok) => {
       if (!ok) new Notice("骨架关键帧写入失败");
@@ -4791,7 +4804,7 @@ export class ShowEditor {
     const bar = t.closest("[data-bar]") as HTMLElement | null;
     if (bar) {
       const row = this.rowOf(bar.dataset.bar || "");
-      if (row?.kind === "sound") { this.selectTrack(row.key); return; }
+      if (row?.kind === "sound") { this.startSoundDrag(ev, row); return; }
       this.startBarDrag(ev, bar, "move");
       return;
     }
@@ -5129,6 +5142,56 @@ export class ShowEditor {
     };
     set(ev);
     this.windowDrag(ev, set, () => this.sync());
+  }
+
+  /** 音效条拖动：只改年份（at），不碰片段区间；松手写回并可撤销。 */
+  private startSoundDrag(ev: PointerEvent, row: TrackRow): void {
+    const cue = row.soundCue;
+    if (!cue) return;
+    ev.stopPropagation();
+    this.clickGuard.begin(ev);
+    const barEl = this.root.querySelector(`.fy-show-score .bar[data-bar="${CSS.escape(row.key)}"]`) as HTMLElement | null;
+    const rl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
+    if (!barEl || !rl) return;
+    const rect = rl.getBoundingClientRect();
+    const win = this.viewWin();
+    const ppy = rect.width / Math.max(1e-6, win.end - win.start);
+    const x0 = ev.clientX;
+    let at = cue.at;
+    let moved = false;
+    const onMove = (e: PointerEvent) => {
+      const dx = e.clientX - x0;
+      if (!moved && Math.abs(dx) < 2) return;
+      moved = true;
+      at = this.snapYear(cue.at + dx / ppy, row.key);
+      barEl.style.left = `${((at - win.start) / Math.max(1e-6, win.end - win.start)) * 100}%`;
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (!moved) { this.selectTrack(row.key); return; }
+      void this.commitSoundAt(cue.id, at);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  private async commitSoundAt(id: string, at: number): Promise<void> {
+    const path = this.data?.activePath;
+    if (!path) return;
+    const before = this.host.plugin.showSoundsOf(path);
+    const after = before.map((c) => c.id === id ? { ...c, at } : c).sort((a, b) => a.at - b.at);
+    const ok = await this.host.plugin.writeStorySounds(path, after);
+    if (!ok) { new Notice("音效写入失败，已回退"); this.rerenderScore(); return; }
+    this.host.plugin.history.pushGeneric({
+      kind: "generic",
+      label: "移动音效",
+      at: Date.now(),
+      undo: async () => { await this.host.plugin.writeStorySounds(path, before); },
+      redo: async () => { await this.host.plugin.writeStorySounds(path, after); },
+    });
+    this.host.refresh();
+    this.rerenderScore();
   }
 
   private startBarDrag(ev: PointerEvent, bar: HTMLElement, mode: "move" | "start" | "end") {

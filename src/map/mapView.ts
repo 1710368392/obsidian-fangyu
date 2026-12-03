@@ -7394,15 +7394,15 @@ private gridBreath(): number {
     key: string,
     y: number | null,
     win: { start: number; end: number } | null
-  ): { opacity: number; scale: number } {
+  ): { opacity: number; scale: number; grow: number } {
     const active = this.plugin.settings.activeScene;
-    if (!active || y == null) return { opacity: 1, scale: 1 };
+    if (!active || y == null) return { opacity: 1, scale: 1, grow: 1 };
     const frames = this.plugin.showClipKeyframesOf(active)[key];
-    if (!frames?.length) return { opacity: 1, scale: 1 };
+    if (!frames?.length) return { opacity: 1, scale: 1, grow: 1 };
     const range = this.storyClipRanges.get(key);
     const start = range?.start ?? win?.start;
     const end = range?.end ?? win?.end;
-    if (start == null || end == null || end <= start) return { opacity: 1, scale: 1 };
+    if (start == null || end == null || end <= start) return { opacity: 1, scale: 1, grow: 1 };
     const at = Math.min(1, Math.max(0, (y - start) / (end - start)));
     let prev: (typeof frames)[number] | null = null;
     let next: (typeof frames)[number] | null = null;
@@ -7410,13 +7410,44 @@ private gridBreath(): number {
       if (f.at <= at) prev = f;
       if (f.at >= at) { next = f; break; }
     }
-    if (!prev) return { opacity: next?.opacity ?? 1, scale: next?.scale ?? 1 };
-    if (!next) return { opacity: prev.opacity ?? 1, scale: prev.scale ?? 1 };
+    const readGrow = (f?: (typeof frames)[number] | null) => {
+      const g = f?.extensions?.grow;
+      return typeof g === "number" && Number.isFinite(g) ? Math.max(0, Math.min(1, g)) : 1;
+    };
+    if (!prev) return { opacity: next?.opacity ?? 1, scale: next?.scale ?? 1, grow: readGrow(next) };
+    if (!next) return { opacity: prev.opacity ?? 1, scale: prev.scale ?? 1, grow: readGrow(prev) };
     const t = next.at > prev.at ? (at - prev.at) / (next.at - prev.at) : 0;
     return {
       opacity: (prev.opacity ?? 1) + ((next.opacity ?? 1) - (prev.opacity ?? 1)) * t,
       scale: (prev.scale ?? 1) + ((next.scale ?? 1) - (prev.scale ?? 1)) * t,
+      grow: readGrow(prev) + (readGrow(next) - readGrow(prev)) * t,
     };
+  }
+
+  /** 按长度比例截断折线（生长关键帧用）。 */
+  private truncatePolyline(pts: { x: number; y: number }[], ratio: number): { x: number; y: number }[] {
+    if (ratio >= 0.999 || pts.length < 2) return pts;
+    if (ratio <= 0) return [pts[0], pts[0]];
+    let total = 0;
+    const seg: number[] = [];
+    for (let i = 1; i < pts.length; i++) {
+      const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      seg.push(d);
+      total += d;
+    }
+    let left = total * ratio;
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      const d = seg[i - 1];
+      if (left >= d) { out.push(pts[i]); left -= d; continue; }
+      const t = d <= 0 ? 0 : left / d;
+      out.push({
+        x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
+        y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t,
+      });
+      break;
+    }
+    return out.length >= 2 ? out : [pts[0], pts[0]];
   }
 
   private routeYearWindowOf(sk: RouteSkeleton) {
@@ -7601,7 +7632,8 @@ private gridBreath(): number {
         for (let i = 1; i < Math.min(pts.length, until + 1); i++) ctx.lineTo(pts[i].x, pts[i].y);
       };
       for (const layer of vis.skins) {
-        this.drawRouteSkin(ctx, pts, {
+        const drawPts = kf.grow < 0.999 ? this.truncatePolyline(pts, kf.grow) : pts;
+        this.drawRouteSkin(ctx, drawPts, {
           ...layer,
           opacity: layer.opacity * kf.opacity,
           width: layer.width * kf.scale,
