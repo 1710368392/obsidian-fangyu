@@ -71,7 +71,7 @@ export class NewRouteModal extends Modal {
     const syncStyleHint = () => {
       const desc = ROUTE_PRESETS[this.style]?.desc ?? "";
       styleHint.setText(
-        `风格 = 语义预设：${desc}。它决定新建路线的默认笔刷（线型 / 箭头 / 曲度 / 流速 / 线宽）与图例配色；建好后可在「路线工作室」换成任意笔刷。`
+        `风格 = 语义预设：${desc}。它决定新建路线的默认笔刷（线型 / 箭头 / 曲度 / 流速 / 线宽）与图例配色；建好后可在属性面板的「外观」页换成任意笔刷。`
       );
     };
     styleSel.onchange = () => {

@@ -1,6 +1,6 @@
 import { MarkdownRenderer, Menu, Modal, Notice, parseYaml, setIcon, TFile } from "obsidian";
 import type { App, Component } from "obsidian";
-import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS, RouteStopSlot, routeStopSlots } from "../index/placeIndex";
+import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS, routeStopSlots } from "../index/placeIndex";
 import { DockLayer, OutlineLevels } from "../settings";
 import { LEVEL_LABELS } from "../settings";
 import { NewIconModal } from "./newIconModal";
@@ -188,7 +188,6 @@ const STYLE_KEY_CN: Record<string, string> = {
 };
 
 export class PropsPanel {
-  routeStudioTab: "library" | "current" | "draw" = "library";
   private routeStudioFilter = "全部";
   private routeStudioSearch = "";
   /** ↑↓ 当前停在第几个命中的笔刷卡（0 基） */
@@ -227,62 +226,49 @@ export class PropsPanel {
   }
 
   /* ═══════════════════════════════════════════════════════════
-     路线工作室：库 / 当前。挂在右侧工具坞「路线」里。
+     路线库：笔刷 / 路线册入口。挂在右侧工具坞「路线库」里。
+     单条路线的完整编辑在「属性」面板；绘制在独立「绘制」工具。
      ═══════════════════════════════════════════════════════════ */
 
-  private routeStudioEl: HTMLElement | null = null;
-  private routeStudioScroll = 0;
-  private tabRestored = false;
+  /** 独立绘制工具的内容滚动位置：与笔刷弹窗分开，互不覆盖 */
+  private routeDrawScroll = 0;
+  /** 笔刷库弹窗：P2 把原「路线库」工具的库页收成弹窗 */
+  private brushModal: Modal | null = null;
+  private brushModalBody: HTMLElement | null = null;
+  private brushModalRoute: FangyuRoute | null = null;
 
-  renderRouteStudio(container: HTMLElement) {
-    container.empty();
-    container.addClass("fy-route-studio");
-    this.routeStudioEl = container;
-    if (!this.tabRestored) {
-      this.tabRestored = true;
-      const saved = this.host.plugin.settings.routeStudioTab;
-      if (saved) this.routeStudioTab = saved;
+  openRouteBrushModal(route: FangyuRoute | null = this.routeByPath(this.host.selectedRoutePath)) {
+    if (this.brushModal) {
+      this.brushModal.close();
+      this.brushModal = null;
     }
-    const route = this.routeByPath(this.host.selectedRoutePath);
-    if ((route?.path ?? null) !== this.routeStudioPath) {
-      this.routeStudioPath = route?.path ?? null;
-      this.routeStudioScope = null;
-      this.routeStudioScroll = 0;
-    }
-    if (this.routeStudioScope != null && (!route || this.routeStudioScope >= route.stops.length - 1)) {
-      this.routeStudioScope = null;
-    }
+    const modal = new Modal(this.host.app);
+    modal.modalEl.addClass("fy-route-brush-modal");
+    modal.titleEl.setText("笔刷库");
+    const body = modal.contentEl.createDiv({ cls: "fy-rs-brush-modal-body" });
+    this.brushModalBody = body;
+    this.brushModalRoute = route;
+    this.renderRouteLibrary(body, route);
+    modal.onClose = () => {
+      body.empty();
+      modal.contentEl.empty();
+      if (this.brushModalBody === body) this.brushModalBody = null;
+      if (this.brushModal === modal) this.brushModal = null;
+    };
+    this.brushModal = modal;
+    modal.open();
+  }
 
-    const head = container.createDiv({ cls: "fy-rs-head" });
-    const title = head.createDiv({ cls: "fy-rs-title" });
-    title.createSpan({ text: "路线工作室" });
-    title.createSpan({ cls: "fy-rs-count", text: `路线 · ${this.host.plugin.index.routes.length} 条` });
-    const actions = head.createDiv({ cls: "fy-rs-head-actions" });
-    const newRoute = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 新路线" });
-    newRoute.onclick = () => this.openNewRoute();
+  private closeBrushModal() {
+    this.brushModal?.close();
+    this.brushModal = null;
+  }
 
-    const tabs = container.createDiv({ cls: "fy-rs-tabs" });
-    for (const [id, label] of [["library", "库"], ["current", "当前"], ["draw", "绘制"]] as const) {
-      const b = tabs.createEl("button", {
-        cls: "fy-rs-tab" + (this.routeStudioTab === id ? " is-on" : ""),
-        text: label,
-      });
-      b.onclick = () => {
-        this.routeStudioTab = id;
-        this.routeStudioScroll = 0;
-        // 页签是用户偏好：写盘，下次打开停在原地
-        this.host.plugin.settings.routeStudioTab = id;
-        void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
-        if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
-      };
-    }
-
-    const body = container.createDiv({ cls: "fy-rs-body" });
-    body.onscroll = () => { this.routeStudioScroll = body.scrollTop; };
-    if (this.routeStudioTab === "library") this.renderRouteLibrary(body, route);
-    else if (this.routeStudioTab === "draw") this.renderRouteDraw(body);
-    else this.renderRouteCurrent(body, route);
-    body.scrollTop = this.routeStudioScroll;
+  private refreshBrushModal() {
+    const body = this.brushModalBody;
+    if (!body) return;
+    body.empty();
+    this.renderRouteLibrary(body, this.brushModalRoute);
   }
 
   private getRouteStudio() {
@@ -306,7 +292,8 @@ export class PropsPanel {
     replaceStudio(this.getRouteStudio(), snap);
     void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
     this.host.invalidate();
-    if (this.routeStudioEl) this.host.dock.refreshToolBody("routes");
+    this.host.dock.refreshToolBody("routes");
+    this.host.dock.refreshToolBody("draw");
   }
 
   /** 滑杆手势：按下记一次快照，松手补一条撤销（拖一整下只占一步）。 */
@@ -331,7 +318,10 @@ export class PropsPanel {
     const write = () => {
       void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
       this.host.invalidate();
-      if (opts.refresh && this.routeStudioEl) this.host.dock.refreshToolBody("routes");
+      if (opts.refresh) {
+        this.host.dock.refreshToolBody("routes");
+        this.host.dock.refreshToolBody("draw");
+      }
     };
     if (this.studioSaveTimer) {
       window.clearTimeout(this.studioSaveTimer);
@@ -347,8 +337,23 @@ export class PropsPanel {
     }
   }
 
-  /** 绘制页：预设 → 骨架 → 皮肤层 → 动画段 → 途经（方案 B 三层） */
-  private renderRouteDraw(body: HTMLElement): void {
+  /** 独立「绘制」工具：预设 → 骨架 → 皮肤层 → 动画段 → 途经（方案 B 三层）。 */
+  renderRouteDraw(container: HTMLElement): void {
+    container.empty();
+    container.addClass("fy-route-studio");
+    container.addClass("fy-route-draw");
+    const studio = this.getRouteStudio();
+    const head = container.createDiv({ cls: "fy-rs-head" });
+    const title = head.createDiv({ cls: "fy-rs-title" });
+    title.createSpan({ text: "绘制" });
+    title.createSpan({ cls: "fy-rs-count", text: `骨架 · ${studio.skeletons.length} 条` });
+    const body = container.createDiv({ cls: "fy-rs-body" });
+    body.onscroll = () => { this.routeDrawScroll = body.scrollTop; };
+    this.renderRouteDrawBody(body);
+    body.scrollTop = this.routeDrawScroll;
+  }
+
+  private renderRouteDrawBody(body: HTMLElement): void {
     const studio = this.getRouteStudio();
     const drawing = activeDrawPreset();
     // 仅 UI 状态（选中哪条骨架）用这个：不产生撤销项
@@ -364,7 +369,7 @@ export class PropsPanel {
     const toggleMaterial = (key: string, on: boolean) => {
       if (!activeShow) { new Notice("先点亮一场演出"); return; }
       void this.host.plugin.toggleShowMaterial(key, on).then((ok) => {
-        if (ok && this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
+        if (ok) this.host.dock.refreshToolBody("draw");
       });
     };
 
@@ -669,11 +674,11 @@ export class PropsPanel {
     newBrush.disabled = !route;
     newBrush.onclick = () => route && void this.createBrushFromRoute(route);
     const openBook = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: "路线册" });
-    openBook.onclick = () => void this.openRouteBook(route);
+    openBook.onclick = () => { this.closeBrushModal(); void this.openRouteBook(route); };
     const merge = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: "整理旧路线" });
-    merge.onclick = () => new RouteBookMigrateModal(this.host.app, this.host.plugin).open();
+    merge.onclick = () => { this.closeBrushModal(); new RouteBookMigrateModal(this.host.app, this.host.plugin).open(); };
     const newRoute = foot.createEl("button", { cls: "fy-btn fy-btn-mini is-primary", text: "新建路线" });
-    newRoute.onclick = () => this.openNewRoute();
+    newRoute.onclick = () => { this.closeBrushModal(); this.openNewRoute(); };
   }
 
   /** ↑↓ 跳到上/下一个命中的笔刷卡：滚进视野并标一下（不自动应用——应用是点击的事） */
@@ -737,7 +742,8 @@ export class PropsPanel {
     if (!route) {
       this.host.plugin.settings.defaultRouteBrushId = brush.id;
       await this.host.plugin.saveSettings();
-      this.host.dock.refreshToolBody("routes");
+      this.host.dock.refreshToolBody("props");
+      this.closeBrushModal();
       new Notice(`新路线默认笔刷：${brush.name}`);
       return;
     }
@@ -764,7 +770,8 @@ export class PropsPanel {
       );
     }
     this.host.focusRouteByPath(route.path);
-    this.host.dock.refreshToolBody("routes");
+    this.host.dock.refreshToolBody("props");
+    this.closeBrushModal();
     new Notice(`已应用笔刷「${brush.name}」；整条覆盖已清空，段覆盖保留`);
   }
 
@@ -776,7 +783,8 @@ export class PropsPanel {
     setCustomRouteBrushes(st.customRouteBrushes);
     await this.host.plugin.saveSettings();
     await this.applyRouteBrush(route, brush);
-    this.host.dock.refreshToolBody("routes");
+    this.host.dock.refreshToolBody("props");
+    this.refreshBrushModal();
     new Notice(`已存为笔刷：${brush.name}`);
   }
 
@@ -798,10 +806,12 @@ export class PropsPanel {
       setCustomRouteBrushes(list);
       await this.host.plugin.saveSettings();
       this.host.refresh();
-      this.host.dock.refreshToolBody("routes");
+      this.host.dock.refreshToolBody("props");
+      this.refreshBrushModal();
     };
     this.host.pushOp(`删除笔刷「${brush.name}」`, () => restore(before, beforeDefault), () => restore(after, afterDefault));
-    this.host.dock.refreshToolBody("routes");
+    this.host.dock.refreshToolBody("props");
+    this.refreshBrushModal();
     new Notice(`已删除笔刷「${brush.name}」（Ctrl+Z 可撤销）`);
   }
 
@@ -962,100 +972,9 @@ export class PropsPanel {
     (cur as any)[key] = value;
   }
 
-  private renderRouteCurrent(body: HTMLElement, route: FangyuRoute | null) {
-    if (!route) {
-      const empty = body.createDiv({ cls: "fy-rs-empty" });
-      empty.createDiv({ cls: "fy-rs-empty-title", text: "还没有选中路线" });
-      empty.createDiv({ text: "在地图上点一条线，或在图层面板选中一条路线。" });
-      const b = empty.createEl("button", { cls: "fy-btn fy-btn-mini is-primary", text: "新建路线" });
-      b.onclick = () => this.openNewRoute();
-      return;
-    }
-    const head = body.createDiv({ cls: "fy-rs-route-head" });
-    const swatch = head.createDiv({ cls: "fy-rs-route-swatch" });
-    swatch.style.background = this.host.routeColor(route);
-    const main = head.createDiv({ cls: "fy-rs-route-main" });
-    const name = main.createEl("input", { cls: "fy-rs-route-name", type: "text" });
-    name.value = route.name;
-    name.onchange = () => {
-      const v = name.value.trim();
-      if (v && v !== route.name) void this.writeRouteField(route.path, ["名称", "name"], v, "重命名路线");
-    };
-    name.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") name.blur();
-    });
-    main.createDiv({
-      cls: "fy-rs-route-sub",
-      text: `${routeStopSlots(route).length} 站 · ${route.bookPath ? "路线册" : "独立笔记"}${route.layer ? " · " + route.layer : ""}`,
-    });
-
-    if (this.host.routeLocked(route)) {
-      const ban = body.createDiv({ cls: "fy-rs-locked" });
-      ban.createSpan({ cls: "fy-rs-locked-t", text: `🔒 挂靠图层「${route.layer}」已锁定：地图上选不中这条线，站点也拖不动` });
-      const unlock = ban.createEl("button", { cls: "fy-btn fy-btn-mini", text: "解锁" });
-      unlock.onclick = () => {
-        const l = routeLayerOf(this.host.plugin.settings.layers, route.layer);
-        if (!l) return;
-        l.locked = false;
-        void this.host.plugin.saveSettings();
-        this.host.panel.renderLayers();
-        this.host.updateStatus(true);
-        this.host.invalidate();
-        if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
-      };
-    }
-
-    const brush = routeBrushById(route.brushId);
-    const link = body.createDiv({ cls: "fy-rs-brush-link" });
-    const cv = link.createEl("canvas", { cls: "fy-rs-thumb" });
-    drawRouteBrushPreview(
-      cv,
-      brush ?? { id: "local", name: "本地样式", group: "", builtin: true, spec: this.routeSpecOf(route, null) },
-      { color: this.host.routeColor(route), width: 240, height: 80 }
-    );
-    const info = link.createDiv({ cls: "fy-rs-brush-info" });
-    info.createDiv({ cls: "fy-rs-brush-name", text: brush?.name ?? "未链接笔刷" });
-    info.createDiv({
-      cls: "fy-rs-brush-sub",
-      text: brush ? `已链接 · ${totalOverridesOf(route)} 项覆盖` : "使用风格预设 / 路线字段",
-    });
-    const change = info.createEl("button", { cls: "fy-btn fy-btn-mini", text: brush ? "换笔刷" : "选笔刷" });
-    change.onclick = () => {
-      this.routeStudioTab = "library";
-      if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
-    };
-    const open = info.createEl("button", { cls: "fy-btn fy-btn-mini", text: route.bookPath ? "路线册" : "打开笔记" });
-    open.onclick = () => void this.openRouteBook(route);
-
-    const scopeRow = body.createDiv({ cls: "fy-rs-scopes" });
-    const mkScope = (label: string, scope: number | null) => {
-      const b = scopeRow.createEl("button", {
-        cls: "fy-rs-scope" + (this.routeStudioScope === scope ? " is-on" : ""),
-        text: label,
-      });
-      b.onclick = () => {
-        this.routeStudioScope = scope;
-        if (this.routeStudioEl) this.renderRouteStudio(this.routeStudioEl);
-      };
-    };
-    mkScope("整条路线", null);
-    for (let i = 0; i < route.stops.length - 1; i++) {
-      mkScope(`段 ${i + 1}`, i);
-    }
-
-    this.renderRouteStyleControls(body, route);
-    this.renderRouteStops(body, route);
-    this.renderRouteBatch(body, route);
-    this.renderRouteEngagements(body, route);
-
-    const foot = body.createDiv({ cls: "fy-rs-foot" });
-    const reset = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: this.routeStudioScope == null ? "清空整条覆盖" : "清空段覆盖" });
-    reset.onclick = () => void this.resetRouteStyle(route);
-    const open2 = foot.createEl("button", { cls: "fy-btn fy-btn-mini", text: "打开路线册" });
-    open2.onclick = () => void this.openRouteBook(route);
-  }
-
-  private renderRouteStyleControls(body: HTMLElement, route: FangyuRoute) {
+  /** 路线样式控件。basic = 高频 6 项（与顶栏快捷条同一组字段）；
+   *  full = 其余 11 项，默认折叠在「完整样式」里。 */
+  private renderRouteStyleControls(body: HTMLElement, route: FangyuRoute, tier: "basic" | "full" = "full") {
     const seg = this.routeStudioScope;
     const spec = this.routeSpecOf(route, seg);
     const ov = seg == null ? (route.brushOverrides ?? {}) : ((route.segStyles?.[seg] as any) ?? {});
@@ -1099,9 +1018,35 @@ export class PropsPanel {
       const sw = ctl.createDiv({ cls: "fy-switch" + (spec[key] ? " on" : "") });
       sw.onclick = () => void this.writeRouteStyleField(route, key, !spec[key]);
     };
+    const colorControl = (g: HTMLElement) => {
+      const ctl = row(g, "颜色", "color");
+      const sw = ctl.createDiv({ cls: "fy-props-sw" });
+      const auto = sw.createEl("button", { cls: "fy-props-auto" + (spec.color === "auto" ? " is-on" : ""), text: "自动" });
+      auto.title = "跟随笔刷 / 图层 / 风格色";
+      auto.onclick = () => void this.writeRouteStyleField(route, "color", null);
+      for (const c of LAYER_PALETTE) {
+        const b = sw.createEl("button", { cls: "fy-props-color" + (String(spec.color).toLowerCase() === c.toLowerCase() ? " is-on" : "") });
+        b.style.background = c;
+        b.title = c;
+        b.onclick = () => void this.writeRouteStyleField(route, "color", c);
+      }
+    };
 
-    const line = group("线形");
-    segmented(line, "dash", "线型", [["实线", "solid"], ["虚线", "dashed"], ["点线", "dotted"], ["点划", "dashdot"], ["疏点", "sparse"], ["自定义", "custom"]]);
+    if (tier === "basic") {
+      const basic = group("基础");
+      segmented(basic, "dash", "线型", [["实线", "solid"], ["虚线", "dashed"], ["点线", "dotted"], ["点划", "dashdot"], ["疏点", "sparse"], ["自定义", "custom"]]);
+      if (spec.dash === "custom") {
+        basic.createDiv({ cls: "fy-rs-stop-hint", text: "自定义线型的图案在下方「完整样式」里改。" });
+      }
+      range(basic, "width", "线宽", 1, 5, 0.1, (v) => v.toFixed(1));
+      if (seg == null) range(basic, "curve", "曲率", 0, 0.7, 0.01, (v) => Math.round(v * 100) + "%");
+      colorControl(basic);
+      if (seg == null) segmented(basic, "arrow", "箭头", [["无", "none"], ["终点", "end"], ["起点", "start"], ["双向", "both"]]);
+      range(basic, "flow", "流速", 0, 3, 0.1, (v) => v.toFixed(1));
+      return;
+    }
+
+    const line = group("线形 · 进阶");
     if (spec.dash === "custom") {
       const ctl = row(line, "图案", "dashPattern");
       const input = ctl.createEl("input", { type: "text", cls: "fy-rs-input" });
@@ -1111,34 +1056,19 @@ export class PropsPanel {
         if (arr.length) void this.writeRouteStyleField(route, "dashPattern", arr);
       };
     }
-    range(line, "width", "线宽", 1, 5, 0.1, (v) => v.toFixed(1));
-    if (seg == null) range(line, "curve", "曲率", 0, 0.7, 0.01, (v) => Math.round(v * 100) + "%");
     range(line, "taper", "锥度", 0, 0.6, 0.05, (v) => Math.round(v * 100) + "%");
 
     const ink = group("墨色");
-    const colorCtl = row(ink, "颜色", "color");
-    const sw = colorCtl.createDiv({ cls: "fy-props-sw" });
-    const auto = sw.createEl("button", { cls: "fy-props-auto" + (spec.color === "auto" ? " is-on" : ""), text: "自动" });
-    auto.title = "跟随笔刷 / 图层 / 风格色";
-    auto.onclick = () => void this.writeRouteStyleField(route, "color", null);
-    for (const c of LAYER_PALETTE) {
-      const b = sw.createEl("button", { cls: "fy-props-color" + (String(spec.color).toLowerCase() === c.toLowerCase() ? " is-on" : "") });
-      b.style.background = c;
-      b.title = c;
-      b.onclick = () => void this.writeRouteStyleField(route, "color", c);
-    }
     toggle(ink, "casing", "衬底");
     range(ink, "glow", "外发光", 0, 10, 0.5, (v) => v.toFixed(1));
 
     if (seg == null) {
       const arrow = group("箭头");
-      segmented(arrow, "arrow", "方向", [["无", "none"], ["终点", "end"], ["起点", "start"], ["双向", "both"]]);
       segmented(arrow, "arrowShape", "形状", [["三角", "tri"], ["燕尾", "barb"], ["空心", "open"], ["沿线", "repeat"]]);
       range(arrow, "arrowSpacing", "间距", 0, 72, 6, (v) => (v ? `${v}px` : "端点"));
     }
 
     const flow = group("流动");
-    range(flow, "flow", "流速", 0, 3, 0.1, (v) => v.toFixed(1));
     segmented(flow, "flowMode", "方式", [["虚线", "dash"], ["粒子", "particles"], ["脉冲", "pulse"], ["无", "none"]]);
     segmented(flow, "texture", "纹理", [["无", "none"], ["枕木", "rail"], ["航迹", "wake"], ["足迹", "foot"], ["火星", "ember"]]);
     range(flow, "opacity", "透明", 0.2, 1, 0.05, (v) => Math.round(v * 100) + "%");
@@ -1150,35 +1080,6 @@ export class PropsPanel {
     }
   }
 
-  private renderRouteStops(body: HTMLElement, route: FangyuRoute) {
-    const box = body.createDiv({ cls: "fy-rs-stops" });
-    // 用原文全表（含缺失站）显示，序号与笔记里的停靠行一一对应；缺失站只标徽标，不参与路线几何。
-    const slots: RouteStopSlot[] = routeStopSlots(route);
-    const missing = slots.filter((s) => s.kind === "missing").length;
-    box.createDiv({
-      cls: "fy-rs-group-h",
-      text: `站点 · ${slots.length}${missing ? `（缺 ${missing}）` : ""}`,
-    });
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
-      const row = box.createDiv({ cls: "fy-rs-stop" + (slot.kind === "missing" ? " is-missing" : "") });
-      row.createSpan({ cls: "fy-rs-stop-i", text: String(slot.srcIndex + 1) });
-      row.createSpan({ cls: "fy-rs-stop-n", text: slot.name });
-      if (slot.date) row.createSpan({ cls: "fy-rs-stop-d", text: slot.date });
-      const badge = slot.kind === "missing" ? "缺失" : slot.kind === "coord" ? "坐标" : "地点";
-      const k = row.createSpan({ cls: `fy-rs-stop-k is-${slot.kind}`, text: badge });
-      if (slot.kind === "missing") {
-        row.title = `原文停靠第 ${slot.srcIndex + 1} 项解析不到地点：${slot.raw ?? slot.name}`;
-        k.title = "这一项仍有原始记录，只是没解析到地点；不会改写笔记，也不会影响其它站的序号";
-      } else if (slot.kind === "coord") {
-        k.title = "只有内联坐标，没有对应地点笔记";
-      } else {
-        k.title = "已解析到地点笔记";
-      }
-    }
-    box.createDiv({ cls: "fy-rs-stop-hint", text: "站序在属性面板里拖动；加站 / 删站用地图上方的编辑条。" });
-  }
-
   /** 批量：反向 / 复制 / 合并 走整条；插站 / 拆分 认当前选中的「段 N」作用域。 */
   private renderRouteBatch(body: HTMLElement, route: FangyuRoute) {
     const seg = this.routeStudioScope;
@@ -1187,7 +1088,7 @@ export class PropsPanel {
     // 「段 N」按已解析站选，但写进原文要用它的 srcIndex；有缺失站时两者不相等
     const atSrc = seg != null ? route.stops[seg + 1]?.srcIndex ?? null : null;
     const g = body.createDiv({ cls: "fy-rs-group fy-rs-batch" });
-    g.createDiv({ cls: "fy-rs-group-h", text: "批量" });
+    g.createDiv({ cls: "fy-rs-group-h", text: "结构动作" });
     const row = g.createDiv({ cls: "fy-rs-batch-row" });
     const btn = (text: string, title: string, enabled: boolean, run: () => void) => {
       const b = row.createEl("button", { cls: "fy-btn fy-btn-mini", text, title });
@@ -1226,7 +1127,7 @@ export class PropsPanel {
   private renderRouteEngagements(body: HTMLElement, route: FangyuRoute) {
     const list = route.engagements ?? [];
     const g = body.createDiv({ cls: "fy-rs-group fy-rs-eng" });
-    g.createDiv({ cls: "fy-rs-group-h", text: `战事 · ${list.length}` });
+    g.createDiv({ cls: "fy-rs-group-h", text: list.length ? `共 ${list.length} 场` : "尚未编排" });
     for (const [i, eng] of list.entries()) {
       const clash = Math.max(...eng.sides.map((s) => Math.max(s.start, s.end)));
       const row = g.createDiv({ cls: "fy-rs-eng-row" });
@@ -1291,25 +1192,41 @@ export class PropsPanel {
     }
   }
 
-  /** 属性面板 · 路线模式：四段固定骨架（身份 / 存在 / 外观 / 本场与动作）。
-   *  坐标归地图、年代归轨道——这里只读，不给第二处编辑入口。 */
+  /** 属性面板 · 路线模式：数据 / 外观 / 场中三页。
+   *  原路线工作室「当前」页的身份、站点、样式、批量、战事全部并到这里；
+   *  坐标归地图、年代归轨道，这里只读。 */
   renderRouteProps(container: HTMLElement, r: FangyuRoute) {
+    // 作用域是「当前这条路线」的编辑上下文：换路线必须复位，段数变少也要夹回来
+    if ((r.path ?? null) !== this.routeStudioPath) {
+      this.routeStudioPath = r.path;
+      this.routeStudioScope = null;
+    }
+    if (this.routeStudioScope != null && this.routeStudioScope >= r.stops.length - 1) {
+      this.routeStudioScope = null;
+    }
+
     const head = container.createDiv({ cls: "fy-props-head" });
     const sw = head.createDiv({ cls: "fy-route-swatch" });
     sw.style.background = this.host.routeColor(r);
     head.createSpan({ cls: "fy-props-title", text: r.name });
     head.createSpan({ cls: "fy-props-n", text: `${routeStopSlots(r).length} 站` });
 
-    const sec = (title: string) => container.createDiv({ cls: "fy-props-sec", text: title });
-    const row = (label: string) => {
-      const el = container.createDiv({ cls: "fy-optrow fy-props-row" });
+    /** 每个块显式带页签：mountWorkbench 按 data-wb-tab 分组，不靠标题正则猜。 */
+    const block = (tab: "stage" | "look" | "data", title: string): HTMLElement => {
+      const b = container.createDiv({ cls: "fy-props-block" });
+      b.dataset.wbTab = tab;
+      b.createDiv({ cls: "fy-props-sec", text: title });
+      return b;
+    };
+    const row = (parent: HTMLElement, label: string) => {
+      const el = parent.createDiv({ cls: "fy-optrow fy-props-row" });
       el.createSpan({ cls: "fy-props-label", text: label });
       return el;
     };
 
-    // ── ① 身份：路线名 / 归属图层 / 坐标 ──
-    sec("身份");
-    const nameRow = row("路线名");
+    // ── 数据 · 身份：路线名 / 归属图层 / 坐标 / 年代 ──
+    const idBlock = block("data", "数据 · 身份");
+    const nameRow = row(idBlock, "路线名");
     const nameInp = nameRow.createEl("input", { cls: "fy-props-edit", type: "text" });
     nameInp.value = r.name;
     nameInp.spellcheck = false;
@@ -1333,7 +1250,7 @@ export class PropsPanel {
       await this.writeRouteField(r.path, ["名称", "name"], v, "重命名路线");
     };
 
-    const layRow = row("归属图层");
+    const layRow = row(idBlock, "归属图层");
     const lsel = layRow.createEl("select", { cls: "fy-props-select" });
     lsel.createEl("option", { text: "不挂靠", value: "" });
     for (const l of [...this.host.plugin.settings.layers].sort((a, b) => b.order - a.order)) {
@@ -1346,28 +1263,150 @@ export class PropsPanel {
     lsel.title = "挂到哪个分组；显隐与颜色默认跟随那一层";
     lsel.onchange = () => void this.writeRouteField(r.path, ["挂靠", "layer"], lsel.value || null);
 
-    const coordRow = row("坐标");
+    const coordRow = row(idBlock, "坐标");
     coordRow.createSpan({ cls: "fy-props-ro", text: `由 ${routeStopSlots(r).length} 个站点决定` });
     coordRow.title = "路线没有独立坐标：站点的位置在地图上拖；这里不重复给输入框";
 
-    // ── ② 存在：年代 / 站点 ──
-    sec("存在");
-    const spanRow = row("年代");
+    const spanRow = row(idBlock, "年代");
     spanRow.createSpan({ cls: "fy-props-ro", text: formatSpan(r.start, r.end) || "无" });
     spanRow.title = "改区间请到「轨道」面板拖这条线";
 
-    container.createDiv({ cls: "fy-props-sec", text: "站点 · 拖动改顺序" });
-    // 用原文全表（含缺失站）：拖动与换序都按 srcIndex 写回，不被解析结果错位
-    routeStopSlots(r).forEach((slot) => {
+    if (this.host.routeLocked(r)) {
+      const ban = idBlock.createDiv({ cls: "fy-rs-locked" });
+      ban.createSpan({ cls: "fy-rs-locked-t", text: `🔒 挂靠图层「${r.layer}」已锁定：地图上选不中这条线，站点也拖不动` });
+      const unlock = ban.createEl("button", { cls: "fy-btn fy-btn-mini", text: "解锁" });
+      unlock.onclick = () => {
+        const l = routeLayerOf(this.host.plugin.settings.layers, r.layer);
+        if (!l) return;
+        l.locked = false;
+        void this.host.plugin.saveSettings();
+        this.host.panel.renderLayers();
+        this.host.updateStatus(true);
+        this.host.invalidate();
+        this.host.dock.refreshToolBody("props");
+      };
+    }
+
+    // ── 数据 · 站点：唯一一份可拖列表（补齐缺失/坐标徽标） ──
+    const slots = routeStopSlots(r);
+    const missing = slots.filter((s) => s.kind === "missing").length;
+    const stopsBlock = block("data", `数据 · 站点 · ${slots.length}${missing ? `（缺 ${missing}）` : ""}`);
+    this.renderRouteStopsEditable(stopsBlock, r);
+
+    // ── 数据 · 结构：反向 / 复制 / 合并 / 插站 / 拆分 ──
+    const batchBlock = block("data", "数据 · 结构");
+    // 结构动作按「段 N」生效；作用域在本页也给一份，免得住返外观页
+    this.renderRouteScopeRow(batchBlock, r);
+    this.renderRouteBatch(batchBlock, r);
+    const dataFoot = batchBlock.createDiv({ cls: "fy-rs-foot" });
+    const openBook = dataFoot.createEl("button", { cls: "fy-btn fy-btn-mini", text: r.bookPath ? "打开路线册" : "打开笔记" });
+    openBook.onclick = () => void this.openRouteBook(r);
+    const newRoute = dataFoot.createEl("button", { cls: "fy-btn fy-btn-mini", text: "＋ 新路线" });
+    newRoute.onclick = () => this.openNewRoute();
+
+    // ── 外观 · 笔刷：预览 / 换笔刷 / 存为笔刷 / 打开路线册 ──
+    const brushBlock = block("look", "外观 · 笔刷");
+    this.renderRouteBrushCard(brushBlock, r);
+    const styleRow = row(brushBlock, "语义风格");
+    const sel = styleRow.createEl("select", { cls: "fy-props-select" });
+    const keys = Object.keys(ROUTE_PRESETS);
+    if (r.style && !keys.includes(r.style)) keys.unshift(r.style);
+    for (const k of keys) sel.createEl("option", { text: k, value: k });
+    sel.value = r.style;
+    sel.title = "图例语义与配色兜底；实际线型/箭头/纹理由笔刷决定";
+    sel.onchange = () => void this.writeRouteField(r.path, ["风格", "style"], sel.value);
+
+    // ── 外观 · 样式：基础 6 项 + 完整样式折叠 ──
+    const styleBlock = block("look", "外观 · 样式");
+    this.renderRouteScopeRow(styleBlock, r);
+    this.renderRouteStyleControls(styleBlock, r, "basic");
+    const more = styleBlock.createEl("details", { cls: "fy-rs-more" });
+    more.createEl("summary", { text: "完整样式 · 图案 / 锥度 / 衬底 / 发光 / 箭头形状 / 流动方式 / 纹理 / 透明度 / 标注" });
+    this.renderRouteStyleControls(more, r, "full");
+    const styleFoot = styleBlock.createDiv({ cls: "fy-rs-foot" });
+    const reset = styleFoot.createEl("button", { cls: "fy-btn fy-btn-mini", text: this.routeStudioScope == null ? "清空整条覆盖" : "清空段覆盖" });
+    reset.onclick = () => void this.resetRouteStyle(r);
+
+    // ── 场中 · 本场：状态 / 有效起止 / 加入本场 ──
+    const stageBlock = block("stage", "场中 · 本场");
+    this.renderShowContext(stageBlock, "r:" + r.path, r, true);
+
+    // ── 场中 · 战事：列表 / 编排 / 跳年 ──
+    const engBlock = block("stage", "场中 · 战事");
+    this.renderRouteEngagements(engBlock, r);
+  }
+
+  /** 路线笔刷卡：预览 + 换笔刷 + 存为笔刷 + 打开路线册。
+   *  P0 仍把「换」指到「路线」工具的库页；P2 库改成弹窗后只换入口。 */
+  private renderRouteBrushCard(box: HTMLElement, r: FangyuRoute) {
+    const brush = routeBrushById(r.brushId);
+    const link = box.createDiv({ cls: "fy-rs-brush-link" });
+    const cv = link.createEl("canvas", { cls: "fy-rs-thumb" });
+    drawRouteBrushPreview(
+      cv,
+      brush ?? { id: "local", name: "本地样式", group: "", builtin: true, spec: this.routeSpecOf(r, null) },
+      { color: this.host.routeColor(r), width: 240, height: 80 }
+    );
+    const info = link.createDiv({ cls: "fy-rs-brush-info" });
+    info.createDiv({ cls: "fy-rs-brush-name", text: brush?.name ?? "未链接笔刷" });
+    info.createDiv({
+      cls: "fy-rs-brush-sub",
+      text: brush ? `已链接 · ${totalOverridesOf(r)} 项覆盖` : "使用风格预设 / 路线字段",
+    });
+    const actions = info.createDiv({ cls: "fy-rs-brush-actions" });
+    const change = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: brush ? "换笔刷" : "选笔刷" });
+    change.onclick = () => this.openRouteBrushModal(r);
+    const save = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: "存为笔刷" });
+    save.title = "把当前这条线的完整样式存成一个自定义笔刷";
+    save.onclick = () => void this.createBrushFromRoute(r);
+    const open = actions.createEl("button", { cls: "fy-btn fy-btn-mini", text: r.bookPath ? "路线册" : "打开笔记" });
+    open.onclick = () => void this.openRouteBook(r);
+  }
+
+  /** 作用域：整条路线 / 段 N。样式与结构动作都读这一份。 */
+  private renderRouteScopeRow(box: HTMLElement, r: FangyuRoute) {
+    const scopeRow = box.createDiv({ cls: "fy-rs-scopes" });
+    scopeRow.createSpan({ cls: "fy-rs-scopes-k", text: "作用域" });
+    const mkScope = (label: string, scope: number | null) => {
+      const b = scopeRow.createEl("button", {
+        cls: "fy-rs-scope" + (this.routeStudioScope === scope ? " is-on" : ""),
+        text: label,
+      });
+      b.onclick = () => {
+        this.routeStudioScope = scope;
+        this.host.dock.refreshToolBody("props");
+      };
+    };
+    mkScope("整条路线", null);
+    for (let i = 0; i < r.stops.length - 1; i++) mkScope(`段 ${i + 1}`, i);
+  }
+
+  /** 站点列表：唯一一份可拖版。序号按原文停靠，缺失站保留位置并标徽标。 */
+  private renderRouteStopsEditable(box: HTMLElement, r: FangyuRoute) {
+    const slots = routeStopSlots(r);
+    const missing = slots.filter((s) => s.kind === "missing").length;
+    box.createDiv({
+      cls: "fy-rs-stop-hint",
+      text: "拖动行改站序；序号对应笔记里的停靠原文。加站 / 删站用地图上方的编辑条。",
+    });
+    const list = box.createDiv({ cls: "fy-rs-stops-edit" });
+    for (const slot of slots) {
       const si = slot.srcIndex;
-      const el = container.createDiv({ cls: "fy-stop-row" + (slot.kind === "missing" ? " is-missing" : "") });
+      const el = list.createDiv({ cls: "fy-stop-row fy-rs-stop" + (slot.kind === "missing" ? " is-missing" : "") });
       el.draggable = true;
       el.createSpan({ cls: "fy-stop-grip", text: "⋮⋮" });
       el.createSpan({ cls: "fy-stop-i", text: String(si + 1) });
       el.createSpan({ cls: "fy-stop-n", text: slot.kind === "missing" ? slot.raw ?? slot.name : slot.name });
       if (slot.date) el.createSpan({ cls: "fy-stop-d", text: slot.date });
+      const badge = slot.kind === "missing" ? "缺失" : slot.kind === "coord" ? "坐标" : "地点";
+      const k = el.createSpan({ cls: `fy-rs-stop-k is-${slot.kind}`, text: badge });
       if (slot.kind === "missing") {
         el.title = `原文停靠第 ${si + 1} 项解析不到地点：${slot.raw ?? slot.name}`;
+        k.title = "这一项仍有原始记录，只是没解析到地点；不会改写笔记，也不影响其它站的序号";
+      } else if (slot.kind === "coord") {
+        k.title = "只有内联坐标，没有对应地点笔记";
+      } else {
+        k.title = "已解析到地点笔记";
       }
       el.ondragstart = (ev) => {
         this.host.panel!.dragStopIdx = si;
@@ -1398,48 +1437,9 @@ export class PropsPanel {
         const adj = from < si ? si - 1 : si;
         this.moveStop(r.path, from, after ? adj + 1 : adj);
       };
-    });
-
-    // ── ③ 外观：笔刷 / 语义风格 ──
-    sec("外观");
-    const brush = routeBrushById(r.brushId);
-    const brushRow = row("笔刷");
-    const brushName = brushRow.createSpan({ cls: "fy-props-brush-name", text: brush ? brush.name : "未链接（用旧预设）" });
-    brushName.title = "路线视觉由笔刷决定；在路线工作室里换";
-    const brushBtn = brushRow.createEl("button", { cls: "fy-btn fy-btn-mini", text: "路线工作室 →" });
-    brushBtn.onclick = () => this.host.dock!.revealTool("routes");
-
-    const styleRow = row("语义风格");
-    const sel = styleRow.createEl("select", { cls: "fy-props-select" });
-    const keys = Object.keys(ROUTE_PRESETS);
-    if (r.style && !keys.includes(r.style)) keys.unshift(r.style);
-    for (const k of keys) sel.createEl("option", { text: k, value: k });
-    sel.value = r.style;
-    sel.title = "图例语义与配色兜底；实际线型/箭头/纹理由笔刷决定";
-    sel.onchange = () => void this.writeRouteField(r.path, ["风格", "style"], sel.value);
-
-    // ── ④ 本场与动作：本场状态 → 加入本场 → 交战 → 路线工作室 ──
-    sec("本场与动作");
-    this.renderShowContext(container, "r:" + r.path, r, true);
-
-    // 交战摘要（要改去「编排战事…」，那里是填表不是抄 DSL）
-    if (r.engagements?.length) {
-      const engSec = container.createDiv({ cls: "fy-props-sec" });
-      engSec.createSpan({ text: `交战 · ${r.engagements.length} 场 · 拖播放头看演出` });
-      const edit = engSec.createEl("button", { cls: "fy-btn fy-btn-mini", text: "编排战事…" });
-      edit.onclick = () => this.openEngagementEditor(r);
-      for (const eng of r.engagements) {
-        const txt = eng.sides
-          .map((s) => {
-            const from = s.path[0]?.name ?? "?";
-            const to = s.path[s.path.length - 1]?.name ?? "?";
-            const r0 = s.outcome === "lose" ? "败" : s.outcome === "win" ? "胜" : "和";
-            const leg = from === to ? from : `${from}→${to}`;
-            return `${s.name} ${leg} ${formatYear(s.start)}–${formatYear(s.end)} ${r0}`;
-          })
-          .join("  ⚔  ");
-        container.createDiv({ cls: "fy-eng-line", text: txt });
-      }
+    }
+    if (missing) {
+      list.createDiv({ cls: "fy-rs-stop-hint is-warn", text: `${missing} 项停靠解析不到地点，已保留原位置；修好原文后会自动恢复。` });
     }
   }
 
@@ -1563,7 +1563,7 @@ export class PropsPanel {
     fn: (items: Record<string, any>[], idx: number) => string | false | void
   ): Promise<string | null> {
     if (!route.bookPath) {
-      new Notice("旧「一条一篇」的路线不支持批量操作：先在路线工作室点「整理旧路线」并入路线册");
+      new Notice("旧「一条一篇」的路线不支持批量操作：先在路线库点「整理旧路线」并入路线册");
       return null;
     }
     let selectId: string | undefined;

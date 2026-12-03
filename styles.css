@@ -6733,6 +6733,14 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   font-size: 12px;
 }
 
+/* 笔刷库弹窗：原来挂在右侧工具坞的库页，P2 收成独立弹窗 */
+.fy-route-brush-modal { width: min(820px, 92vw); }
+.fy-rs-brush-modal-body {
+  max-height: min(72vh, 760px);
+  overflow-y: auto;
+  padding: 2px 2px 8px;
+}
+
 .fy-rs-head {
   display: flex;
   align-items: center;
@@ -7140,6 +7148,41 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 .fy-rs-stop.is-missing .fy-rs-stop-n,
 .fy-rs-stop-k.is-missing { color: var(--text-error); }
 .fy-rs-stop-hint { margin-top: 3px; color: var(--text-faint); font-size: 8.5px; line-height: 1.5; }
+.fy-rs-stop-hint.is-warn { color: var(--text-warning); }
+
+/* 属性面板 · 路线分块：每个块带 data-wb-tab，工作台按块搬进三页 */
+.fy-props-block { display: flex; flex-direction: column; min-width: 0; }
+.fy-props-block + .fy-props-block {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--background-modifier-border);
+}
+.fy-props-block > .fy-props-sec { margin: 0 0 4px; }
+.fy-rs-scopes-k {
+  align-self: center;
+  margin-right: 2px;
+  color: var(--text-faint);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+}
+.fy-rs-more {
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--background-modifier-border);
+}
+.fy-rs-more > summary {
+  padding: 3px 0;
+  color: var(--text-faint);
+  font-size: 8.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none;
+}
+.fy-rs-more > summary::-webkit-details-marker { display: none; }
+.fy-rs-more > summary::before { content: "▸ "; }
+.fy-rs-more[open] > summary::before { content: "▾ "; }
+.fy-rs-brush-actions { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.fy-rs-stops-edit { display: flex; flex-direction: column; }
 .fy-flybody[data-tool="routes"] { min-height: 420px; }
 .fy-props-brush-name {
   flex: 1;

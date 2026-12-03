@@ -263,7 +263,7 @@ export async function migrateLegacyRoutes(
 
   await applyRedo();
 
-  // 选中的旧路径改成新 id；路线工作室/轨道会跟着重建
+  // 选中的旧路径改成新 id；路线属性/轨道会跟着重建
   for (const leaf of app.workspace.getLeavesOfType("fangyu-map-view")) {
     const v = leaf.view as any;
     if (v?.selectedRoutePath && pathMap[v.selectedRoutePath]) {

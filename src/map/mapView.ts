@@ -1516,8 +1516,16 @@ export class FangyuMapView extends ItemView {
     return "";
   }
 
+  /** 路线编辑已并入属性面板：选中的路线在「属性」里改。 */
   openRouteStudio() {
-    this.dock?.revealTool("routes");
+    this.dock?.revealTool("props");
+    this.dock?.refreshToolBody("props");
+  }
+
+  /** 骨架 / 皮肤 / 动画的构造入口，独立于路线属性。 */
+  openRouteDraw() {
+    this.dock?.revealTool("draw");
+    this.dock?.refreshToolBody("draw");
   }
 
   /** 打开演出台（素材包导入后直接落到演出册；不靠用户再找入口） */
@@ -4243,7 +4251,7 @@ export class FangyuMapView extends ItemView {
       renderPreview: (p) => v.renderPreview(p),
       renderPreviewEmpty: () => v.renderPreviewEmpty(),
       renderPropsBody: (container) => v.propsPanel!.renderPropsBody(container),
-      renderRouteStudio: (container) => v.propsPanel!.renderRouteStudio(container),
+      renderRouteDraw: (container) => v.propsPanel!.renderRouteDraw(container),
       renderHistory: () => v.renderHistory(),
       applyCamera: (y) => v.applyCamera(y),
       zoomBy: (d) => v.zoomBy(d),
@@ -6349,10 +6357,11 @@ private gridBreath(): number {
 
   // ---------- 渲染 ----------
 
-  /** 外部（命令 / 包导入 / 笔记恢复）改完骨架后，刷新路线与属性面板并重画一帧。 */
+  /** 外部（命令 / 包导入 / 笔记恢复）改完骨架后，刷新属性 / 绘制并重画一帧。 */
   refreshRoutePanels() {
     this.dock?.refreshToolBody("routes");
     this.dock?.refreshToolBody("props");
+    this.dock?.refreshToolBody("draw");
     this.invalidate();
   }
 
@@ -7481,6 +7490,7 @@ private gridBreath(): number {
     void this.plugin.saveData(studioForSave(this.plugin.settings));
     this.dock?.refreshToolBody("routes");
     this.dock?.refreshToolBody("props");
+    this.dock?.refreshToolBody("draw");
     this.invalidate();
   }
 
@@ -8389,7 +8399,7 @@ private gridBreath(): number {
     this.invalidate();
   }
 
-  /** 工作台绘制收线：屏幕轨迹 → 世界坐标骨架，写进设置并刷新路线工作室。 */
+  /** 工作台绘制收线：屏幕轨迹 → 世界坐标骨架，写进设置并刷新绘制面板。 */
   private commitRouteSketch(
     from: Place, to: Place, points: { x: number; y: number }[], presetId: string
   ): boolean {
@@ -8447,14 +8457,14 @@ private gridBreath(): number {
     return true;
   }
 
-  /** 从绘制页选画笔：只进内存态，绝不写盘——下次打开地图还是原来的 Alt 连线语义。 */
+  /** 从「绘制」工具选画笔：只进内存态，绝不写盘——下次打开地图还是原来的 Alt 连线语义。 */
   private enterRouteDrawMode(presetId: string): void {
     const studio = routeStudioOf(this.plugin.settings);
     stripStaleDrawPreset(studio);
     enterRouteDraw(presetId);
     this.connectBarKey = "";
     this.updateStatus(true);
-    this.dock?.refreshToolBody("routes");
+    this.dock?.refreshToolBody("draw");
     this.invalidate();
   }
 
@@ -8469,7 +8479,7 @@ private gridBreath(): number {
     this.setHudMessage(null);
     this.connectBarKey = "";
     this.updateStatus(true);
-    this.dock?.refreshToolBody("routes");
+    this.dock?.refreshToolBody("draw");
     this.invalidate();
   }
 
@@ -8486,10 +8496,10 @@ private gridBreath(): number {
     return i < 0 ? null : cands[i].place;
   }
 
-  /** 路线面板还开着吗（浮窗 / 展开面板）：关掉面板就退出绘制态。 */
+  /** 绘制面板还开着吗（浮窗 / 展开面板）：关掉面板就退出绘制态。 */
   private routePanelVisible(): boolean {
     const nodes = this.contentEl.querySelectorAll<HTMLElement>(
-      '.fy-flybody[data-tool="routes"], .fy-toolbody[data-tool="routes"]'
+      '.fy-flybody[data-tool="draw"], .fy-toolbody[data-tool="draw"]'
     );
     for (const n of Array.from(nodes)) {
       const host = n.closest<HTMLElement>(".fy-flywin, .fy-dockpanel");
@@ -8747,7 +8757,7 @@ private gridBreath(): number {
     if (this.routeAddMode) new Notice("点击标记（引用站）或空白（坐标站）追加一站；Esc 取消");
   }
 
-  /** 从路线工作室「在此段插站」进来：进入加站模式，但落点是原文停靠第 at 项之前（srcIndex）。
+  /** 从属性面板「在此段插站」进来：进入加站模式，但落点是原文停靠第 at 项之前（srcIndex）。
    *  插站要同步挪逐段样式的索引，旧笔记路线做不到，先挡在面板层。 */
   private beginRouteInsertAt(at: number) {
     const r = this.selectedRouteObj();

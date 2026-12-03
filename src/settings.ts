@@ -196,8 +196,6 @@ export interface FangyuSettings {
   routeStudio?: import("./show/routeStudioModel").RouteStudioData;
   /** 路线工作台数据：图志 id → 数据。切图志不串台。 */
   routeStudios?: Record<string, import("./show/routeStudioModel").RouteStudioData>;
-  /** 路线工作台上次停的页签（库 / 当前 / 绘制），跨会话保留 */
-  routeStudioTab?: "library" | "current" | "draw";
   /** 标号：在图上与图层面板「线」子项上显示骨架序号 */
   lineNumbering?: boolean;
   /** 时间条左右控件组的横向位移（px，translateX）。只有用户亲手拖过、松手后才写这里，
@@ -355,12 +353,14 @@ export const DEFAULT_SETTINGS: FangyuSettings = {
   focus: { country: "", admin1: "" },
   toolDock: {
     mode: "collapsed",
-    // 默认分组与排序（上→下即栏内顺序）：图层+路线 / 属性 / 历史。
+    // 默认分组与排序（上→下即栏内顺序）：图层 / 属性 / 绘制 / 历史。
+    // 路线库已改成弹窗（从属性「外观」进入），不再占工具位。
     // 「图面」面板 2026-10-28 删除，能力全部搬到顶栏状态章；老档里的 canvas 槽
     // 由 dropLegacyTools 清掉；球面回正 2026-12-01 起放在时间条「演出台」之后。
     slots: [
-      { tools: ["layers", "routes"] },
+      { tools: ["layers"] },
       { tools: ["props"], open: false },
+      { tools: ["draw"], open: false },
       { tools: ["history"] },
     ],
     panelW: 300,
@@ -922,7 +922,7 @@ export class FangyuSettingTab extends PluginSettingTab {
     containerEl.createEl("p", {
       cls: "setting-item-description",
       text:
-        "笔刷是路线的视觉参数包（线型、箭头、流动、纹理、锥度……）。路线工作室负责「用」，这里负责「管」：改名、换分组、复制、删除、整套导入导出。内置笔刷不可改，想调就先「另存为」。",
+        "笔刷是路线的视觉参数包（线型、箭头、流动、纹理、锥度……）。属性面板「外观」负责「用」，这里负责「管」：改名、换分组、复制、删除、整套导入导出。内置笔刷不可改，想调就先「另存为」。",
     });
     const brushBox = containerEl.createDiv({ cls: "fy-set-brush" });
     const paintBrush = () => {

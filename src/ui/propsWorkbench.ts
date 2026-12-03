@@ -28,9 +28,17 @@ const CARDS: Array<[string, string, RegExp]> = [
 
 function nodeTitle(el: HTMLElement): string {
   if (el.classList.contains("fy-props-sec")) return (el.textContent ?? "").trim();
-  const sec = el.querySelector(":scope > .t, :scope > .k, :scope > .fy-props-label");
+  const sec = el.querySelector(":scope > .t, :scope > .k, :scope > .fy-props-label, :scope > .fy-props-sec, :scope > .fy-rs-group-h");
   if (sec) return (sec.textContent ?? "").trim();
   return (el.textContent ?? "").trim().slice(0, 16);
+}
+
+/** 显式页签优先：路线工作台把「身份/站点/结构」直接标成 data-wb-tab，
+ *  避免标题里出现「站点」就被正则抢到「场中」去。 */
+function tabOf(el: HTMLElement): WorkbenchTab {
+  const t = el.dataset.wbTab;
+  if (t === "stage" || t === "look" || t === "data") return t;
+  return tabFor(nodeTitle(el));
 }
 
 function tabFor(title: string): WorkbenchTab {
@@ -105,7 +113,7 @@ export function mountWorkbench(container: HTMLElement, meta: WorkbenchMeta): voi
   panels.className = "fy-wb-panels";
 
   const groups: Record<WorkbenchTab, HTMLElement[]> = { stage: [], look: [], data: [] };
-  for (const n of body) groups[tabFor(nodeTitle(n))].push(n);
+  for (const n of body) groups[tabOf(n)].push(n);
 
   for (const [id, label] of TABS) {
     const btn = document.createElement("button");

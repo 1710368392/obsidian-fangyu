@@ -266,7 +266,7 @@ const STYLE_BRUSH: Record<string, string> = {
   关系: "relation", 影响: "relation",
 };
 
-/** 语义风格 → 新建路线的默认笔刷。用户之后可以在路线工作室里换。 */
+/** 语义风格 → 新建路线的默认笔刷。用户之后可以在属性面板「外观」里换。 */
 export function brushForStyle(style: string | undefined): string {
   return STYLE_BRUSH[style || ""] ?? DEFAULT_ROUTE_BRUSH_ID;
 }

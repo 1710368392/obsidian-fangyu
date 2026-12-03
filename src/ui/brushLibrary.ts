@@ -1,6 +1,6 @@
 /** 设置页 · 路线笔刷库管理。
  *
- *  路线工作室那边是「用笔刷」的地方（挑、应用、从当前路线存一个新）；
+ *  属性面板「外观」是「用笔刷」的地方（挑、应用、从当前路线存一个新）；
  *  这一节是「管笔刷」的地方：改名、换分组、复制、删除、内置另存为、
  *  整套导入导出。改完立刻落盘并灌回注册表，地图与工作室同步刷新。
  */
@@ -104,7 +104,7 @@ export function renderBrushLibrary(container: HTMLElement, host: BrushLibraryHos
   if (!custom.length) {
     container.createDiv({
       cls: "fy-set-brush-empty",
-      text: `还没有自定义笔刷。内置 ${BUILTIN_ROUTE_BRUSHES.length} 个可在下面的库里「另存为」改；在路线工作室里也能把当前路线直接存成笔刷。`,
+      text: `还没有自定义笔刷。内置 ${BUILTIN_ROUTE_BRUSHES.length} 个可在下面的库里「另存为」改；在属性面板「外观」里也能把当前路线直接存成笔刷。`,
     });
   }
 

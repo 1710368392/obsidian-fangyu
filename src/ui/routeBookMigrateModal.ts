@@ -43,7 +43,7 @@ export class RouteBookMigrateModal extends Modal {
     }
     contentEl.createDiv({
       cls: "fy-muted",
-      text: `共 ${candidates.length} 条旧路线，整理后统一出现在路线工作室里。`,
+      text: `共 ${candidates.length} 条旧路线，整理后统一出现在路线库里。`,
     });
 
     const btns = contentEl.createDiv({ cls: "fy-pick-btns" });

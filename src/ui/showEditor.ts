@@ -2354,7 +2354,7 @@ export class ShowEditor {
         <div class="kv"><span>笔刷</span><b>${esc(r.brushId || "—")}</b></div>
       </div>
       ${this.clipKfSectionHTML()}
-      <div class="ins-sec last"><div class="btns"><button class="b" data-auto-cam>一键运镜</button><button class="b pri" data-open-route="${esc(r.path)}">在路线工作室打开</button><button class="b" data-focus-route>定位</button><button class="b" data-open-note="${esc(r.bookPath || r.legacyPath || r.path)}">打开笔记</button></div><div class="tiny">路线的行进/尾迹是自动的；这里先改存在区间。</div></div>
+      <div class="ins-sec last"><div class="btns"><button class="b" data-auto-cam>一键运镜</button><button class="b pri" data-open-route="${esc(r.path)}">编辑路线</button><button class="b" data-focus-route>定位</button><button class="b" data-open-note="${esc(r.bookPath || r.legacyPath || r.path)}">打开笔记</button></div><div class="tiny">路线的行进/尾迹是自动的；这里先改存在区间。</div></div>
     </div>`;
   }
 
@@ -3535,11 +3535,10 @@ export class ShowEditor {
     if (lineDraw) {
       const studio = routeStudioOf(this.host.plugin.settings);
       studio.activeSkeleton = lineDraw.dataset.lineDraw!;
-      this.host.plugin.settings.routeStudioTab = "draw";
       const appWithCommands = this.host.plugin.app as unknown as {
         commands?: { executeCommandById: (id: string) => unknown };
       };
-      appWithCommands.commands?.executeCommandById("fangyu:open-route-studio");
+      appWithCommands.commands?.executeCommandById("fangyu:open-route-draw");
       return;
     }
     const skfWrite = t.closest("[data-skf-write]") as HTMLElement | null;

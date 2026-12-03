@@ -57,7 +57,7 @@ export type ToolDockSlot = {
  *  - icons：换图标与自定义图标的增/删都进属性页的「选图标…」弹窗
  *  - preview：笔记正文并进属性页
  * ------------------------------------------------------------------------- */
-const DROP_TOOLS = ["canvas", "basemap", "levels", "grid", "labels", "focus", "view", "icons", "preview"];
+const DROP_TOOLS = ["canvas", "basemap", "levels", "grid", "labels", "focus", "view", "icons", "preview", "routes"];
 
 function dropLegacyTools(slots: ToolDockSlot[] | undefined): ToolDockSlot[] {
   if (!Array.isArray(slots)) return [];
@@ -90,7 +90,7 @@ export interface DockHost {
   renderPreview(p: Place): Promise<void>;
   renderPreviewEmpty(): void;
   renderPropsBody(container: HTMLElement): void;
-  renderRouteStudio(container: HTMLElement): void;
+  renderRouteDraw(container: HTMLElement): void;
   renderHistory(): void;
   applyCamera(y: number): void;
   zoomBy(d: number): void;
@@ -102,7 +102,7 @@ export class ToolDock {
     // 空着也要留出两条标点的位置（PS 同）；其余面板用统一下限
     layers: { icon: "layers", name: "图层", defH: 420, minH: 150 },
     props: { icon: "sliders-horizontal", name: "属性", defH: 300, minH: 140 },
-    routes: { icon: "route", name: "路线", defH: 430, minH: 220 },
+    draw: { icon: "pen-tool", name: "绘制", defH: 520, minH: 260 },
     history: { icon: "history", name: "历史", defH: 300 },
   };
   /** 浮动图标/浮窗的宿主层：覆盖整个右侧区域（含图标栏），**不受 mapWrap 的 overflow 裁切**，
@@ -247,6 +247,12 @@ export class ToolDock {
       if (id === "props") {
         // 默认收起：老档升级后不该凭空多出一块浮窗。点底部 fx 或双击图层行才开
         const i = s.slots.findIndex((sl) => sl.tools.includes("layers"));
+        const slot = { tools: [id], open: false };
+        if (i >= 0) s.slots.splice(i + 1, 0, slot);
+        else s.slots.push(slot);
+      } else if (id === "draw") {
+        // 绘制紧跟属性：新建的高频工具，别甩到历史后面看不见
+        const i = s.slots.findIndex((sl) => sl.tools.includes("props"));
         const slot = { tools: [id], open: false };
         if (i >= 0) s.slots.splice(i + 1, 0, slot);
         else s.slots.push(slot);
@@ -1028,8 +1034,8 @@ export class ToolDock {
       this.host.renderLayers();
     } else if (id === "props") {
       this.host.renderPropsBody(container);
-    } else if (id === "routes") {
-      this.host.renderRouteStudio(container);
+    } else if (id === "draw") {
+      this.host.renderRouteDraw(container);
     } else if (id === "history") {
       const row = container.createDiv({ cls: "fy-history-btns" });
       const undo = row.createEl("button", { cls: "fy-btn", text: "↶ 撤销" });
@@ -1045,6 +1051,11 @@ export class ToolDock {
 
   /** 该工具的所有打开宿主（浮窗 / 展开面板）就地重渲染 */
   refreshToolBody(id: string) {
+    // 路线库已收成弹窗；旧调用点仍可能传 routes，转到属性页，避免漏刷新
+    if (id === "routes") {
+      this.refreshToolBody("props");
+      return;
+    }
     if (id === "layers") this.host.refreshTracks();
     // 停靠浮窗挂在每组 slotbox 里，浮动单元挂在 .fy-dock-overlay 里；
     // 早先这里只查 mapWrap，两种都查不到 → 浮窗永远不随选中刷新（2026-10-27 属性页）。
@@ -1796,10 +1807,6 @@ export class ToolDock {
       const i = s.slots.findIndex((sl) => sl.tools.includes("layers"));
       if (i >= 0) s.slots.splice(i + 1, 0, slot);
       else s.slots.push(slot);
-    }
-    if (id === "routes") {
-      slot.flyW = slot.flyW ?? 320;
-      slot.flyH = slot.flyH ?? 420;
     }
     slot.open = true;
     slot.active = id;

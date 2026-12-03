@@ -745,10 +745,18 @@ export default class FangyuPlugin extends Plugin {
     });
     this.addCommand({
       id: "open-route-studio",
-      name: "打开路线工作室",
+      name: "打开路线属性",
       callback: async () => {
         const v = await this.mapView();
         v?.openRouteStudio();
+      },
+    });
+    this.addCommand({
+      id: "open-route-draw",
+      name: "打开绘制工具",
+      callback: async () => {
+        const v = await this.mapView();
+        v?.openRouteDraw();
       },
     });
     this.addCommand({

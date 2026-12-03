@@ -804,9 +804,8 @@ export class LayerPanel {
     const s = this.host.plugin.settings;
     const studio = routeStudioOf(s);
     studio.activeSkeleton = id;
-    s.routeStudioTab = "draw";
-    this.host.dock?.revealTool?.("routes");
-    this.host.dock?.refreshToolBody?.("routes");
+    this.host.dock?.revealTool?.("draw");
+    this.host.dock?.refreshToolBody?.("draw");
     this.host.invalidate();
   }
 
@@ -1829,7 +1828,7 @@ export class LayerPanel {
       return b;
     };
     mk("plus", "新建图层", () => this.host.addLayer());
-    mk("route", "连线模式：在地图上点两个标记建线（Esc 退出）；弹窗建线见原「路线」面板", () => this.host.enterConnectMode());
+    mk("route", "连线模式：在地图上点两个标记建线（Esc 退出）；弹窗建线见属性「外观」的笔刷库", () => this.host.enterConnectMode());
     const numbering = this.host.plugin.settings.lineNumbering === true;
     const numBtn = mk("hash", numbering ? "关闭标号：不在图上与「线」上显示序号" : "开启标号：在图上与「线」子项上显示骨架序号", () => {
       this.host.plugin.settings.lineNumbering = !numbering;

@@ -2,7 +2,7 @@
  *
  *  包目录在 `<插件目录>/data/presets/三国.fangyu`，和普通 `.fangyu` 包同构；
  *  这里只负责「读清单 → 浏览 → 复制进库」。复制出去的都是普通 Markdown，
- *  用户能用新建地点 / 路线工作室 / 演出台继续改，插件不额外存一份数据。
+ *  用户能用新建地点 / 属性面板 / 演出台继续改，插件不额外存一份数据。
  */
 
 import { App, parseYaml, TFile } from "obsidian";
