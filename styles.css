@@ -11019,3 +11019,9 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
 
 /* 镜头条上显示缓动名 */
 .fy-show-score .bar .ease-tag { font-style: normal; font-size: 8px; opacity: .6; margin-left: 3px; letter-spacing: 0; }
+
+/* 镜头取景预览（按需生成） */
+.fy-show-rail .cam-thumbs { display: flex; gap: 6px; margin: 4px 0 6px; }
+.fy-show-rail .cam-thumbs figure { margin: 0; flex: 1 1 0; }
+.fy-show-rail .cam-thumbs img { display: block; width: 100%; height: 58px; object-fit: cover; background: var(--line-weak); border: 1px solid var(--line); }
+.fy-show-rail .cam-thumbs figcaption { font-size: 9px; opacity: .6; text-align: center; margin-top: 2px; }

@@ -156,6 +156,8 @@ export interface ShowHost {
   syncStatus(): void;
   /** 当前视图（拍镜头帧用）：中心 + 缩放 */
   getView(): { lng: number; lat: number; zoom: number };
+  /** 按需渲染镜头取景缩略图（不逐帧） */
+  renderCameraThumb(center: { lng: number; lat: number }, zoom: number): Promise<string | null>;
   /** 跑一个插件命令（导出这类入口统一收在 ⋯ 里，别再各自摊在面板上） */
   runCommand(id: string): void;
   switchShow(path: string, name: string): Promise<void>;
@@ -2414,6 +2416,19 @@ export class ShowEditor {
     </div>`;
   }
 
+  private async fillCamThumbs(c: CameraClip): Promise<void> {
+    const scope = this.inspScope() as ParentNode;
+    const imgStart = scope.querySelector("[data-cam-thumb='start']") as HTMLImageElement | null;
+    const imgEnd = scope.querySelector("[data-cam-thumb='end']") as HTMLImageElement | null;
+    const [a, b] = await Promise.all([
+      this.host.renderCameraThumb({ lng: c.start.lng, lat: c.start.lat }, c.start.zoom),
+      this.host.renderCameraThumb({ lng: c.end.lng, lat: c.end.lat }, c.end.zoom),
+    ]);
+    if (a && imgStart) imgStart.src = a;
+    if (b && imgEnd) imgEnd.src = b;
+    if (!a || !b) new Notice("取景预览生成失败（可稍后重试）");
+  }
+
   private cameraInspector(d: ShowData, c: CameraClip): string {
     const idx = this.rows().findIndex((r) => r.cam?.id === c.id) + 1;
     const row = this.rows().find((r) => r.cam?.id === c.id) ?? null;
@@ -2438,6 +2453,14 @@ export class ShowEditor {
       <div class="ins-sec"><div class="k">止景</div>
         <div class="tiny">${viewText(c.end)}</div>
         <div class="btns"><button class="b" data-cam-set="end">用当前视图设止景</button></div>
+      </div>
+      <div class="ins-sec"><div class="k">取景预览</div>
+        <div class="cam-thumbs">
+          <figure><img data-cam-thumb="start" alt="起景" /><figcaption>起</figcaption></figure>
+          <figure><img data-cam-thumb="end" alt="止景" /><figcaption>止</figcaption></figure>
+        </div>
+        <div class="btns"><button class="b" data-cam-preview>生成取景预览</button></div>
+        <div class="tiny">按需渲染两张小图，不参与逐帧绘制。</div>
       </div>
       <div class="ins-sec"><div class="k">缓动</div>
         <select class="fin" data-cam-ease>${easeOpts}</select>
@@ -3551,6 +3574,11 @@ export class ShowEditor {
     if (t.closest("[data-add-text]")) { void this.addText(); return; }
     if (t.closest("[data-add-cam]")) { void this.addCameraClip(); return; }
     if (t.closest("[data-cam-delete]")) { const c = this.selectedCamera(); if (c) void this.deleteCamera(c.id); return; }
+    if (t.closest("[data-cam-preview]")) {
+      const c = this.selectedCamera();
+      if (c) void this.fillCamThumbs(c);
+      return;
+    }
     const camSet = t.closest("[data-cam-set]") as HTMLElement | null;
     if (camSet) {
       const c = this.selectedCamera();

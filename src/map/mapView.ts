@@ -1289,6 +1289,7 @@ export class FangyuMapView extends ItemView {
       // 声音 / 特效开关只在顶部状态栏；演出台不再摆同名按钮
       // 拍镜头帧要读当前视图（16 号批 4）
       getView: () => ({ lng: this.center.lng, lat: this.center.lat, zoom: this.zoom }),
+      renderCameraThumb: (center, zoom) => this.exporters ? this.exporters.renderThumb(center, zoom) : Promise.resolve(null),
       // 导出入口收在演出台的 ⋯ 里（16 号批 5），实际执行仍是那几个命令
       // Obsidian 的 commands 不在 App 的公开类型里，但运行时一直在——这里只是转调
       runCommand: (id: string) => void (this.app as any).commands?.executeCommandById?.(`fangyu:${id}`),

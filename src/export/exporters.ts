@@ -401,6 +401,24 @@ export class Exporters {
    * 导出「图版」：留白 + 标题 + 图例 + 出处。
    * 做法是先把地图按图版内框尺寸离屏重绘一遍（2×），而不是把屏幕截图放大。
    */
+  /** 按需生成一张取景小图（镜头起/止预览用）；不参与逐帧绘制。 */
+  async renderThumb(center: { lng: number; lat: number }, zoom: number, w = 168, h = 96): Promise<string | null> {
+    try {
+      const frame = await this.renderMapFrame({
+        mapW: w,
+        mapH: h,
+        S: 1,
+        year: this.host.year,
+        fit: "keep",
+        cam: { center: { lng: center.lng, lat: center.lat }, zoom },
+        palette: "classic",
+      });
+      return frame.canvas.toDataURL("image/jpeg", 0.72);
+    } catch {
+      return null;
+    }
+  }
+
   async exportPlate(opts: { year?: number; title?: string; dir?: string; figSub?: number } = {}): Promise<string> {
     const st = this.host.plugin.settings;
     // 简图模式：等轮廓就绪，否则图版里只有"加载中"
