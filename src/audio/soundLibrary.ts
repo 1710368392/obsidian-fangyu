@@ -47,6 +47,7 @@ export class SoundLibrary {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private buffers = new Map<string, AudioBuffer>();
+  private peaks = new Map<string, number[]>();
   private volume = 0.45;
 
   constructor(private baseDir: string) {}
@@ -109,6 +110,42 @@ export class SoundLibrary {
     return id ? this.buffers.has(id) : this.buffers.size > 0;
   }
 
+  /** 预先解码并算好波形峰值（首次会建立 AudioContext，但不需要用户手势）。
+   *  返回 true = 至少新增了一条，调用方可以据此重绘。 */
+  async ensurePeaks(ids: string[]): Promise<boolean> {
+    let added = false;
+    for (const id of ids) {
+      if (!id || this.peaks.has(id)) continue;
+      try {
+        if (!(await this.unlock())) continue;
+        if (!(await this.loadOne(id))) continue;
+        const buf = this.buffers.get(id);
+        if (!buf) continue;
+        const n = 48;
+        const ch = buf.getChannelData(0);
+        const step = Math.max(1, Math.floor(ch.length / n));
+        const raw: number[] = [];
+        for (let i = 0; i < n; i++) {
+          let m = 0;
+          const s = i * step;
+          for (let j = 0; j < step && s + j < ch.length; j++) m = Math.max(m, Math.abs(ch[s + j]));
+          raw.push(m);
+        }
+        const max = Math.max(...raw, 1e-6);
+        this.peaks.set(id, raw.map((v) => v / max));
+        added = true;
+      } catch {
+        /* 单条失败不影响其他 */
+      }
+    }
+    return added;
+  }
+
+  /** 已算好的峰值；没算过返回 null（谱面先画空条，算完重绘）。 */
+  peaksOf(id: string): number[] | null {
+    return this.peaks.get(id) ?? null;
+  }
+
   /** 播放一次；返回是否真的发声。 */
   async play(id: string, gain = 1): Promise<boolean> {
     if (!(await this.unlock())) return false;
@@ -137,5 +174,6 @@ export class SoundLibrary {
     this.ctx = null;
     this.master = null;
     this.buffers.clear();
+    this.peaks.clear();
   }
 }

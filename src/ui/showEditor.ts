@@ -1433,6 +1433,7 @@ export class ShowEditor {
     const oldRl = this.root.querySelector(".fy-show-score .rl") as HTMLElement | null;
     if (oldRl && oldRl.clientWidth > 0) this.laneW = oldRl.clientWidth;
     this.root.innerHTML = `${this.headerHTML(d, idx, n)}${this.bodyHTML(d, idx, n)}${this.footHTML(d)}`;
+    void this.ensureSoundWaves();
     this.ensureResizeHandle();
     this.bindIcons();
     this.applyPlFilter();
@@ -1463,6 +1464,13 @@ export class ShowEditor {
 
   /** 身份行：左边「我在哪一场」，中间传输控制，右边全局动作。
    *  编辑条不在这一行——它跟着内容区走。 */
+  private async ensureSoundWaves(): Promise<void> {
+    const ids = [...new Set((this.data?.sounds ?? []).map((c) => c.soundId))];
+    if (!ids.length) return;
+    const added = await this.host.plugin.soundLibrary.ensurePeaks(ids);
+    if (added) this.rerenderScore();
+  }
+
   private headerHTML(d: ShowData, idx: number, n: number): string {
     const meta = this.activeMeta();
     const w = this.sceneWin();
@@ -1725,6 +1733,17 @@ export class ShowEditor {
       const widthPct = Math.max(0.3, right - l);
       const spanTxt = r.spans && r.spans.length > 1 ? formatSpansDisplay(r.spans) : fmtRange(r.start, r.end, r.fuzzyS, r.fuzzyE);
       const mask = this.spanMaskStyle(r, w, span, l, widthPct);
+      const peaks = r.soundCue ? this.host.plugin.soundLibrary.peaksOf(r.soundCue.soundId) : null;
+      const gainScale = Math.min(1, Math.max(0.25, r.soundCue?.gain ?? 1));
+      const wave = peaks && peaks.length
+        ? `<svg class="wave" viewBox="0 0 100 10" preserveAspectRatio="none"><polyline points="${peaks
+            .map((p, i) => `${(i / (peaks.length - 1)) * 100},${5 - p * 4.4 * gainScale}`)
+            .join(" ")} ${peaks
+            .slice()
+            .reverse()
+            .map((p, i) => `${100 - (i / (peaks.length - 1)) * 100},${5 + p * 4.4 * gainScale}`)
+            .join(" ")}"/></svg>`
+        : "";
       const label = (widthPct / 100) * this.laneW > 56
         ? `${esc(r.name)} <em>${spanTxt}</em>${r.cam?.ease
             ? ` <i class="ease-tag">${esc(EASES.find(([k]) => k === r.cam!.ease)?.[1] ?? r.cam.ease)}</i>`
@@ -1753,6 +1772,7 @@ export class ShowEditor {
         : "";
       return `<div class="bar ${kindCls}${fzCls}${off}${multi ? " multi-span" : ""} ${sel ? "sel" : ""} ${live ? "live" : ""} ${r.hidden ? "dim" : ""} ${locked ? "locked" : ""}" data-bar="${esc(r.key)}" data-start="${r.start}" data-end="${r.end ?? r.start + 0.5}" style="left:${l}%;width:${widthPct}%;--c:${r.color}${mask}" title="${esc(r.name)} · ${kindName} · ${spanTxt}${r.overridden ? "（片段覆盖）" : ""}${r.spans && r.spans.length > 1 ? "（多段生命）" : ""}${r.clipEmpty ? "（片段落在空档）" : ""}${r.fuzzyS || r.fuzzyE ? "（年代不确定）" : ""}" tabindex="0" role="button" aria-label="${esc(r.name)} · ${kindName} · ${spanTxt}">
         ${segs}
+        ${wave}
         <button class="clip-eye" data-eye="${esc(r.key)}" data-ico="${r.hidden ? "eye-off" : "eye"}" title="${r.hidden ? "显示这条素材" : "隐藏这条素材"}"></button>
         <span class="clip-thumb" data-ico="${icon}"></span>${cov}<span class="lb">${label}</span><span class="hd l" data-hd="l"></span><span class="hd r" data-hd="r"></span>
       </div>${kfHTML}`;
@@ -2082,7 +2102,8 @@ export class ShowEditor {
     const added = after.filter((c) => !beforeIds.has(c.id)).map((c) => `snd:${c.id}`);
     const removed = new Set(before.filter((c) => !afterIds.has(c.id)).map((c) => `snd:${c.id}`));
     let lanesAfter = lanesBefore.map((l) => [...l]);
-    if (added.length) lanesAfter = appendKeysToLanes(lanesAfter, added);
+    // 新音效单独开一条轨：不跟已有长条同轨重叠，波形才看得见
+    if (added.length) lanesAfter.push(...added.map((k) => [k]));
     if (removed.size) lanesAfter = lanesAfter.map((l) => l.filter((k) => !removed.has(k)));
     const lanesChanged = JSON.stringify(lanesAfter) !== JSON.stringify(lanesBefore);
     const ok = await this.host.plugin.writeStorySounds(path, after);

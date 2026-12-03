@@ -11052,3 +11052,17 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   background-repeat: no-repeat;
 }
 .cam-thumb.has-img { font-size: 0; }
+
+/* 音效条波形（SVG 峰形，随条宽缩放） */
+.fy-show-score .bar.sound { overflow: hidden; }
+.fy-show-score .bar .wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 1px;
+  width: 100%;
+  height: 12px;
+  opacity: .55;
+  pointer-events: none;
+}
+.fy-show-score .bar .wave polyline { fill: none; stroke: var(--c); stroke-width: 0.6; vector-effect: non-scaling-stroke; }
