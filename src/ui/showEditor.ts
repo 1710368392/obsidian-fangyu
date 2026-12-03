@@ -1,4 +1,4 @@
-/** 演出台：基于演出笔记的『演出』编辑器。
+﻿/** 演出台：基于演出笔记的『演出』编辑器。
  *
  *  故事 = 一场演出；左侧播放列表直接切故事；中间是年谱（文字 / 素材轨 / 镜头）；
  *  文字是普通素材，可拖、可拉长；上场层 / 聚焦 / 取景是演出默认调度 + 文字覆盖。
@@ -2049,6 +2049,7 @@ export class ShowEditor {
         <div class="tiny">骨架是独立的线素材；皮肤与动画也可以单独入台。拖动谱面条可改本场区间。</div>
       </div>
       ${row ? this.clipRangeHTML(d, row.key) : ""}
+      ${parsed?.kind === "skeleton" ? this.skeletonKfHTML(sk.id, sel.key) : ""}
     </div>`;
   }
 
@@ -2120,6 +2121,82 @@ export class ShowEditor {
         <div class="tiny">音效是独立素材条，不占用文字/镜头轨。</div>
       </div>
     </div>`;
+  }
+
+  /** 骨架本场关键帧（透明度/线宽倍率）。 */
+  private skeletonKfHTML(skId: string, key: string): string {
+    const frames = this.skFrames(key);
+    const y = this.host.getYear();
+    const win = this.materialWindow(key);
+    const cur = y != null && win.start != null && win.end != null
+      ? this.sampleSkFrames(frames, y, { start: win.start, end: win.end })
+      : { opacity: 1, scale: 1 };
+    return `<div class="ins-sec"><div class="k">本场关键帧 <span class="r">${frames.length} 帧</span></div>
+      <div class="kv"><span>透明度</span><b><input class="fin" data-skf-op type="number" min="0" max="1" step="0.05" value="${cur.opacity}" style="width:64px" /></b></div>
+      <div class="kv"><span>线宽×</span><b><input class="fin" data-skf-width type="number" min="0.2" max="4" step="0.1" value="${cur.scale}" style="width:64px" /></b></div>
+      <div class="btns">
+        <button class="b" data-skf-write="${esc(key)}" ${y == null ? "disabled" : ""}>写入播放头</button>
+        <button class="b" data-skf-del="${esc(key)}">删当前帧</button>
+        <button class="b" data-skf-clear="${esc(key)}">清空</button>
+      </div>
+      <div class="tiny">只作用于这条骨架的本场；生长动画暂未支持。</div>
+    </div>`;
+  }
+
+  private skFrames(key: string): ClipKeyframeV1[] {
+    const active = this.host.plugin.settings.activeScene;
+    if (!active) return [];
+    return (this.host.plugin.showClipKeyframesOf(active)[key] ?? []).slice().sort((a, b) => a.at - b.at);
+  }
+
+  private sampleSkFrames(frames: ClipKeyframeV1[], y: number, win: { start: number; end: number }): { opacity: number; scale: number } {
+    if (!frames.length) return { opacity: 1, scale: 1 };
+    const at = clamp((y - win.start) / Math.max(1e-6, win.end - win.start), 0, 1);
+    let prev: ClipKeyframeV1 | null = null;
+    let next: ClipKeyframeV1 | null = null;
+    for (const f of frames) {
+      if (f.at <= at) prev = f;
+      if (f.at >= at) { next = f; break; }
+    }
+    if (!prev) return { opacity: next?.opacity ?? 1, scale: next?.scale ?? 1 };
+    if (!next) return { opacity: prev.opacity ?? 1, scale: prev.scale ?? 1 };
+    const t = next.at > prev.at ? (at - prev.at) / (next.at - prev.at) : 0;
+    return {
+      opacity: (prev.opacity ?? 1) + ((next.opacity ?? 1) - (prev.opacity ?? 1)) * t,
+      scale: (prev.scale ?? 1) + ((next.scale ?? 1) - (prev.scale ?? 1)) * t,
+    };
+  }
+
+  private skfWrite(key: string): void {
+    const y = this.host.getYear();
+    if (y == null) { new Notice("先把播放头停在一个年份"); return; }
+    const win = this.materialWindow(key);
+    if (win.start == null || win.end == null) { new Notice("这条骨架还没有年份窗，先给它设区间"); return; }
+    const scope = this.inspScope() as ParentNode;
+    const op = Number((scope.querySelector("[data-skf-op]") as HTMLInputElement | null)?.value ?? 1);
+    const sc = Number((scope.querySelector("[data-skf-width]") as HTMLInputElement | null)?.value ?? 1);
+    const at = clamp((y - win.start) / Math.max(1e-6, win.end - win.start), 0, 1);
+    const frames = this.skFrames(key).filter((f) => Math.abs(f.at - at) > 1e-4);
+    frames.push({ at, opacity: Number.isFinite(op) ? op : 1, scale: Number.isFinite(sc) ? sc : 1, easing: "linear" });
+    frames.sort((a, b) => a.at - b.at);
+    void this.host.writeClipKeyframes(key, frames).then((ok) => {
+      if (!ok) new Notice("骨架关键帧写入失败");
+      this.repaintProps();
+      this.host.refresh();
+    });
+  }
+
+  private skfDelete(key: string): void {
+    const y = this.host.getYear();
+    const win = this.materialWindow(key);
+    if (y == null || win.start == null || win.end == null) return;
+    const at = clamp((y - win.start) / Math.max(1e-6, win.end - win.start), 0, 1);
+    const frames = this.skFrames(key).filter((f) => Math.abs(f.at - at) > 1e-4);
+    void this.host.writeClipKeyframes(key, frames).then(() => { this.repaintProps(); this.host.refresh(); });
+  }
+
+  private skfClear(key: string): void {
+    void this.host.writeClipKeyframes(key, []).then(() => { this.repaintProps(); this.host.refresh(); });
   }
 
   private sceneInspector(d: ShowData): string {    const w = this.sceneWin();
@@ -3367,6 +3444,12 @@ export class ShowEditor {
       appWithCommands.commands?.executeCommandById("fangyu:open-route-studio");
       return;
     }
+    const skfWrite = t.closest("[data-skf-write]") as HTMLElement | null;
+    if (skfWrite) { this.skfWrite(skfWrite.dataset.skfWrite!); return; }
+    const skfDel = t.closest("[data-skf-del]") as HTMLElement | null;
+    if (skfDel) { this.skfDelete(skfDel.dataset.skfDel!); return; }
+    const skfClear = t.closest("[data-skf-clear]") as HTMLElement | null;
+    if (skfClear) { this.skfClear(skfClear.dataset.skfClear!); return; }
     const sndAdd = t.closest("[data-sound-add]") as HTMLElement | null;
     if (sndAdd) {
       const at = this.host.getYear() ?? this.sceneWin().start;

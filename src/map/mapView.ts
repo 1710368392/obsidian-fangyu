@@ -7388,6 +7388,36 @@ private gridBreath(): number {
 
   /** 连线草稿的橡皮筋：从起点到当前鼠标的虚线 + 端点高亮 */
   /** 骨架的有效年份窗：两端素材存在区间优先，其次本场区间；都没有 = 常显。 */
+  /** 骨架本场关键帧：透明度 / 线宽倍率，按年份线性插值。 */
+  private skeletonKfAt(
+    key: string,
+    y: number | null,
+    win: { start: number; end: number } | null
+  ): { opacity: number; scale: number } {
+    const active = this.plugin.settings.activeScene;
+    if (!active || y == null) return { opacity: 1, scale: 1 };
+    const frames = this.plugin.showClipKeyframesOf(active)[key];
+    if (!frames?.length) return { opacity: 1, scale: 1 };
+    const range = this.storyClipRanges.get(key);
+    const start = range?.start ?? win?.start;
+    const end = range?.end ?? win?.end;
+    if (start == null || end == null || end <= start) return { opacity: 1, scale: 1 };
+    const at = Math.min(1, Math.max(0, (y - start) / (end - start)));
+    let prev: (typeof frames)[number] | null = null;
+    let next: (typeof frames)[number] | null = null;
+    for (const f of frames) {
+      if (f.at <= at) prev = f;
+      if (f.at >= at) { next = f; break; }
+    }
+    if (!prev) return { opacity: next?.opacity ?? 1, scale: next?.scale ?? 1 };
+    if (!next) return { opacity: prev.opacity ?? 1, scale: prev.scale ?? 1 };
+    const t = next.at > prev.at ? (at - prev.at) / (next.at - prev.at) : 0;
+    return {
+      opacity: (prev.opacity ?? 1) + ((next.opacity ?? 1) - (prev.opacity ?? 1)) * t,
+      scale: (prev.scale ?? 1) + ((next.scale ?? 1) - (prev.scale ?? 1)) * t,
+    };
+  }
+
   private routeYearWindowOf(sk: RouteSkeleton) {
     const rangeOf = (id: string) => {
       const p = this.plugin.index.places.find((x) => x.id === id);
@@ -7551,6 +7581,8 @@ private gridBreath(): number {
       // 年份语义：骨架只在两端素材存在区间（没有就看本场区间）内出现
       const win = this.routeYearWindowOf(sk);
       if (!inYearWindow(y, win)) continue;
+      const kfKey = skeletonKey(sk.id);
+      const kf = this.skeletonKfAt(kfKey, y, win);
       const raw = this.routeSkeletonScreen(sk);
       if (raw.length < 2) continue;
       // viaIds 真正参与渲染：途经点按当前投影吸到最近采样点上，线必须穿过标点
@@ -7568,7 +7600,11 @@ private gridBreath(): number {
         for (let i = 1; i < Math.min(pts.length, until + 1); i++) ctx.lineTo(pts[i].x, pts[i].y);
       };
       for (const layer of vis.skins) {
-        this.drawRouteSkin(ctx, pts, layer);
+        this.drawRouteSkin(ctx, pts, {
+          ...layer,
+          opacity: layer.opacity * kf.opacity,
+          width: layer.width * kf.scale,
+        });
       }
       // 标号：图上每条骨架的序号（与图层面板「线」一致）
       if (this.plugin.settings.lineNumbering === true && pts.length) {
