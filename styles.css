@@ -11038,3 +11038,17 @@ body.fy-map-active .workspace-ribbon .sidebar-toggle-button {
   color: var(--faint);
 }
 .fy-show-rail .cam-thumbs .cam-thumb.has-img { color: transparent; }
+
+/* 取景预览：不依赖 .fy-show-rail 祖先（检视器会被工作台搬进任务卡） */
+.cam-thumbs { display: flex; gap: 6px; margin: 4px 0 6px; }
+.cam-thumbs figure { margin: 0; flex: 1 1 0; min-width: 0; }
+.cam-thumb {
+  display: block;
+  height: 58px;
+  border: 1px solid var(--line);
+  background-color: var(--line-weak);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.cam-thumb.has-img { font-size: 0; }

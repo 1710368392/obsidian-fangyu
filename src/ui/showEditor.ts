@@ -2445,10 +2445,9 @@ export class ShowEditor {
 
     if (btn) { btn.disabled = true; btn.setText("正在生成…"); }
     try {
-      const [a, b] = await Promise.all([
-        cachedA ?? this.host.renderCameraThumb({ lng: c.start.lng, lat: c.start.lat }, c.start.zoom),
-        cachedB ?? this.host.renderCameraThumb({ lng: c.end.lng, lat: c.end.lat }, c.end.zoom),
-      ]);
+      // 必须顺序渲染：renderMapFrame 会临时改写宿主的 ctx / 尺寸 / 相机，并行会互相踩
+      const a = cachedA ?? await this.host.renderCameraThumb({ lng: c.start.lng, lat: c.start.lat }, c.start.zoom);
+      const b = cachedB ?? await this.host.renderCameraThumb({ lng: c.end.lng, lat: c.end.lat }, c.end.zoom);
       if (a) { this.camThumbCache.set(cacheKey("start"), a); paint("start", a); }
       else paint("start", null);
       if (b) { this.camThumbCache.set(cacheKey("end"), b); paint("end", b); }
@@ -2470,6 +2469,13 @@ export class ShowEditor {
     const from = row?.start ?? c.from;
     const to = row?.end ?? c.to;
     const easeOpts = EASES.map(([k, label]) => `<option value="${k}"${(c.ease || "inOut") === k ? " selected" : ""}>${label}</option>`).join("");
+    const thumb = (which: "start" | "end") => {
+      const v = which === "start" ? c.start : c.end;
+      const url = this.camThumbCache.get(`${c.id}:${which}:${v.lng.toFixed(4)},${v.lat.toFixed(4)},${v.zoom.toFixed(2)}`);
+      return url
+        ? `<div class="cam-thumb has-img" data-cam-thumb="${which}" style="background-image:url(${url})"></div>`
+        : `<div class="cam-thumb" data-cam-thumb="${which}">未生成</div>`;
+    };
     const viewText = (v: { lat: number; lng: number; zoom: number }) => `${v.lat.toFixed(3)}, ${v.lng.toFixed(3)} · ${v.zoom.toFixed(2)}×`;
     return `<div class="insp">
       <div class="ins-head"><span class="code">CAM-${pad(idx)}</span><div class="title"><div class="nm">${esc(c.name || "镜头")}</div><div class="kind">运镜${termHintHTML("运镜")} · ${fmtYear(from)}–${fmtYear(to)}${row?.overridden ? " · 片段覆盖" : ""}</div></div><button class="x" data-deselect title="收起">×</button></div>
@@ -2491,8 +2497,8 @@ export class ShowEditor {
       </div>
       <div class="ins-sec"><div class="k">取景预览</div>
         <div class="cam-thumbs">
-          <figure><div class="cam-thumb" data-cam-thumb="start">未生成</div><figcaption>起</figcaption></figure>
-          <figure><div class="cam-thumb" data-cam-thumb="end">未生成</div><figcaption>止</figcaption></figure>
+          <figure>${thumb("start")}<figcaption>起</figcaption></figure>
+          <figure>${thumb("end")}<figcaption>止</figcaption></figure>
         </div>
         <div class="btns"><button class="b" data-cam-preview>生成取景预览</button></div>
         <div class="tiny">按需渲染两张小图，不参与逐帧绘制。首次生成会加载高清底图，稍等。</div>
