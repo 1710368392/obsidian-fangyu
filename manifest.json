@@ -3,7 +3,8 @@
   "name": "方舆",
   "version": "0.6.0",
   "minAppVersion": "1.5.0",
-  "description": "把笔记标在地图与时间轴上：坐标、图层、层级聚合、年代滑杆，支持自定义底图。",
+  "description": "Put your notes on a map and a timeline: coordinates, layers, hierarchy clustering, routes and a year slider.",
   "author": "lin",
+  "authorUrl": "https://github.com/1710368392",
   "isDesktopOnly": true
 }
