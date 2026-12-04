@@ -118,3 +118,11 @@ export function reorderAutoLayers(layers: DockLayer[], statsNames: string[]): bo
   });
   return changed;
 }
+
+/** 拖拽落点里的「层引用」既可能是层名（成员行传 name），也可能是层 id（骨架行传 id）。
+ *  两种都认：早先只比 `l.id === ref`，成员拖动时永远匹配不到层，
+ *  disp 为空 → 找不到落点 → 整次拖动被静默吃掉（2026-12-03 定位）。 */
+export function findLayerByRef<T extends { id: string; name: string }>(layers: T[], ref: string): T | undefined {
+  if (!ref) return undefined;
+  return layers.find((l) => l.id === ref) ?? layers.find((l) => l.name === ref);
+}

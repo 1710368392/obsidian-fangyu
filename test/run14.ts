@@ -28,12 +28,12 @@ const eq = (name: string, got: any, want: any) => {
   eq("各键就位", s, { color: "#c25b4e", shape: "diamond", size: 9, stroke: false, icon: "都城" });
 }
 
-// 2) 英文别名 + 枚举校验 + 钳制
+// 2) 中文主键 + 枚举校验 + 钳制（C3：英文别名已删）
 {
-  const s = parsePlaceStyle({ color: "#abc", shape: "square", size: 99, stroke: true })!;
-  ok("英文别名", s.color === "#abc" && s.shape === "square" && s.stroke === true);
+  const s = parsePlaceStyle({ 颜色: "#abc", 形状: "square", 大小: 99, 描边: true })!;
+  ok("中文主键", s.color === "#abc" && s.shape === "square" && s.stroke === true);
   ok("大小钳到 24", s.size === 24);
-  const t = parsePlaceStyle({ size: 2 })!;
+  const t = parsePlaceStyle({ 大小: 2 })!;
   ok("大小钳到 3", t.size === 3);
   const bad = parsePlaceStyle({ 颜色: "红", 形状: "爆炸", 大小: -5 });
   ok("非法值逐键丢弃", bad === undefined);
@@ -47,10 +47,10 @@ const eq = (name: string, got: any, want: any) => {
 {
   const s = parsePlaceStyle({ 透明度: 0.4, 字号: 18 })!;
   eq("透明度/字号解析", s, { opacity: 0.4, labelSize: 18 });
-  ok("透明度钳到 0", parsePlaceStyle({ opacity: -1 })!.opacity === 0);
-  ok("透明度钳到 1", parsePlaceStyle({ opacity: 2 })!.opacity === 1);
-  ok("字号钳到 8", parsePlaceStyle({ labelSize: 4 })!.labelSize === 8);
-  ok("字号钳到 24", parsePlaceStyle({ labelSize: 30 })!.labelSize === 24);
+  ok("透明度钳到 0", parsePlaceStyle({ 透明度: -1 })!.opacity === 0);
+  ok("透明度钳到 1", parsePlaceStyle({ 透明度: 2 })!.opacity === 1);
+  ok("字号钳到 8", parsePlaceStyle({ 字号: 4 })!.labelSize === 8);
+  ok("字号钳到 24", parsePlaceStyle({ 字号: 30 })!.labelSize === 24);
   eq("块行包含新键", styleBlockLines({ opacity: 0.5, labelSize: 16 }), ["样式:", "  透明度: 0.5", "  字号: 16"]);
 }
 

@@ -210,7 +210,7 @@ const HEADER = "# 方舆 · 地球图数据\n";
   ok(JSON.stringify(p.at) === "[113.46,34.27]", "Place → at 是 [经度, 纬度]");
   ok(p.group === "都邑" && p.where === "中国/陕西/西安", "图层 / 层级映射");
   ok(JSON.stringify(p.span) === "[190,196]", "年代映射");
-  ok(p.weight === 2, "手写权重映射");
+  ok(p.weight == null, "C2：手写权重不再写进图数据点");
   ok(p.crs === "wgs84", "坐标系默认 wgs84");
 
   const newPoint = earthPointForNewPlace({ path: "新点.md", lat: 34.27, lng: 113.46, layer: "都邑", exists: "190..196" });

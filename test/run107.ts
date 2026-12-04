@@ -140,7 +140,7 @@ function ok(cond: boolean, msg: string) {
   const quickJump = readFileSync("src/ui/quickJump.ts", "utf8");
   const props = readFileSync("src/ui/propsPanel.ts", "utf8");
   const styles = readFileSync("styles.css", "utf8");
-  ok(mapView.includes("textAtYear(p.nameChronicle"), "地图标签按当前年份取用户写的名字");
+  ok(mapView.includes("nameInTimeline(p, this.year"), "地图标签按当前年份取用户写的名字");
   ok(quickJump.includes("allDatedTexts(item.place.nameChronicle"), "快速跳转把旧名纳入搜索");
   ok(props.includes("fy-almanac-rule") && props.includes("formatDatedSpan"), "沿革卡展示规则表");
   ok(styles.includes(".fy-almanac-rule.is-current"), "命中行有高亮样式");

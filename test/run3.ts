@@ -361,7 +361,7 @@ function near(a: number, b: number, eps: number, msg: string) {
   ok(idx.camera[0].zoom === 5, "层级镜头保留手工缩放");
   near(idx.camera[1].lng, 110.5, 1e-6, "显式中心镜头");
 
-  const route = idx.routes[0];
+  const route = idx.allRoutes[0];
   ok(!!route, "路线解析成功");
   near(route.start!, 200 + 2 / 12, 1e-9, "路线起点取首站日期（月份落到月初）");
   near(route.end!, 208 + 6 / 12, 1e-9, "路线终点取末站日期");
@@ -418,7 +418,7 @@ function near(a: number, b: number, eps: number, msg: string) {
   await scoped.rebuild({ activeScene: "地图场景/三国/00-场景.md" });
   ok(scoped.places.length === 2, "范围内：只收目录里的点");
   ok(scoped.places[0].path.startsWith("地图场景/三国/"), "范围内：留下的是三国那条");
-  ok(scoped.routes.length === 1, "范围内：路线跟着过滤");
+  ok(scoped.routes.length === 0, "老路线已停用：不再进入活动索引");
   ok(scoped.scope?.folder === "地图场景/三国", "范围取自 `范围:` 字段");
   ok(scoped.sceneRange?.start === 184 && scoped.sceneRange?.end === 280, "范围内：场景区间仍在");
 }
@@ -562,7 +562,7 @@ function near(a: number, b: number, eps: number, msg: string) {
   // 2026-10-24 起 color 语义变化：没写「颜色」的路线不再预填风格色（undefined），
   // 颜色决策统一移到渲染端 routeColor()（显式色 → 挂靠图层色 → routeColorOf(风格)）。
   // 这里改测「显式色保留 + 缺省 undefined + routeColorOf 的族映射」。
-  const colorsOf = (idx: any) => new Map(idx.routes.map((r: any) => [r.name, r.color]));
+  const colorsOf = (idx: any) => new Map(idx.allRoutes.map((r: any) => [r.name, r.color]));
 
   // 基线：三条不同族的路线
   addRoute("r1.md", "北伐", "行军");

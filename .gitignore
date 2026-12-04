@@ -18,3 +18,10 @@ main.js
 
 # Python 缓存
 __pycache__/
+
+# 本地验证、迁移备份与临时产物（含用户数据，绝不进库）
+.workbuddy/
+diag/
+
+# 显卡驱动日志（工具运行残留）
+NVIDIA Corporation/

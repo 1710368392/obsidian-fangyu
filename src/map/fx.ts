@@ -248,7 +248,8 @@ export function buildFxPlan(input: FxPlanInput): FxPlan {
   const placeByKey = new Map<string, Place>();
   for (const p of input.places) placeByKey.set("p:" + p.id, p);
   const routeByKey = new Map<string, FangyuRoute>();
-  for (const r of input.routes) routeByKey.set("r:" + r.path, r);
+  // 影子路线的 path 已是 sk: key；真路线补 r: 前缀
+  for (const r of input.routes) routeByKey.set(r.path.startsWith("sk:") ? r.path : "r:" + r.path, r);
 
   const places: FxPlace[] = [];
   for (const key of keys) {
@@ -265,7 +266,7 @@ export function buildFxPlan(input: FxPlanInput): FxPlan {
   }
   const routes: FxRoute[] = [];
   for (const key of keys) {
-    if (!key.startsWith("r:")) continue;
+    if (!key.startsWith("r:") && !key.startsWith("sk:")) continue;
     const r = routeByKey.get(key);
     if (!r) continue;
     const eff = effectiveRangeAt(key, r, input.ranges);

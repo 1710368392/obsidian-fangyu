@@ -20,9 +20,9 @@ function ok(cond: boolean, msg: string, detail?: string) {
   ok(st?.showLabel === false, "显示名字：关");
   ok(st?.labelAlpha === 0.45, "名字透明度解析");
   ok(st?.labelAnchor === "bottom", "中文锚位解析");
-  const en = parsePlaceStyle({ showLabel: "开", labelAlpha: 2, labelAnchor: "top" });
-  ok(en?.showLabel === true, "英文键与「开」写法");
-  ok(en?.labelAlpha === 1 && en?.labelAnchor === "top", "越界浓度钳到 1，英文锚位照认");
+  const en = parsePlaceStyle({ 显示名字: "开", 名字透明度: 2, 名字锚位: "上" });
+  ok(en?.showLabel === true, "「开」写法");
+  ok(en?.labelAlpha === 1 && en?.labelAnchor === "top", "越界浓度钳到 1，中文锚位照认");
   const bad = parsePlaceStyle({ 显示名字: "也许", 名字透明度: "x", 名字锚位: "斜上" });
   ok(bad === undefined, "三个非法值全部丢弃，不渲染出怪东西");
 }

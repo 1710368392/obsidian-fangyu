@@ -75,13 +75,7 @@ function main() {
     ok(!lines.slice(iLuo, iLong).join("\n").includes("预览"), "没有写到第 1 项");
   }
 
-  // ④ 多地点：预览层级同理（国/省/市）
-  {
-    const r = patchListItemField(MULTI, "地点", 0, "previewTier", "市");
-    ok(!r.blocked, "预览层级可写", r.blocked);
-    ok(r.raw.includes("预览层级: 市"), "值落进第 1 项");
-    ok(r.raw.split("预览层级:").length === 2, "只写一条");
-  }
+  // ④ C1：起显层级字段已删，保留旧写法的笔记原样不动（不再提供写回入口）
 
   // ⑤ 单行管道写法：没有槽位，必须 blocked 而不是硬塞
   {

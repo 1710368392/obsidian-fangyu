@@ -96,10 +96,14 @@ import {
   DEFAULT_SETTINGS,
   FangyuSettings,
   FangyuSettingTab,
+  migrateLegacyLayerRoles,
 } from "./settings";
 import { pruneRecentRecords, touchRecentRecord } from "./ui/sourceTree";
 import { normalizeRouteStudios } from "./show/routeStudioModel";
-import { routeStudioOf, studioForAtlas, replaceStudio, studioForSave } from "./show/routeStudioModel";
+import { routeStudioOf, studioForAtlas, replaceStudio, studioForSave, cloneStudio } from "./show/routeStudioModel";
+import { routeToSkeleton } from "./show/routeMigrate";
+import { newSkeletonId } from "./show/routeHealth";
+import { newRouteSkeleton } from "./show/routeStudioModel";
 import {
   SKELETON_NOTE_DIR, mergeSkeletonNote, parseSkeletonNote, skeletonNotePath, skeletonNoteText,
 } from "./show/routeSkeletonNote";
@@ -889,6 +893,18 @@ export default class FangyuPlugin extends Plugin {
       id: "migrate-place-keyframes-to-clips",
       name: "迁移：把标点关键帧写进本场片段（一次性）",
       callback: () => void this.migratePlaceKeysToClips(),
+    });
+
+    this.addCommand({
+      id: "migrate-routes-to-skeletons",
+      name: "迁移：把老路线转成线（骨架+皮肤+战事，一次性）",
+      callback: () => void this.migrateRoutesToSkeletons(),
+    });
+
+    this.addCommand({
+      id: "seed-skeleton-demo",
+      name: "测试素材：生成一条示范线（骨架 + 皮肤 + 动画）",
+      callback: () => this.seedSkeletonDemo(),
     });
 
     const levels: Array<[string, string, number]> = [
@@ -2326,6 +2342,104 @@ export default class FangyuPlugin extends Plugin {
     new Notice(`已迁移 ${moved} 个标点的关键帧到本场片段${skipped ? `，跳过 ${skipped} 个已有片段帧` : ""}`);
   }
 
+  /** 一次性迁移：老路线笔记 → 当前图志的线（骨架 + 皮肤段 + 战事事件表）。
+   *  不删改笔记；先写一份完整备份到插件目录，转过的路线记在骨架上不重复转。 */
+  async migrateRoutesToSkeletons(): Promise<void> {
+    // 老路线已停用（ROUTES_RETIRED），`index.routes` 恒为空；
+    // 迁移要读解析结果的全量快照 `allRoutes`，否则停用后就没法把旧数据搬过来了。
+    const source = this.index.allRoutes?.length ? this.index.allRoutes : this.index.routes;
+    if (!source.length) { new Notice("方舆：库里没有可迁移的路线"); return; }
+    const studio = routeStudioOf(this.settings);
+    const migrated = new Set(studio.skeletons.map((s) => s.migratedFrom).filter(Boolean));
+    const pending = source.filter((r) => !migrated.has(r.path));
+    if (!pending.length) { new Notice("方舆：路线都已经迁移过"); return; }
+    const before = cloneStudio(studio);
+    // 备份到库内数据目录（与图志备份同一处）；插件目录部署时会被覆盖，不能放那
+    const backupDir = ".fangyu-data/备份";
+    try {
+      if (!(await this.app.vault.adapter.exists(backupDir))) await this.app.vault.adapter.mkdir(backupDir);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      await this.app.vault.adapter.write(
+        `${backupDir}/route-studio-before-migrate-${stamp}.json`,
+        JSON.stringify(before, null, 2)
+      );
+    } catch (e) {
+      new Notice(`方舆：备份失败，已中止迁移（${e instanceof Error ? e.message : String(e)}）`, 8000);
+      return;
+    }
+    const layerByName = new Map(this.settings.layers.map((l) => [l.name, l.id]));
+    let added = 0;
+    let unresolvedTotal = 0;
+    for (const r of pending) {
+      const res = routeToSkeleton(r, r.layer ? layerByName.get(r.layer) ?? undefined : undefined, this.index.places);
+      res.skeleton.migratedFrom = r.path;
+      studio.skeletons.push(res.skeleton);
+      studio.skins[res.skeleton.id] = res.skins;
+      studio.anims[res.skeleton.id] = [];
+      if (res.engagements.length) (studio.engagements ??= {})[res.skeleton.id] = res.engagements;
+      unresolvedTotal += res.unresolved.length;
+      added++;
+    }
+    await this.saveData(studioForSave(this.settings));
+    for (const leaf of this.app.workspace.getLeavesOfType("fangyu-map-view")) {
+      (leaf.view as any).refreshRoutePanels?.();
+    }
+    new Notice(
+      `方舆：已迁移 ${added} 条路线为线${unresolvedTotal ? `，${unresolvedTotal} 个站名未匹配（已标缺失，原文未动）` : ""}；备份在插件目录 backups/`,
+      9000
+    );
+  }
+
+  /** 测试素材：在当前图志生成一条示范线（骨架 + 两条皮肤 + 一段动画）。
+   *  锚点优先取库里前三个有坐标的标点；一个都没有就围绕地图中心造三个点。
+   *  只写 `settings.routeStudio`，不碰任何笔记；可反复运行，每次追加一条。
+   *  用途：老路线停用后，验证「骨架是本体、皮肤和动画叠上去」这条新链路。 */
+  seedSkeletonDemo(): void {
+    const studio = routeStudioOf(this.settings);
+    const use = this.index.places.filter((p) => isFinite(p.gLat) && isFinite(p.gLng)).slice(0, 3);
+    const center = { lng: this.settings.center?.lng ?? 112, lat: this.settings.center?.lat ?? 32 };
+    const geo = use.length >= 2
+      ? use.map((p) => ({ lng: p.gLng, lat: p.gLat }))
+      : [
+          { lng: center.lng - 2, lat: center.lat - 1 },
+          { lng: center.lng, lat: center.lat + 0.8 },
+          { lng: center.lng + 2, lat: center.lat - 1 },
+        ];
+    const id = newSkeletonId();
+    const from = use[0];
+    const to = use[use.length - 1];
+    const sk = newRouteSkeleton({
+      id,
+      fromId: from?.id ?? "",
+      toId: to?.id ?? "",
+      fromName: from ? from.label || from.title : "起点",
+      toName: to ? to.label || to.title : "终点",
+      presetId: "smooth",
+      points: geo,
+      createdAt: Date.now(),
+      viaIds: use.length >= 3 ? [use[1].id] : [],
+      layerId: this.settings.layers[0]?.id,
+    });
+    studio.skeletons.push(sk);
+    studio.skins[id] = [
+      {
+        id: `${id}_skin1`, name: "主线", color: "#1b3fa0", width: 3, opacity: 1,
+        dash: "solid", on: true, arrow: "end", taper: 0.35, casing: 2,
+      },
+      {
+        id: `${id}_skin2`, name: "虚线影", color: "#b04a35", width: 1.4, opacity: 0.85,
+        dash: "dashed", on: true,
+      },
+    ];
+    studio.anims[id] = [{ id: `${id}_anim1`, mode: "grow", from: 1900, to: 1912 }];
+    studio.activeSkeleton = id;
+    void this.saveData(studioForSave(this.settings));
+    for (const leaf of this.app.workspace.getLeavesOfType("fangyu-map-view")) {
+      (leaf.view as any).refreshRoutePanels?.();
+    }
+    new Notice(`方舆：已生成测试线「${sk.name}」（2 皮肤 · 1 动画，锚点 ${geo.length} 个）`, 6000);
+  }
+
   /** 打包用：当前故事里被片段覆盖的素材笔记 → 有效 `存在:` 写法（只改包内副本）。 */
   activeOverrideField(notePath: string): string | null {
     const story = this.settings.activeScene;
@@ -3250,6 +3364,9 @@ export default class FangyuPlugin extends Plugin {
       this.settings.globeView = "globe";
       await this.saveData(this.settings);
     }
+    // 废弃角色收敛（2026-12-03）：trace → routeTrace；stage/note 无使用点直接删；
+    // event 保留（替代它要给每个标点笔记写 `动效:`，不在这里动用户笔记）。
+    if (migrateLegacyLayerRoles(this.settings.layers ?? [])) await this.saveData(this.settings);
     if (earthPrimaryMigrated) await this.saveData(this.settings);
   }
 

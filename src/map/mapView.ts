@@ -1,6 +1,10 @@
 ﻿import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import { FangyuRoute, Place, ROUTE_PRESETS, routeColorOf, routeStopSlots } from "../index/placeIndex";
+import { clashOf, parseEngagements } from "../index/engagements";
+import { isShadowRoute, shadowRoutesOf } from "../show/routeShadow";
 import { textAtYear } from "../index/datedText";
+import { nameInTimeline } from "../index/placeTimeline";
+import { activeEffectOf, effectsOfPlace, fxOfEffect } from "../index/placeEffects";
 import { routeBrushById } from "../index/routeBrushes";
 import type { PlaceStyle } from "../index/placeIndex";
 import { setSegStyle } from "../index/styleBlock";
@@ -8,6 +12,9 @@ import type { PlaceAppearanceOp } from "../write/placeAppearance";
 import { writePlaceAppearance, applyPlaceAppearance } from "../write/placeAppearance";
 import { writeEarthPoints, readEarthSnapshot, parseEarthBody } from "../store/earthWriter";
 import { EARTH_PATH } from "../store/earthStore";
+import { createNoteBackup } from "../store/noteBackup";
+import { formatTagField } from "../index/placeFieldsEdit";
+import { effectFieldLines } from "../index/placeEffects";
 import type { Act, CameraClip, Engagement, EngagementSide, PlaceFx, PlaceKeyframe } from "../core/scene/types";
 import type { DeepLinkCenter } from "../core/deepLink";
 import { clamp, easeInOut, latToWorldY, lngToWorldX, TILE, worldXToLng, worldYToLat } from "../geo/mercator";
@@ -48,7 +55,7 @@ import { sampleClipKeys, toClipKeys } from "../show/clipKeys";
 import { newSkeletonId } from "../show/routeHealth";
 import { routeMaterialVisibility, showGatesSkeletons, skeletonKey } from "../show/routeMaterials";
 import {
-  activeDrawPreset, captureVias, cloneStudio, defaultAnimWindow, defaultSkins, drawPathVisible, emptyRouteStudio,
+  activeDrawPreset, anchorsOf, captureVias, cloneStudio, defaultAnimWindow, defaultSkins, drawPathVisible, emptyRouteStudio,
   enterRouteDraw, exitRouteDraw, inYearWindow, nearestSnapIndex, newRouteSkeleton, presetOf,
   replaceStudio, routeStudioOf, sampledByCurve, shapedByCurve, skeletonYearWindow, snapVias, studioForSave,
   stripStaleDrawPreset, withSketchEndpoints, type RoutePoint, type RouteSkeleton, type RouteStudioData,
@@ -165,6 +172,8 @@ import {
   renderRoutes,
 } from "./render/routes";
 import { VisibleCache, type VisibleKey } from "./render/visibleCache";
+import { subsOf } from "./render/routeClip";
+import { drawRouteFlow, drawRouteTexture } from "./render/routeEffects";
 import { ghostPlaces, ghostRoutes } from "./render/timeGhost";
 import { isTerrainSetMeta, isTerrainTileSet, type TerrainLayer } from "./render/terrain";
 import { isCubeManifest, type GlobeTerrainLayer } from "./render/cubeTerrain";
@@ -375,8 +384,6 @@ export class FangyuMapView extends ItemView {
   /** PS 式面板 dock：图标栏 + 面板堆栈 */
   /** 顶部状态栏（纯状态显示：视图 / 年份 / 开关 / 选中元素） */
   private statusBar?: StatusBar;
-  /** ⌇ 连线模式：点两个标记建线（Alt 拖线的等价点击版） */
-  private connectMode = false;
   /** 连线/点选模式下悬停的标记：画布候选环 + 顶部提示条都读它 */
   private hoverPlace: Place | null = null;
   /** 标点交互反馈（悬停/按下两条渐变轨）。onFrame 只要 invalidate 就够——
@@ -386,7 +393,7 @@ export class FangyuMapView extends ItemView {
    *  位置不存这里——每帧由渲染侧算好写进 spiderItems，命中与注记都读它。 */
   private spiderKey: string | null = null;
   private spiderItems: Array<{ place: Place; x: number; y: number }> = [];
-  /** 连线模式提示条（顶部；不参与点击） */
+  /** 连线草稿/绘制态提示条（顶部；不参与点击） */
   private connectBarEl?: HTMLElement;
   private connectBarKey = "";
   /** 面板多选（Shift/Ctrl+点击）：行 id 集合（标点 place.id / 路线 path） */
@@ -1168,7 +1175,7 @@ export class FangyuMapView extends ItemView {
       this.cancelToolDrag();
       return true;
     }
-    // 面板多选/单独查看先清（轻）；再退出连线模式/草稿
+    // 面板多选/单独查看先清（轻）；再退出连线草稿/绘制态
     if (this.panelSelIds.size || this.soloItemId || this.segSel) {
       this.panelSelIds.clear();
       this.soloItemId = null;
@@ -1203,14 +1210,6 @@ export class FangyuMapView extends ItemView {
       });
       this.invalidate();
       return true;
-    }
-    if (this.connectMode) {
-      this.connectMode = false;
-      this.hoverPlace = null;
-      this.feedback.setHover(null);
-      this.setHudMessage(null);
-      this.updateStatus(true);
-      this.invalidate();
     }
     if (this.routeSketch) {
       this.interaction?.cancelRouteSketch();
@@ -3013,6 +3012,15 @@ export class FangyuMapView extends ItemView {
         out.push({ at: e.clash, kind: "clash", priority: SOUND_KIND_PRIORITY.clash, label: r.name });
       }
     }
+    // 线的交战事件（新表）：事件引用线，不属于线本体
+    const studioForCues = routeStudioOf(this.plugin.settings);
+    for (const sk of studioForCues.skeletons) {
+      const lines = studioForCues.engagements?.[sk.id];
+      if (!lines?.length) continue;
+      if (restrict && !laneKeys.has(skeletonKey(sk.id))) continue;
+      const clash = clashOf(parseEngagements(lines));
+      if (clash != null) out.push({ at: clash, kind: "clash", priority: SOUND_KIND_PRIORITY.clash, label: sk.name });
+    }
     const texts = this.plugin.index.storyTexts ?? [];
     if (texts.length) {
       const first = Math.min(...texts.map((t) => t.from));
@@ -3115,7 +3123,8 @@ export class FangyuMapView extends ItemView {
       range: this.plugin.index.sceneRange,
       lanes: [keys],
       places: this.plugin.index.places,
-      routes: this.plugin.index.routes,
+      // 影子路线一起进：线的交战也能触发会战冲击/兵力推进特效
+      routes: this.engagementRoutes(),
       ranges: Object.fromEntries(this.storyClipRanges),
       colorOfPlace: (p) => this.colorOfPlace(p),
       colorOfRoute: (r) => this.routeColor(r),
@@ -3306,10 +3315,10 @@ export class FangyuMapView extends ItemView {
           keys: [{ t: this.timeMap.min, props: { opacity: 0, scale: 1 } }],
         });
       } else {
-        tr = presenceTrackSpans(p.id, this.timeMap, effSpans!, this.presenceOpts(p));
+        tr = presenceTrackSpans(p.id, this.timeMap, effSpans!, this.presenceOpts(p, effSpans![0]?.start ?? this.year));
       }
     } else if (eff.start != null) {
-      tr = presenceTrack(p.id, this.timeMap, eff.start, eff.end, this.presenceOpts(p));
+      tr = presenceTrack(p.id, this.timeMap, eff.start, eff.end, this.presenceOpts(p, eff.start));
     } else {
       return null;
     }
@@ -3318,56 +3327,76 @@ export class FangyuMapView extends ItemView {
     return tr;
   }
 
+  /** 当前生效的特效子层：显式 `特效:` 列表按通道选一条（同通道后写覆盖先写），
+   *  没写列表时把旧 `动效:` 当一条全时段效果。层角色的默认 flash 只在完全没有特效时兜底。 */
+  private channelFx(p: Place, channel: "presence" | "emphasis" | "motion", at: number | null): PlaceFx | undefined {
+    const effects = effectsOfPlace(p);
+    const hit = activeEffectOf(effects, channel, at);
+    if (hit) return fxOfEffect(hit);
+    if (effects.length) return undefined; // 显式列表存在但没有命中 = 这一通道本帧不出效果
+    return channel === "motion" ? undefined : this.fxOf(p);
+  }
+
   /** 出现 / 消失的动效参数（单段与多段共用；多段只在轨道生成方式上不同）。 */
-  private presenceOpts(p: Place) {
+  private presenceOpts(p: Place, at: number | null = null) {
     const zero = !!this.player?.reduced;
-    const fx = this.fxOf(p);
-    const prim = (fx?.prim || "").toLowerCase();
+    const fx = this.channelFx(p, "presence", at) ?? {};
+    // motion 通道只叠 lift / scale / stagger，不抢 presence 的 prim / aura
+    const motion = this.channelFx(p, "motion", at) ?? {};
+    const prim = (fx.prim || "").toLowerCase();
     const isPulse = prim === "pulse" || prim === "flash";
     // 错峰：同批出现时按 id 散开，降级时关掉
-    const stagger = fx?.stagger && !this.player?.degraded ? hashId(p.id) % fx.stagger : 0;
-    const delay = (fx?.delay ?? 0) + stagger;
-    const appearDur = isPulse ? undefined : zero ? 0 : fx?.dur;
+    const staggerRaw = motion.stagger ?? fx.stagger;
+    const stagger = staggerRaw && !this.player?.degraded ? hashId(p.id) % staggerRaw : 0;
+    const delay = (fx.delay ?? 0) + stagger;
+    const appearDur = isPulse ? undefined : zero ? 0 : fx.dur;
     return {
       appear: {
         dur: appearDur,
         delay,
-        ease: (fx?.ease as EaseName) || undefined,
-        fromScale: prim === "vanish" ? undefined : fx?.scale,
-        aura: prim === "appear" ? fx?.aura : undefined,
-        lift: fx?.lift,
+        ease: (fx.ease as EaseName) || undefined,
+        fromScale: prim === "vanish" ? undefined : motion.scale ?? fx.scale,
+        aura: prim === "appear" ? fx.aura : undefined,
+        lift: motion.lift ?? fx.lift,
       },
       vanish: {
         dur: zero ? 0 : undefined,
-        toScale: prim === "vanish" ? fx?.scale : undefined,
+        toScale: prim === "vanish" ? motion.scale ?? fx.scale : undefined,
         saturate: 0.1,
         ghost: zero ? 0.16 : GHOST_ALPHA,
-        lift: fx?.lift,
+        lift: motion.lift ?? fx.lift,
       },
     };
   }
 
-  /** emphasis 轨道：`动效: 原语: pulse / flash` 的光环爆点。
-   *  它不改透明度，只叠光环，所以和 presence 混合而不是覆盖。 */
+  /** emphasis 轨道：`特效:` 里 pulse / flash 子层的光环爆点。
+   *  它不改透明度，只叠光环，所以和 presence 混合而不是覆盖。
+   *  显式特效列表存在时，关键帧不再吞掉 emphasis——片段关键帧在最后覆盖同名属性。 */
   private emphasisFor(p: Place): CompiledTrack | null {
     const eff = this.effectivePlaceRange(p);
-    if (!this.timeMap || eff.start == null || p.keys?.length) return null;
+    if (!this.timeMap || eff.start == null) return null;
     if (this.player?.reduced || this.player?.degraded) return null;
-    const fx = this.fxOf(p);
+    const effects = effectsOfPlace(p);
+    if (!effects.length && p.keys?.length) return null;
+    const hit = activeEffectOf(effects, "emphasis", this.year);
+    const fx = hit ? fxOfEffect(hit) : !effects.length ? this.fxOf(p) : undefined;
     const prim = (fx?.prim || "").toLowerCase();
     if (prim !== "pulse" && prim !== "flash") return null;
 
-    let tr = this.emphasisCache.get(p.id);
+    const key = `${p.id}|${hit?.id ?? "legacy"}`;
+    let tr = this.emphasisCache.get(key);
     if (!tr) {
       const stagger = fx?.stagger && !this.player?.degraded ? hashId(p.id) % fx.stagger : 0;
-      const at = eff.start + this.timeMap.yearsForMs((fx?.delay ?? 0) + stagger, eff.start);
-      tr = pulseTrack(p.id, this.timeMap, at, {
+      // 显式特效写了「起」就以「起」为爆点年；没写就跟随点自己的出现年。
+      const base = hit?.start ?? eff.start;
+      const at = base + this.timeMap.yearsForMs((fx?.delay ?? 0) + stagger, base);
+      tr = pulseTrack(key, this.timeMap, at, {
         times: prim === "flash" ? 1 : fx?.times ?? 2,
         period: prim === "flash" ? fx?.dur ?? 520 : fx?.period ?? 600,
         aura: fx?.aura ?? (prim === "flash" ? 3.2 : 2.6),
         alpha: prim === "flash" ? 0.9 : 0.6,
       });
-      this.emphasisCache.set(p.id, tr);
+      this.emphasisCache.set(key, tr);
     }
     return tr;
   }
@@ -3976,8 +4005,6 @@ export class FangyuMapView extends ItemView {
       get zoom() { return v.zoom; },
       colorOfPlace: (p) => v.colorOfPlace(p),
       animateTo: (c, z, ms) => v.animateTo(c, z, ms),
-      get connectMode() { return v.connectMode; },
-      set connectMode(x: boolean) { v.connectMode = x; if (!x) v.hoverPlace = null; },
       enterRouteDrawMode: (id) => v.enterRouteDrawMode(id),
       exitRouteDrawMode: () => v.exitRouteDrawMode(),
       get currentWorld() { return v.currentWorld; },
@@ -4027,6 +4054,12 @@ export class FangyuMapView extends ItemView {
   }
 
   /** 路线的有效颜色：显式写的 → 笔刷色 → 挂靠图层色 → 风格预设色 */
+  /** 交战渲染用的路线全集：真路线 + 有战事的线（影子路线）。
+   *  影子对象不写盘、不进索引，只为复用老路线的交战绘制。 */
+  private engagementRoutes(): FangyuRoute[] {
+    return [...this.plugin.index.routes, ...shadowRoutesOf(this.plugin.settings, this.plugin.index.places)];
+  }
+
   private routeColor(r: FangyuRoute): string {
     let color = routeColorOf(r.style);
     if (r.color) color = r.color;
@@ -4046,8 +4079,10 @@ export class FangyuMapView extends ItemView {
   private routeHidden(r: FangyuRoute): boolean {
     const hold = this.showHold();
     if (hold) {
-      if (!hold.keys.has("r:" + r.path)) return true;
-      if (hold.hidden.has("r:" + r.path)) return true;
+      // 影子路线的 path 本身已是 sk: key；真路线才补 r: 前缀
+      const key = isShadowRoute(r) ? r.path : `r:${r.path}`;
+      if (!hold.keys.has(key)) return true;
+      if (hold.hidden.has(key)) return true;
       if (!hold.layers) return false;
       const l = this.dockLayerOfRoute(r);
       return !!l && !hold.layers.has(l.id);
@@ -4118,6 +4153,7 @@ export class FangyuMapView extends ItemView {
         return v.clipAnimOf("r:" + r.path, v.year ?? 0, eff.start ?? r.start, eff.end ?? r.end, ["opacity", "width", "flow", "curve"]);
       },
       routesForDraw: (list) => v.routesForDraw(list),
+      engagementRoutes: () => v.engagementRoutes(),
       colorOf: (name) => v.colorOf(name),
       hexA: (hex, a) => v.hexA(hex, a),
       ensureFlow: () => v.ensureFlow(),
@@ -4164,6 +4200,7 @@ export class FangyuMapView extends ItemView {
     return {
       plugin: v.plugin,
       app: v.app,
+      get year() { return v.year; },
       get dock() { return v.dock!; },
       get selected() { return v.selected; },
       set selected(x: Place | null) { v.selected = x; },
@@ -4190,7 +4227,6 @@ export class FangyuMapView extends ItemView {
       animateTo: (c, z, ms) => v.animateTo(c, z, ms),
       colorOfPlace: (p) => v.colorOfPlace(p),
       createPlaceInLayer: (id) => v.propsPanel!.createPlaceInLayer(id),
-      enterConnectMode: () => v.propsPanel!.enterConnectMode(),
       exitShow: () => { void v.tracks?.exitShow(); },
       fitToPlaces: (pts) => v.fitToPlaces(pts as any),
       focusLayerId: (id) => v.focusLayerId(id),
@@ -4306,8 +4342,6 @@ export class FangyuMapView extends ItemView {
       set rotating(x: boolean) { v.rotating = x; },
       get interactions() { return v.interactions; },
       set interactions(x: number) { v.interactions = x; },
-      get connectMode() { return v.connectMode; },
-      set connectMode(x: boolean) { v.connectMode = x; if (!x) v.hoverPlace = null; },
       get hoverPlace() { return v.hoverPlace; },
       set hoverPlace(x: Place | null) { v.hoverPlace = x; },
       // 交互反馈两条轨（悬停/按下）。档位是 off 时 MarkerFeedback 自己会吞掉。
@@ -4886,7 +4920,7 @@ export class FangyuMapView extends ItemView {
       if (src?.id === dst.id) return true;
       const beforeSnap = this.settingsSnap();
       const r = await patchNote(this.app, p.path, (raw) =>
-        setTopField(raw, ["图层", "分组", "group", "layer", "类别", "category"], op.name)
+        setTopField(raw, ["图层", "分组", "类别"], op.name)
       );
       if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未改动");
       // 两边一起改：只写字段不挪成员表，层里就查不到这个点
@@ -5098,20 +5132,83 @@ export class FangyuMapView extends ItemView {
       return true;
     }
 
-    // 笔记卡片（`预览:` / `预览层级:`）：earth.yaml 不管这两个字段，只写笔记；
+    // 5 标签编辑：只改 frontmatter `tags`，不碰正文里的 #标签。
+    if (op.kind === "tags") {
+      await createNoteBackup(this.app, [p.path], `改标签前 · ${label}`);
+      const text = formatTagField(op.value);
+      const r = await patchNote(this.app, p.path, (raw) => setTopField(raw, ["tags"], text));
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+      if (r.changed) {
+        this.pushOp(`改标签 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+      }
+      await done();
+      return true;
+    }
+
+    // A 特效子层：整组写 `特效:` 列表；写前留底、一次撤销。
+    if (op.kind === "effects") {
+      await createNoteBackup(this.app, [p.path], `改特效前 · ${label}`);
+      const lines = effectFieldLines(op.value);
+      const r = await patchNote(this.app, p.path, (raw) => setFieldBlock(raw, ["特效"], lines.length ? lines : null));
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+      if (r.changed) {
+        this.pushOp(`改特效 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+      }
+      this.trackCache.clear();
+      this.emphasisCache.clear();
+      await done();
+      return true;
+    }
+
+    // 1 沿革编辑：两个字段一次写盘、一次撤销；写前留一份磁盘备份。
+    if (op.kind === "chronicles") {
+      await createNoteBackup(this.app, [p.path], `改沿革前 · ${label}`);
+      const r = await patchNote(this.app, p.path, (raw) => {
+        // 保留原写法：原本是 YAML 列表就继续写列表，原本是标量就写标量；
+        // 只换规则内容，不把用户的排版洗成另一种。
+        const writeDated = (content: string, key: string, value: string | null): string => {
+          const line = content.split(/\r?\n/).find((l) => new RegExp(`^\\s*${key}\\s*[:：]`).test(l));
+          if (value == null) return setFieldBlock(content, [key], null);
+          const wasBlock = !!line && /^\s*[^:]+:\s*$/.test(line);
+          if (wasBlock) return setFieldBlock(content, [key], value.split("；").map((s) => `  - ${s}`));
+          return setTopField(content, [key], value);
+        };
+        let next = writeDated(raw, "名称沿革", op.name);
+        next = writeDated(next, "出处沿革", op.source);
+        return next;
+      });
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+      if (r.changed) {
+        this.pushOp(`改沿革 · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+      }
+      await done();
+      return true;
+    }
+
+    // A1/A2：标识 / 坐标精度 / 坐标来源——写在笔记顶层，不进 earth.yaml。
+    // 多地点条目的这三个字段作用于顶层，属性面板里有提示。
+    if (op.kind === "uid" || op.kind === "coordPrecision" || op.kind === "coordSource") {
+      const cfg = op.kind === "uid"
+        ? { keys: ["标识"], text: op.value || null, what: "稳定标识" }
+        : op.kind === "coordPrecision"
+          ? { keys: ["坐标精度"], text: op.value == null ? null : String(op.value), what: "坐标精度" }
+          : { keys: ["坐标来源"], text: op.value || null, what: "坐标来源" };
+      const r = await patchNote(this.app, p.path, (raw) => setTopField(raw, cfg.keys, cfg.text));
+      if (r.reason === "no-file") return fail("笔记文件不存在或已被删除，未写入");
+      if (r.changed) {
+        this.pushOp(`改${cfg.what} · ${label}`, () => this.writeRaw(p.path, r.before), () => this.writeRaw(p.path, r.after));
+      }
+      await done();
+      return true;
+    }
+
+    // 笔记卡片（`预览:`）：earth.yaml 不管这个字段，只写笔记；
     // 单地点写顶层，多地点笔记写进目标条目（写顶层会被条目自己的值盖住）。
-    if (op.kind === "preview" || op.kind === "previewTier") {
-      const text =
-        op.kind === "preview"
-          ? op.value === "always"
-            ? "常显"
-            : op.value === "hover"
-              ? "悬停"
-              : null
-          : op.value;
-      const field = op.kind === "preview" ? "preview" : "previewTier";
-      const keys = op.kind === "preview" ? ["预览", "preview"] : ["预览层级", "previewTier"];
-      const what = op.kind === "preview" ? "预览" : "预览层级";
+    if (op.kind === "preview") {
+      const text = op.value === "always" ? "常显" : op.value === "hover" ? "悬停" : null;
+      const field = "preview";
+      const keys = ["预览"];
+      const what = "预览";
       let blocked = "";
       const r = await patchNote(this.app, p.path, (raw) => {
         if (p.source.field === "list") {
@@ -5182,13 +5279,13 @@ export class FangyuMapView extends ItemView {
     let fn: (raw: string) => string | null;
     if (op.kind === "name") {
       what = op.value ? `改名称 · ${label}` : `清空名称 · ${label}`;
-      fn = (raw) => setTopField(raw, ["名称", "name"], op.value);
+      fn = (raw) => setTopField(raw, ["名称"], op.value);
     } else if (op.kind === "hierarchy") {
       what = `改层级 · ${label}`;
-      fn = (raw) => setTopField(raw, ["层级", "归属", "hierarchy", "region"], op.value);
+      fn = (raw) => setTopField(raw, ["层级", "归属"], op.value);
     } else if (op.kind === "exists") {
       what = `改存在 · ${label}`;
-      fn = (raw) => setTopField(raw, ["存在", "存续", "existed", "period", "年代"], op.value);
+      fn = (raw) => setTopField(raw, ["存在", "存续"], op.value);
     } else if (op.kind === "coord") {
       what = `改坐标 · ${label}`;
       fn = (raw) => rewriteCoord(raw, p, op.lat, op.lng);
@@ -5935,7 +6032,7 @@ export class FangyuMapView extends ItemView {
 
   // ---------- 路线 ----------
 
-  private routePlay: { path: string; progress: number; raf: number; last: number; dur: number } | null = null;
+  private routePlay: { path: string; lineKey?: string; progress: number; raf: number; last: number; dur: number } | null = null;
   private flowRaf = 0;
   private flowPhase = 0;
   /** 被隐藏的路线（按 path） */
@@ -5956,12 +6053,53 @@ export class FangyuMapView extends ItemView {
   private clipAnimSig = "";
   private clipAnimCache = new Map<string, Record<string, number>>();
 
-  /** 播放一条路线：有日期就并入统一播放头，没日期才退回独立行进时钟 */
+  /** 独立行进时钟的公共步进入口（老路线 / 无日期的线共用） */
+  private startLegacyClock(path: string, dur: number, lineKey?: string): void {
+    this.routePlay = { path, lineKey, progress: 0, raf: 0, last: performance.now(), dur };
+    const step = () => {
+      const st = this.routePlay;
+      if (!st) return;
+      if (!this.isViewActive()) { this.routePlay = null; this.invalidate(); return; }
+      const now = performance.now();
+      st.progress = Math.min(1, st.progress + (now - st.last) / st.dur);
+      st.last = now;
+      this.invalidate();
+      if (st.progress < 1) st.raf = requestAnimationFrame(step);
+      else { this.routePlay = null; this.invalidate(); }
+    };
+    this.routePlay.raf = requestAnimationFrame(step);
+  }
+
+  /** 播放一条路线或一条线（sk:id）：有日期走统一播放头，没日期走独立行进时钟 */
   playRoute(path: string) {
-    const r = this.plugin.index.routes.find((x) => x.path === path);
-    if (!r || r.stops.length < 2) return;
     this.stopPlay();
     this.player?.pause();
+    if (path.startsWith("sk:")) {
+      const skId = path.slice(3);
+      const studio = routeStudioOf(this.plugin.settings);
+      const sk = studio.skeletons.find((x) => x.id === skId);
+      if (!sk) return;
+      const win = this.routeYearWindowOf(sk);
+      const clips = studio.anims[skId] ?? [];
+      const aFrom = clips.length ? Math.max(clips[0].from, win?.start ?? -Infinity) : (win?.start ?? null);
+      const aTo = clips.length ? Math.min(clips[0].to, win?.end ?? Infinity) : (win?.end ?? null);
+      if (aFrom != null && aTo != null && aTo > aFrom && this.player && this.timeMap) {
+        // 有日期：借统一时钟，动画按年份自然推进
+        this.activeRoute = path;
+        this.routeInOut = true;
+        this.player.inPoint = aFrom;
+        this.player.outPoint = aTo;
+        this.setYear(aFrom);
+        this.player.play();
+        this.syncTimeBar();
+        this.invalidate();
+        return;
+      }
+      this.startLegacyClock(path, Math.max(1400, sk.points.length * 120), skeletonKey(skId));
+      return;
+    }
+    const r = this.plugin.index.routes.find((x) => x.path === path);
+    if (!r || r.stops.length < 2) return;
 
     // 有 start：借用 Player 的 inPoint/outPoint，路线进度由 world year 推出。
     // 这样时间轴、地点动画、路线生长是同一个时钟，拖动时间轴也能看到路线。
@@ -5980,29 +6118,7 @@ export class FangyuMapView extends ItemView {
     }
 
     // 无日期路线：保留旧行为，但明确它不占时间轴
-    const dur = Math.max(1400, (r.stops.length - 1) * 900);
-    this.routePlay = { path, progress: 0, raf: 0, last: performance.now(), dur };
-
-    const step = () => {
-      const st = this.routePlay;
-      if (!st) return;
-      // 失活时同步重绘会把主线程打满（同 animateTo）：停掉时钟，进度留在断点
-      if (!this.isViewActive()) {
-        this.routePlay = null;
-        this.invalidate();
-        return;
-      }
-      const now = performance.now();
-      st.progress = Math.min(1, st.progress + (now - st.last) / st.dur);
-      st.last = now;
-      this.invalidate();
-      if (st.progress < 1) st.raf = requestAnimationFrame(step);
-      else {
-        this.routePlay = null;
-        this.invalidate();
-      }
-    };
-    this.routePlay.raf = requestAnimationFrame(step);
+    this.startLegacyClock(path, Math.max(1400, (r.stops.length - 1) * 900));
   }
 
   /** 只停无日期的旧行进时钟，不碰统一播放头 */
@@ -7086,8 +7202,9 @@ private gridBreath(): number {
       hoverId: this.stillExport ? null : this.feedback.hoverId,
       visiblePlaces: () => places,
       opacityOf: (p) => this.opacityAt(p, this.year) * this.alphaOfPlace(p),
-      // 用户写下的年代名字表才改名字；没写 / 没命中 / 年份未定一律钉死默认名。
-      labelOf: (p) => textAtYear(p.nameChronicle, this.year, p.label || p.title),
+      // A4：名字 / 出处 / 存在统一走「标点时间线」这一处查询；
+      // 没写 / 没命中 / 年份未定一律钉死默认名。
+      labelOf: (p) => nameInTimeline(p, this.year, p.label || p.title),
       // 笔记 `样式:字号` > 图层「点名字号」 > 权重公式（返回 undefined 即走公式）
       labelSizeOf: (p) => p.style?.labelSize ?? this.layerOf(p)?.style.pointLabelSize,
       markerFootprintOf: (p) => this.markerFootprint(p),
@@ -7476,6 +7593,12 @@ private gridBreath(): number {
       const p = this.plugin.index.places.find((x) => x.id === id);
       return p && p.start != null && p.end != null ? { start: p.start, end: p.end } : null;
     };
+    // 站点自带日期优先：一条线自己说清哪年到哪年，不必借两端标点的存在区间
+    const anchors = sk.anchors ?? [];
+    const years = anchors.map((a) => a.year).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    if (years.length) {
+      return { start: Math.min(...years), end: Math.max(...years) };
+    }
     return skeletonYearWindow({
       fromRange: rangeOf(sk.fromId),
       toRange: rangeOf(sk.toId),
@@ -7495,14 +7618,83 @@ private gridBreath(): number {
   }
 
   /** 一层皮肤：衷底 → 主笔（可锥度）→ 箭头；颜色 / 透明度 / 线型都来自层数据。 */
+  /** 线的站点标记：每个锚点一个小圆点（与老路线同一视觉：衬底 + 实心）。
+   *  该站若有可见标点，让位给标点本身，不再叠一个点。 */
+  private drawSkeletonStopMarks(
+    ctx: CanvasRenderingContext2D,
+    sk: RouteSkeleton,
+    skin: { color: string; width: number },
+    alpha: number
+  ): void {
+    const u = this.unit;
+    const rad = Math.max(1.6, Math.min(5.6, (1.15 + skin.width * 0.75) * 0.9)) * u;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    for (const a of anchorsOf(sk)) {
+      if (a.kind === "missing") continue;
+      const p = a.placeId ? this.plugin.index.places.find((x) => x.id === a.placeId) : null;
+      if (p && this.stopMarkerVisible({ placeId: p.id })) continue;
+      const sp = p ? this.project(p) : a.kind === "coord" && Number.isFinite(a.lat) && Number.isFinite(a.lng)
+        ? this.project({ gLat: a.lat!, gLng: a.lng! })
+        : null;
+      if (!sp || sp.visible === false) continue;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, rad + 1, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(246,241,231,0.92)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = skin.color;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** 线的名字：贴在线中点上方，带一层浅色衬底保证可读。 */
+  private drawSkeletonLabel(
+    ctx: CanvasRenderingContext2D,
+    sk: RouteSkeleton,
+    pts: { x: number; y: number }[],
+    skin: { color: string },
+    alpha: number
+  ): void {
+    if (pts.length < 2) return;
+    const mid = pts[Math.floor(pts.length / 2)];
+    const u = this.unit;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.font = `${12 * u}px -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    const text = sk.name;
+    const w = ctx.measureText(text).width;
+    const padX = 4 * u;
+    const h = 16 * u;
+    ctx.fillStyle = "rgba(246,241,231,0.9)";
+    ctx.beginPath();
+    ctx.rect(mid.x - w / 2 - padX, mid.y - h - 4 * u, w + padX * 2, h);
+    ctx.fill();
+    ctx.fillStyle = skin.color;
+    ctx.fillText(text, mid.x, mid.y - 5 * u);
+    ctx.restore();
+  }
+
   private drawRouteSkin(
     ctx: CanvasRenderingContext2D,
     pts: { x: number; y: number }[],
-    layer: { on: boolean; color: string; width: number; opacity: number; dash: string; arrow?: string; taper?: number; casing?: number; glow?: number }
+    layer: {
+      on: boolean; color: string; width: number; opacity: number; dash: string;
+      arrow?: string; taper?: number; casing?: number; glow?: number;
+      flow?: number; flowMode?: string; texture?: string;
+    },
+    span?: { from: number; to: number }
   ): void {
     if (!layer.on || pts.length < 2) return;
     const u = this.unit;
     const w = Math.max(0.5, layer.width) * u;
+    const iFrom = clamp(Math.floor(span?.from ?? 0), 0, pts.length - 2);
+    const iTo = clamp(Math.ceil(span?.to ?? pts.length - 1), iFrom + 1, pts.length - 1);
+    const slice = iFrom === 0 && iTo === pts.length - 1 ? pts : pts.slice(iFrom, iTo + 1);
     ctx.save();
     ctx.globalAlpha = layer.opacity;
     ctx.strokeStyle = layer.color;
@@ -7519,7 +7711,7 @@ private gridBreath(): number {
       ctx.globalAlpha = layer.opacity * 0.28;
       ctx.lineWidth = w + layer.casing * u * 2;
       ctx.setLineDash([]);
-      traceAll(0, pts.length - 1);
+      traceAll(iFrom, iTo);
       ctx.restore();
     }
     if (layer.glow && layer.glow > 0) {
@@ -7531,24 +7723,40 @@ private gridBreath(): number {
     const taper = layer.taper ?? 0;
     if (taper > 0) {
       // 分段变宽：每段单独描边，宽度从 w 线性收到末端；虚线只在段内生效
-      const chunks = Math.min(24, pts.length - 1);
-      const per = (pts.length - 1) / chunks;
+      const chunks = Math.min(24, slice.length - 1);
+      const per = (slice.length - 1) / chunks;
       for (let c = 0; c < chunks; c++) {
-        const i0 = Math.floor(c * per);
-        const i1 = Math.min(pts.length - 1, Math.floor((c + 1) * per));
-        if (i1 <= i0) continue;
+        const a = iFrom + Math.floor(c * per);
+        const b = Math.min(iTo, iFrom + Math.floor((c + 1) * per));
+        if (b <= a) continue;
         ctx.lineWidth = w * (1 - 0.8 * taper * ((c + 0.5) / chunks));
         ctx.setLineDash(dash);
-        traceAll(i0, i1);
+        traceAll(a, b);
       }
     } else {
       ctx.lineWidth = w;
       ctx.setLineDash(dash);
-      traceAll(0, pts.length - 1);
+      traceAll(iFrom, iTo);
     }
     ctx.setLineDash([]);
     if (layer.arrow === "end" || layer.arrow === "along") {
-      this.drawRouteArrows(ctx, pts, layer.color, layer.width, layer.arrow);
+      this.drawRouteArrows(ctx, slice, layer.color, layer.width, layer.arrow);
+    }
+    // 流动与纹理：与老路线共用同一套实现（routeEffects）
+    if ((layer.flow && layer.flow > 0) || (layer.texture && layer.texture !== "none")) {
+      const subs = subsOf(slice);
+      const fx = {
+        flowPhase: this.flowPhase,
+        hexA: (hex: string, a: number) => this.hexA(hex, a),
+        // 骨架的屏幕点已按可见性过滤过，这里不再二次判球背
+        visible: () => true,
+      };
+      const fxStyle = {
+        color: layer.color, width: layer.width, dash: layer.dash,
+        flow: layer.flow, flowMode: layer.flowMode, texture: layer.texture,
+      };
+      drawRouteTexture(ctx, subs, fxStyle, layer.opacity, fx);
+      drawRouteFlow(ctx, subs, fxStyle, layer.opacity, fx);
     }
     ctx.restore();
   }
@@ -7629,6 +7837,8 @@ private gridBreath(): number {
     const gates = showGatesSkeletons(this.storyLanes);
     const hold = gates ? this.showHold() : null;
     for (const [skIndex, sk] of studio.skeletons.entries()) {
+      // 非演出态：骨架随挂靠图层的眼睛走；演出接管时由素材 key 门禁决定，图层不插手。
+      if (!hold && sk.layerId && this.plugin.settings.layers.find((l) => l.id === sk.layerId)?.hidden) continue;
       // 骨架 / 皮肤 / 动画都是独立素材：各画各自加进本场的那部分
       const vis = routeMaterialVisibility(studio, sk, hold);
       if (!vis.draw) continue;
@@ -7653,15 +7863,25 @@ private gridBreath(): number {
         ctx.moveTo(pts[0].x, pts[0].y);
         for (let i = 1; i < Math.min(pts.length, until + 1); i++) ctx.lineTo(pts[i].x, pts[i].y);
       };
+      const anchorCount = Math.max(2, (sk.anchors ?? anchorsOf(sk)).length);
+      const segCount = anchorCount - 1;
       for (const layer of vis.skins) {
         const drawPts = kf.grow < 0.999 ? this.truncatePolyline(pts, kf.grow) : pts;
+        // 段作用域：第 i 段按采样点等分到对应区间（锚点段 → 采样段近似）
+        const span = layer.segment != null && segCount > 0 && layer.segment < segCount
+          ? { from: (layer.segment / segCount) * (drawPts.length - 1), to: ((layer.segment + 1) / segCount) * (drawPts.length - 1) }
+          : undefined;
         this.drawRouteSkin(ctx, drawPts, {
           ...layer,
           opacity: layer.opacity * kf.opacity,
           width: layer.width * kf.scale,
-        });
+        }, span);
       }
-      // 标号：图上每条骨架的序号（与图层面板「线」一致）
+      // 站点标记与线名：取第一条开启对应开关的皮肤层作样式来源
+      const markSkin = vis.skins.find((l) => l.stopMarks) ?? vis.skins.find((l) => l.label);
+      if (markSkin?.stopMarks) this.drawSkeletonStopMarks(ctx, sk, markSkin, kf.opacity);
+      if (markSkin?.label) this.drawSkeletonLabel(ctx, sk, pts, markSkin, kf.opacity);
+      // 骨架标号：只给骨架编号，与图层面板的骨架行序号一致
       if (this.plugin.settings.lineNumbering === true && pts.length) {
         const no = String(skIndex + 1);
         const p0 = pts[0];
@@ -7684,12 +7904,30 @@ private gridBreath(): number {
         ctx.restore();
       }
       if (this.stillExport) continue;
+      const playProgress = this.routePlay?.lineKey === skeletonKey(sk.id) ? this.routePlay.progress : null;
+      // 无动画段的线被点播：用 grow 画一条进度线，保证播放有可见反馈
+      if (playProgress != null && !vis.anims.length && pts.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = "#b04a35";
+        ctx.lineWidth = 3 * this.unit;
+        let left = pts.slice(1).reduce((n, p, i) => n + Math.hypot(p.x - pts[i].x, p.y - pts[i].y), 0) * playProgress;
+        ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length && left > 0; i++) {
+          const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+          if (left >= d) { ctx.lineTo(pts[i].x, pts[i].y); left -= d; }
+          else { const t = d <= 0 ? 0 : left / d; ctx.lineTo(pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t); left = 0; }
+        }
+        ctx.stroke(); ctx.restore();
+      }
       for (const a of vis.anims) {
         const clipR = this.storyClipRanges.get(skeletonKey(sk.id));
         const aFrom = clipR && clipR.start != null ? Math.max(a.from, clipR.start) : a.from;
         const aTo = clipR && clipR.end != null ? Math.min(a.to, clipR.end) : a.to;
-        if (y == null || y < aFrom || y > aTo) continue;
-        const u = clamp((y - aFrom) / Math.max(1e-6, aTo - aFrom), 0, 1);
+        // 无日期的线被点播时，独立时钟的进度直接喂给动画；否则按年份推
+        const rp = this.routePlay;
+        const liveU = rp?.lineKey === skeletonKey(sk.id) ? rp.progress : null;
+        if (liveU == null && (y == null || y < aFrom || y > aTo)) continue;
+        const u = liveU ?? clamp((y! - aFrom) / Math.max(1e-6, aTo - aFrom), 0, 1);
         const seg: number[] = [];
         let total = 0;
         for (let i = 1; i < pts.length; i++) {
@@ -8438,9 +8676,20 @@ private gridBreath(): number {
       fromName: from.label || from.title,
       toName: to.label || to.title,
       presetId,
+      // 归属按起点标点所在层；起点未收纳则留空，落进图层面板的「未挂靠线」虚拟行。
+      layerId: this.placeLayer.get(from.id) || undefined,
       points: geo,
       createdAt: now,
       viaIds,
+      // 站点清单：起点 → 途经 → 终点，日期留给战事迁移/手工补录
+      anchors: [
+        { id: `a_${from.id}`, kind: "place", name: from.label || from.title, placeId: from.id },
+        ...viaIds.map((id) => {
+          const p = this.plugin.index.places.find((x) => x.id === id);
+          return { id: `a_${id}`, kind: "place" as const, name: p?.label || p?.title || id, placeId: id };
+        }),
+        { id: `a_${to.id}`, kind: "place", name: to.label || to.title, placeId: to.id },
+      ],
     });
     studio.skeletons.push(sk);
     studio.skins[sk.id] = defaultSkins();
@@ -8457,7 +8706,7 @@ private gridBreath(): number {
     return true;
   }
 
-  /** 从「绘制」工具选画笔：只进内存态，绝不写盘——下次打开地图还是原来的 Alt 连线语义。 */
+  /** 从「绘制」工具选画笔：只进内存态，绝不写盘——下次打开地图仍是默认直线拖拽。 */
   private enterRouteDrawMode(presetId: string): void {
     const studio = routeStudioOf(this.plugin.settings);
     stripStaleDrawPreset(studio);
@@ -8515,7 +8764,7 @@ private gridBreath(): number {
     this.connectBarEl.setAttr("aria-live", "polite");
   }
 
-  /** 连线提示条：模式开着就常驻；悬停时换成「按住…起线」/「松手连到…」 */
+  /** 连线提示条：Alt 草稿 / 绘制态期间显示；悬停时换成「松手连到…」 */
   private syncConnectBar() {
     const el = this.connectBarEl;
     if (!el) return;
@@ -8526,7 +8775,7 @@ private gridBreath(): number {
       return;
     }
     const sketch = this.routeSketch;
-    if (!this.connectMode && !sketch && !presetId) {
+    if (!sketch && !presetId) {
       if (!el.hasClass("is-hidden")) el.addClass("is-hidden");
       this.connectBarKey = "";
       return;
@@ -8551,26 +8800,22 @@ private gridBreath(): number {
         key = "drag";
         msg = "拖到第二个标记上松手 · Esc 取消";
       }
-    } else if (presetId) {
-      const preset = presetOf(routeStudioOf(this.plugin.settings), presetId);
+    } else {
+      // 绘制态：只有选了画笔才会走到这里（点击式连线入口已删）
+      const preset = presetOf(routeStudioOf(this.plugin.settings), presetId!);
       key = "draw";
       msg = `绘制态「${preset.name}」· 按住标点起笔 · Esc 退出绘制`;
-    } else {
-      key = p ? "hover" : "mode";
-      msg = p ? `按住「${name}」从这里起线` : "按住第一个标记拖到第二个 · Esc 退出";
     }
-    const cacheKey = (presetId ? "d:" : sketch ? "s:" : "c:") + (presetId ?? "") + key + msg;
+    const cacheKey = (presetId ? "d:" : "s:") + (presetId ?? "") + key + msg;
     if (cacheKey === this.connectBarKey) return;
     this.connectBarKey = cacheKey;
     const chip = presetId
       ? sketch ? "绘制中" : "绘制态"
-      : sketch
-      ? key === "target"
-        ? "松手"
-        : key === "source"
-        ? "起点"
-        : "连线"
-      : "连线模式";
+      : key === "target"
+      ? "松手"
+      : key === "source"
+      ? "起点"
+      : "连线";
     el.empty();
     el.createSpan({ cls: "k", text: chip });
     el.createSpan({ text: msg });
@@ -8581,7 +8826,7 @@ private gridBreath(): number {
    *  比预览卡更贴近手指——用户看一眼就知道「这一下按/松会作用在谁身上」。 */
   private drawConnectHover(ctx: CanvasRenderingContext2D) {
     if (this.stillExport) return;
-    if (!(this.connectMode || this.routeSketch || this.stopsPick || this.routeAddMode)) return;
+    if (!(this.routeSketch || this.stopsPick || this.routeAddMode)) return;
     const p = this.hoverPlace;
     if (!p) return;
     const s = this.project(p);
@@ -9402,10 +9647,10 @@ private gridBreath(): number {
           coordWritten = true;
         } else if (this.currentWorld) {
           // 显式导入到图片图志：写「世界 + 位置」，不碰笔记原来的地球坐标。
-          next = setTopField(next, ["世界", "world"], this.currentWorld);
-          next = setTopField(next, ["位置", "pos", "position"], coord);
+          next = setTopField(next, ["世界"], this.currentWorld);
+          next = setTopField(next, ["位置"], coord);
           coordWritten = true;
-        } else if (!topHas(next, ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"])) {
+        } else if (!topHas(next, ["坐标", "经纬度"])) {
           next = setTopField(next, ["坐标"], coord);
           coordWritten = true;
         }

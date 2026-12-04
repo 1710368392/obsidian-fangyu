@@ -1,14 +1,19 @@
 import { MarkdownRenderer, Menu, Modal, Notice, parseYaml, setIcon, TFile } from "obsidian";
 import type { App, Component } from "obsidian";
 import { FangyuRoute, Place, PlaceStyle, ROUTE_PRESETS, routeStopSlots } from "../index/placeIndex";
+import type { PlaceEffect } from "../core/scene/types";
+import { effectChannelOf } from "../index/placeEffects";
 import { DockLayer, OutlineLevels } from "../settings";
 import { LEVEL_LABELS } from "../settings";
 import { NewIconModal } from "./newIconModal";
 import { IconPickerModal } from "./iconPickerModal";
+import { ChronicleEditModal } from "./chronicleEditModal";
+import { PlaceEffectEditModal } from "./placeEffectEditModal";
 import { makeSearchField, stepHits, type SearchField } from "./searchField";
+import { formatTagInput, normalizeDatedTextRaw, parseTagInput } from "../index/placeFieldsEdit";
 import { mountWorkbench } from "./propsWorkbench";
 import {
-  activeDrawPreset, allPresets, BUILTIN_PRESETS, cloneStudio, defaultAnimWindow, defaultSkins,
+  activeDrawPreset, allPresets, anchorsOf, BUILTIN_PRESETS, cloneStudio, defaultAnimWindow, defaultSkins,
   emptyRouteStudio, replaceStudio, routeStudioOf, skinLayersFromPreset, SKIN_PRESETS, studioForSave,
   stripStaleDrawPreset, type RouteAnimClip, type RouteSkinLayer, type RouteStudioData, type RouteBrushPreset,
 } from "../show/routeStudioModel";
@@ -88,12 +93,16 @@ export type PlaceFieldEdit =
   | { kind: "hierarchy"; value: string | null }
   | { kind: "exists"; value: string | null }
   | { kind: "coord"; lat: number; lng: number }
+  | { kind: "uid"; value: string | null }
+  | { kind: "coordPrecision"; value: number | null }
+  | { kind: "coordSource"; value: string | null }
+  | { kind: "tags"; value: string[] }
+  | { kind: "chronicles"; name: string | null; source: string | null }
+  | { kind: "effects"; value: PlaceEffect[] }
   | { kind: "icon"; icon: string | null }
   | { kind: "weight"; value: number }
   /** 标点笔记卡片：常显（选中后一直挂）/ 悬停 / 关（null 删字段） */
-  | { kind: "preview"; value: "always" | "hover" | null }
-  /** 卡片起显层级：国 4 / 省 6.6 / 市 9；null = 默认（省） */
-  | { kind: "previewTier"; value: "国" | "省" | "市" | null };
+  | { kind: "preview"; value: "always" | "hover" | null };
 
 /** 属性面板 / 图标库 / 新建层与标点菜单：只通过 host 反查视图与另外两个 UI 模块。 */
 export interface PropsPanelHost {
@@ -103,8 +112,7 @@ export interface PropsPanelHost {
   component: Component;
   canvas: HTMLCanvasElement;
   colorOf(name: string): string;
-  connectMode: boolean;
-  /** 绘制态入口：只改内存，不写盘；普通 Alt 连线语义不受影响 */
+  /** 绘制态入口：只改内存，不写盘；Alt 拖拽仍走默认直线预设 */
   enterRouteDrawMode(presetId: string): void;
   exitRouteDrawMode(): void;
   currentWorld: string;
@@ -406,7 +414,7 @@ export class PropsPanel {
     const presetName = drawing ? allPresets(studio).find((p) => p.id === drawing)?.name ?? drawing : "";
     presetHead.createSpan({
       cls: "fy-rs-meta",
-      text: drawing ? `绘制中：${presetName}` : "未绘制 · Alt 仍是原连线语义",
+      text: drawing ? `绘制中：${presetName}` : "未绘制 · Alt 拖拽走默认直线",
     });
     const exitDraw = presetHead.createEl("button", { cls: "fy-btn fy-btn-mini", text: "退出绘制" });
     exitDraw.disabled = !drawing;
@@ -526,6 +534,18 @@ export class PropsPanel {
       arrow.onchange = () => this.editStudio(`改箭头「${layer.name}」`, () => {
         layer.arrow = arrow.value === "end" || arrow.value === "along" ? arrow.value : "none";
       });
+      // 段作用域：整条线 / 第 i 段（锚点 i→i+1）
+      const segSel = r.createEl("select");
+      segSel.title = "只画在哪一段（按站点顺序）";
+      segSel.createEl("option", { text: "整条", value: "" });
+      const anchorN = Math.max(2, anchorsOf(active).length);
+      for (let i = 0; i < anchorN - 1; i++) {
+        segSel.createEl("option", { text: `第${i + 1}段`, value: String(i) });
+      }
+      segSel.value = layer.segment == null ? "" : String(layer.segment);
+      segSel.onchange = () => this.editStudio(`改皮肤层作用域「${layer.name}」`, () => {
+        layer.segment = segSel.value === "" ? undefined : Number(segSel.value);
+      });
       r.createSpan({ cls: "fy-rs-meta", text: layer.name });
       const skinShow = r.createEl("button", {
         cls: "fy-btn fy-btn-mini" + (inShow(skinKey(active.id, layer.id)) ? " is-primary" : ""),
@@ -606,6 +626,26 @@ export class PropsPanel {
         active.viaIds = active.viaIds.filter((x) => x !== id);
       });
     }
+
+    // 战事（事件，不属于线本体）：读写 routeStudios.engagements[sk.id]
+    const engLines = studio.engagements?.[active.id] ?? [];
+    const engHead = sec(`战事 · ${engLines.length}`);
+    engHead.addClass("fy-rsg-h");
+    engHead.createSpan({ cls: "fy-rs-meta", text: "事件：引用本线的站点与年份" });
+    const engBtn = body.createEl("button", {
+      cls: "fy-btn fy-btn-mini",
+      text: engLines.length ? "编排战事…" : "＋ 编排战事",
+    });
+    engBtn.onclick = () => {
+      const names = anchorsOf(active).map((a) => a.name);
+      new EngagementModal(this.host.app, active.name, names, engLines, async (lines) => {
+        this.editStudio(`编排「${active.name}」的战事`, () => {
+          const table = (studio.engagements ??= {});
+          if (lines.length) table[active.id] = lines;
+          else delete table[active.id];
+        }, { refresh: true });
+      }, this.host.plugin.settings.lastUserYear ?? 0).open();
+    };
   }
 
   /** 当前图志全部标点 id（引用体检用） */
@@ -1988,6 +2028,39 @@ export class PropsPanel {
       meta.setText(`《${p.title}》${p.path ? ` · ${p.path}` : ""}`);
       meta.title = p.path;
     }
+    // A2：显式稳定 id。改它会重置引用身份，写前明确提醒；留空回落路径#序号。
+    {
+      const uidRow = row("稳定标识");
+      const inp = uidRow.createEl("input", { cls: "fy-props-edit is-mono", type: "text" });
+      commitOnEnter(inp);
+      inp.value = p.uid ?? "";
+      inp.placeholder = "留空 = 路径#序号";
+      inp.title = "写 frontmatter「标识:」。改标识会让旧引用按历史 id 继续找，新引用用新标识；库内重复则该条不生效";
+      inp.onchange = async () => {
+        const v = inp.value.trim();
+        if (v === (p.uid ?? "")) return;
+        const ok = await this.host.writePlaceField(p, { kind: "uid", value: v || null });
+        if (!ok) inp.value = p.uid ?? "";
+      };
+    }
+
+    // 5 标签编辑：只写 frontmatter `tags`；正文里的 #标签 不会被同步或删除。
+    {
+      const tagRow = row("标签");
+      const inp = tagRow.createEl("input", { cls: "fy-props-edit", type: "text" });
+      commitOnEnter(inp);
+      inp.value = formatTagInput(p.tags);
+      inp.placeholder = "逗号分隔，例如：三国, 都邑";
+      inp.title = "只写 frontmatter tags；正文 #标签 不会被同步或删除";
+      inp.onchange = async () => {
+        const next = parseTagInput(inp.value);
+        const same = next.length === p.tags.length && next.every((t, i) => t === p.tags[i]);
+        if (same) return;
+        const ok = await this.host.writePlaceField(p, { kind: "tags", value: next });
+        if (!ok) inp.value = formatTagInput(p.tags);
+        else new Notice("已改 frontmatter tags；正文里的 #标签 不受影响", 5000);
+      };
+    }
 
     const layerRow = row("归属图层");
     {
@@ -2065,6 +2138,35 @@ export class PropsPanel {
         this.host.animateTo({ lng: p.gLng, lat: p.gLat }, Math.max(this.host.zoom, 11), 320);
     }
     if (p.world) value(row("世界"), p.world);
+    // A1：坐标精度（米）与来源；精度 > 0 表示「约在这一带」，渲染按范围处理。
+    {
+      const pr = row("坐标精度");
+      const inp = pr.createEl("input", { cls: "fy-props-edit is-mono", type: "number", attr: { min: "0", step: "10" } });
+      commitOnEnter(inp);
+      inp.value = p.coordPrecision != null ? String(p.coordPrecision) : "";
+      inp.placeholder = "留空 = 精确点";
+      inp.title = "frontmatter「坐标精度:」，单位米；填了表示这一点只精确到这个范围";
+      inp.onchange = async () => {
+        const raw = inp.value.trim();
+        const v = raw ? Number(raw) : null;
+        if (v != null && (!isFinite(v) || v < 0)) { inp.value = p.coordPrecision != null ? String(p.coordPrecision) : ""; return; }
+        if (v === (p.coordPrecision ?? null)) return;
+        const ok = await this.host.writePlaceField(p, { kind: "coordPrecision", value: v });
+        if (!ok) inp.value = p.coordPrecision != null ? String(p.coordPrecision) : "";
+      };
+      const src = row("坐标来源");
+      const si = src.createEl("input", { cls: "fy-props-edit", type: "text" });
+      commitOnEnter(si);
+      si.value = p.coordSource ?? "";
+      si.placeholder = "自写 / 导入 / 推测…";
+      si.title = "frontmatter「坐标来源:」，记录这个坐标是谁给的";
+      si.onchange = async () => {
+        const v = si.value.trim();
+        if (v === (p.coordSource ?? "")) return;
+        const ok = await this.host.writePlaceField(p, { kind: "coordSource", value: v || null });
+        if (!ok) si.value = p.coordSource ?? "";
+      };
+    }
 
     const hierRow = row("层级");
     {
@@ -2111,6 +2213,10 @@ export class PropsPanel {
     }
 
     container.createDiv({ cls: "fy-props-hint", text: "如 1937..1945 ；220..534 ；..1945 表示截至" });
+
+    // ── ③b 特效子层（A）：像骨架的皮肤/动画一样挂在点上，不进演出轨 ──
+    this.renderPlaceEffects(container, p);
+
     // ── ④ 外观：图标 / 样式入口（多地点整篇共享的提示放段首）──
     sec("外观");
     if (sameNote > 1) {
@@ -2263,15 +2369,22 @@ export class PropsPanel {
     const showRow = row("显示名字");
     {
       const seg = showRow.createDiv({ cls: "fy-props-seg" });
-      const opts: Array<[string, boolean | null]> = [["自动", null], ["显示", true], ["隐藏", false]];
+      // B2：四档显式覆盖自动权重；「隐藏」连选中都不强出，「选中」只在选中/悬停出。
+      const opts: Array<[string, PlaceStyle["labelMode"] | undefined]> = [
+        ["自动", undefined], ["常显", "always"], ["隐藏", "never"], ["选中", "selected"],
+      ];
       for (const [label, val] of opts) {
         const b = seg.createEl("button", { cls: "fy-lvbtn", text: label });
-        b.toggleClass("on", (st.showLabel ?? null) === val);
-        b.title = "只作用于这个点；选中或悬停时仍强制出名字";
+        b.toggleClass("on", (st.labelMode ?? "auto") === (val ?? "auto"));
+        b.title = val === "never" ? "这个点永不显示名字（选中也不出）"
+          : val === "selected" ? "只在选中或悬停时显示"
+          : val === "always" ? "任何缩放下都显示"
+          : "按权重与缩放自动决定（旧行为）";
         b.onclick = () => {
           const next = { ...st };
-          if (val == null) delete next.showLabel;
-          else next.showLabel = val;
+          delete next.showLabel; // 新档位接管旧的二态开关
+          if (val == null || val === "auto") delete next.labelMode;
+          else next.labelMode = val;
           this.host.writePlaceStyle(p, next);
         };
       }
@@ -2332,26 +2445,9 @@ export class PropsPanel {
         b.onclick = () => void this.host.writePlaceField(p, { kind: "preview", value: val });
       }
     }
-    // 起显层级：只在开了卡片时出现——绝大多数「设了却不弹」都是缩放没到这一级。
-    if (p.preview) {
-      const tierRow = row("起显层级");
-      const seg = tierRow.createDiv({ cls: "fy-props-seg" });
-      const opts: Array<["国" | "省" | "市", string]> = [
-        ["国", "缩到国级（z≥4）就显示"],
-        ["省", "缩到省级（z≥6.6）才显示，默认"],
-        ["市", "缩到市级（z≥9）才显示"],
-      ];
-      for (const [val, tip] of opts) {
-        const b = seg.createEl("button", { cls: "fy-lvbtn", text: val });
-        b.toggleClass("on", (p.previewTier ?? "省") === val);
-        b.title = tip;
-        b.onclick = () => void this.host.writePlaceField(p, { kind: "previewTier", value: val === "省" ? null : val });
-      }
-    }
-
     const weightRow = row("权重");
     {
-      const cur = p.manualWeight != null ? String(p.manualWeight) : "";
+      const cur = "";
       const inp = weightRow.createEl("input", {
         cls: "fy-props-edit is-mono",
         type: "number",
@@ -2391,7 +2487,23 @@ export class PropsPanel {
     const almaCard = container.createDiv({ cls: "fy-almanac" });
     const almaHead = almaCard.createDiv({ cls: "fy-almanac-head" });
     almaHead.createSpan({ cls: "fy-almanac-title", text: "沿革" });
-    almaHead.createSpan({ cls: "fy-almanac-ro", text: "只读" });
+    const editChronicle = almaHead.createEl("button", { cls: "fy-btn fy-btn-mini", text: "编辑" });
+    editChronicle.title = "编辑名称沿革 / 出处沿革（保留手写规则原文；写前自动备份，可 Ctrl+Z）";
+    editChronicle.onclick = () => {
+      new ChronicleEditModal(
+        this.host.app,
+        `编辑沿革 · ${p.label || p.title}`,
+        { name: p.nameChronicle?.raw, source: p.sourceChronicle?.raw },
+        (r) => {
+          // 先在本地文字上规整一次（空行丢掉、分号统一），实际原样写回笔记 frontmatter
+          const name = normalizeDatedTextRaw(r.name ?? "");
+          const source = normalizeDatedTextRaw(r.source ?? "");
+          void this.host.writePlaceField(p, { kind: "chronicles", name, source }).then((ok) => {
+            if (ok) new Notice("沿革已保存（写前已留底，可撤销）", 5000);
+          });
+        }
+      ).open();
+    };
     const almaLine = (label: string, text: string): HTMLElement => {
       const r = almaCard.createDiv({ cls: "fy-almanac-row" });
       r.createSpan({ cls: "fy-almanac-k", text: label });
@@ -2459,6 +2571,27 @@ export class PropsPanel {
       }
     }
 
+    // 8 原文折叠区：只读展示这篇笔记 frontmatter 里的标点相关原文。
+    // 目的不是再做一个编辑器，而是让没进 UI 的字段（动效 / 坐标系 / 沿革原文等）透明可见。
+    {
+      const details = container.createDiv({ cls: "fy-props-raw" });
+      const summary = details.createEl("summary", { text: "查看笔记原文（只读）" });
+      summary.title = "只读：展示 frontmatter 原文；要改请到笔记里改，或用上面的控件";
+      const pre = details.createEl("pre", { cls: "fy-props-raw-pre" });
+      pre.setText("读取中…");
+      const file = this.host.app.vault.getAbstractFileByPath(p.path);
+      if (!(file instanceof TFile)) pre.setText("（没有对应的笔记文件）");
+      else {
+        const path = p.path;
+        void this.host.app.vault.cachedRead(file).then((raw) => {
+          if (!pre.isConnected || pre.dataset.path && pre.dataset.path !== path) return;
+          pre.dataset.path = path;
+          const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+          pre.setText(m ? m[1] : "（这篇笔记没有 frontmatter）");
+        }).catch(() => { if (pre.isConnected) pre.setText("（读取失败）"); });
+      }
+    }
+
     // ── 底部动作区（与上面用分隔线隔开；居中只留在坐标行）──
     container.createDiv({ cls: "fy-props-divider" });
     const actions = container.createDiv({ cls: "fy-props-actions" });
@@ -2478,6 +2611,62 @@ export class PropsPanel {
     this.noteBox = container.createDiv({ cls: "fy-props-note markdown-rendered" });
     this.noteBox.dataset.notePlace = p.path;
     void this.renderPlaceNoteInto(p, this.noteBox);
+  }
+
+  /** A：标点特效子层的编辑区。显式列表优先；没写时把旧 `动效:` 显示为一条只读兜底效果。 */
+  private renderPlaceEffects(container: HTMLElement, p: Place): void {
+    container.createDiv({ cls: "fy-props-sec", text: "特效" });
+    const list = p.effects ? [...p.effects] : [];
+    const legacy = !list.length && p.fx
+      ? [{ id: "legacy", on: true, prim: p.fx.prim, start: null, end: null, ...p.fx } as PlaceEffect]
+      : [];
+    const shown = list.length ? list : legacy;
+
+    const save = (next: PlaceEffect[], label: string) => {
+      void this.host.writePlaceField(p, { kind: "effects", value: next }).then((ok) => {
+        if (ok) new Notice(`${label}（写前已留底，可撤销）`, 5000);
+      });
+    };
+
+    if (!shown.length) {
+      container.createDiv({ cls: "fy-props-n", text: "没有特效。加一条可按年份叠加出现 / 脉冲 / 位移等效果。" });
+    }
+    shown.forEach((e, i) => {
+      const r = container.createDiv({ cls: "fy-fx-rowitem" + (e.on === false ? " is-off" : "") });
+      const toggler = r.createEl("button", { cls: "fy-lvbtn", text: e.on === false ? "关" : "开" });
+      toggler.title = "开关这一条特效；关掉后仍保留参数";
+      toggler.onclick = () => {
+        const next = list.length ? list.map((x, k) => k === i ? { ...x, on: x.on === false } : x) : list;
+        if (next.length) save(next, "特效已开关");
+      };
+      const label = e.name || `${e.prim || "presence"}${e.start != null ? ` · ${e.start}` : ""}`;
+      r.createSpan({ cls: "fy-fx-name", text: label });
+      r.createSpan({ cls: "fy-fx-n", text: `${effectChannelOf(e)} · ${e.id}` });
+      const edit = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "编辑" });
+      edit.onclick = () => {
+        new PlaceEffectEditModal(this.host.app, e, (changed) => {
+          const next = list.length ? list.map((x, k) => k === i ? changed : x) : [changed];
+          save(next, "特效已保存");
+        }).open();
+      };
+      if (list.length) {
+        const del = r.createEl("button", { cls: "fy-btn fy-btn-mini", text: "删" });
+        del.title = "删除这一条特效（可撤销）";
+        del.onclick = () => save(list.filter((_, k) => k !== i), "特效已删除");
+      }
+    });
+
+    const add = container.createDiv({ cls: "fy-props-actions" }).createEl("button", {
+      cls: "fy-btn fy-btn-mini", text: "＋ 加特效",
+    });
+    add.title = "新增一条挂在点上的特效子层";
+    add.onclick = () => {
+      const fresh: PlaceEffect = {
+        id: uid("fx"), name: "", on: true, prim: "pulse",
+        start: null, end: null, dur: 520, aura: 2.6, times: 2,
+      };
+      new PlaceEffectEditModal(this.host.app, fresh, (changed) => save([...list, changed], "特效已新增")).open();
+    };
   }
 
   /** 把地点笔记的正文渲染进容器（批 2：预览面板并进属性页，正文在这一页看）。
@@ -2803,13 +2992,6 @@ export class PropsPanel {
   }
 
   /** 点选建线模式：独立于 enterMapPick（要区分标记/空白并支持多站） */
-  /** ⌇ 连线模式（16 号底栏工具）：按住第一个标记拖到第二个即建线 */
-  enterConnectMode() {
-    this.host.connectMode = !this.host.connectMode;
-    if (this.host.connectMode) new Notice("连线模式：按住第一个标记拖到第二个（Esc 退出）");
-    this.host.updateStatus(true);
-  }
-
   enterStopsPick() {
     this.exitMapPick();
     this.host.stopsPick = true;

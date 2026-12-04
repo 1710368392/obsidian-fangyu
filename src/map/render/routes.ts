@@ -17,6 +17,7 @@ import {
   type ClipRect,
   type ClipSub,
 } from "./routeClip";
+import { drawRouteFlow, drawRouteTexture } from "./routeEffects";
 
 export interface RoutesScreenPoint {
   x: number;
@@ -167,6 +168,8 @@ export interface RoutesRenderCtx {
   /** 本场片段关键帧在当前年的采样值（透明度 / 线宽 / 流速）；没有帧返回空表 */
   routeClipStyle?(r: FangyuRoute): Record<string, number>;
   routesForDraw(list: FangyuRoute[]): FangyuRoute[];
+  /** 参与交战渲染的路线全集：真路线 + 线的影子路线（可选；缺省只画真路线）。 */
+  engagementRoutes?(): FangyuRoute[];
   colorOf(name: string): string;
   hexA(hex: string, a: number): string;
   ensureFlow(): void;
@@ -272,7 +275,7 @@ class RoutesRenderer {
     const y = this.host.year;
     // 第 0 方用路线自己的颜色，其余按序取对比色（最多四方，够了）
     const others = ["#7a4fa3", "#4a6b78", "#3f6b47"];
-    for (const r of this.host.plugin.index.routes) {
+    for (const r of this.host.engagementRoutes?.() ?? this.host.plugin.index.routes) {
       if (!r.engagements?.length || this.host.routeHidden(r)) continue;
       const base = this.host.routeColor(r);
       for (const eng of r.engagements) {
@@ -600,6 +603,7 @@ class RoutesRenderer {
     ctx.restore();
   }
 
+  /** 流动：实现抽到 routeEffects，老路线与骨架共用 */
   private drawFlow(
     ctx: CanvasRenderingContext2D,
     pts: Array<{ x: number; y: number }>,
@@ -608,106 +612,25 @@ class RoutesRenderer {
     alpha: number,
     rect: ClipRect | null
   ) {
-    if (!style.flow || style.flow <= 0 || style.flowMode === "none") return;
-    if (style.flowMode === "pulse") {
-      const at = pointAtRatio(pts, (this.host.flowPhase * 0.006) % 1);
-      if (!at || !this.inDisk(at) || (rect && !pointInRect(at, rect))) return;
-      const r = 8 + style.width * 2.2;
-      const grad = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
-      grad.addColorStop(0, this.host.hexA(style.color, 0.55 * alpha));
-      grad.addColorStop(0.45, this.host.hexA(style.color, 0.18 * alpha));
-      grad.addColorStop(1, this.host.hexA(style.color, 0));
-      ctx.save();
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(at.x, at.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    if (style.flowMode === "dash" && style.dash !== "solid") return;
-    ctx.save();
-    ctx.fillStyle = style.color;
-    const step = style.flowMode === "particles" ? 15 : 25;
-    for (const s of walkSamples(subs, step)) {
-      if (!this.inDisk({ x: s.x, y: s.y })) continue;
-      const offset = ((this.host.flowPhase * style.flow * 0.22 + s.index * 7) % 13) - 6.5;
-      const nx = Math.cos(s.angle + Math.PI / 2) * offset * (style.flowMode === "particles" ? 1 : 0.45);
-      const ny = Math.sin(s.angle + Math.PI / 2) * offset * (style.flowMode === "particles" ? 1 : 0.45);
-      ctx.globalAlpha = 0.58 * alpha;
-      ctx.beginPath();
-      ctx.arc(s.x + nx, s.y + ny, style.flowMode === "particles" ? 1.0 : 1.35, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
+    drawRouteFlow(ctx, subs, style, alpha, {
+      flowPhase: this.host.flowPhase,
+      hexA: (hex, a) => this.host.hexA(hex, a),
+      visible: (pt) => this.inDisk(pt) && (!rect || pointInRect(pt, rect)),
+    });
   }
 
+  /** 纹理：实现抽到 routeEffects，老路线与骨架共用 */
   private drawTexture(
     ctx: CanvasRenderingContext2D,
     subs: ClipSub[],
     style: RouteDrawStyle,
     alpha: number
   ) {
-    if (!style.texture || style.texture === "none") return;
-    ctx.save();
-    ctx.strokeStyle = style.color;
-    ctx.fillStyle = style.color;
-    if (style.texture === "rail") {
-      ctx.globalAlpha = 0.46 * alpha;
-      ctx.lineWidth = 0.85;
-      for (const s of walkSamples(subs, 9)) {
-        if (!this.inDisk({ x: s.x, y: s.y })) continue;
-        const nx = Math.cos(s.angle + Math.PI / 2) * 3.2;
-        const ny = Math.sin(s.angle + Math.PI / 2) * 3.2;
-        ctx.beginPath();
-        ctx.moveTo(s.x - nx, s.y - ny);
-        ctx.lineTo(s.x + nx, s.y + ny);
-        ctx.stroke();
-      }
-    } else if (style.texture === "wake") {
-      ctx.globalAlpha = 0.25 * alpha;
-      ctx.lineWidth = 0.9;
-      ctx.setLineDash([3, 7]);
-      ctx.lineDashOffset = -this.host.flowPhase * 0.8;
-      for (const s of walkSamples(subs, 7)) {
-        if (!this.inDisk({ x: s.x, y: s.y })) continue;
-        const nx = Math.cos(s.angle + Math.PI / 2) * 5;
-        const ny = Math.sin(s.angle + Math.PI / 2) * 5;
-        ctx.beginPath();
-        ctx.moveTo(s.x + nx, s.y + ny);
-        ctx.lineTo(s.x + nx + Math.cos(s.angle) * 1.4, s.y + ny + Math.sin(s.angle) * 1.4);
-        ctx.stroke();
-      }
-    } else if (style.texture === "foot") {
-      ctx.globalAlpha = 0.33 * alpha;
-      for (const s of walkSamples(subs, 13)) {
-        if (!this.inDisk({ x: s.x, y: s.y })) continue;
-        const side = s.index % 2 ? 1 : -1;
-        const nx = Math.cos(s.angle + Math.PI / 2) * side * 2.4;
-        const ny = Math.sin(s.angle + Math.PI / 2) * side * 2.4;
-        ctx.save();
-        ctx.translate(s.x + nx, s.y + ny);
-        ctx.rotate(s.angle);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 1.05, 2.2, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    } else if (style.texture === "ember") {
-      for (const s of walkSamples(subs, 11)) {
-        if (!this.inDisk({ x: s.x, y: s.y })) continue;
-        const seed = Math.sin(s.index * 127.1) * 43758.5453;
-        const rnd = seed - Math.floor(seed);
-        const nx = Math.cos(s.angle + Math.PI / 2) * (rnd - 0.5) * 9;
-        const ny = Math.sin(s.angle + Math.PI / 2) * (rnd - 0.5) * 9;
-        ctx.globalAlpha = (0.28 + rnd * 0.38) * alpha;
-        ctx.fillStyle = rnd > 0.55 ? "#e3a06c" : style.color;
-        ctx.beginPath();
-        ctx.arc(s.x + nx, s.y + ny, 0.7 + rnd * 1.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
+    drawRouteTexture(ctx, subs, style, alpha, {
+      flowPhase: this.host.flowPhase,
+      hexA: (hex, a) => this.host.hexA(hex, a),
+      visible: (pt) => this.inDisk(pt),
+    });
   }
 
   private drawStyledPath(
@@ -911,7 +834,7 @@ class RoutesRenderer {
       : buildRouteGeometry(r.stops, curve, anchors, (pt) => this.host.project(pt));
     const pts = geom.pts;
     const rl = this.host.dockLayerOfRoute(r);
-    const traceActive = this.host.year != null && !!(rl?.routeTrace ?? rl?.role === "trace");
+    const traceActive = this.host.year != null && !!rl?.routeTrace;
     const isActive = this.host.activeRoute === r.path || traceActive;
     const isLegacy = !!this.host.routePlay && this.host.routePlay.path === r.path;
     const rStart = this.host.routeRange(r).start;

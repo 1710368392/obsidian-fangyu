@@ -28,6 +28,8 @@ export interface SearchFieldOpts {
   cls?: string;
   onChange: (q: string) => void;
   onStep?: (dir: 1 | -1) => void;
+  /** 不渲染 ↑↓ 跳转按钮（图层面板这类候选很少的场景；键盘 ↑↓ 仍可用） */
+  noStep?: boolean;
   /** 两段式 Esc 的第二段：框里已无字时再按 Esc 才回调（图层面板失焦 / 弹窗关闭） */
   onEscape?: () => void;
 }
@@ -42,12 +44,15 @@ export function makeSearchField(parent: HTMLElement, opts: SearchFieldOpts): Sea
     cls: "fy-srch-input",
     attr: { type: "text", placeholder: opts.placeholder, spellcheck: "false" },
   });
+  // 候选很少的场景（图层面板只有几个层）不需要逐个跳：↑↓ 两个按钮不渲染。
+  // 命中计数（n / N）留着——搜索时仍有信息量；空计数靠 CSS :empty 收成 0 宽，
+  // 免得输入框右侧空出 34px 白条。键盘 ↑↓ 依然可用。
   const nav = box.createDiv({ cls: "fy-srch-nav" });
   const hit = nav.createSpan({ cls: "fy-srch-hit" });
-  const prev = nav.createEl("button", { cls: "fy-srch-step", attr: { title: "上一个命中（↑）" } });
-  setIcon(prev, "chevron-up");
-  const next = nav.createEl("button", { cls: "fy-srch-step", attr: { title: "下一个命中（↓）" } });
-  setIcon(next, "chevron-down");
+  const prev = opts.noStep ? null : nav.createEl("button", { cls: "fy-srch-step", attr: { title: "上一个命中（↑）" } });
+  if (prev) setIcon(prev, "chevron-up");
+  const next = opts.noStep ? null : nav.createEl("button", { cls: "fy-srch-step", attr: { title: "下一个命中（↓）" } });
+  if (next) setIcon(next, "chevron-down");
   const ruler = el.createDiv({ cls: "fy-srch-ruler" });
   for (let i = 0; i < ticks; i++) ruler.createEl("i");
 
@@ -101,8 +106,8 @@ export function makeSearchField(parent: HTMLElement, opts: SearchFieldOpts): Sea
       opts.onStep?.(-1);
     }
   };
-  prev.onclick = () => opts.onStep?.(-1);
-  next.onclick = () => opts.onStep?.(1);
+  if (prev) prev.onclick = () => opts.onStep?.(-1);
+  if (next) next.onclick = () => opts.onStep?.(1);
 
   return {
     el,

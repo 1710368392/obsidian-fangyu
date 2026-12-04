@@ -70,6 +70,12 @@ function wantsLabel(p: Place, c: PlaceLabelCtx): boolean {
   const w = p.weight ?? 1;
   const id = p.id;
   const spider = c.spiderIds?.has(id) ?? false;
+  // B2 点级档位：显式档位先说话，后面才是「选中/悬停 > 权重」的旧规则。
+  // never 是用户明确「这个点不要名字」，连选中也不强出；selected 只在选中/悬停出。
+  const mode = p.style?.labelMode;
+  if (mode === "never") return false;
+  if (mode === "selected") return id === c.selectedId || id === c.hoverId;
+  if (mode === "always") return true;
   // 选中：聚合态也把标记单独拎出来画（见 marks.drawGroups），所以名字必须跟着出
   if (id === c.selectedId) return true;
   if (id === c.hoverId) {

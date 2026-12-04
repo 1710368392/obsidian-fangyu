@@ -88,14 +88,33 @@ export interface DockLayer {
    *  自建层默认无 filter，纯靠它收纳——「人物」「战役」这类层由用户自建，
    *  不再按笔记类型自动长出来（2026-10-24 用户要求空面板起步）。 */
   members?: string[];
-  /** 本组挂靠的路线随播放头生长（原来只有隐藏的 role:trace 能做到，UI 撤掉后就没入口了） */
+  /** 本组挂靠的路线随播放头生长（属性面板「路线」开关） */
   routeTrace?: boolean;
-  /** @deprecated 四值演出角色。**UI 已撤**（2026-10-24 用户：这个控件没啥用）。
-   *  字段保留只为兼容已经设过它的旧档：
-   *  - event：本层没写 `动效:` 的点仍按 flash 爆闪
-   *  - trace：挂靠本层的路线仍随播放头生长
-   *  新数据不再产生，改动行为请直接写笔记的 `动效:`。 */
-  role?: "stage" | "event" | "trace" | "note";
+  /** @deprecated 只保留 event 一种：本层没写 `动效:` 的点仍按 flash 爆闪。
+   *  UI 已撤，新数据不再产生；`trace` 已并入 `routeTrace`（加载时自动迁移），
+   *  `stage` / `note` 无任何使用点，一并移除（2026-12-03）。
+   *  改动行为请直接写笔记的 `动效:`。 */
+  role?: "event";
+}
+
+/** 废弃角色收敛（2026-12-03）：`role: trace` → `routeTrace: true`，
+ *  `stage` / `note` 无使用点直接删，`event` 保留（替代它要改用户笔记）。
+ *  返回是否有改动，调用方据此决定要不要落盘。 */
+export function migrateLegacyLayerRoles(layers: DockLayer[]): boolean {
+  let changed = false;
+  for (const l of layers) {
+    const legacy = (l as { role?: string }).role;
+    if (!legacy) continue;
+    if (legacy === "trace") {
+      if (l.routeTrace !== true) { l.routeTrace = true; }
+      delete (l as { role?: string }).role;
+      changed = true;
+    } else if (legacy !== "event") {
+      delete (l as { role?: string }).role;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 export interface DockLayerGroup {
@@ -196,7 +215,7 @@ export interface FangyuSettings {
   routeStudio?: import("./show/routeStudioModel").RouteStudioData;
   /** 路线工作台数据：图志 id → 数据。切图志不串台。 */
   routeStudios?: Record<string, import("./show/routeStudioModel").RouteStudioData>;
-  /** 标号：在图上与图层面板「线」子项上显示骨架序号 */
+  /** 骨架标号：在图上与图层面板的骨架行前显示序号（只作用于骨架，不含标点/路线） */
   lineNumbering?: boolean;
   /** 时间条左右控件组的横向位移（px，translateX）。只有用户亲手拖过、松手后才写这里，
    *  写了就固定在这个位置；没有这个字段 = 跟着画框贴边（按实际宽度现算，窗口变宽变窄都对齐）。

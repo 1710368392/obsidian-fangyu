@@ -84,7 +84,6 @@ export interface InteractionHost {
   dragCoord: { lat: number; lng: number } | null;
   rotating: boolean;
   interactions: number;
-  connectMode: boolean;
   routeSketch: {
     from: Place;
     mouse: { x: number; y: number } | null;
@@ -239,12 +238,10 @@ export class Interaction {
       }
       const hit = this.hitTest(mx, my);
 
-      // Alt（或 ⌇ 连线模式）+ 标记 = 连线草稿（从此点拖到另一标记，松开弹新建路线）
-      if (hit && (ev.altKey || this.host.connectMode)) {
+      // Alt + 标记 = 连线草稿（从此点拖到另一标记，松开走默认直线预设的骨架）
+      if (hit && ev.altKey) {
         ev.preventDefault();
         ev.stopPropagation();
-        this.host.connectMode = false;
-        this.host.updateStatus(true);
         const studio = routeStudioOf(this.host.plugin.settings);
         stripStaleDrawPreset(studio);
         // 只有本次会话显式选过画笔才进绘制态；旧数据里残留的 activePreset 不劫持 Alt。
@@ -322,11 +319,11 @@ export class Interaction {
         // 悬停在标记上时给个抓手提示 + 标点预览卡（frontmatter `预览: 悬停`）
         const over = this.hitTest(mx, my);
         c.toggleClass("is-over-marker", !!over);
-        // T3：光标随当前语义变——连线/选点模式是准星，普通浏览是抓手（CSS 里）
-        c.toggleClass("is-crosshair", !!(this.host.connectMode || this.host.stopsPick || this.host.mapPick));
-        // 悬停一律记录：连线/点选模式要画候选环，浏览态要喂名字与反馈环。
-        // 预览卡只在非连线模式弹（否则压住标记）。
-        const picking = this.host.connectMode || this.host.stopsPick;
+        // T3：光标随当前语义变——选点模式是准星，普通浏览是抓手（CSS 里）
+        c.toggleClass("is-crosshair", !!(this.host.stopsPick || this.host.mapPick));
+        // 悬停一律记录：点选模式要画候选环，浏览态要喂名字与反馈环。
+        // 预览卡只在非点选模式弹（否则压住标记）。
+        const picking = this.host.stopsPick;
         this.setHover(over);
         this.updateCard(picking ? null : over);
         return;
@@ -460,7 +457,7 @@ export class Interaction {
         const from = sk.from;
         const presetId = sk.presetId ?? "smooth";
         const preset = presetOf(routeStudioOf(this.host.plugin.settings), presetId);
-        // 绘制态按预设 snapPx 吸附终点；普通 Alt 连线仍用原来的命中半径，语义不变。
+        // 绘制态按预设 snapPx 吸附终点；普通 Alt 拖拽仍用原来的命中半径，语义不变。
         const to = sk.drawMode ? this.host.snapRouteTargetAt(mx, my, preset.snapPx) : this.hitTest(mx, my);
         const cancelled = ev.type === "pointercancel";
         this.host.routeSketch = null;
@@ -830,13 +827,12 @@ export class Interaction {
     menu.showAtMouseEvent(ev);
   }
 
-  // ---------- 标点预览卡（frontmatter `预览:` / `预览层级:`）----------
+  // ---------- 标点预览卡（frontmatter `预览:`）----------
   /** 贴在标记上方的一张卡：标题 + 层级/年代 + 笔记开头。
    *  触发：`预览: 悬停` 鼠标压上去；`预览: 常显` 选中后一直挂着。
-   *  门槛：`预览层级` 决定缩放到哪一级才显示（国 4 / 省 6.6 / 市 9）。 */
-  private previewZoomOk(p: Place): boolean {
-    const need = p.previewTier === "国" ? 4 : p.previewTier === "市" ? 9 : 6.6;
-    return this.host.zoom >= need;
+   *  C1 删掉「起显层级」字段后统一用默认省级门槛（z≥6.6），避免任何缩放都弹卡。 */
+  private previewZoomOk(_p: Place): boolean {
+    return this.host.zoom >= 6.6;
   }
 
   /** 连线/点选模式下的候选标记（画布环 + 顶部提示）；同 id 不重复触发重绘 */

@@ -149,7 +149,7 @@ const app: any = {
   const idx = new PlaceIndex(app);
   await idx.rebuild({ atlasId: "atlas_test" });
   ok(idx.places.length === 1 && idx.places[0].path === "地图场景/甲/长安.md", "索引按图志 placePaths 过滤");
-  ok(idx.routes.length === 1 && idx.routes[0].bookPath === "地图场景/甲/路线册.md", "索引按图志 routePaths 过滤");
+  ok(idx.allRoutes.length === 2 && idx.allRoutes.some((r: any) => r.bookPath === "地图场景/甲/路线册.md"), "全量路线镜像保留图志成员（活动索引不再收录）");
   ok(idx.allPlaces.length === 3, "allPlaces 保留过滤前全库地点");
   ok(idx.atlas?.id === "atlas_test", "索引暴露当前图志成员表");
 }
@@ -166,8 +166,9 @@ const app: any = {
   await idx.rebuild({ atlasId: "atlas_image" });
   ok(idx.places.length === 1 && idx.places[0].world === "world_img", "图片图志只收录对应图片世界标点");
   ok(idx.places[0].crs === "none", "图片世界标点不使用地理坐标系");
-  ok(idx.routes.length === 1 && idx.routes[0].world === "world_img", "图片图志只收录对应图片世界路线");
-  ok(idx.routes[0].stops[0].kind === "coord" && idx.routes[0].stops[0].world === "world_img", "图片路线解析百分比坐标");
+  const imgRoute = idx.allRoutes.find((r: any) => r.world === "world_img");
+  ok(!!imgRoute, "图片路线仍在全量镜像里（老路线停用后不进活动索引）");
+  ok(imgRoute?.stops[0].kind === "coord" && imgRoute?.stops[0].world === "world_img", "图片路线解析百分比坐标");
   ok(idx.atlasWorld?.id === "world_img", "索引暴露图志图片底图世界");
 }
 
@@ -201,7 +202,7 @@ const app: any = {
   await writeAtlasDoc(app, { format: "fangyu-atlas/1", schema: 1, atlases: [system] });
   const idx = new PlaceIndex(app);
   await idx.rebuild({ atlasId: SYSTEM_ATLAS_ID, activeScene: "地图场景/甲/00-场景.md" });
-  ok(idx.places.length === 2 && idx.routes.length === 1, "系统地球壹号动态收录全库真实地理地点与路线");
+  ok(idx.places.length === 2 && idx.allRoutes.length === 2, "系统地球壹号全量路线镜像可用（活动索引已停用路线）");
   ok(idx.allRoutes.length === 2, "全库路线镜像可用于图志列表计数");
   ok(idx.scope === null && idx.atlas?.source === "library", "系统全库图志不受目录 scope 限制");
   ok(await addAtlasMember(app, SYSTEM_ATLAS_ID, "place", "地图场景/乙/洛阳.md"), "系统全库图志接受新素材");

@@ -12,6 +12,32 @@ export type StoryLook = "auto" | "inkFire" | "goldStone" | "river" | "cavalry";
 export type StorySound = "auto" | "ink" | "fire" | "river" | "wind" | "stone";
 
 /** L2：写在笔记 frontmatter 的 `动效:` 下，只改这一条 */
+/** 标点特效子层（2026-12-04 A）：挂在点上的一条可开关、可定时段的效果。
+ *  与骨架的皮肤 / 动画同构：属于点，不进演出轨；笔记 `特效:` 列表是它的真源。 */
+export interface PlaceEffect {
+  /** 稳定 id（同一点内唯一） */
+  id: string;
+  /** 显示名，缺省由原语生成 */
+  name?: string;
+  /** 是否生效，缺省 true */
+  on?: boolean;
+  /** 原语：appear / vanish / pulse / flash / motion */
+  prim?: string;
+  /** 生效窗口（世界年）；null = 不限 */
+  start: number | null;
+  end: number | null;
+  /** 参数与旧 `动效:` 同一套 */
+  dur?: number;
+  delay?: number;
+  ease?: string;
+  aura?: number;
+  times?: number;
+  period?: number;
+  lift?: number;
+  scale?: number;
+  stagger?: number;
+}
+
 export interface PlaceFx {
   /** 原语：appear / vanish / pulse / flash */
   prim?: string;

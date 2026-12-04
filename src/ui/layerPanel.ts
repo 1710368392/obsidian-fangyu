@@ -3,21 +3,27 @@ import type { App } from "obsidian";
 import { patchNote, stripOnePlace } from "../write/noteWrite";
 import { FangyuRoute, Place, PlaceStyle, routeStopSlots } from "../index/placeIndex";
 import { DockLayer } from "../settings";
-import { layerMatches } from "../map/layers";
+import { findLayerByRef, layerMatches } from "../map/layers";
 import { iconLabel, iconNamesAll } from "../map/icons";
 import { MARKER_BASE, mergeStack } from "../map/stack";
 import { IconPickerModal } from "./iconPickerModal";
 import { makeSearchField, stepHits, type SearchField } from "./searchField";
 import { ensureScrollRail, syncScrollRail } from "./scrollRail";
+import { planStackRows } from "./stackPlan";
+import { aliveInTimeline } from "../index/placeTimeline";
 import type { SketchStop } from "./newRouteModal";
 import type FangyuPlugin from "../main";
 import type { ToolDock } from "./toolDock";
 import { NEW_PLACE_ICON } from "./newPlaceIcon";
 import {
-  cloneStudio, replaceStudio, routeStudioOf, studioForSave,
+  cloneStudio, replaceStudio, routeStudioOf, studioForSave, type RouteSkeleton,
 } from "../show/routeStudioModel";
 import { detachSkeletonsAtPlace, type DetachAnchor } from "../show/routeDetach";
-import { animKey, routeMaterialKeysOf, skeletonKey, skinKey } from "../show/routeMaterials";
+import { animKey, appendKeysToLanes, routeMaterialKeysOf, skeletonKey, skinKey } from "../show/routeMaterials";
+
+/** 图层展开区的一条成员：0=路线笔记 1=标点 2=绘制骨架。
+ *  三类共用一套行渲染，来源是四个 + 骨架第五类，合并去重后统一从这里出。 */
+type LayerItem = { kind: 0; ref: FangyuRoute; z: number } | { kind: 1; ref: Place; z: number } | { kind: 2; ref: RouteSkeleton; z: number };
 
 /** 城市级缩放：与「视角：市」命令同一档（main.ts L519）。单击行成员至少拉到这一档。 */
 const CITY_ZOOM = 10.4;
@@ -35,7 +41,6 @@ export interface LayerPanelHost {
   /** 熄灭当前演出：与状态栏「退出演出」同一条路径，图层面板横幅按钮用 */
   exitShow(): void;
   dock: ToolDock;
-  enterConnectMode(): void;
   fitToPlaces(places: Place[], animate?: boolean): void;
   focusLayerId(id: string | null): void;
   /** 临时悬停隔离：只影响渲染，不写设置、不改数据 */
@@ -43,6 +48,8 @@ export interface LayerPanelHost {
   focusLayerScroll: boolean;
   importPlacesToLayer(id: string): void;
   invalidate(): void;
+  /** 当前年份（B1）：点行右端的存在区间按「今年是否活着」亮蓝 */
+  year: number | null;
   layerOf(p: Place): DockLayer | null;
   layersBarEl: HTMLElement;
   layersEl: HTMLElement;
@@ -57,10 +64,11 @@ export interface LayerPanelHost {
   plugin: FangyuPlugin;
   pushOp(label: string, undo: () => Promise<void> | void, redo: () => Promise<void> | void): void;
   refreshLayerIndex(): void;
+  refreshTracks?(): void;
   renameLayerInline(id: string): void;
   restoreSettingsSnap(snap: string): void;
   routeColor(r: FangyuRoute): string;
-  routePlay: { path: string; progress: number; raf: number; last: number; dur: number } | null;
+  routePlay: { path: string; lineKey?: string; progress: number; raf: number; last: number; dur: number } | null;
   routesForDraw(list: FangyuRoute[]): FangyuRoute[];
   routesInGroup(name: string): FangyuRoute[];
   segSel: { path: string; idx: number } | null;
@@ -84,7 +92,7 @@ export interface LayerPanelHost {
 
 export class LayerPanel {
   /** 栈视图正在拖动的行（批③b）：跨组落点会改归属；多选拖动时 ids = 整个选集 */
-  private dragRow: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] } | null = null;
+  private dragRow: { kind: 0 | 1 | 2; id: string; layerName: string; label: string; ids: string[] } | null = null;
   /** 正在行内改名的项（双击进入；place=改笔记名 / route=改「名称」字段） */
   private editingRowId: string | null = null;
   /** 三级展开（16 号点子）：展开的路线（路线行 caret 点开 → 站点/线段交替） */
@@ -107,8 +115,19 @@ export class LayerPanel {
   private layersNoMatchEl?: HTMLElement;
   /** 正在拖的图层 id（HTML5 拖拽排序） */
   private dragLayerId: string | null = null;
+  /** 拖拽自动滚动：rAF 句柄 + 最近一次 dragover 的指针 y */
+  private dragRaf = 0;
+  private dragY = 0;
+  /** 已经挂过列表级拖拽监听的元素（工具体重建会换元素，换了要重挂） */
+  private wiredListEl: HTMLElement | null = null;
+  /** 拖拽落位线（贯穿列表的一条实线；每轮渲染后重建） */
+  private dropLineEl: HTMLElement | null = null;
   /** 展开内容清单的层 */
   private openLayerIds = new Set<string>();
+  /** 角标点开后显示「跨层/失效」明细的层 id（一次只看一层） */
+  private layerIssuesOpen: string | null = null;
+  /** 上一次是否处于搜索态：用于在「空 ↔ 非空」切换时重建一次（内容区需要先渲染） */
+  private filterWasActive = false;
   /** 正在行内改名的层（renderLayers 渲染成 input，全选待输入——PS 式） */
   editingLayerId: string | null = null;
 
@@ -121,9 +140,12 @@ export class LayerPanel {
   private taken = false;
 
   renderLayers() {    if (!this.host.layersEl) return;
+    // 重渲染会换掉所有行：拖拽自动滚动的循环必须先停（拖拽源被移除后 dragend 不再来）
+    this.stopDragAutoScroll();
     // 每次重建都先撤掉临时隔离：旧行被移除时 mouseleave 不一定还会来
     this.host.hoverLayer(null);
     this.host.layersEl.empty();
+    this.wireListDrag();
     this.host.layersTopEl?.empty();
     this.host.layersBarEl?.empty();
     // 顶部属性条 = PS 的「混合模式 + 不透明度」；底部图标条 = PS 的 fx/新建/删除。
@@ -178,7 +200,32 @@ export class LayerPanel {
     // （它们仍然留在 settings.members 里，属于后端数据/待恢复状态，不占用户视线 —— 2026-10-27 用户要求）
     const placePathSet = new Set(this.host.plugin.index.places.map((p) => p.path));
     for (const l of layers) for (const m of l.members ?? []) if (placePathSet.has(m)) addPath(l.id, m);
+    // 图层收容各种类型：路线笔记与绘制骨架也计入条数（2026-12-03 用户拍板）。
+    // 骨架用 sk: key 去重，与笔记 path 不会撞；未挂靠的路线/骨架各有自己的虚拟行，不计进任何层。
+    const studioForCount = routeStudioOf(s);
+    for (const l of layers) {
+      for (const r of this.host.routesForDraw(this.host.routesInGroup(l.name))) addPath(l.id, r.path);
+      for (const sk of studioForCount.skeletons) if (sk.layerId === l.id) addPath(l.id, skeletonKey(sk.id));
+    }
     const unowned = this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).length;
+
+    // 每层的两类「成员表与实际不一致」计数：跨层显示（→别的组）/ 路径失效（!）。
+    // 收成层行角标，不再铺在展开区里（2026-12-03 用户拍板）。
+    const assignedByLayer = new Map<string, Set<string>>();
+    for (const p of this.host.plugin.index.places) {
+      const lid = this.host.placeLayer.get(p.id);
+      if (!lid) continue;
+      let set = assignedByLayer.get(lid);
+      if (!set) { set = new Set(); assignedByLayer.set(lid, set); }
+      set.add(p.path);
+    }
+    const layerIssues = new Map<string, { cross: string[]; stale: string[] }>();
+    for (const l of layers) {
+      const assigned = assignedByLayer.get(l.id) ?? new Set<string>();
+      const cross = [...new Set(l.members ?? [])].filter((path) => !assigned.has(path) && placePathSet.has(path));
+      const stale = [...new Set(l.members ?? [])].filter((path) => !this.host.plugin.app.vault.getAbstractFileByPath(path));
+      if (cross.length || stale.length) layerIssues.set(l.id, { cross, stale });
+    }
 
     if (layers.length === 0 && unowned === 0) {
       this.host.layersEl.createDiv({ cls: "fy-muted", text: "还没有图层——点左下 ＋ 新建一个（像 PS 一样自建，类型不再自动成层）" });
@@ -213,6 +260,10 @@ export class LayerPanel {
       };
       row.ondragend = () => {
         row.removeClass("is-dragging");
+        // 拖拽状态必须就地清干净：残留的 dragLayerId / dragRow 会让下一次拖拽的
+        // ondragover 直接 return，表现就是「拖过一次之后再也拖不动」（2026-12-03 修）
+        this.dragLayerId = null;
+        this.dragRow = null;
         this.clearDropMarks();
       };
       row.ondragover = (ev) => {
@@ -222,6 +273,7 @@ export class LayerPanel {
             ev.preventDefault();
             this.clearDropMarks();
             row.addClass("is-drop-before");
+            this.showDropLine(row, false); // 落到组头 = 进这一层的最上面
           }
           return;
         }
@@ -231,6 +283,7 @@ export class LayerPanel {
         const after = ev.clientY - r.top > r.height / 2;
         this.clearDropMarks();
         row.addClass(after ? "is-drop-after" : "is-drop-before");
+        this.showDropLine(row, after);
       };
       row.ondrop = (ev) => {
         ev.preventDefault();
@@ -351,11 +404,19 @@ export class LayerPanel {
       const memberN = layerCount.get(l.id) || 0;
       // B 方案：数字做成「贴」跟在名字后面（卡头一行），不再放到第二行
       main.createSpan({ cls: "fy-layer-count", text: String(memberN) });
-      const staleN = (l.members ?? []).filter((m) => !this.host.plugin.app.vault.getAbstractFileByPath(m)).length;
-      if (staleN) {
-        const badge = main.createSpan({ cls: "fy-layer-count", text: `失效 ${staleN}` });
-        badge.style.color = "var(--text-error)";
-        badge.title = "成员表里有路径对应的文件已改名或删除；展开本层可逐条清理";
+      const issues = layerIssues.get(l.id);
+      if (issues) {
+        const parts: string[] = [];
+        if (issues.cross.length) parts.push(`↪${issues.cross.length}`);
+        if (issues.stale.length) parts.push(`!${issues.stale.length}`);
+        const badge = main.createEl("button", { cls: "fy-layer-issue-badge", text: parts.join(" ") });
+        badge.title = `跨层成员 ${issues.cross.length} 条 / 路径失效 ${issues.stale.length} 条；点开查看明细`;
+        badge.onclick = (ev) => {
+          ev.stopPropagation();
+          this.openLayerIds.add(l.id);
+          this.layerIssuesOpen = l.id;
+          this.renderLayers();
+        };
       }
       // 尾部按钮槽：定宽，这样「条 + 数」的右端在每一行都落在同一条竖线上
       // （不包的话，有展开按钮的行比没有的窄 20px，一眼就看出不齐）
@@ -387,12 +448,16 @@ export class LayerPanel {
       // 原来是文本 ▸/▾（10px，小到看不清），换成 lucide chevron 图标按钮
       // 层内容开关。空层也渲染（只 visibility:hidden 占位）——
       // 尾部少一个 20px 按钮的话，各行右对齐的「条 + 数」会错开一截
-      const hasContent = (counts.get(l.id) || 0) > 0 || l.members?.length || this.host.plugin.index.routes.some((r) => r.layer === l.name);
+      const hasContent = (counts.get(l.id) || 0) > 0 || l.members?.length
+        || this.host.plugin.index.routes.some((r) => r.layer === l.name)
+        || studioForCount.skeletons.some((sk) => sk.layerId === l.id);
       {
-        const isOpen = this.openLayerIds.has(l.id);
-        const caret = this.makeCaret(tail, isOpen, isOpen ? "收起层内容（标点 / 路线）" : "展开层内容（标点 / 路线）",
+        // 搜索态内容区强制展开，箭头此时不代表真实开合，隐藏掉免误导（占位保留，右对齐不散）
+        const searching = !!this.layerFilter.trim();
+        const isOpen = this.openLayerIds.has(l.id) || searching;
+        const caret = this.makeCaret(tail, isOpen, isOpen ? "收起层内容（标点 / 路线 / 骨架）" : "展开层内容（标点 / 路线 / 骨架）",
           () => this.toggleLayerOpenState(l));
-        if (!hasContent) caret.classList.add("is-void");
+        if (!hasContent || searching) caret.classList.add("is-void");
       }
       // 窄宽（面板 <220）时缩略图与尾部三按钮让位，动作全收进这一枚 ⋯。
       // 宽版靠 CSS 隐藏、不是不渲染：这样行结构只有一套，动作实现也只有一套
@@ -420,7 +485,7 @@ export class LayerPanel {
           )
           .addItem((mi) =>
             mi
-              .setTitle(open ? "收起层内容（标点 / 路线）" : "展开层内容（标点 / 路线）")
+              .setTitle(open ? "收起层内容（标点 / 路线 / 骨架）" : "展开层内容（标点 / 路线 / 骨架）")
               .setIcon("chevron-down")
               .onClick(() => {
                 this.toggleLayerOpenState(l);
@@ -458,6 +523,13 @@ export class LayerPanel {
           )
           .addSeparator()
           .addItem((mi) =>
+            mi.setTitle("选中本层全部成员").setIcon("square-check").onClick(() => this.selectAllLayerMembers(l))
+          )
+          .addItem((mi) =>
+            mi.setTitle("把本层全部素材加入本场").setIcon("plus-circle").onClick(() => { void this.addLayerToShow(l); })
+          )
+          .addSeparator()
+          .addItem((mi) =>
             mi.setTitle(l.members?.length ? `清空成员表（${l.members.length} 篇）` : "清空成员表").setIcon("eraser").onClick(() => {
               l.members = [];
               void this.host.plugin.saveSettings();
@@ -476,164 +548,104 @@ export class LayerPanel {
 
       // 层内容：栈视图（16 号）——标点与路线是同层的两类行，按 z 降序交错列出
       // （上 = 后画 = 压上面，与 drawStack 同一秩源：显式 stackOrder 优先、缺省 legacy 秩）
-      if (this.openLayerIds.has(l.id)) {
+      // 搜索态一律渲染内容区：顶部搜索框要能搜到成员，就得先有 DOM 可过滤（2026-12-03）
+      if (this.openLayerIds.has(l.id) || this.layerFilter.trim()) {
         // 内容是行的**兄弟**而不是子元素：选中/悬停只染组头一行，不再整组套色
         const content = this.host.layersEl.createDiv({ cls: "fy-layer-content" });
-        const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === l.id);
-        const items = this.stackItemsOf(l.name, layerPlaces, this.host.routesForDraw(this.host.routesInGroup(l.name)));
-        // 面板从上往下显示 = z 降序（栈顶在最上，PS 同款）。
-        // 展开先渲染前 60 行防 DOM 爆炸（55 点的层全画没必要）。
-        // ⚠ 60 这个上限**只数标点、不数路线**：标点缺省 z = MARKER_BASE(1e9)，永远排在路线前面，
-        //   层里标点一多，路线就被整个挤出前 60 行 —— 表现就是「文件夹里看不到路线」
-        //   （2026-10-27 用户反馈）。路线通常只有几条，全部渲染不影响性能。
-        const disp = items.slice().reverse();
-        const CAP = 60;
-        let shownPlaces = 0;
-        let hiddenPlaces = 0;
-        let hintEl: HTMLElement | null = null;
-        for (const it of disp) {
-          if (it.kind === 0) {
-            // 路线：无条件列出（保持它在 z 序里的位置）
-            this.renderStackChild(content, it.kind, it.ref, it.z, l.name);
-            continue;
-          }
-          if (shownPlaces < CAP) {
-            shownPlaces++;
-            this.renderStackChild(content, it.kind, it.ref, it.z, l.name);
-          } else {
-            hiddenPlaces++;
-            // 提示条插在「第一个被省略的标点」的位置，不要放到最底下——
-            // 路线排在标点之后，提示条落在最后就等于让人以为「下面什么都没有」
-            if (!hintEl) hintEl = content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "" });
-          }
-        }
-        if (hintEl) hintEl.setText(`… 还有 ${hiddenPlaces} 个标点未列出；路线在下面继续列出`);
+
+        // 一条栈（2026-12-03 用户选 B）：标点 / 路线 / 骨架共用同一个 z 秩序，
+        // 按 z 降序一条列到底。**分组只是排序的结果，不是容器**——骨架被拖到标点中间，
+        // 它就真的待在中间；只有「连续的几行骨架」才在前面挂一个「线 · n」小标题。
+        // 全部渲染，不设行数上限（2026-12-03 用户拍板：卡了再优化）。
+        const items = this.allLayerItems(l);
+        this.renderStackItems(content, items, l.name, l.id);
 
         // 行首那个数字 = 本层标的点 ∪ 成员里**有坐标**的笔记；但成员不一定挂在这一层：
         // 归属规则是「order 最高的匹配层获胜」，同一篇笔记可以同时是好几个组的成员，
         // 只在最高的那层出现。这些补成灰行并标明去向（`→ 别的组`），否则「57 个」展开只有 24 行。
         // 没有坐标的成员**不列**：上不了图的东西不该占用户的视线（2026-10-27 用户要求）。
-        const assignedPaths = new Set(layerPlaces.map((p) => p.path));
         const placeByPath = new Map(this.host.plugin.index.places.map((p) => [p.path, p]));
-        const memberRest = [...new Set(l.members ?? [])].filter(
-          (path) => !assignedPaths.has(path) && placeByPath.has(path)
-        );
-        let hiddenMembers = 0;
-        for (const path of memberRest) {
-          if (shownPlaces >= CAP) {
-            // 灰行也吃同一个上限，避免几百条成员把面板撑爆
-            hiddenMembers++;
-            continue;
+        const issues = layerIssues.get(l.id);
+        const showIssues = this.layerIssuesOpen === l.id;
+        const memberRest = issues?.cross ?? [];
+        const staleMembers = issues?.stale ?? [];
+        if (showIssues && memberRest.length) {
+          content.createDiv({ cls: "fy-layer-item fy-group-hint", text: `跨层成员 · ${memberRest.length}` });
+          for (const path of memberRest) {
+            const nm = path.split("/").pop()!.replace(/\.md$/, "");
+            const pl = placeByPath.get(path);
+            const ownerId = pl ? this.host.placeLayer.get(pl.id) : undefined;
+            const ownerName = ownerId ? this.host.plugin.settings.layers.find((x) => x.id === ownerId)?.name ?? null : null;
+            const where = ownerName ? `→ ${ownerName}` : "→ 未收纳";
+            const r = content.createDiv({ cls: "fy-layer-item is-nowhere" });
+            r.createSpan({ cls: "fy-nowhere-dot", text: "·" });
+            r.createSpan({ cls: "fy-layer-item-name", text: nm });
+            r.createSpan({ cls: "fy-n", text: where });
+            r.title = `${path}\n是本图层成员，但按「栈位高者优先」显示在「${ownerName ?? "未收纳"}」里；点一下打开笔记`;
+            r.onclick = () => void this.host.plugin.app.workspace.openLinkText(path, "", false);
           }
-          shownPlaces++;
-          const nm = path.split("/").pop()!.replace(/\.md$/, "");
-          const pl = placeByPath.get(path);
-          const ownerId = pl ? this.host.placeLayer.get(pl.id) : undefined;
-          const ownerName = ownerId ? this.host.plugin.settings.layers.find((x) => x.id === ownerId)?.name ?? null : null;
-          const where = ownerName ? `→ ${ownerName}` : "→ 未收纳";
-          const r = content.createDiv({ cls: "fy-layer-item is-nowhere" });
-          r.createSpan({ cls: "fy-nowhere-dot", text: "·" });
-          r.createSpan({ cls: "fy-layer-item-name", text: nm });
-          r.createSpan({ cls: "fy-n", text: where });
-          r.title = `${path}\n是本图层成员，但按「栈位高者优先」显示在「${ownerName ?? "未收纳"}」里；点一下打开笔记`;
-          r.onclick = () => void this.host.plugin.app.workspace.openLinkText(path, "", false);
-        }
-        if (hiddenMembers) {
-          content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${hiddenMembers} 条成员笔记未列出` });
         }
         // 失效成员：文件被外部改名或删除后，members 里会留下永远对不上的旧路径。
-        // 以前只能「清空成员表」；这里逐条显示，× 只摘这一条（不改笔记、不碰演出）。
-        const staleMembers = Array.from(new Set(l.members ?? [])).filter(
-          (path) => !this.host.plugin.app.vault.getAbstractFileByPath(path)
-        );
-        for (const path of staleMembers) {
-          const nm = path.split("/").pop()!.replace(/\.md$/, "");
-          const r = content.createDiv({ cls: "fy-layer-item is-nowhere" });
-          r.createSpan({ cls: "fy-nowhere-dot", text: "!" });
-          const nameEl = r.createSpan({ cls: "fy-layer-item-name", text: nm });
-          nameEl.style.color = "var(--text-error)";
-          r.createSpan({ cls: "fy-n", text: "路径失效" });
-          r.title = `${path}\n文件已改名或删除；点 × 只从本层成员表摘掉这一条`;
-          const del = r.createEl("button", { cls: "fy-icon-btn", text: "×" });
-          del.title = "只从本层成员表移除这一条（不改笔记、不碰演出）";
-          del.onclick = (ev) => {
-            ev.stopPropagation();
-            const layer = this.host.plugin.settings.layers.find((x) => x.id === l.id);
-            if (!layer?.members) return;
-            layer.members = layer.members.filter((m) => m !== path);
-            void this.host.plugin.saveSettings();
-            this.host.afterLayerMembershipChange();
-          };
+        // 收在角标后，只有点开才逐条显示，× 只摘这一条（不改笔记、不碰演出）。
+        if (showIssues && staleMembers.length) {
+          content.createDiv({ cls: "fy-layer-item fy-group-hint", text: `路径失效 · ${staleMembers.length}` });
+          for (const path of staleMembers) {
+            const nm = path.split("/").pop()!.replace(/\.md$/, "");
+            const r = content.createDiv({ cls: "fy-layer-item is-nowhere" });
+            r.createSpan({ cls: "fy-nowhere-dot", text: "!" });
+            const nameEl = r.createSpan({ cls: "fy-layer-item-name", text: nm });
+            nameEl.style.color = "var(--text-error)";
+            r.createSpan({ cls: "fy-n", text: "路径失效" });
+            r.title = `${path}\n文件已改名或删除；点 × 只从本层成员表摘掉这一条`;
+            const del = r.createEl("button", { cls: "fy-icon-btn", text: "×" });
+            del.title = "只从本层成员表移除这一条（不改笔记、不碰演出）";
+            del.onclick = (ev) => {
+              ev.stopPropagation();
+              const layer = this.host.plugin.settings.layers.find((x) => x.id === l.id);
+              if (!layer?.members) return;
+              layer.members = layer.members.filter((m) => m !== path);
+              void this.host.plugin.saveSettings();
+              this.host.afterLayerMembershipChange();
+            };
+          }
         }
-        if (!items.length) {
-          content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "空层——「引入」收标点，或地图 Alt 连线挂路线" });
+        if (!items.length && !memberRest.length && !staleMembers.length) {
+          content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: "空层——「引入」收标点，或地图 Alt 拖拽挂线" });
         }
       }
     }
 
-    // 未挂靠路线：没有层 / 层名已失效的**路线**（和下面「未收纳」是两类东西，
-    // 所以标签里写明对象——原来只写「未挂靠」，和「未收纳」只差一个字，读起来像同义词）
-
-    const loose = this.host.plugin.index.routes.filter((r) => !r.layer || !s.layers.some((l) => l.name === r.layer));
-    if (loose.length) {
-      const open = this.openLayerIds.has("__loose");
-      const row = this.host.layersEl.createDiv({ cls: "fy-layer-row" });
-      row.dataset.name = "未挂靠路线";
-      const main = row.createDiv({ cls: "fy-layer-main" });
-      this.makeCaret(main, open, "展开未挂靠的路线（拖进某层 = 挂靠）",
-        () => {
-          if (open) this.openLayerIds.delete("__loose");
-          else this.openLayerIds.add("__loose");
-        });
-      const looseBody = main.createDiv({ cls: "fy-layer-body" });
-      looseBody.createSpan({ cls: "fy-layer-name", text: "未挂靠路线" });
-      main.createSpan({ cls: "fy-layer-count", text: String(loose.length) });
-      // 空尾槽：让「条 + 数」与上面的真实层行落在同一条竖线上
-      main.createDiv({ cls: "fy-layer-tail" });
-      if (open) {
-        const content = this.host.layersEl.createDiv({ cls: "fy-layer-content" });
-        const items = this.stackItemsOf("", [], this.host.routesForDraw(loose));
-        for (const it of items.slice().reverse()) this.renderStackChild(content, it.kind, it.ref, it.z, "");
-      }
-    }
-
-    // 未收纳：不属于任何层的点（照常画在图上，颜色兜底）——PS 没有这个概念，
-    // 地图上点不能消失，给一行虚拟入口 + 一键建层收编
-    if (unowned > 0) {
-      const open = this.openLayerIds.has("__loosePts");
+    // 未收纳汇总行：三类无主对象（标点 / 路线 / 骨架）并入一行，行内按类型分组。
+    // 原来三行相似名字挤在层列表底部，还各占 24px 固定高度（2026-12-03 用户要求合并）。
+    const looseRoutes = this.host.plugin.index.routes.filter((r) => !r.layer || !s.layers.some((l) => l.name === r.layer));
+    const studioNow = routeStudioOf(s);
+    const looseSk = studioNow.skeletons.filter((sk) => !sk.layerId || !s.layers.some((l) => l.id === sk.layerId));
+    const looseTotal = unowned + looseRoutes.length + looseSk.length;
+    if (looseTotal > 0) {
+      const key = "__looseAll";
+      const open = this.openLayerIds.has(key);
       const row = this.host.layersEl.createDiv({ cls: "fy-layer-row is-unowned" });
-      row.dataset.name = "未收纳标点";
+      row.dataset.name = "未收纳";
       const main = row.createDiv({ cls: "fy-layer-main" });
-      // 和「未挂靠路线」同构：左边一个展开箭头，展开就是这批标点的真实行
-      // （原来只能「建层收编」，看不见里面有什么 —— 2026-10-27 用户反馈）
-      this.makeCaret(main, open, "展开未收纳的标点（拖进某个图层 = 收进去）", () => {
-        if (open) this.openLayerIds.delete("__loosePts");
-        else this.openLayerIds.add("__loosePts");
+      this.makeCaret(main, open, "展开未收纳的标点 / 路线 / 骨架（拖进某层 = 挂靠）", () => {
+        if (open) this.openLayerIds.delete(key);
+        else this.openLayerIds.add(key);
       });
-      const unBody = main.createDiv({ cls: "fy-layer-body" });
-      unBody.createSpan({ cls: "fy-layer-name", text: "未收纳标点" });
-      main.createSpan({ cls: "fy-layer-count", text: String(unowned) });
-      const unownedTail = main.createDiv({ cls: "fy-layer-tail" });
-      const btn = unownedTail.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
-      btn.title = "新建一个图层，把这批点全部收进去";
+      const body = main.createDiv({ cls: "fy-layer-body" });
+      body.createSpan({ cls: "fy-layer-name", text: "未收纳" });
+      main.createSpan({ cls: "fy-layer-count", text: String(looseTotal) });
+      const tail = main.createDiv({ cls: "fy-layer-tail" });
+      const btn = tail.createEl("button", { cls: "fy-btn fy-btn-mini", text: "建层收编" });
+      btn.title = "新建一个图层，把未收纳的标点全部收进去（路线/骨架请拖进目标层）";
       btn.onclick = () => {
         const paths = [...new Set(this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id)).map((p) => p.path))];
         this.host.addLayerWithMembers(paths);
       };
-      row.title = "不属于任何图层的标点（新建 / 未匹配规则的笔记会落在这里）；路线那一摊在上面那行「未挂靠路线」";
+      row.title = `不属于任何图层的对象：${unowned} 标点 · ${looseRoutes.length} 路线 · ${looseSk.length} 骨架`;
       if (open) {
         const content = this.host.layersEl.createDiv({ cls: "fy-layer-content" });
-        const pts = this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id));
-        const items = this.stackItemsOf("", pts, []).slice().reverse();
-        const CAP = 60; // 同层内容：太多行先截断，防 DOM 爆炸
-        for (let k = 0; k < items.length; k++) {
-          if (k >= CAP) {
-            content.createDiv({ cls: "fy-layer-item fy-layer-item-more", text: `… 还有 ${items.length - CAP} 项（收起再展开刷新）` });
-            break;
-          }
-          const it = items[k];
-          this.renderStackChild(content, it.kind, it.ref, it.z, "");
-        }
+        // 未收纳也走同一条栈：骨架 / 路线 / 标点不按类型分段，拖到哪算哪
+        this.renderStackItems(content, this.looseItems(), "", "");
       }
     }
 
@@ -652,8 +664,6 @@ export class LayerPanel {
 
     // 底部图标条（PS 式）：动作作用于选中层
     this.renderLayersBar();
-    // 线（骨架 / 皮肤 / 动画）作为一组子元素挂在图层列表末尾
-    this.renderLineTree();
 
     // 从地图/路线面板选过来的：把这一行滚进视野，别让人自己找。
     // 必须放在 decorateRows / renderLayersBar 之后——底部条一变高，列表视口会缩，
@@ -670,82 +680,205 @@ export class LayerPanel {
     }
   }
 
-  /** “线”父级：骨架 → 皮肤层 / 动画。展开与显隐都不改图层结构。 */
-  private lineTreeOpen = false;
+  /** 骨架展开的皮肤/动画子行（按骨架 id 记，跨层保留展开态） */
   private openLineIds = new Set<string>();
 
-  private renderLineTree(): void {
+  /** 图层展开区里的「线」父行：一个线 = 骨架 + 若干皮肤 + 若干动画，
+   *  父行只管整条线的显隐/归属/入本场；▸ 展开后骨架本体、皮肤、动画都是它的子层。 */
+  private renderSkeletonRow(container: HTMLElement, sk: RouteSkeleton, layerId: string): void {
     const studio = routeStudioOf(this.host.plugin.settings);
-    const el = this.host.layersEl.createDiv({ cls: "fy-line-tree" });
-    const setDrag = (node: HTMLElement, keys: string[]) => {
-      if (!keys.length) return;
-      node.draggable = true;
-      node.ondragstart = (ev) => {
-        try {
-          ev.dataTransfer?.setData("application/x-fangyu-lines", JSON.stringify({ keys }));
-          ev.dataTransfer?.setData("text/plain", keys[0] || "");
-          if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copy";
-        } catch { /* 合成拖拽时没有 dataTransfer */ }
-      };
+    const skins = studio.skins[sk.id] ?? [];
+    const anims = studio.anims[sk.id] ?? [];
+    const id = skeletonKey(sk.id);
+    const row = container.createDiv({ cls: "fy-layer-item fy-sk-row" });
+    row.toggleClass("is-on", studio.activeSkeleton === sk.id);
+    row.toggleClass("is-sel", this.host.panelSelIds.has(id));
+    row.dataset.id = id;
+    row.dataset.search = `${sk.name} ${sk.fromId} ${sk.toId}`.toLowerCase();
+    row.draggable = true;
+    // 眼 = 整条线显隐（皮肤层 on 总开关；图层自己的眼睛管整层）
+    const eye = row.createEl("button", { cls: "fy-eye fy-icon-btn" });
+    setIcon(eye, skins.some((l) => l.on) ? "eye" : "eye-off");
+    eye.title = "显示/隐藏这条线（整条线的总开关）";
+    eye.onclick = (ev) => { ev.stopPropagation(); this.toggleLineVisible(sk.id); };
+    // 缩略图：按该骨架的预设曲线画一条小样
+    const thumb = row.createSpan({ cls: "fy-thumb" });
+    const preset = studio.customPresets.find((p) => p.id === sk.presetId)
+      ?? [{ id: "straight", curve: "line" }, { id: "poly", curve: "poly" }, { id: "smooth", curve: "smooth" }, { id: "ribbon", curve: "smooth" }].find((p) => p.id === sk.presetId);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 26 16");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const d = preset?.curve === "line" ? "M3 13L23 3"
+      : preset?.curve === "poly" ? "M3 13L11 9L17 10L23 3"
+      : "M3 13 C 10 12, 14 5, 23 3";
+    path.setAttribute("d", d);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", skins.find((l) => l.on)?.color ?? "#1b3fa0");
+    path.setAttribute("stroke-width", "1.6");
+    svg.appendChild(path);
+    thumb.appendChild(svg);
+    this.makeCaret(row, this.openLineIds.has(sk.id), "展开这条线：骨架 / 皮肤 / 动画", () => {
+      if (this.openLineIds.has(sk.id)) this.openLineIds.delete(sk.id);
+      else this.openLineIds.add(sk.id);
+    });
+    const studioIdx = studio.skeletons.findIndex((s) => s.id === sk.id);
+    const nameEl = row.createSpan({
+      cls: "fy-layer-item-name",
+      text: this.host.plugin.settings.lineNumbering === true ? `${studioIdx + 1}. ${sk.name}` : sk.name,
+    });
+    nameEl.title = "双击到「绘制」面板编辑这条线";
+    nameEl.ondblclick = (ev) => { ev.stopPropagation(); this.focusSkeleton(sk.id); };
+    row.createSpan({ cls: "fy-n", text: `${skins.length}皮肤 · ${anims.length}动画` });
+    // 父行右侧直接放「入本场」，与线组整组拖拽等价，不必每次拖
+    this.lineParentShowButton(row, sk);
+    row.onclick = (ev) => {
+      if (this.panelMultiMaybe(ev, id)) return;
+      this.focusSkeleton(sk.id);
     };
-    const root = el.createDiv({ cls: "fy-line-root" });
-    root.createSpan({ cls: "fy-line-caret", text: this.lineTreeOpen ? "▾" : "▸" });
-    root.createSpan({ cls: "fy-line-title", text: "线" });
-    root.createSpan({ cls: "fy-line-count", text: `${studio.skeletons.length} 条骨架` });
-    root.onclick = () => { this.lineTreeOpen = !this.lineTreeOpen; this.renderLayers(); };
-    // 拖「线」= 整组复制：骨架 + 皮肤 + 动画一起进本场
-    setDrag(root, studio.skeletons.flatMap((s) => routeMaterialKeysOf(studio, s)));
-    if (!this.lineTreeOpen) return;
-    if (!studio.skeletons.length) {
-      el.createDiv({ cls: "fy-muted fy-line-empty", text: "还没有骨架：右侧「路线 → 绘制」里画一条" });
-      return;
+    this.wireSkeletonDrag(row, sk, layerId);
+    row.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      const menu = new Menu();
+      menu.addItem((mi) => mi.setTitle("播放此线").setIcon("play").onClick(() => this.host.playRoute(`sk:${sk.id}`)));
+      if (this.host.routePlay?.lineKey === skeletonKey(sk.id)) {
+        menu.addItem((mi) => mi.setTitle("停止播放").setIcon("square").onClick(() => this.host.stopLegacyPlay()));
+      }
+      menu.addItem((mi) => mi.setTitle("在绘制面板编辑").setIcon("pencil").onClick(() => this.focusSkeleton(sk.id)));
+      menu.addItem((mi) =>
+        mi.setTitle("发送至图层…").setIcon("corner-down-right").onClick(() => {
+          const m = new Menu();
+          this.sendToLayerMenu(m, false, (name) => {
+            const target = this.host.plugin.settings.layers.find((x) => x.name === name);
+            if (target && target.id !== layerId) this.moveSkeletonToLayer(sk, target.id);
+            else if (!name) this.moveSkeletonToLayer(sk, "");
+          });
+          m.showAtMouseEvent(ev);
+        })
+      );
+      menu.addSeparator();
+      menu.addItem((mi) =>
+        mi.setTitle("删除这条线（可撤销）").setIcon("trash-2").onClick(() => this.deleteSkeleton(sk))
+      );
+      menu.showAtMouseEvent(ev);
+    };
+    if (!this.openLineIds.has(sk.id)) return;
+    // 子层 1/3：骨架本体（几何）——点开到绘制面板编辑，拖进演出谱面写 sk: key
+    const skChild = container.createDiv({ cls: "fy-layer-item fy-line-child fy-line-sk-child" });
+    skChild.createSpan({ cls: "fy-nowhere-dot", text: "◇" });
+    skChild.createSpan({ cls: "fy-layer-item-name", text: "骨架" });
+    skChild.createSpan({ cls: "fy-n", text: `${sk.points.length}点${sk.viaIds.length ? ` · 途经${sk.viaIds.length}` : ""}` });
+    this.wireMaterialDrag(skChild, [skeletonKey(sk.id)]);
+    skChild.onclick = (ev) => { ev.stopPropagation(); this.focusSkeleton(sk.id); };
+    skChild.title = "线的几何本体：点开到「绘制」面板编辑；拖进演出谱面加入本场";
+    // 子层 2/3：皮肤
+    for (const layer of skins) {
+      const child = container.createDiv({ cls: "fy-layer-item fy-line-child" });
+      const le = child.createEl("button", { cls: "fy-eye fy-icon-btn" });
+      setIcon(le, layer.on ? "eye" : "eye-off");
+      le.title = "显示/隐藏这个皮肤层";
+      le.onclick = (ev) => { ev.stopPropagation(); this.toggleSkinVisible(sk.id, layer.id); };
+      const dot = child.createSpan({ cls: "fy-line-dot" });
+      dot.style.background = layer.color;
+      child.createSpan({ cls: "fy-layer-item-name", text: `皮肤 · ${layer.name}` });
+      child.createSpan({ cls: "fy-n", text: `${layer.width}px` });
+      this.wireMaterialDrag(child, [skinKey(sk.id, layer.id)]);
+      this.lineShowButton(child, sk.id, layer.id, "skin");
     }
-    for (const [skIndex, sk] of studio.skeletons.entries()) {
-      const skins = studio.skins[sk.id] ?? [];
-      const anims = studio.anims[sk.id] ?? [];
-      const row = el.createDiv({ cls: "fy-line-node" });
-      row.toggleClass("is-on", studio.activeSkeleton === sk.id);
-      const eye = row.createEl("button", {
-        cls: "fy-line-eye",
-        text: skins.some((l) => l.on) ? "◉" : "○",
-        attr: { "aria-label": "显示或隐藏这条线" },
-      });
-      eye.onclick = (ev) => { ev.stopPropagation(); this.toggleLineVisible(sk.id); };
-      const caret = row.createSpan({ cls: "fy-line-caret", text: this.openLineIds.has(sk.id) ? "▾" : "▸" });
-      caret.onclick = (ev) => {
-        ev.stopPropagation();
-        if (this.openLineIds.has(sk.id)) this.openLineIds.delete(sk.id);
-        else this.openLineIds.add(sk.id);
-        this.renderLayers();
-      };
-      row.createSpan({
-        cls: "fy-line-name",
-        text: this.host.plugin.settings.lineNumbering === true ? `${skIndex + 1}. ${sk.name}` : sk.name,
-      });
-      row.createSpan({ cls: "fy-line-meta", text: `${skins.length} 皮肤 · ${anims.length} 动画` });
-      row.onclick = () => this.focusSkeleton(sk.id);
-      // 拖骨架行 = 只带骨架本身（不带皮肤/动画）
-      setDrag(row, [skeletonKey(sk.id)]);
-      if (!this.openLineIds.has(sk.id)) continue;
+    // 子层 3/3：动画
+    for (const a of anims) {
+      const child = container.createDiv({ cls: "fy-layer-item fy-line-child" });
+      child.createSpan({ cls: "fy-nowhere-dot", text: "·" });
+      child.createSpan({ cls: "fy-layer-item-name", text: `${a.mode === "travel" ? "点沿线走" : "线生长"} ${a.from}–${a.to}` });
+      child.createSpan({ cls: "fy-n", text: "动画" });
+      this.wireMaterialDrag(child, [animKey(sk.id, a.id)]);
+      this.lineShowButton(child, sk.id, a.id, "anim");
+    }
+  }
 
-      for (const layer of skins) {
-        const child = el.createDiv({ cls: "fy-line-child" });
-        const le = child.createEl("button", { cls: "fy-line-eye", text: layer.on ? "◉" : "○" });
-        le.onclick = (ev) => { ev.stopPropagation(); this.toggleSkinVisible(sk.id, layer.id); };
-        const dot = child.createSpan({ cls: "fy-line-dot" });
-        dot.style.background = layer.color;
-        child.createSpan({ text: `皮肤 · ${layer.name}` });
-        setDrag(child, [skinKey(sk.id, layer.id)]);
-        this.lineShowButton(child, sk.id, layer.id, "skin");
-      }
-      for (const a of anims) {
-        const child = el.createDiv({ cls: "fy-line-child" });
-        child.createSpan({ cls: "fy-line-caret", text: "·" });
-        child.createSpan({ text: `动画 · ${a.mode === "travel" ? "点沿线走" : "线生长"} ${a.from}–${a.to}` });
-        setDrag(child, [animKey(sk.id, a.id)]);
-        this.lineShowButton(child, sk.id, a.id, "anim");
-      }
-    }
+  /** 骨架行拖拽：层内排序写 stackOrder；跨层改 sk.layerId；拖进演出谱面给 sk: key。 */
+  private wireSkeletonDrag(row: HTMLElement, sk: RouteSkeleton, layerId: string): void {
+    const id = skeletonKey(sk.id);
+    row.ondragstart = (ev) => {
+      this.dragRow = { kind: 2, id, layerName: layerId, label: sk.name, ids: [id] };
+      try {
+        ev.dataTransfer?.setData("text/plain", id);
+        ev.dataTransfer?.setData("application/x-fangyu-material", `sk:${sk.id}`);
+        ev.dataTransfer?.setData("application/x-fangyu-lines", JSON.stringify({ keys: routeMaterialKeysOf(routeStudioOf(this.host.plugin.settings), sk) }));
+        if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copyMove";
+      } catch { /* 合成拖拽没有 dataTransfer */ }
+      row.addClass("is-dragging");
+    };
+    row.ondragend = () => { row.removeClass("is-dragging"); this.dragRow = null; this.clearDropMarks(); };
+    row.ondragover = (ev) => {
+      if (!this.dragRow || this.dragRow.id === id) return;
+      ev.preventDefault();
+      const r = row.getBoundingClientRect();
+      const after = ev.clientY - r.top > r.height / 2;
+      this.clearDropMarks();
+      row.addClass(after ? "is-drop-after" : "is-drop-before");
+      this.showDropLine(row, after);
+    };
+    row.ondrop = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const drag = this.dragRow;
+      this.clearDropMarks();
+      if (!drag || drag.id === id) return;
+      const r = row.getBoundingClientRect();
+      this.dropRowOn(drag, layerId, ev.clientY - r.top > r.height / 2, id);
+    };
+  }
+
+  /** 皮肤/动画子行只拖进演出谱面，不参与层内排序。 */
+  private wireMaterialDrag(node: HTMLElement, keys: string[]): void {
+    node.draggable = true;
+    node.ondragstart = (ev) => {
+      try {
+        ev.dataTransfer?.setData("application/x-fangyu-lines", JSON.stringify({ keys }));
+        ev.dataTransfer?.setData("text/plain", keys[0] || "");
+        if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copy";
+      } catch { /* 合成拖拽没有 dataTransfer */ }
+    };
+  }
+
+  private moveSkeletonToLayer(sk: RouteSkeleton, layerId: string): void {
+    const studio = routeStudioOf(this.host.plugin.settings);
+    const before = cloneStudio(studio);
+    const target = studio.skeletons.find((s) => s.id === sk.id);
+    if (!target || target.layerId === layerId) return;
+    target.layerId = layerId || undefined;
+    const after = cloneStudio(studio);
+    void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
+    this.host.pushOp(`移动骨架「${sk.name}」→ ${layerId ? this.host.plugin.settings.layers.find((l) => l.id === layerId)?.name ?? "图层" : "未收纳"}`,
+      () => this.restoreLineStudio(before), () => this.restoreLineStudio(after));
+    this.renderLayers();
+  }
+
+  private deleteSkeleton(sk: RouteSkeleton): void {
+    const studio = routeStudioOf(this.host.plugin.settings);
+    const before = cloneStudio(studio);
+    studio.skeletons = studio.skeletons.filter((s) => s.id !== sk.id);
+    delete studio.skins[sk.id];
+    delete studio.anims[sk.id];
+    const after = cloneStudio(studio);
+    void this.host.plugin.saveData(studioForSave(this.host.plugin.settings));
+    this.host.pushOp(`删除骨架「${sk.name}」`, () => this.restoreLineStudio(before), () => this.restoreLineStudio(after));
+    this.renderLayers();
+  }
+
+  /** 「线」父行右侧的入/出本场：整条线（骨架/皮肤/动画）作为一个素材组加入。 */
+  private lineParentShowButton(parent: HTMLElement, sk: RouteSkeleton): void {
+    const show = this.host.plugin.settings.activeScene;
+    const keys = new Set((show ? this.host.plugin.showLanesOf(show) : null)?.flat() ?? []);
+    const key = skeletonKey(sk.id);
+    const on = keys.has(key);
+    const b = parent.createEl("button", { cls: "fy-btn fy-btn-mini fy-line-show" + (on ? " is-primary" : ""), text: on ? "出本场" : "入本场" });
+    b.title = "把整条线加入/移出正在点亮的演出（也可直接拖到演出谱面）";
+    b.disabled = !show;
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      void this.host.plugin.toggleShowMaterial(key, !on).then((ok) => { if (ok) this.renderLayers(); });
+    };
   }
 
   /** 子项右侧的「入/出」：只把这一层/这一段加入或移出当前演出。 */
@@ -944,11 +1077,10 @@ export class LayerPanel {
     this.updateFocusBtn();
   }
 
-  /** 地图上选中标点 → 面板展开到它所在的那一行（真实层 / 未收纳），并高亮。
-   *  没有归属层时展开「未收纳标点」；条目超过 60 条上限时退而把栈头滚出来。 */
+  /** 地图上选中标点 → 面板展开到它所在的那一行（真实层 / 未收纳汇总），并高亮。 */
   revealPlaceRow(p: Place, layerId: string | null) {
     if (layerId) this.openLayerIds.add(layerId);
-    else this.openLayerIds.add("__loosePts");
+    else this.openLayerIds.add("__looseAll");
     this.host.panelSelIds.clear();
     this.host.panelSelIds.add(p.id);
     this.host.focusLayerScroll = true;
@@ -1227,7 +1359,7 @@ export class LayerPanel {
       .filter(Boolean);
   }
 
-  /** 某一层的栈条目（与 drawStack 同源：显式 stackOrder 优先，缺省 legacy 秩）。
+  /** 某一层的栈条目（与 drawStack 同源：显式 stackOrder 优先、缺省 legacy 秩）。
    *  面板显示与拖拽落点计算共用同一份秩——「所见即所叠」的锚点。 */
   stackItemsOf(layerName: string, layerPlaces: Place[], drawOrder: FangyuRoute[]) {
     const so = this.host.plugin.settings.stackOrder ?? {};
@@ -1238,6 +1370,56 @@ export class LayerPanel {
       (r, i) => so[r.path] ?? i,
       (pp, i) => so[pp.id] ?? MARKER_BASE + (placeIdx.get(pp.id) ?? i)
     );
+  }
+
+  /** 图层展开区的全部成员 = 四类来源 + 骨架，按 path/id 去重。
+   *  标点/路线沿用 stackItemsOf 的 z 秩（与地图叠序同源）；骨架排在标点之后、
+   *  路线之前（z = MARKER_BASE - 1），绘制顺序上仍是标点压在最上。
+   *  骨架归属读 sk.layerId，不靠 fromId 反查——fromId 换层不会自动改归属，
+   *  与「拖行改归属」写入的是同一个字段。 */
+  allLayerItems(l: DockLayer): LayerItem[] {
+    const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === l.id);
+    const routes = this.host.routesForDraw(this.host.routesInGroup(l.name));
+    const base = this.stackItemsOf(l.name, layerPlaces, routes) as Array<{ kind: 0 | 1; ref: FangyuRoute | Place; z: number }>;
+    const out: LayerItem[] = base.map((it) =>
+      it.kind === 0 ? { kind: 0, ref: it.ref as FangyuRoute, z: it.z } : { kind: 1, ref: it.ref as Place, z: it.z }
+    );
+    const studio = routeStudioOf(this.host.plugin.settings);
+    for (const sk of studio.skeletons) {
+      if (sk.layerId !== l.id) continue;
+      out.push({ kind: 2, ref: sk, z: (this.host.plugin.settings.stackOrder?.[skeletonKey(sk.id)] ?? MARKER_BASE - 1) });
+    }
+    return out;
+  }
+
+  /** 未收纳那一堆：三类无主对象也走同一条 z 秩序（不按类型分组）。
+   *  与 allLayerItems 同构，只是归属判据反过来。 */
+  looseItems(): LayerItem[] {
+    const s = this.host.plugin.settings;
+    const pts = this.host.plugin.index.places.filter((p) => !this.host.placeLayer.has(p.id));
+    const routes = this.host.routesForDraw(
+      this.host.plugin.index.routes.filter((r) => !r.layer || !s.layers.some((l) => l.name === r.layer))
+    );
+    const base = this.stackItemsOf("", pts, routes) as Array<{ kind: 0 | 1; ref: FangyuRoute | Place; z: number }>;
+    const out: LayerItem[] = base.map((it) =>
+      it.kind === 0 ? { kind: 0, ref: it.ref as FangyuRoute, z: it.z } : { kind: 1, ref: it.ref as Place, z: it.z }
+    );
+    for (const sk of routeStudioOf(s).skeletons) {
+      if (sk.layerId && s.layers.some((l) => l.id === sk.layerId)) continue;
+      out.push({ kind: 2, ref: sk, z: (s.stackOrder?.[skeletonKey(sk.id)] ?? MARKER_BASE - 1) });
+    }
+    return out;
+  }
+
+  /** 一条栈的渲染：z 降序（栈顶在上），连续的骨架前面挂「线 · n」小标题。
+   *  排版规则本身在 stackPlan.ts（纯函数，可单测）：分组是排序的结果，不是容器。 */
+  renderStackItems(content: HTMLElement, items: LayerItem[], layerName: string, layerId: string) {
+    for (const row of planStackRows(items)) {
+      if (row.header) content.createDiv({ cls: "fy-layer-item fy-group-hint", text: row.header });
+      const it = row.item;
+      if (it.kind === 2) this.renderSkeletonRow(content, it.ref as RouteSkeleton, layerId);
+      else this.renderStackChild(content, it.kind, it.ref, it.z, layerName);
+    }
   }
 
   /** 路线缩略图：按站点真实经纬度画形状，等比缩放到 26×16 的小框里。
@@ -1306,6 +1488,7 @@ export class LayerPanel {
     pr.toggleClass("is-off", rowHidden);
     pr.toggleClass("is-sel", this.host.panelSelIds.has(id));
     pr.dataset.id = id;
+    pr.dataset.search = `${route ? route.name : place!.label || place!.title} ${route ? route.path : place!.title}`.toLowerCase();
     pr.draggable = true;
     const eye = pr.createEl("button", { cls: "fy-eye fy-icon-btn" });
     setIcon(eye, rowHidden ? "eye-off" : "eye");
@@ -1416,8 +1599,10 @@ export class LayerPanel {
             if (this.dragStopIdx == null || this.dragStopIdx === si) return;
             ev.preventDefault();
             const r = stRow.getBoundingClientRect();
+            const after = ev.clientY - r.top > r.height / 2;
             this.clearDropMarks();
-            stRow.addClass(ev.clientY - r.top > r.height / 2 ? "is-drop-after" : "is-drop-before");
+            stRow.addClass(after ? "is-drop-after" : "is-drop-before");
+            this.showDropLine(stRow, after);
           };
           stRow.ondrop = (ev) => {
             ev.preventDefault();
@@ -1494,7 +1679,9 @@ export class LayerPanel {
           ? spans.map((s) => this.fmtSpanSlash(s.start, s.end)).join("；")
           : this.fmtSpanSlash(pp.start, pp.end);
         const span = pr.createSpan({ cls: "fy-n", text: spanTxt });
-        span.title = `存在区间：${spanTxt}（笔记的「存在:」字段${spans ? "，多段生命" : ""}）`;
+        // B1：今年落在这个点的存在区间里就亮蓝；没定年份或没写区间保持常态
+        span.toggleClass("is-now", this.host.year != null && aliveInTimeline(pp, this.host.year));
+        span.title = `存在区间：${spanTxt}（笔记的「存在:」字段${spans ? "，多段生命" : ""}）${span.hasClass("is-now") ? " · 今年存在" : ""}`;
       }
       // 单击 = 只选中（与地图点标记同一条路径）；双击行空白才飞过去（与「聚焦」同一规则）
       pr.onclick = (ev) => {
@@ -1572,24 +1759,32 @@ export class LayerPanel {
       this.clearDropMarks();
       if (!drag || drag.id === id) return;
       const r = pr.getBoundingClientRect();
-      this.dropRowOn(drag, z, layerName, ev.clientY - r.top > r.height / 2, id);
+      this.dropRowOn(drag, layerName, ev.clientY - r.top > r.height / 2, id);
     };
   }
 
   /** 行落点：与目标行的显示邻域取 z 中点写 stackOrder；跨组顺带改归属。
-   *  面板显示序 = z 降序，落下位置换算回画序的邻域再取中点。 */
+   *  面板显示序 = z 降序（标点/路线/骨架共用一条秩序），落下位置按**同一份**列表算邻域。 */
   dropRowOn(
-    drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] },
-    targetZ: number,
+    drag: { kind: 0 | 1 | 2; id: string; layerName: string; label: string; ids: string[] },
     targetLayerName: string,
     after: boolean,
     targetId: string
   ) {
-    if (!targetLayerName && drag.kind === 1) return; // 未挂靠组只收路线
-    const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === targetLayerName);
-    const disp = this.stackItemsOf(targetLayerName, layerPlaces, this.host.routesForDraw(this.host.routesInGroup(targetLayerName))).slice().reverse();
-    const ti = disp.findIndex((it) => (it.kind === 0 ? (it.ref as FangyuRoute).path : (it.ref as Place).id) === targetId);
+    if (!targetLayerName && drag.kind === 1) return; // 未挂靠组只收路线/骨架
+    // ⚠ 这里拿到的是「层名」（成员行传 name）或「层 id」（骨架行传 id），两种都要认。
+    // 早先只比 `l.id === targetLayerName`，成员拖动时永远匹配不到层 → disp 为空 →
+    // ti < 0 直接 return，表现就是「影子跟着走，松手没反应」（2026-12-03 定位）。
+    const target = findLayerByRef(this.host.plugin.settings.layers, targetLayerName);
+    const disp = (target ? this.allLayerItems(target) : this.looseItems()).slice().sort((a, b) => b.z - a.z);
+    const ti = disp.findIndex((it) =>
+      it.kind === 0 ? (it.ref as FangyuRoute).path === targetId
+      : it.kind === 1 ? (it.ref as Place).id === targetId
+      : skeletonKey((it.ref as RouteSkeleton).id) === targetId
+    );
     if (ti < 0) return;
+    // 落点 z：面板从上往下 = z 从大到小，所以「落在上面」取上邻与目标的中点，
+    // 「落在下面」取下邻与目标的中点；到了两端就 ±1 出头。
     let z: number;
     if (!after) {
       const above = disp[ti - 1];
@@ -1597,6 +1792,30 @@ export class LayerPanel {
     } else {
       const below = disp[ti + 1];
       z = below ? (disp[ti].z + below.z) / 2 : disp[disp.length - 1].z - 1;
+    }
+    if (drag.kind === 2) {
+      // 骨架：跨层改 layerId，层内排序写 stackOrder（与标点/路线同一个秩空间）
+      const skId = drag.id.startsWith("sk:") ? drag.id.slice(3) : drag.id;
+      const studio = routeStudioOf(this.host.plugin.settings);
+      const sk = studio.skeletons.find((s) => s.id === skId);
+      if (!sk) return;
+      const before = cloneStudio(studio);
+      const snapBefore = this.host.settingsSnap();
+      const moved = !!target && sk.layerId !== target.id;
+      if (moved) sk.layerId = target!.id;
+      const so = (this.host.plugin.settings.stackOrder ??= {});
+      so[drag.id] = z;
+      const afterSnap = cloneStudio(studio);
+      const snapAfter = this.host.settingsSnap();
+      void this.host.plugin.saveSettings();
+      this.host.pushOp(
+        `移动骨架「${sk.name}」${moved ? ` → ${target!.name}` : ""}`,
+        async () => { this.host.restoreSettingsSnap(snapBefore); this.restoreLineStudio(before); },
+        async () => { this.host.restoreSettingsSnap(snapAfter); this.restoreLineStudio(afterSnap); }
+      );
+      this.renderLayers();
+      this.host.invalidate();
+      return;
     }
     void this.moveRowsToGroup(drag, targetLayerName);
     const snapBefore = this.host.settingsSnap();
@@ -1609,14 +1828,37 @@ export class LayerPanel {
     this.host.invalidate();
   }
 
-  /** 行落进组头：进该组栈顶（z = 组内最高 + 1；空组 = 标点基线） */
-  dropRowIntoGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
+  /** 行落进组头：进该组栈顶（z = 组内最高 + 1；空组 = 标点基线）。
+   *  骨架与标点/路线共用一条秩序，所以「栈顶」要把骨架的 z 也算进来。 */
+  dropRowIntoGroup(drag: { kind: 0 | 1 | 2; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
     if (!layerName && drag.kind === 1) return;
+    const target = this.host.plugin.settings.layers.find((l) => l.name === layerName);
+    const items = target ? this.allLayerItems(target) : this.looseItems();
+    const top = items.length ? Math.max(...items.map((it) => it.z)) : MARKER_BASE - 1;
+    if (drag.kind === 2) {
+      const studio = routeStudioOf(this.host.plugin.settings);
+      const skId = drag.id.startsWith("sk:") ? drag.id.slice(3) : drag.id;
+      const sk = studio.skeletons.find((s) => s.id === skId);
+      if (!sk) return;
+      const before = cloneStudio(studio);
+      const snapBefore = this.host.settingsSnap();
+      sk.layerId = target ? target.id : undefined;
+      const so = (this.host.plugin.settings.stackOrder ??= {});
+      so[drag.id] = top + 1;
+      const afterSnap = cloneStudio(studio);
+      const snapAfter = this.host.settingsSnap();
+      void this.host.plugin.saveSettings();
+      this.host.pushOp(
+        `移动骨架「${sk.name}」→ ${target?.name ?? "未收纳"}`,
+        async () => { this.host.restoreSettingsSnap(snapBefore); this.restoreLineStudio(before); },
+        async () => { this.host.restoreSettingsSnap(snapAfter); this.restoreLineStudio(afterSnap); }
+      );
+      this.renderLayers();
+      this.host.invalidate();
+      return;
+    }
     const snapBefore = this.host.settingsSnap();
     void this.moveRowsToGroup(drag, layerName);
-    const layerPlaces = this.host.plugin.index.places.filter((pp) => this.host.placeLayer.get(pp.id) === layerName);
-    const items = this.stackItemsOf(layerName, layerPlaces, this.host.routesForDraw(this.host.routesInGroup(layerName)));
-    const top = items.length ? Math.max(...items.map((it) => it.z)) : MARKER_BASE - 1;
     const so = (this.host.plugin.settings.stackOrder ??= {});
     for (const mid of drag.ids) so[mid] = top + 1;
     const snapAfter = this.host.settingsSnap();
@@ -1627,7 +1869,8 @@ export class LayerPanel {
   }
 
   /** 跨组拖的归属半边：路线写笔记「挂靠」，标点走成员表手术（选集内逐个） */
-  async moveRowsToGroup(drag: { kind: 0 | 1; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
+  async moveRowsToGroup(drag: { kind: 0 | 1 | 2; id: string; layerName: string; label: string; ids: string[] }, layerName: string) {
+    if (drag.kind === 2) return; // 骨架归属在 dropRowOn / dropRowIntoGroup 单独处理
     const writes: string[] = [];
     for (const mid of drag.ids) {
       if (mid === drag.id && drag.ids.length > 1) continue; // 目标行自己最后统一处理
@@ -1658,33 +1901,81 @@ export class LayerPanel {
   }
 
   /** 搜索过滤：只切行的 display，不重建 DOM（输入框不会失焦）。
-   *  「未收纳」是虚拟行，搜索时一并收起。 */
+   *  一个框同时搜**层名**和**层内成员**：层名命中 → 整层原样显示；
+   *  只有成员命中 → 展开该层并只留命中的成员（2026-12-03 用户要求合并两个搜索框）。 */
   applyLayerFilter() {
     const q = this.layerFilter.trim().toLowerCase();
     let shown = 0;
     const listEl = this.host.layersEl;
-    // 展开组的内容块是行的**兄弟**：行被过滤掉时内容必须一起藏，
-    // 否则筛剩 1 行仍然溢出、竖轨收不掉
-    const setRow = (row: HTMLElement, on: boolean) => {
-      row.style.display = on ? "" : "none";
-      const next = row.nextElementSibling as HTMLElement | null;
-      if (next && next.parentElement === listEl && next.classList.contains("fy-layer-content"))
-        next.style.display = on ? "" : "none";
+
+    /** 成员行按关键词过滤；返回是否有命中。分组小标题跟着自己的组员显隐。 */
+    const filterMembers = (content: HTMLElement, keepAll: boolean): boolean => {
+      let any = false;
+      for (const el of Array.from(content.querySelectorAll<HTMLElement>(".fy-layer-item"))) {
+        // 空层提示、分组标题不参与匹配
+        if (el.classList.contains("fy-layer-item-more") || el.classList.contains("fy-group-hint")) continue;
+        const hit = keepAll || (el.dataset.search ?? "").includes(q);
+        el.style.display = hit ? "" : "none";
+        if (hit) any = true;
+      }
+      for (const hint of Array.from(content.querySelectorAll<HTMLElement>(".fy-group-hint"))) {
+        if (keepAll) { hint.style.display = ""; continue; }
+        let n = hint.nextElementSibling as HTMLElement | null;
+        let groupHit = false;
+        while (n && !n.classList.contains("fy-group-hint")) {
+          if (n.classList.contains("fy-layer-item") && n.style.display !== "none") groupHit = true;
+          n = n.nextElementSibling as HTMLElement | null;
+        }
+        hint.style.display = groupHit ? "" : "none";
+      }
+      return any;
     };
+
     listEl?.querySelectorAll<HTMLElement>(".fy-layer-row").forEach((row) => {
+      const content = row.nextElementSibling as HTMLElement | null;
+      const hasContent = !!content && content.parentElement === listEl && content.classList.contains("fy-layer-content");
+      const showRow = (on: boolean) => {
+        row.style.display = on ? "" : "none";
+        if (hasContent) content!.style.display = on ? "" : "none";
+      };
+
+      // 虚拟行（未收纳）：只按成员匹配
       if (row.classList.contains("is-unowned")) {
-        setRow(row, !q);
+        if (!q) { showRow(true); if (hasContent) filterMembers(content!, true); return; }
+        const any = hasContent && filterMembers(content!, false);
+        showRow(any);
+        if (any) shown++;
         return;
       }
-      const hit = !q || (row.dataset.name || "").includes(q);
-      setRow(row, hit);
-      if (hit) shown++;
+
+      if (!q) {
+        showRow(true);
+        if (hasContent) filterMembers(content!, true);
+        shown++;
+        return;
+      }
+
+      const nameHit = (row.dataset.name || "").toLowerCase().includes(q);
+      if (nameHit) {
+        // 层名命中：整层原样（成员不筛）
+        showRow(true);
+        if (hasContent) filterMembers(content!, true);
+        shown++;
+        return;
+      }
+      // 层名没中：看层内成员
+      const memberHit = hasContent && filterMembers(content!, false);
+      showRow(memberHit);
+      if (memberHit) shown++;
     });
-    if (this.layersNoMatchEl) this.layersNoMatchEl.style.display = q && shown === 0 ? "" : "none";
+    if (this.layersNoMatchEl) {
+      this.layersNoMatchEl.setText(q ? "没有匹配的图层或成员" : "没有匹配的图层");
+      this.layersNoMatchEl.style.display = q && shown === 0 ? "" : "none";
+    }
     syncScrollRail(listEl);
   }
 
-  /** 当前过滤下可见的层行（虚拟行不算命中，它没有层名可匹配） */
+  /** 当前过滤下有结果的层行（虚拟行不算跳转目标，它没有层名可匹配） */
   private layerHitRows(): HTMLElement[] {
     const q = this.layerFilter.trim().toLowerCase();
     if (!q) return [];
@@ -1717,6 +2008,118 @@ export class LayerPanel {
     this.host.layersEl?.querySelectorAll(".is-drop-before, .is-drop-after").forEach((n) => {
       n.classList.remove("is-drop-before", "is-drop-after");
     });
+    this.dropLineEl?.removeClass("is-on");
+  }
+
+  /** 落位线：在目标行的上/下边缘画一条贯穿面板的实线（2026-12-03 用户要求）。
+   *  行高 48px、行边框又细，只靠行上的 inset 影子在行间缝隙里根本看不见。
+   *  线是 `.fy-layers` 的绝对定位子元素，坐标换算成「内容坐标」后随内容一起滚。 */
+  private showDropLine(row: HTMLElement, after: boolean) {
+    const el = this.host.layersEl;
+    if (!el) return;
+    let line = this.dropLineEl;
+    if (!line || !line.isConnected) {
+      line = el.createDiv({ cls: "fy-drop-line" });
+      this.dropLineEl = line;
+    }
+    const rr = row.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    const y = rr.top - er.top + el.scrollTop + (after ? rr.height : 0);
+    line.style.top = `${Math.round(y)}px`;
+    line.addClass("is-on");
+  }
+
+  /** 列表根节点上的拖拽杂活（跨渲染复用同一个元素，只挂一次）：
+   *  ① 记下指针 y，供贴边自动滚动用；
+   *  ② 空白处 / 展开区 / 行间缝隙也认落点——吸附到最近的一行，再把 drop 事件
+   *     转投给那一行自己的处理器（落点逻辑只维护一份，不复制粘贴）；
+   *  ③ 贴到列表上下边缘时自动滚动。 */
+  wireListDrag() {
+    const el = this.host.layersEl;
+    if (!el || this.wiredListEl === el) return;
+    this.wiredListEl = el;
+    el.addEventListener("dragover", (ev) => {
+      this.dragY = ev.clientY;
+      if (!this.dragRow && !this.dragLayerId) return;
+      this.startDragAutoScroll();
+      // 行自己会处理（它已经 preventDefault 并画了落点），别抢
+      const t = ev.target as HTMLElement | null;
+      if (t?.closest(".fy-layer-row, .fy-layer-item[data-id]")) return;
+      const row = this.nearestDropRow(ev.clientY);
+      if (!row) return;
+      ev.preventDefault();
+      this.clearDropMarks();
+      const r = row.getBoundingClientRect();
+      const after = ev.clientY - r.top > r.height / 2;
+      row.addClass(after ? "is-drop-after" : "is-drop-before");
+      this.showDropLine(row, after);
+    });
+    el.addEventListener("drop", (ev) => {
+      this.stopDragAutoScroll();
+      const t = ev.target as HTMLElement | null;
+      if (t?.closest(".fy-layer-row, .fy-layer-item[data-id]")) return;
+      const row = this.nearestDropRow(ev.clientY);
+      if (!row) return;
+      ev.preventDefault();
+      this.clearDropMarks();
+      // 合成一个 drop 丢给最近的行：它的处理器读的是实例上的 dragRow/dragLayerId，
+      // 不依赖 dataTransfer，所以合成事件能原样走完整条落点逻辑。
+      row.dispatchEvent(new DragEvent("drop", {
+        bubbles: false, cancelable: true, clientX: ev.clientX, clientY: ev.clientY,
+      }));
+    });
+    // 拖拽结束兜底：拖拽源在 drop 后可能已被重渲染移除，dragend 不一定还会来
+    el.addEventListener("dragend", () => this.stopDragAutoScroll(), true);
+  }
+
+  /** 离指针最近的一行（层行或成员行）。行本身就是落点单位，空白处按距离吸附。
+   *  拖的是「层」时只吸附层行——把层插进别的层的成员中间没有语义。 */
+  private nearestDropRow(y: number): HTMLElement | null {
+    const el = this.host.layersEl;
+    if (!el) return null;
+    const sel = this.dragLayerId
+      ? ".fy-layer-row:not(.is-unowned)"
+      : ".fy-layer-row:not(.is-unowned), .fy-layer-item[data-id]";
+    const rows = Array.from(el.querySelectorAll<HTMLElement>(sel))
+      .filter((r) => r.offsetParent !== null && r.style.display !== "none");
+    let best: HTMLElement | null = null;
+    let bestD = Infinity;
+    for (const r of rows) {
+      const b = r.getBoundingClientRect();
+      if (y >= b.top && y <= b.bottom) return r;
+      const d = y < b.top ? b.top - y : y - b.bottom;
+      if (d < bestD) { bestD = d; best = r; }
+    }
+    return best;
+  }
+
+  /** 贴边自动滚动：只在拖拽期间跑 rAF，元素离场或文档隐藏立即停（后台不许常驻循环）。 */
+  private startDragAutoScroll() {
+    if (this.dragRaf) return;
+    const EDGE = 34;
+    const MAX = 16;
+    const tick = () => {
+      this.dragRaf = 0;
+      const el = this.host.layersEl;
+      if (!el || !el.isConnected || document.hidden) return;
+      const r = el.getBoundingClientRect();
+      const y = this.dragY;
+      let d = 0;
+      if (y < r.top + EDGE) d = -Math.min(1, Math.max(0, (r.top + EDGE - y) / EDGE));
+      else if (y > r.bottom - EDGE) d = Math.min(1, Math.max(0, (y - (r.bottom - EDGE)) / EDGE));
+      if (d) {
+        const before = el.scrollTop;
+        el.scrollTop = before + Math.sign(d) * Math.max(2, Math.round(Math.abs(d) * MAX));
+        if (el.scrollTop !== before) syncScrollRail(el);
+      }
+      this.dragRaf = requestAnimationFrame(tick);
+    };
+    this.dragRaf = requestAnimationFrame(tick);
+  }
+
+  private stopDragAutoScroll() {
+    if (this.dragRaf) cancelAnimationFrame(this.dragRaf);
+    this.dragRaf = 0;
   }
 
   /** 拖动排序：把 dragId 插到 targetId 的上/下，然后把整串 order 重写成 10 的步长。
@@ -1766,15 +2169,26 @@ export class LayerPanel {
     // ① 搜索行（刻度尺式共用组件）：按名字过滤列表。
     //    不重建 DOM——只切行的 display，输入框才不会每敲一个字就失焦
     const sf = makeSearchField(el, {
-      placeholder: "搜索图层",
+      placeholder: "搜索图层与成员",
       cls: "fy-layers-search",
       onChange: (q) => {
+        const nowActive = !!q.trim();
         this.layerFilter = q;
         this.layerHitPos = 0;
+        // 搜索态切换要重建一次：收起时内容区没渲染，成员行根本不存在，过滤无从谈起。
+        // 重建后 renderLayersTop 会 setValue 回填并再次触发本回调，那时状态已一致，不会递归。
+        if (nowActive !== this.filterWasActive) {
+          this.filterWasActive = nowActive;
+          this.renderLayers();
+          this.layerSearch?.focus();
+          return;
+        }
         this.applyLayerFilter();
         sf.report(this.layerHitCount(), this.host.plugin.settings.layers.length);
       },
       onStep: (dir) => this.stepLayerHit(sf, dir),
+      // 层只有几个，↑↓ 跳转按钮是纯噪音（2026-12-03 用户要求去掉）；键盘 ↑↓ 仍可用
+      noStep: true,
       onEscape: () => sf.input.blur(),
     });
     this.layerSearch = sf;
@@ -1828,9 +2242,8 @@ export class LayerPanel {
       return b;
     };
     mk("plus", "新建图层", () => this.host.addLayer());
-    mk("route", "连线模式：在地图上点两个标记建线（Esc 退出）；弹窗建线见属性「外观」的笔刷库", () => this.host.enterConnectMode());
     const numbering = this.host.plugin.settings.lineNumbering === true;
-    const numBtn = mk("hash", numbering ? "关闭标号：不在图上与「线」上显示序号" : "开启标号：在图上与「线」子项上显示骨架序号", () => {
+    const numBtn = mk("hash", numbering ? "关闭骨架标号：图上与图层面板不再显示骨架序号" : "开启骨架标号：在图上与图层面板的骨架行前显示序号", () => {
       this.host.plugin.settings.lineNumbering = !numbering;
       void this.host.plugin.saveData(this.host.plugin.settings);
       this.renderLayers();
@@ -1844,6 +2257,48 @@ export class LayerPanel {
     this.focusBtn = mk("crosshair", "聚焦", () => this.focusSelected());
     this.updateFocusBtn();
     mk("trash-2", "删除图层（只删层，笔记不动）", () => this.deleteLayer(this.host.selectedLayerId!), true);
+  }
+
+  /** 选中本层全部成员（标点 / 路线 / 骨架），复用现有多选集合与已展开的展开区 */
+  private selectAllLayerMembers(l: DockLayer): void {
+    const sel = this.host.panelSelIds;
+    sel.clear();
+    for (const it of this.allLayerItems(l)) {
+      const id = it.kind === 0 ? (it.ref as FangyuRoute).path
+        : it.kind === 1 ? (it.ref as Place).id
+        : skeletonKey((it.ref as RouteSkeleton).id);
+      sel.add(id);
+    }
+    this.openLayerIds.add(l.id);
+    this.renderLayers();
+    this.host.updateStatus(true);
+    new Notice(`已选中「${l.name}」的 ${sel.size} 项成员`);
+  }
+
+  /** 整层素材加入本场：一次写盘、一个撤销项（和「把骨架加入本场」同口径） */
+  private async addLayerToShow(l: DockLayer): Promise<void> {
+    const active = this.host.plugin.settings.activeScene;
+    if (!active) { new Notice("方舆：先点亮一场演出"); return; }
+    const lanes = this.host.plugin.showLanesOf(active);
+    if (!lanes) { new Notice("方舆：这一场还没有演出文件；先在演出台改一次轨道再试"); return; }
+    const studio = routeStudioOf(this.host.plugin.settings);
+    const keys: string[] = [];
+    for (const it of this.allLayerItems(l)) {
+      if (it.kind === 0) keys.push(`r:${(it.ref as FangyuRoute).path}`);
+      else if (it.kind === 1) keys.push(`p:${(it.ref as Place).id}`);
+      else keys.push(...routeMaterialKeysOf(studio, it.ref as RouteSkeleton));
+    }
+    if (!keys.length) { new Notice(`「${l.name}」没有可加入的成员`); return; }
+    const before = lanes.map((lane) => [...lane]);
+    const next = appendKeysToLanes(before, keys);
+    const added = next.flat().length - before.flat().length;
+    if (!added) { new Notice("方舆：本层素材都已经在本场里"); return; }
+    const r = await this.host.plugin.writeStoryLanes(active, next);
+    if (r !== "v1") { new Notice("方舆：写入演出文件失败"); return; }
+    this.host.plugin.pushShowUndo(`把「${l.name}」全部素材加入本场`, active, before, next);
+    this.host.refreshTracks?.();
+    this.renderLayers();
+    new Notice(`方舆：已把「${l.name}」的 ${added} 条素材加入本场`);
   }
 
   /** 批量写路线字段：等全部落盘，失败的条目汇总提示（M3） */

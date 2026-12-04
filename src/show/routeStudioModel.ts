@@ -22,15 +22,37 @@ export interface RoutePoint {
   lat: number;
 }
 
+/** 线上的站点：有顺序、有名字、可带日期与备注。
+ *  kind=place 的 placeId 指向地点笔记；coord 用内联坐标；missing 只留原文占位。 */
+export interface RouteAnchor {
+  id: string;
+  kind: "place" | "coord" | "missing";
+  name: string;
+  placeId?: string;
+  lat?: number;
+  lng?: number;
+  /** 原文日期写法（展示用） */
+  date?: string;
+  /** 解析后的世界年 */
+  year?: number | null;
+  note?: string;
+}
+
 export interface RouteSkeleton {
   id: string;
   name: string;
   presetId: string;
+  /** 挂靠图层的 id：按起点标点 fromId 所在层归属；空 = 起点未收纳（虚拟行可见） */
+  layerId?: string;
   fromId: string;
   toId: string;
   viaIds: string[];
   points: RoutePoint[];
   createdAt: number;
+  /** 站点清单（新模型）。旧骨架没有此字段时，读侧从 fromId/toId/viaIds 派生。 */
+  anchors?: RouteAnchor[];
+  /** 迁移来源：老路线笔记 path。用于一次性迁移去重，不参与渲染。 */
+  migratedFrom?: string;
 }
 
 export interface RouteSkinLayer {
@@ -49,6 +71,18 @@ export interface RouteSkinLayer {
   casing?: number;
   /** 发光 0–1 */
   glow?: number;
+  /** 段作用域：第 i 段 = 锚点 i → i+1；空 = 整条线都画 */
+  segment?: number;
+  /** 流速（老路线迁移字段）：0 = 静止，>0 沿箭头方向流动 */
+  flow?: number;
+  /** 流动方式（对齐老路线的 RouteFlowMode） */
+  flowMode?: "dash" | "particles" | "pulse";
+  /** 纹理（对齐老路线的 RouteTexture） */
+  texture?: "rail" | "wake" | "foot" | "ember";
+  /** 是否在线上画标签 */
+  label?: boolean;
+  /** 是否画站点标记 */
+  stopMarks?: boolean;
 }
 
 export type RouteAnimMode = "travel" | "grow";
@@ -69,6 +103,9 @@ export interface RouteStudioData {
   activeSkeleton?: string;
   /** 当前绘制预设 */
   activePreset?: string;
+  /** 交战事件表（按线 id）：一条线承载的多场交战，存 `交战:` DSL 字符串数组。
+   *  概念上事件引用线、不属于线；与骨架分开存，便于独立增删。 */
+  engagements?: Record<string, string[]>;
 }
 
 export const BUILTIN_PRESETS: RouteBrushPreset[] = [
@@ -79,8 +116,8 @@ export const BUILTIN_PRESETS: RouteBrushPreset[] = [
 ];
 
 export function emptyRouteStudio(): RouteStudioData {
-  // 默认不开启绘制：Alt+拖拽仍是原来的连线模式，选了预设才进工作台绘制
-  return { customPresets: [], skeletons: [], skins: {}, anims: {} };
+  // 默认不开启绘制：Alt+拖拽走默认直线预设，选了画笔才进自由绘制
+  return { customPresets: [], skeletons: [], skins: {}, anims: {}, engagements: {} };
 }
 
 /** 每个图志一份工作台数据：换图志不串台，删图志不影响别家。 */
@@ -126,15 +163,38 @@ export function normalizeRouteStudio(raw: unknown): RouteStudioData {
       }
     }
     if (!id || points.length < 2) continue;
+    const anchors: RouteAnchor[] = [];
+    for (const item of Array.isArray(s.anchors) ? s.anchors : []) {
+      const a = rec(item);
+      const aid = strOr(a.id);
+      const name = strOr(a.name);
+      if (!aid || !name) continue;
+      const kind = a.kind === "coord" || a.kind === "missing" ? a.kind : "place";
+      const yearNum = a.year === null || a.year === undefined || a.year === "" ? null : finite(a.year, NaN);
+      anchors.push({
+        id: aid,
+        kind,
+        name,
+        placeId: strOr(a.placeId) || undefined,
+        lat: typeof a.lat === "number" && Number.isFinite(a.lat) ? a.lat : undefined,
+        lng: typeof a.lng === "number" && Number.isFinite(a.lng) ? a.lng : undefined,
+        date: strOr(a.date) || undefined,
+        year: Number.isFinite(yearNum) ? yearNum : null,
+        note: strOr(a.note) || undefined,
+      });
+    }
     skeletons.push({
       id,
       name: strOr(s.name, "未命名骨架"),
       presetId: strOr(s.presetId, "smooth"),
+      layerId: strOr(s.layerId) || undefined,
       fromId: strOr(s.fromId),
       toId: strOr(s.toId),
       viaIds: (Array.isArray(s.viaIds) ? s.viaIds : []).filter((v): v is string => typeof v === "string" && !!v),
       points,
       createdAt: finite(s.createdAt, 0),
+      anchors: anchors.length ? anchors : undefined,
+      migratedFrom: strOr(s.migratedFrom) || undefined,
     });
   }
   const skins: Record<string, RouteSkinLayer[]> = {};
@@ -157,6 +217,12 @@ export function normalizeRouteStudio(raw: unknown): RouteStudioData {
         taper: clampNum(finite(l.taper, 0), 0, 1),
         casing: clampNum(finite(l.casing, 0), 0, 8),
         glow: clampNum(finite(l.glow, 0), 0, 1),
+        segment: Number.isFinite(l.segment) && Number(l.segment) >= 0 ? Math.floor(Number(l.segment)) : undefined,
+        flow: typeof l.flow === "number" && Number.isFinite(l.flow) && l.flow > 0 ? clampNum(l.flow, 0, 10) : undefined,
+        flowMode: l.flowMode === "dash" || l.flowMode === "particles" || l.flowMode === "pulse" ? l.flowMode : undefined,
+        texture: l.texture === "rail" || l.texture === "wake" || l.texture === "foot" || l.texture === "ember" ? l.texture : undefined,
+        label: l.label === true ? true : undefined,
+        stopMarks: l.stopMarks === true ? true : undefined,
       });
     }
     skins[sk.id] = list.length ? list : defaultSkins();
@@ -180,12 +246,20 @@ export function normalizeRouteStudio(raw: unknown): RouteStudioData {
     }
     anims[sk.id] = list;
   }
+  const engagements: Record<string, string[]> = {};
+  const rawEng = rec(src.engagements);
+  for (const sk of skeletons) {
+    const list: unknown[] = Array.isArray(rawEng[sk.id]) ? (rawEng[sk.id] as unknown[]) : [];
+    const clean = list.filter((v): v is string => typeof v === "string" && !!v.trim());
+    if (clean.length) engagements[sk.id] = clean;
+  }
   const activeSkeleton = strOr(src.activeSkeleton);
   return {
     customPresets: presets,
     skeletons,
     skins,
     anims,
+    engagements,
     activeSkeleton: skeletons.some((s) => s.id === activeSkeleton) ? activeSkeleton : skeletons[0]?.id,
   };
 }
@@ -366,20 +440,55 @@ export function studioForSave<T extends object>(settings: T): T {
   return copy as T;
 }
 
+/** 读侧统一入口：旧骨架没有 anchors 时，按 from / via / to 顺序派生只读站点。
+ *  派生的站点没有日期，也不会写回——只在编辑/展示时临时补出来。 */
+export function anchorsOf(sk: RouteSkeleton): RouteAnchor[] {
+  if (sk.anchors?.length) return sk.anchors;
+  const out: RouteAnchor[] = [];
+  const push = (id: string, name: string) => {
+    if (!id) return;
+    out.push({ id: `a_${id}`, kind: "place", name, placeId: id });
+  };
+  push(sk.fromId, sk.fromId);
+  for (const v of sk.viaIds) push(v, v);
+  push(sk.toId, sk.toId);
+  return out;
+}
+
+export function newRouteAnchor(o: {
+  id: string; name: string; kind?: RouteAnchor["kind"]; placeId?: string;
+  lat?: number; lng?: number; date?: string; year?: number | null; note?: string;
+}): RouteAnchor {
+  return {
+    id: o.id,
+    name: o.name,
+    kind: o.kind ?? "place",
+    placeId: o.placeId || undefined,
+    lat: o.lat,
+    lng: o.lng,
+    date: o.date || undefined,
+    year: o.year ?? null,
+    note: o.note || undefined,
+  };
+}
+
 /** 骨架字段组装（提交字段单一入口，便于锁定 id / 引用 / 采样字段）。 */
 export function newRouteSkeleton(o: {
   id: string; fromId: string; toId: string; fromName: string; toName: string;
   presetId: string; points: RoutePoint[]; createdAt: number; viaIds?: string[];
+  layerId?: string; anchors?: RouteAnchor[];
 }): RouteSkeleton {
   return {
     id: o.id,
     name: `${o.fromName} → ${o.toName}`,
     presetId: o.presetId,
+    layerId: o.layerId || undefined,
     fromId: o.fromId,
     toId: o.toId,
     viaIds: o.viaIds ? [...o.viaIds] : [],
     points: o.points,
     createdAt: o.createdAt,
+    anchors: o.anchors?.length ? o.anchors : undefined,
   };
 }
 

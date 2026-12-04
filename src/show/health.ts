@@ -128,6 +128,37 @@ export function checkHealth(input: HealthInput): HealthReport {
     });
   }
 
+  // B5 信息提示：写了名字沿革，但所有规则的年份都落在存在区间之外——
+  // 这不是错误（笔记合法），只是这条规则永远不会显示，值得让用户知道。
+  for (const p of input.places) {
+    const rules = p.nameChronicle?.rules ?? [];
+    if (!rules.length) continue;
+    const spans = p.spans?.length
+      ? p.spans
+      : p.start == null && p.end == null
+        ? []
+        : [{ start: p.start, end: p.end }];
+    if (!spans.length) continue;
+    const usable = rules.some((r) =>
+      spans.some((s) => {
+        const from = r.start ?? s.start ?? -Infinity;
+        const to = r.end ?? s.end ?? Infinity;
+        return from <= (s.end ?? Infinity) && to >= (s.start ?? -Infinity);
+      })
+    );
+    if (!usable) {
+      add({
+        severity: "info",
+        category: "沿革",
+        title: `「${clip(p.label || p.title)}」的名字沿革落在存在区间外`,
+        detail: `存在 ${spans.map((s) => `${s.start ?? "…"}..${s.end ?? "…"}`).join("；")}，沿革 ${p.nameChronicle!.raw}；这段名字永远不会显示。`,
+        path: p.path,
+        kind: "place",
+        ref: p.id,
+      });
+    }
+  }
+
   // 沿革规则写坏：坏条已跳过，其余照常；这里只报原文与原因，不替用户改。
   for (const it of input.chronicleIssues ?? []) {
     add({

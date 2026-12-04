@@ -256,7 +256,6 @@ export function earthPointFromPlace(p: Place, existingIds: Iterable<string> = []
     look: Object.keys(look).length ? look : null,
   };
   if (p.name) point.name = p.name;
-  if (p.manualWeight != null) point.weight = p.manualWeight;
   return point;
 }
 

@@ -6,6 +6,8 @@ import type { AnimProps } from "../core/anim/track";
 import type { RouteBranchV1 } from "../core/schema/types";
 import { parseYearRange, parseYearToken, parseExistSpans, YearSpan, type ExistSegmentIssue } from "../core/geo/year";
 import { datedTableOf, type DatedTextTable } from "./datedText";
+import { parsePlaceEffects } from "./placeEffects";
+import type { PlaceEffect } from "../core/scene/types";
 import { coordIssue, looksSwapped, parseCoord, parsePercentPair } from "../core/geo/coord";
 import { toStr } from "../core/util/str";
 import { EARTH_PATH, inspectEarthText, applyEarthPoints } from "../store/earthStore";
@@ -66,6 +68,14 @@ import type {
   TextMaterial,
 } from "../core/scene/types";
 
+/** 老路线笔记体系（`FangyuRoute`，站点写在笔记里那种）已全面停用。
+ *  2026-12-03 用户拍板：**线只认骨架**——骨架是本体，皮肤和动画叠在上面。
+ *  开关放在索引这一层，下游（画布 / 图层面板 / 演出台 / 时间轴 / 反向引用）
+ *  拿到的就是「没有路线」，不用逐处打补丁。
+ *  解析与渲染代码暂时保留：等「交战 / 带日期站点 / 线段样式 / 单线播放」
+ *  搬进骨架并验证无误后，再整段删除。 */
+export const ROUTES_RETIRED = true;
+
 export interface Place {
   /** 唯一 id：`笔记路径#文件内序号`。不能带全库计数——新增一条笔记会让所有
    *  演出谱面的 `p:` 引用集体漂移（2026-10-30 修）。 */
@@ -121,17 +131,22 @@ export interface Place {
   style?: PlaceStyle;
   /** 标点预览：hover 悬停显示 / always 选中后常显；缺省不预览 */
   preview?: "hover" | "always";
-  /** 预览从哪一级缩放起显示（国/省/市） */
-  previewTier?: "国" | "省" | "市";
+  /** 显式稳定 id（frontmatter `标识:`）：写了就用它当 Place.id，
+   *  旧的路径#序号收进 legacyIds，保证已有演出 p: 引用继续认得（2026-12-03 A2）。 */
+  uid?: string;
+  /** 坐标精度（米，frontmatter `坐标精度:`）：>0 表示「约在这一带」，
+   *  渲染时按精度淡出/画范围圈；没写 = 精确点（2026-12-03 A1）。 */
+  coordPrecision?: number;
+  /** 坐标来源（frontmatter `坐标来源:`）：自由文本，记录自写 / 导入 / 推测（A1）。 */
+  coordSource?: string;
   /** 重要度：手动 权重 > 内链数 + 体量 */
   weight: number;
-  /** 原文显式写的权重（顶层 `权重:` 或条目内）；没写 = undefined。
-   *  只用于属性面板回显，避免把算出来的重要度当成用户手写的值。 */
-  manualWeight?: number;
   /** 记下坐标来自哪个字段，便于拖拽后精确回写 */
   source: { key: string; field: "coord" | "list"; index: number };
-  /** 动画 L2：单条覆盖（动效:） */
+  /** 动画 L2：单条覆盖（动效:）；没有显式 `特效:` 时作为一条全时段效果使用 */
   fx?: PlaceFx;
+  /** 特效子层（2026-12-04 A）：每条有 id / 开关 / 时间窗 / 参数，挂在点上、不进演出轨 */
+  effects?: PlaceEffect[];
   /** 动画 L3：显式关键帧（关键帧:）。写了就完全接管 */
   keys?: PlaceKeyframe[];
 }
@@ -159,32 +174,35 @@ export interface PlaceCoordIssue {
   reason: "unparsable" | "out-of-range" | "swapped";
 }
 
-export const PLACE_COORD_KEYS = ["坐标", "经纬度", "coordinates", "coordinate", "location", "geo"];
-export const PLACE_LAYER_KEYS = ["图层", "分组", "group", "类别", "layer", "category"];
-export const PLACE_NAME_KEYS = ["名称", "name"];
-export const PLACE_HIERARCHY_KEYS = ["层级", "归属", "hierarchy", "region"];
-export const PLACE_EXIST_KEYS = ["存在", "存续", "existed", "period", "年代"];
-export const PLACE_ICON_KEYS = ["图标", "icon"];
-export const PLACE_WEIGHT_KEYS = ["权重", "weight"];
-export const PLACE_PREVIEW_KEYS = ["预览", "preview"];
-export const PLACE_PREVIEW_TIER_KEYS = ["预览层级", "previewTier"];
-export const PLACE_STYLE_KEYS = ["样式", "style"];
-export const PLACE_CRS_KEYS = ["坐标系", "crs", "coord_system"];
-const WORLD_KEYS = ["世界", "world"];
-const POS_KEYS = ["位置", "position", "pos"];
-const PLACES_KEYS = ["地点", "多处", "places", "locations", "sites"];
+// 字段只认中文主键（2026-12-03 用户 C3：删老别名）。旧笔记里的英文别名不再解析。
+export const PLACE_COORD_KEYS = ["坐标", "经纬度"];
+export const PLACE_LAYER_KEYS = ["图层", "分组", "类别"];
+export const PLACE_NAME_KEYS = ["名称"];
+export const PLACE_HIERARCHY_KEYS = ["层级", "归属"];
+export const PLACE_EXIST_KEYS = ["存在", "存续"];
+export const PLACE_ICON_KEYS = ["图标"];
+export const PLACE_WEIGHT_KEYS = ["权重"];
+export const PLACE_PREVIEW_KEYS = ["预览"];
+export const PLACE_STYLE_KEYS = ["样式"];
+export const PLACE_CRS_KEYS = ["坐标系"];
+export const PLACE_UID_KEYS = ["标识"];
+export const PLACE_PRECISION_KEYS = ["坐标精度"];
+export const PLACE_SOURCE_KEYS = ["坐标来源"];
+const WORLD_KEYS = ["世界"];
+const POS_KEYS = ["位置"];
+const PLACES_KEYS = ["地点", "多处"];
 const LAYER_KEYS = PLACE_LAYER_KEYS;
 /** 单点的显示名；只作用于单地点，多地点仍以 `地点:` 列表项名为准 */
 const NAME_KEYS = PLACE_NAME_KEYS;
 const HIERARCHY_KEYS = PLACE_HIERARCHY_KEYS;
 const EXIST_KEYS = PLACE_EXIST_KEYS;
-const PLATE_KEYS = ["图版", "plates", "plateYears"];
+const PLATE_KEYS = ["图版"];
 /** 图注：印在图版地图下方的一句说明（2026-10-26） */
-const CAPTION_KEYS = ["图注", "caption", "plateCaption"];
+const CAPTION_KEYS = ["图注"];
 /** 图号：`图版编号: 3` → 图版上用「图 3-1」「图 3-2」 */
-const PLATE_NO_KEYS = ["图版编号", "图号", "plateNo"];
-const SCOPE_KEYS = ["范围", "scope", "folder"];
-const BASEMAP_KEYS = ["底图", "basemap", "image", "地图图片"];
+const PLATE_NO_KEYS = ["图版编号", "图号"];
+const SCOPE_KEYS = ["范围"];
+const BASEMAP_KEYS = ["底图", "地图图片"];
 const FALLBACK_LAYER = "未分类";
 
 function pick(fm: Record<string, any>, keys: string[]): any {
@@ -495,7 +513,9 @@ export interface PlaceEntry {
   icon?: string;
   style?: PlaceStyle;
   preview?: "always" | "hover";
-  previewTier?: "国" | "省" | "市";
+  /** 条目的坐标精度/来源（A1）：覆盖文件顶层同名字段 */
+  coordPrecision?: number;
+  coordSource?: string;
   /** 这一条自己的坐标系解释；没写则跟文件顶层 `坐标系:`。 */
   gcj?: boolean;
 }
@@ -518,6 +538,9 @@ export interface PlaceStyle {
   /** 点级名字开关：false = 这个点不露名字（选中/悬停仍强制出）。
    *  没写 = 沿用权重自动分配，旧笔记行为不变。 */
   showLabel?: boolean;
+  /** 点级名字档位（B2）：auto 沿用权重；always 一定显示；never 永不显示；
+   *  selected 仅选中/悬停显示。优先于 showLabel 与自动权重判断。 */
+  labelMode?: "auto" | "always" | "never" | "selected";
   /** 点级名字浓度 0–1：乘在自动浓度之上；没写 = 不额外压淡。 */
   labelAlpha?: number;
   /** 点级偏好锚位：先试这里，撞了再按右→左→下→上兜底。 */
@@ -537,28 +560,33 @@ export function parsePlaceStyle(raw: unknown): PlaceStyle | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const fm = raw as Record<string, unknown>;
   const out: PlaceStyle = {};
-  const color = toStr(fm["颜色"] ?? fm["color"]);
+  const color = toStr(fm["颜色"]);
   if (color && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)) out.color = color;
-  const shape = SHAPE_CN[toStr(fm["形状"] ?? fm["shape"]).toLowerCase()] ?? undefined;
+  const shape = SHAPE_CN[toStr(fm["形状"]).toLowerCase()] ?? undefined;
   if (shape) out.shape = shape;
-  const size = Number(fm["大小"] ?? fm["size"]);
+  const size = Number(fm["大小"]);
   if (isFinite(size) && size > 0) out.size = Math.max(3, Math.min(24, size));
-  const stroke = fm["描边"] ?? fm["stroke"];
+  const stroke = fm["描边"];
   if (stroke === true || /^(是|true|开)$/i.test(String(stroke))) out.stroke = true;
   if (stroke === false || /^(否|false|关)$/i.test(String(stroke))) out.stroke = false;
-  const icon = toStr(fm["图标"] ?? fm["icon"]);
+  const icon = toStr(fm["图标"]);
   if (icon) out.icon = icon;
-  const opacity = Number(fm["透明度"] ?? fm["opacity"]);
+  const opacity = Number(fm["透明度"]);
   if (isFinite(opacity)) out.opacity = Math.max(0, Math.min(1, opacity));
   // 与 LABEL.sizeMin / sizeMaxPoint 同档；解析端先钳，写端也钳一次
-  const label = Number(fm["字号"] ?? fm["labelSize"]);
+  const label = Number(fm["字号"]);
   if (isFinite(label)) out.labelSize = Math.max(8, Math.min(24, label));
-  const show = fm["显示名字"] ?? fm["showLabel"];
+  const show = fm["显示名字"];
   if (show === true || /^(是|true|开)$/i.test(String(show))) out.showLabel = true;
   if (show === false || /^(否|false|关)$/i.test(String(show))) out.showLabel = false;
-  const la = Number(fm["名字透明度"] ?? fm["labelAlpha"]);
+  const mode = toStr(fm["名字显示"]).trim();
+  if (mode === "自动" || mode === "auto") out.labelMode = "auto";
+  else if (mode === "常显" || mode === "always") out.labelMode = "always";
+  else if (mode === "隐藏" || mode === "never") out.labelMode = "never";
+  else if (mode === "选中" || mode === "selected") out.labelMode = "selected";
+  const la = Number(fm["名字透明度"]);
   if (isFinite(la)) out.labelAlpha = Math.max(0, Math.min(1, la));
-  const anchorRaw = toStr(fm["名字锚位"] ?? fm["labelAnchor"]).toLowerCase();
+  const anchorRaw = toStr(fm["名字锚位"]).toLowerCase();
   const ANCHOR_CN: Record<string, "right" | "left" | "bottom" | "top"> = {
     右: "right", 左: "left", 下: "bottom", 上: "top",
     right: "right", left: "left", bottom: "bottom", top: "top",
@@ -635,9 +663,10 @@ function parsePlaceList(v: any): {
       const weightRaw = Number(pick(raw, PLACE_WEIGHT_KEYS));
       const weight = isFinite(weightRaw) && weightRaw > 0 ? weightRaw : undefined;
       const pvRaw = toStr(pick(raw, PLACE_PREVIEW_KEYS));
-      const preview = /常显|always/i.test(pvRaw) ? "always" : /悬停|hover/i.test(pvRaw) ? "hover" : undefined;
-      const pvTier = toStr(pick(raw, PLACE_PREVIEW_TIER_KEYS)).trim();
-      const previewTier = pvTier === "国" || pvTier === "省" || pvTier === "市" ? (pvTier as "国" | "省" | "市") : undefined;
+      const preview = /常显/i.test(pvRaw) ? "always" : /悬停/i.test(pvRaw) ? "hover" : undefined;
+      const precisionRaw = Number(pick(raw, PLACE_PRECISION_KEYS));
+      const coordPrecision = isFinite(precisionRaw) && precisionRaw > 0 ? precisionRaw : undefined;
+      const coordSource = toStr(pick(raw, PLACE_SOURCE_KEYS)) || undefined;
       const crsRaw = toStr(pick(raw, PLACE_CRS_KEYS));
       const gcj = /gcj|火星|高德|腾讯|amap|tencent/i.test(crsRaw) ? true : /wgs|84/i.test(crsRaw) ? false : undefined;
       const layer = pick(raw, PLACE_LAYER_KEYS);
@@ -656,7 +685,8 @@ function parsePlaceList(v: any): {
         icon: toStr(pick(raw, PLACE_ICON_KEYS)) || undefined,
         style,
         preview,
-        previewTier,
+        coordPrecision,
+        coordSource,
         gcj,
       });
     }
@@ -868,11 +898,14 @@ export class PlaceIndex {
       }
     }
     let curWeight = 1;
-    /** 顶层显式 `权重:`；没写时保持 undefined（与算出来的 curWeight 区分） */
-    let curManualWeight: number | undefined;
     let curIcon = "";
     let curPreview: "hover" | "always" | undefined;
-    let curPreviewTier: "国" | "省" | "市" | undefined;
+    /** A2：顶层 `标识:` = 显式稳定 id；A1：坐标精度（米）/来源 */
+    let curUid: string | undefined;
+    let curPrecision: number | undefined;
+    let curSource: string | undefined;
+    /** 已用掉的 uid，重复写了不当身份用（避免两个点互相顶掉演出引用） */
+    const usedUids = new Set<string>();
     const rawRoutes: Array<{
       path: string;
       title: string;
@@ -1115,14 +1148,13 @@ export class PlaceIndex {
       }
 
       const fx = parseFx(pick(fm, FX_KEYS));
+      // A：显式 `特效:` 列表优先；没写就回落到旧的 `动效:` 单条（渲染端再转一条全时段效果）
+      const effects = parsePlaceEffects(pick(fm, ["特效"]));
       const kfs = parseKeyframes(pick(fm, KEYFRAME_KEYS));
 
-      const manual = Number(pick(fm, ["权重", "weight"]));
-      if (isFinite(manual) && manual > 0) {
-        curWeight = manual;
-        curManualWeight = manual;
-      } else {
-        curManualWeight = undefined;
+      const manual = Number(pick(fm, PLACE_WEIGHT_KEYS));
+      if (isFinite(manual) && manual > 0) curWeight = manual;
+      else {
         const inl = backlinks.get(file.path) || 0;
         const kb = file.stat.size / 1024;
         curWeight = 1 + Math.log10(1 + inl) * 1.1 + Math.log10(1 + kb / 2) * 0.55;
@@ -1130,11 +1162,16 @@ export class PlaceIndex {
       curIcon = toStr(pick(fm, PLACE_ICON_KEYS));
       // 标点级样式覆盖块（样式:）：图标键优先于顶层「图标:」——更具体的写法赢
       const curStyle = parsePlaceStyle(pick(fm, PLACE_STYLE_KEYS));
-      // 预览：`预览: 悬停|常显`；`预览层级: 国|省|市`
+      // 预览：`预览: 悬停|常显`（C1：起显层级已删，渲染从未使用）
       const pvRaw = toStr(pick(fm, PLACE_PREVIEW_KEYS));
-      curPreview = /常显|always/i.test(pvRaw) ? "always" : /悬停|hover/i.test(pvRaw) ? "hover" : undefined;
-      const pvTier = toStr(pick(fm, PLACE_PREVIEW_TIER_KEYS)).trim();
-      curPreviewTier = pvTier === "国" || pvTier === "省" || pvTier === "市" ? (pvTier as "国" | "省" | "市") : undefined;
+      curPreview = /常显/i.test(pvRaw) ? "always" : /悬停/i.test(pvRaw) ? "hover" : undefined;
+      // A2 显式稳定 id：同一库里重复写了就不当身份用，避免两个点互相顶掉引用
+      const uidRaw = toStr(pick(fm, PLACE_UID_KEYS)).trim();
+      curUid = uidRaw || undefined;
+      // A1 坐标精度 / 来源
+      const precisionRaw = Number(pick(fm, PLACE_PRECISION_KEYS));
+      curPrecision = isFinite(precisionRaw) && precisionRaw > 0 ? precisionRaw : undefined;
+      curSource = toStr(pick(fm, PLACE_SOURCE_KEYS)) || undefined;
 
       // 路线数据：路线册（一条册多线）优先；旧单路线笔记继续兼容。
       // 路线册用一个稳定的 id 做身份；旧笔记用笔记路径做 id，避免已有设置键失效。
@@ -1236,12 +1273,19 @@ export class PlaceIndex {
         // 点级样式按键覆盖文件级；图标优先级：点样式 > 点图标 > 文件样式 > 文件图标。
         const style = item?.style ? { ...curStyle, ...item.style } : curStyle;
         const icon = item?.style?.icon ?? item?.icon ?? curStyle?.icon ?? (curIcon || undefined);
-        const stableId = `${file.path}#${filePlaceSeq++}`;
+        const pathId = `${file.path}#${filePlaceSeq++}`;
+        // A2：显式 `标识:` 当身份；旧的路径#序号进 legacyIds，谱面老引用照常认。
+        // 一篇多点时只有第一条吃到 uid，其余仍用路径#序号（uid 是「这个点」的标识）。
+        const useUid = curUid && !usedUids.has(curUid) ? curUid : undefined;
+        const stableId = useUid ?? pathId;
+        if (useUid) usedUids.add(useUid);
         // 旧版 id 带全库计数：只做读取兼容，写回轨道时会换成 stableId
         const legacyId = `${file.path}#${out.length}`;
+        const legacyIds = [...new Set([pathId, legacyId].filter((x) => x !== stableId))];
         out.push({
           id: stableId,
-          legacyIds: legacyId !== stableId ? [legacyId] : undefined,
+          uid: useUid,
+          legacyIds: legacyIds.length ? legacyIds : undefined,
           path: file.path,
           title: file.basename,
           label: label || file.basename,
@@ -1265,12 +1309,13 @@ export class PlaceIndex {
           mtime: file.stat.mtime,
           ctime: file.stat.ctime,
           weight: item?.weight ?? curWeight,
-          manualWeight: item?.weight ?? curManualWeight,
+          coordPrecision: item?.coordPrecision ?? curPrecision,
+          coordSource: item?.coordSource ?? curSource,
           icon,
           style,
           preview: item?.preview ?? curPreview,
-          previewTier: item?.previewTier ?? curPreviewTier,
           fx,
+          effects,
           keys: kfs,
           source: src || { key: "坐标", field: "coord", index: -1 },
         });
@@ -1313,12 +1358,13 @@ export class PlaceIndex {
             px,
             py,
             weight: curWeight,
-            manualWeight: curManualWeight,
+            coordPrecision: curPrecision,
+            coordSource: curSource,
             icon: curStyle?.icon ?? (curIcon || undefined),
             style: curStyle,
             preview: curPreview,
-            previewTier: curPreviewTier,
             fx,
+            effects,
             keys: kfs,
             source: { key: "位置", field: "coord", index: -1 },
           });
@@ -1451,7 +1497,11 @@ export class PlaceIndex {
       this.earthMultiPointNotes = [];
     }
     this.places = out;
-    this.routes = resolveRoutes(rawRoutes, out);
+    // 老路线笔记体系已全面停用（2026-12-03 用户拍板）：线只认骨架（骨架 + 皮肤 + 动画）。
+    // 开关放在索引这一层，下游（画布 / 图层面板 / 演出台素材 / 时间轴 / 反向引用）
+    // 看到的就是「没有路线」，不必逐处打补丁。解析代码先留着——
+    // 等「交战 / 带日期站点 / 线段样式」搬进骨架、确认无用后再整段删。
+    this.routes = ROUTES_RETIRED ? [] : resolveRoutes(rawRoutes, out);
     this.existIssues = existIssues;
     this.placeIssues = coordIssues;
 

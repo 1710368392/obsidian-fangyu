@@ -180,6 +180,25 @@ export function renderPoint(
     }
   }
 
+  // A1 坐标精度：写了「坐标精度:」的点画一圈虚线，半径按当地纬度把米换算成
+  // 南北向 0.01 度再投影——只是示意「约在这一带」，不是严格测地圈。
+  if (place.coordPrecision && place.coordPrecision > 0) {
+    const dLat = place.coordPrecision / 111320;
+    const a0 = p.project({ gLng: place.gLng, gLat: place.gLat });
+    const a1 = p.project({ gLng: place.gLng, gLat: place.gLat + dLat });
+    const radius = Math.hypot(a1.x - a0.x, a1.y - a0.y);
+    if (isFinite(radius) && radius > 2 && radius < 240) {
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = withAlpha(baseColor, alpha * 0.45);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   // 图标：显式指定的不受设置里的「图标总开关」管；也没有尺寸闸——低权重点一样画。
   // 白盘随半径自适应，但剪影字号有下限（markerSpec.iconMinGlyph），最小也看得见。
   const iconName = markerIconName(place, layer, p.markerIcons);
